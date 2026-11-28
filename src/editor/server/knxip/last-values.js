@@ -1,0 +1,59 @@
+const READ_TTL_MS = 5000;
+export function createLastValues({ now = () => Date.now() } = {}) {
+  let selected = null;
+  let counter = 0;
+  const epoch = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  const reads = new Map();
+  function pruneReads(ga) {
+    const w = reads.get(ga);
+    if (!w) return null;
+    for (const [id, until] of w) if (now() > until) w.delete(id);
+    if (!w.size) { reads.delete(ga); return null; }
+    return w;
+  }
+  const byProject = new Map();
+  function put(target, t, dir) {
+    let p = byProject.get(target);
+    if (!p) byProject.set(target, p = { rev: 0, values: new Map() });
+    p.values.set(t.dst, { data: [...t.data], small: !!t.small, service: t.service, src: t.src, time: new Date().toISOString(), dir: dir === 'out' ? 'out' : 'in', rev: ++counter });
+    p.rev = counter;
+  }
+
+  return {
+    select(id) { selected = typeof id === 'string' && id ? id : null; return selected; },
+    selected: () => selected,
+    record(t, dir) {
+      if (!t?.group || !Number.isInteger(t.dst) || (t.service !== 'write' && t.service !== 'response')) return;
+      let targets = selected ? [selected] : [];
+      const waiting = pruneReads(t.dst);
+      if (waiting && t.service === 'response' && dir !== 'out') { targets = [...waiting.keys()]; reads.delete(t.dst); }
+      for (const target of targets) put(target, t, dir);
+    },
+    setFor(id, t) {
+      if (typeof id !== 'string' || !id || !t || !Number.isInteger(t.dst) || !Array.isArray(t.data)) return false;
+      put(id, { ...t, service: 'write' }, 'out');
+      return true;
+    },
+    get(id, since = null, clientEpoch = null) {
+      const p = byProject.get(id);
+      const rev = p?.rev ?? 0;
+      const n = since === null || since === undefined || since === '' ? NaN : Number(since);
+      const head = { rev, epoch, selected };
+      if (Number.isInteger(n) && n === rev && clientEpoch === epoch) return head;
+      if (!Number.isInteger(n) || n < 0 || n > rev || clientEpoch !== epoch) return { ...head, full: true, values: Object.fromEntries(p?.values ?? []) };
+      return { ...head, values: Object.fromEntries([...(p?.values ?? [])].filter(([, e]) => e.rev > n)) };
+    },
+    expectRead(id, ga) {
+      if (typeof id !== 'string' || !id || !Number.isInteger(ga)) return;
+      const w = pruneReads(ga) ?? new Map();
+      w.set(id, now() + READ_TTL_MS);
+      reads.set(ga, w);
+    },
+    cancelRead(id, ga) { const w = reads.get(ga); if (w?.delete(id) && !w.size) reads.delete(ga); },
+    drop(id) {
+      for (const [ga, w] of reads) { w.delete(id); if (!w.size) reads.delete(ga); }
+      byProject.delete(id);
+      if (selected === id) selected = null;
+    },
+  };
+}

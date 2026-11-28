@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenKNX Gerätemanager</title>
+  <link rel="icon" type="image/svg+xml" href="src/devices/ui/icons/tool-favicon.svg">
+  <link rel="stylesheet" href="src/shared/assets/vendor/mdi/css/materialdesignicons.min.css">
+  <link rel="stylesheet" href="src/shared/design/openknx.css">
+  <link rel="stylesheet" href="src/devices/ui/devices.css">
+</head>
+<body aria-busy="true">
+  <header class="shell-title">
+    <div class="shell-logo shell-logo--img">
+      <span class="shell-logo-box"><img class="shell-logo-img" src="src/devices/ui/icons/tool-logo.svg" alt="" aria-hidden="true"></span>
+      <span class="shell-logo-text"><strong><span class="shell-logo-line1">OpenKNX</span> <span class="shell-logo-line2">Gerätemanager</span></strong></span>
+    </div>
+    <nav id="shell-tabs" class="shell-tabs" role="tablist"></nav>
+  </header>
+  <div class="shell-toolbar">
+    <span id="nav-tools" class="nav-tools">
+      <button type="button" class="nav-btn" id="nav-back" disabled><span class="mdi mdi-arrow-left"></span></button>
+      <button type="button" class="nav-btn" id="nav-forward" disabled><span class="mdi mdi-arrow-right"></span></button>
+    </span>
+    <span id="toolbar-sep" class="tool-sep" hidden></span>
+    <span id="view-tools" class="view-tools-host"></span>
+    <span id="catalog-tools" class="connection-tools project-tools"></span>
+    <span id="status" class="status" role="status" aria-live="polite"></span>
+    <span class="spacer"></span>
+    <span id="devices-tools" class="device-tools"></span>
+    <span id="connection-tools" class="connection-tools" hidden></span>
+    <span id="server-status" class="server-status" role="img" hidden></span>
+  </div>
+  <div class="shell-body">
+    <div id="views" class="shell-main"></div>
+  </div>
+  <script type="module" src="src/devices/ui/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,76 @@
+.diag-host { flex: 1; min-width: 0; min-height: 0; display: flex; background: var(--color-surface); }
+.diag-host[hidden] { display: none; }
+.diag-sendbox { flex: none; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 0 1px 8px; background: var(--color-surface-panel); border-bottom: 1px solid var(--color-border-tab); color: var(--color-text); }
+.diag-sendbox[hidden] { display: none; }
+.diag-field-label { flex: none; margin-left: 8px; font-weight: var(--font-weight-semibold); white-space: nowrap; }
+.diag-field-label:first-child { margin-left: 0; }
+.diag-ga { width: 140px; }
+.diag-dpt { width: 100%; height: var(--size-search-h); }
+.diag-dpt-box { flex: 0 1 220px; }
+.diag-dpt-box, .diag-value-box { display: inline-flex; align-items: center; min-width: 0; }
+.diag-value-box:has(.color-picker) { flex: none; }
+.diag-sendbox [data-send-mode][hidden] { display: none; }
+.diag-sendbox:not(.is-dim) [data-send-kind=dim], .diag-sendbox.is-dim [data-send-kind=plain] { display: none; }
+.diag-dim-box { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.diag-dim-box .write-value-step { width: 80px; height: var(--size-search-h); }
+.diag-send-buttons { margin-left: auto; display: flex; align-items: center; gap: 8px; align-self: stretch; padding: 0 8px; }
+.diag-send-btn { min-width: 110px; }
+.cat-bottom.diag-bottom { gap: var(--size-bar-status-gap); }
+.diag-label { margin: 0 6px 0 4px; white-space: nowrap; color: var(--color-text); }
+.diag-input { height: var(--size-search-h); box-sizing: border-box; padding: 0 6px; border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-text); font: inherit; }
+.diag-input::placeholder { color: var(--color-text-muted); }
+.diag-project-tools { flex: none; display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; }
+.diag-project-tools[hidden] { display: none; }
+.diag-project { max-width: 240px; gap: 6px; }
+.diag-project-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.diag-project-chevron { color: var(--color-split-chevron); }
+.diag-project.is-open { background: var(--color-split-open); }
+.diag-project:disabled, .diag-frame .cat-toolbar .tool-btn:disabled { opacity: .5; }
+.diag-send-btn:disabled { color: var(--color-text-disabled); cursor: default; }
+.diag-telegrams { flex: 1; min-height: 0; overflow: auto; background: var(--color-surface); }
+.diag-telegrams thead th { position: sticky; top: 0; z-index: 2; }
+.diag-telegrams { overflow-anchor: none; }
+.diag-scroll { min-width: 0; }
+.diag-telegrams:focus, .diag-telegrams:focus-visible { outline: none; }
+.diag-empty { margin: 0; padding: 16px 12px; color: var(--color-text-muted); font-style: italic; line-height: 18px; }
+.diag-table tr.diag-out td { color: var(--color-accent); }
+.diag-table tbody tr.diag-secure:not(.spacer) td { background: var(--color-row-secure); }
+.diag-table tbody tr.diag-secure.selected:not(.spacer) td, .diag-table tbody tr.diag-secure.selected:not(.spacer):hover td { background: var(--color-row-secure-selected); }
+.diag-table tr.diag-bad td { color: var(--color-error-border); }
+.diag-table td.lead .mdi { color: var(--color-icon-line); }
+.diag-table td.lead .mdi.is-device { color: var(--color-icon-device); }
+.diag-line-box { flex: none; display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; }
+.diag-line { height: var(--size-search-h); min-width: 90px; max-width: 220px; }
+.diag-device-label { margin-left: 8px; }
+.diag-device-box { flex: none; display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; margin: var(--size-bar-inset) 8px 0 0; }
+.diag-device-address { width: 110px; height: var(--size-search-h); box-sizing: border-box; }
+.diag-device-address.is-invalid { border-color: var(--color-error-border); }
+.diag-device-body { flex: 1; min-height: 0; overflow: auto; background: var(--color-surface); }
+.diag-device-body .diag-device-state { padding: 4px 8px; }
+.diag-scan-bar { flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 8px; color: var(--color-text); }
+.diag-scan-count { flex: none; margin-left: auto; }
+.diag-progress { flex: none; display: block; width: 160px; height: 8px; accent-color: var(--color-accent); }
+.diag-scan-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+.run-toggle-text { display: inline-grid; }
+.run-toggle-start, .run-toggle-stop { grid-area: 1 / 1; }
+.run-toggle[data-state="start"] .run-toggle-stop, .run-toggle[data-state="stop"] .run-toggle-start { visibility: hidden; }
+.diag-scan-bar[hidden] { display: none; }
+
+.diag-notes { flex: none; display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; background: var(--color-surface); border-bottom: 1px solid var(--color-border-tab); }
+.diag-notes[hidden] { display: none; }
+.diag-note { display: flex; align-items: flex-start; gap: 8px; padding: 4px 8px; line-height: 18px; color: var(--color-text); border: 1px solid var(--color-warning-border); background: var(--color-warning-bg); }
+.diag-note .mdi { flex: none; font-size: var(--size-icon); line-height: 18px; color: var(--color-warning-border); }
+.diag-note.is-error { border-color: var(--color-error-border); background: var(--color-error-bg); }
+.diag-note.is-error .mdi { color: var(--color-error-border); }
+.diag-note-text { min-width: 0; white-space: normal; }
+.diag-table tr.diag-warn td { color: var(--color-warning-border); }
+.diag-device-open { display: inline-flex; align-items: center; gap: 4px; color: var(--color-accent); text-decoration: none; }
+.diag-device-open:hover { text-decoration: underline; }
+.diag-device-open .mdi { font-size: var(--size-icon); line-height: var(--size-icon); }
+.diag-device-hints { margin: 0; padding-left: 16px; }
+.diag-frame.is-monitor .cat-toolbar { overflow: hidden; container-type: inline-size; }
+.diag-frame.is-monitor .cat-toolbar .tool-sep { align-self: flex-start; margin-top: 5px; }
+.diag-conn-host { flex: 0 0.01 200px; display: inline-flex; align-items: center; align-self: flex-start; margin-top: var(--size-bar-inset); height: var(--size-search-h); width: 200px; max-width: 200px; min-width: 40px; }
+.diag-frame.is-monitor .cat-toolbar .search-box { flex: 0 1 auto; min-width: 60px; }
+.diag-conn-host .monitor-conn-sel { height: var(--size-search-h); flex: 1 1 auto; width: 100%; max-width: 200px; min-width: 0; }

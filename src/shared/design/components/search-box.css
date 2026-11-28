@@ -1,0 +1,26 @@
+.search-box { display: flex; flex: none; align-self: center; width: var(--size-search-w); height: var(--size-search-h); }
+.search-field { flex: 1; display: flex; align-items: center; min-width: 0; height: 100%; padding-left: 9px; }
+.search-box.is-active .search-field { background: var(--color-highlight); }
+.search-icon { width: 14px; height: 14px; flex: none; font-size: var(--size-icon); line-height: 14px; color: var(--color-search-icon); display: flex; align-items: center; justify-content: center; }
+.search-field input { flex: 1; min-width: 0; height: 100%; margin-left: 11px; padding: 0; border: 0; background: transparent; outline: none; color: var(--color-text-tab); font: inherit; }
+.search-field input::placeholder { color: var(--color-text-placeholder); }
+.search-field input::-webkit-calendar-picker-indicator { display: none !important; }
+.search-clear { width: 8px; height: 100%; flex: none; margin: 0 10px 0 6px; padding: 0; border: 0; background: transparent; cursor: pointer; color: var(--color-search-clear); font-size: 11px; line-height: 1; display: flex; align-items: center; justify-content: center; }
+.search-clear[hidden] { display: none; }
+.search-drop, .search-drop:hover:not(:disabled) { color: var(--color-search-chevron); }
+.search-drop:disabled { color: var(--color-text-disabled); cursor: default; }
+.search-box.has-help { width: var(--size-search-w-help); }
+.search-help {
+  flex: none; display: flex; align-items: center; justify-content: center; box-sizing: border-box; width: var(--size-field-btn-w); height: 100%;
+  margin: 0; padding: 0; border: 0; border-left: 1px solid var(--color-border); background: transparent; cursor: pointer;
+  color: var(--color-text-muted); font-size: var(--size-icon);
+}
+.search-help:hover, .search-help.is-open { background: var(--color-surface-hover); border-left-color: var(--color-border-hover); color: var(--color-text); }
+.search-help.is-open { background: var(--color-surface-pressed); }
+.search-box.is-invalid .search-field { background: var(--color-error-bg); }
+.search-box.is-invalid .search-field input { color: var(--color-error-border); }
+.search-menu { max-width: 360px; }
+.search-menu .tool-menu-item > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.device-tabs .search-box, .cat-toolbar .search-box { align-self: flex-start; margin-top: var(--size-bar-inset); }
+.cat-toolbar .search-box { flex: 0 1 auto; min-width: 120px; }
+.device-tabs > .search-box, .project-devices-bar > .search-box { flex: 0 1 auto; min-width: 60px; }

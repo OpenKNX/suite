@@ -1,0 +1,167 @@
+import { N_ } from '../../shared/core/i18n.js';
+import { ManagedError } from '../store/managed-store.mjs';
+import { AssetError, parseDigest } from '../../shared/server/openknx-catalog/asset-cache.mjs';
+import { listZip, firmwareFiles, readZipFile, ZipError } from '../../shared/server/openknx-catalog/zip-reader.mjs';
+import zlib from 'node:zlib';
+import { variantOf, variantLabel } from '../catalog/model/variant.mjs';
+import { archOf } from '../flash/arch.mjs';
+import { crossSite } from './flash.mjs';
+
+const HEAD_BYTES = 0x2100;
+function zipHead(zip, entry) {
+  try {
+    const o = entry.offset;
+    if (o + 30 > zip.length || zip.readUInt32LE(o) !== 0x04034b50) return null;
+    const start = o + 30 + zip.readUInt16LE(o + 26) + zip.readUInt16LE(o + 28);
+    if (entry.method === 0) return zip.subarray(start, start + Math.min(entry.csize, HEAD_BYTES));
+    const part = zip.subarray(start, Math.min(start + entry.csize, start + 24 * 1024));
+    return zlib.inflateRawSync(part, { finishFlush: zlib.constants.Z_SYNC_FLUSH, maxOutputLength: 8 * 1024 * 1024 }).subarray(0, HEAD_BYTES);
+  } catch { return null; }
+}
+export function firmwareFilesWithArch(zip) {
+  const entries = listZip(zip);
+  const byName = new Map(entries.map((e) => [e.name, e]));
+  return firmwareFiles(entries).map((f) => ({ ...f, arch: f.kind === 'gz' ? archOf(null, variantLabel(f)) : archOf(zipHead(zip, byName.get(f.name)), variantLabel(f)) }));
+}
+
+const STATUS = { busy: 409, 'remove-failed': 500, 'bad-url': 400, 'download-failed': 502, timeout: 504, 'too-large': 413, 'sha-mismatch': 409, aborted: 499 };
+
+export function zipAssetsOf(releases) {
+  const out = [];
+  const repos = releases?.data && typeof releases.data === 'object' ? releases.data : {};
+  for (const repo of Object.values(repos)) {
+    for (const rel of Array.isArray(repo?.releases) ? repo.releases : []) {
+      for (const a of Array.isArray(rel?.assets) ? rel.assets : []) {
+        const url = a?.browser_download_url;
+        if (typeof url === 'string' && url.startsWith('https://') && /\.zip$/i.test(String(a.name ?? ''))) out.push({ url, digest: parseDigest(a.digest) });
+      }
+    }
+  }
+  return out;
+}
+
+export function findAsset(releases, url) {
+  if (typeof url !== 'string' || !url.startsWith('https://')) return null;
+  const repos = releases?.data && typeof releases.data === 'object' ? releases.data : {};
+  for (const repo of Object.values(repos)) {
+    for (const rel of Array.isArray(repo?.releases) ? repo.releases : []) {
+      for (const a of Array.isArray(rel?.assets) ? rel.assets : []) {
+        if (a?.browser_download_url === url) return { name: String(a.name ?? ''), size: Number.isFinite(a.size) ? a.size : null, digest: parseDigest(a.digest) };
+      }
+    }
+  }
+  return null;
+}
+
+export function createCatalogAssets({ source, cache, imports = null, send = () => {}, json, access = null }) {
+  const lookup = (url) => {
+    const a = findAsset(source?.state().releases, url);
+    if (!a) throw new ManagedError(404, 'unknownAsset', N_('Diese Adresse steht nicht im Katalog'));
+    return a;
+  };
+
+  async function load(url, sha256Param) {
+    const a = lookup(url);
+    if (sha256Param && a.digest && parseDigest(sha256Param) !== a.digest) throw new ManagedError(409, 'sha-mismatch', N_('Die Prüfsumme passt nicht zum Katalog'));
+    if (!cache) throw new ManagedError(503, 'noCache', N_('Der Zwischenspeicher für Assets ist nicht verfügbar'));
+    try {
+      const r = await cache.load({ url, size: a.size, sha256: a.digest, onProgress: (p) => send('assetload', { url, ...p }) });
+      send('assetload', { url, phase: 'done', done: r.size, total: r.size });
+      return { ...r, name: a.name };
+    } catch (e) {
+      send('assetload', { url, phase: 'error', error: e?.code ?? 'internal' });
+      if (e instanceof AssetError) throw new ManagedError(STATUS[e.code] ?? 502, e.code, e.text, e.params);
+      throw e;
+    }
+  }
+
+  const zipError = (e) => { throw e instanceof ZipError ? new ManagedError(422, 'badZip', N_('Das Zip lässt sich nicht lesen ({reason})'), { reason: e.code }) : e; };
+
+  const GROUP = { uf2: ['uf2'], bin: ['bin', 'factory'], factory: ['bin', 'factory'], gz: ['gz'] };
+
+  function fileOfZip(zip, file) {
+    try {
+      const entry = listZip(zip).find((x) => x.name === file);
+      if (!entry || !firmwareFiles([entry]).length) throw new ManagedError(404, 'noFile', N_('Diese Datei steht nicht im Zip'));
+      const all = firmwareFiles(listZip(zip));
+      const chosen = all.find((f) => f.name === file);
+      const variants = [...new Set(all.filter((f) => GROUP[chosen.kind].includes(f.kind)).map(variantOf))];
+      return { buffer: readZipFile(zip, entry), chosen, variant: variantOf(chosen), variants };
+    } catch (e) { return zipError(e); }
+  }
+
+  function importOf(id) {
+    if (!imports) throw new ManagedError(404, 'unknownImport', N_('Dieser Import ist nicht vorhanden'));
+    return imports.resolve(id);
+  }
+
+  function peekCached(url, sha256) {
+    const a = lookup(url);
+    if (!cache) throw new ManagedError(503, 'noCache', N_('Der Zwischenspeicher für Assets ist nicht verfügbar'));
+    const pinned = parseDigest(sha256);
+    if (pinned && a.digest && pinned !== a.digest) throw new ManagedError(409, 'assetChanged', N_('Der Katalog nennt inzwischen eine andere Prüfsumme – bitte das Paket neu laden'));
+    const r = cache.peek({ url, sha256: pinned ?? a.digest });
+    if (!r) {
+      if (a.digest && cache.status?.({ url, sha256: pinned ?? a.digest }) === 'mismatch') throw new ManagedError(409, 'sha-mismatch', N_('Die Prüfsumme (SHA-256) der Datei stimmt nicht mit dem Katalog überein – bitte das Paket neu laden'));
+      throw new ManagedError(409, 'assetNotLoaded', N_('Das Paket ist nicht (mehr) geladen – bitte erneut laden'));
+    }
+    return { a, r };
+  }
+
+  async function catalogFile({ url, sha256, file, import: importId = null }) {
+    if (importId) return fileOfZip(importOf(importId).buffer, file);
+    return fileOfZip(peekCached(url, sha256).r.buffer, file);
+  }
+
+  function route(req, res, url, fail) {
+    const p = url.pathname;
+    if (p !== '/api/catalog/asset' && p !== '/api/catalog/asset-state' && p !== '/api/catalog/asset-file' && p !== '/api/catalog/asset-states') return false;
+    const run = async () => {
+      if (req.method === 'DELETE' && p === '/api/catalog/asset') {
+        if (!access && crossSite(req)) throw new ManagedError(403, 'forbiddenOrigin', N_('Anfrage von einer fremden Seite abgelehnt'));
+        const a = lookup(url.searchParams.get('url') ?? '');
+        if (!cache) throw new ManagedError(503, 'noCache', N_('Der Zwischenspeicher für Assets ist nicht verfügbar'));
+        try {
+          const removed = await cache.remove({ url: url.searchParams.get('url'), sha256: a.digest });
+          if (removed) send('assetload', { url: url.searchParams.get('url'), phase: 'removed', done: 0, total: 0 });
+          return json(res, 200, { removed });
+        } catch (e) { if (e instanceof AssetError) throw new ManagedError(STATUS[e.code] ?? 500, e.code, e.text, e.params); throw e; }
+      }
+      if (req.method !== 'GET') throw new ManagedError(405, 'method', N_('Diese Methode ist hier nicht erlaubt'));
+      if (!access && crossSite(req)) throw new ManagedError(403, 'forbiddenOrigin', N_('Anfrage von einer fremden Seite abgelehnt'));
+      const target = url.searchParams.get('url') ?? '';
+      const importId = url.searchParams.get('import');
+      if (importId && p === '/api/catalog/asset-state') throw new ManagedError(400, 'badRequest', N_('Für Importe gibt es keinen Ladezustand'));
+      if (importId && p === '/api/catalog/asset') {
+        const { entry, buffer } = importOf(importId);
+        try { return json(res, 200, { url: null, import: entry.id, name: entry.name, sha256: entry.sha256, verified: true, size: buffer.length, cached: true, files: firmwareFilesWithArch(buffer) }); } catch (e) { return zipError(e); }
+      }
+      if (p === '/api/catalog/asset-file') {
+        const { buffer: data } = await catalogFile({ url: target, sha256: url.searchParams.get('sha256'), file: url.searchParams.get('file') ?? '', import: importId });
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': data.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+        return res.end(data);
+      }
+      if (p === '/api/catalog/asset-states') {
+        const cached = [...new Set(zipAssetsOf(source?.state().releases).filter((a) => cache?.cached({ url: a.url, sha256: a.digest })).map((a) => a.url))];
+        return json(res, 200, { cached });
+      }
+      if (p === '/api/catalog/asset-state') {
+        const a = lookup(target);
+        return json(res, 200, { cached: Boolean(cache?.cached({ url: target, sha256: a.digest })) });
+      }
+      if (url.searchParams.get('cachedOnly') === '1') {
+        const { a, r: hit } = peekCached(target, url.searchParams.get('sha256'));
+        try { return json(res, 200, { url: target, name: a.name, sha256: hit.sha256, verified: a.digest !== null, size: hit.buffer.length, cached: true, files: firmwareFilesWithArch(hit.buffer) }); } catch (e) { return zipError(e); }
+      }
+      const r = await load(target, url.searchParams.get('sha256'));
+      try {
+        const files = firmwareFilesWithArch(r.buffer);
+        return json(res, 200, { url: target, name: r.name, sha256: r.sha256, verified: r.verified, size: r.size, cached: r.cached, files });
+      } catch (e) { return zipError(e); }
+    };
+    run().catch((e) => fail(res, e));
+    return true;
+  }
+
+  return { route, catalogFile, load, close() {} };
+}

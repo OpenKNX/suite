@@ -1,0 +1,140 @@
+import { el } from '../../shared/ui/dom.js';
+import { t } from '../../shared/ui/i18n.js';
+import { createToolMenu } from '../../shared/ui/tool-menu.js';
+import { connectionOptions, secureRow, MANUAL_OFF_ICON, LIVE_POLL_MS, createLivePoll } from '../../shared/ui/connection-select.js';
+
+const AUTOMATIC = '__auto';
+const AUTOMATIC_ICON = 'auto-fix';
+const MANAGE = '__manage';
+const plainKey = (k) => String(k).replace(/^(tunnel|routing):/, '');
+
+export function createMonitorConnectionSelect(host, { mode = 'group', getState, setConnection, onManage = null, onError = null, pollMs = 3000, livePollMs = LIVE_POLL_MS, shown = () => true } = {}) {
+  let alive = true;
+  let state = { chosen: null, active: null, bound: null, auto: false, unreachable: false, options: [], links: {}, busmonitorKey: null };
+  const names = new Map();
+  const bus = mode === 'busmon';
+  const menu = createToolMenu();
+  const icon = el('span', 'mdi conn-ic', { 'aria-hidden': 'true' });
+  const label = el('span', 'ui-sel-text');
+  const button = el('div', 'ui-sel tool-select conn-sel monitor-conn-sel', { role: 'combobox', tabindex: '0', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': t('Schnittstelle') },
+    el('span', 'ui-sel-body', {}, icon, label));
+  host.replaceChildren(button);
+
+  const nameOf = (key) => state.options.find((o) => o.key === key)?.name ?? (key ? names.get(key) ?? plainKey(key) : '');
+  const isRouting = (o) => String(o.key).startsWith('routing:');
+
+  function entries() {
+    const list = [...state.options];
+    const a = state.chosen;
+    if (a && !list.some((o) => o.key === a)) {
+      const text = t('{name} (nicht verfügbar)', { name: names.get(a) ?? plainKey(a) });
+      list.push({ id: `own:${a}`, key: a, label: text, name: text, icon: a.startsWith('routing:') ? 'lan-disconnect' : MANUAL_OFF_ICON, own: true });
+    }
+    return list;
+  }
+  const selectedId = () => (state.chosen === null ? AUTOMATIC : (entries().find((o) => o.key === state.chosen)?.id ?? null));
+  function menuItems() {
+    const list = entries();
+    const inBusmon = (o) => !bus && !!state.busmonitorKey && o.key === state.busmonitorKey && !isRouting(o);
+    const row = (o) => secureRow(inBusmon(o) ? { kind: o.id, label: t('{name} (Busmonitor)', { name: o.label }), icon: o.icon, title: t('Die Schnittstelle ist im Busmonitor-Modus.') }
+      : bus && o.router ? { kind: o.id, label: t('{name} (Router – kein Busmonitor)', { name: o.label }), icon: o.icon, disabled: true, title: t('Ein Router unterstützt keinen Busmonitor.') }
+        : { kind: o.id, label: o.label, icon: o.icon }, o);
+    const found = list.filter((o) => !o.own);
+    const own = list.filter((o) => o.own);
+    const first = { kind: AUTOMATIC, label: t('Automatisch'), icon: AUTOMATIC_ICON };
+    const manage = onManage ? [{ separator: true }, { kind: MANAGE, label: t('Verbindungen verwalten …'), icon: 'cog-outline' }] : [];
+    return [first, { separator: true }, ...found.map(row), ...(found.length && own.length ? [{ separator: true }] : []), ...own.map(row), ...manage];
+  }
+
+  function apply() {
+    const automatic = state.chosen === null;
+    const shownName = automatic ? '' : (entries().find((o) => o.key === state.chosen)?.name ?? plainKey(state.chosen));
+    const ls = state.active ? state.links[state.active] : null;
+    const st = !state.active ? null : ls === 'busy' ? 'busy' : ls === 'open' ? 'on' : ls === 'error' || state.unreachable ? 'err' : 'idle';
+    icon.className = `mdi mdi-${st === 'err' ? 'lan-disconnect' : st === 'busy' ? 'lan-pending' : st ? 'lan-connect' : AUTOMATIC_ICON} conn-ic`;
+    button.classList.remove('st-on', 'st-busy', 'st-idle', 'st-err');
+    if (st) button.classList.add(`st-${st}`);
+    const unreach = !automatic && state.unreachable;
+    label.textContent = automatic ? (state.bound ?? state.active ? t('Automatisch ({name})', { name: nameOf(state.bound ?? state.active) }) : t('Automatisch')) : unreach ? nameOf(state.chosen) : shownName;
+    button.classList.toggle('is-unreachable', state.unreachable);
+    button.classList.toggle('is-none', automatic && !state.active);
+    button.classList.toggle('is-auto', !automatic && state.auto);
+    const effective = state.active ? nameOf(state.active) : '';
+    const plainName = automatic ? '' : (state.options.find((o) => o.key === state.chosen)?.name ?? plainKey(state.chosen));
+    const stText = { on: t('verbunden'), busy: t('verbunden – in Benutzung'), idle: t('nicht verbunden'), err: t('gestört') }[st];
+    const base = automatic && effective && state.unreachable ? t('Schnittstelle dieses Monitors: Automatisch ({name}) – zurzeit nicht erreichbar. Sie bleibt; erst nach längerer Zeit ohne Antwort nimmt die Automatik eine andere.', { name: effective })
+      : automatic ? (effective ? t('Schnittstelle dieses Monitors: Automatisch ({name})', { name: effective }) : t('Schnittstelle dieses Monitors: Automatisch – noch keine Verbindung gefunden'))
+      : unreach ? t('Schnittstelle dieses Monitors: {name} – zurzeit nicht erreichbar. Die Wahl bleibt; erst nach längerer Zeit ohne Antwort gilt Automatisch.', { name: nameOf(state.chosen) })
+      : state.auto ? (effective
+        ? t('Schnittstelle dieses Monitors: {name} – nicht verfügbar, es gilt Automatisch ({active})', { name: plainName, active: effective })
+        : t('Schnittstelle dieses Monitors: {name} – nicht verfügbar, und Automatisch findet keine Verbindung', { name: plainName }))
+        : t('Schnittstelle dieses Monitors: {name}', { name: shownName });
+    button.title = stText ? `${base} – ${stText}` : base;
+  }
+
+  async function refresh() {
+    if (!alive || !shown()) return;
+    try {
+      const s = await getState();
+      const m = s?.monitors?.[mode];
+      if (!alive || !m) return;
+      const options = connectionOptions(s?.result, { multicast: s?.multicast });
+      for (const o of options) if (!o.own || !names.has(o.key)) names.set(o.key, o.name);
+      state = { chosen: m.chosen ?? null, active: m.active ?? null, bound: m.bound ?? null, auto: !!m.auto, unreachable: !!m.unreachable, options, links: s?.links ?? {}, busmonitorKey: s?.busmonitorKey ?? null };
+      apply();
+      liveMenu();
+    } catch { }
+  }
+  let shownItems = '';
+  function liveMenu() {
+    if (!menu.isOpen(button)) return;
+    const items = menuItems();
+    const sig = JSON.stringify(items);
+    if (sig === shownItems) return;
+    shownItems = sig;
+    menu.update({ items, selected: selectedId() });
+  }
+  const poll = createLivePoll(refresh, () => (menu.isOpen(button) ? livePollMs : pollMs));
+
+  async function pick(id) {
+    if (id === MANAGE) { onManage?.(); return; }
+    const key = id === AUTOMATIC ? null : id.replace(/^own:/, '');
+    const before = state;
+    state = { ...state, chosen: key, auto: false, unreachable: false };
+    apply();
+    try { await setConnection(key); } catch (e) {
+      if (alive) { state = before; apply(); }
+      onError?.(t('Die Verbindung konnte nicht gewählt werden: {error}', { error: e instanceof TypeError || !e?.message ? t('Server nicht erreichbar.') : e.message }));
+    }
+    await refresh();
+  }
+
+  function openMenu(focus) {
+    if (!alive) return;
+    if (menu.isOpen(button)) { menu.close(); return; }
+    const items = menuItems();
+    shownItems = JSON.stringify(items);
+    menu.open({
+      items, anchor: button, owner: button, selected: selectedId(),
+      check: true, cls: 'tool-menu-split connection-menu', minWidth: button.getBoundingClientRect().width, focus, onPick: pick,
+    });
+    poll.now();
+  }
+  button.addEventListener('click', (e) => openMenu(e.detail === 0));
+  button.addEventListener('keydown', (e) => {
+    if (['Enter', ' ', 'ArrowDown', 'ArrowUp', 'F4'].includes(e.key)) { e.preventDefault(); if (!menu.isOpen(button)) openMenu(true); }
+  });
+  apply();
+  poll.start();
+
+  return {
+    button, menu, refresh,
+    destroy() {
+      if (!alive) return;
+      alive = false;
+      poll.stop();
+      menu.destroy();
+      host.replaceChildren();
+    },
+  };
+}

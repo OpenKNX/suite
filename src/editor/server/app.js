@@ -1,0 +1,558 @@
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import express from 'express';
+import multer from 'multer';
+import { importErrorText, checkProductFileName } from '../../shared/core/knxprod.js';
+import { createCatalog } from './store/catalog.js';
+import { attachmentHeader } from '../../shared/core/download.js';
+import { routingSecuredBySearch, routingInterfaces, CONNECTION_AUTO, KNXIP_MULTICAST } from '../../shared/core/knxip.js';
+import { createStateStore } from './store/state.js';
+import { createProjects, StoreError } from './store/projects.js';
+import { createSettingsStore } from './store/settings.js';
+import { createSearchFolderStore } from './store/search-folders.js';
+import { createI18n, uiLangOfHeaders, N_ } from '../../shared/core/i18n.js';
+import { translateProductCheck } from './knxproj/check.js';
+import { createImportJobs } from '../../shared/core/import-jobs.js';
+import { pageCsp } from '../../shared/server/csp.js';
+import { hostAllowed } from '../../shared/server/access/host-guard.js';
+import { ONLINE_CAP_PATH } from './online-cap-path.js';
+import { publicPrefix, publicProto, gatewayGuard } from './gateway.js';
+import { GATEWAY_TRUST_PROXY } from '../../shared/server/access/gateway.js';
+import { createDiscovery } from '../../shared/server/knxip/discovery.js';
+import { diagnosticsRoutes } from './knxip/routes.js';
+import { createConnectionStore, ConnectionError } from '../../shared/server/knxip/connections.js';
+import { dataLayout } from '../../shared/repo/data-layout.mjs';
+import { createRoutingSecure } from './knxip/routing-secure.js';
+import { renameSync } from './fs-retry.js';
+import { createMonitor } from '../../shared/server/knxip/monitor.js';
+import { createToolsBusPool } from './knxip/group-buses.js';
+import { createBus, createRoutingSeen } from './knxip/bus.js';
+import { toolTargetKey, monitorKeys } from './knxip/tool-link.js';
+import { createSecureAccess } from './knxip/secure-access.js';
+import { createLastValues } from './knxip/last-values.js';
+import { createLineScan } from './knxip/line-scan.js';
+import { rfOnlineContextOf, rfLineScanOf } from './knxip/rf-online.js';
+import { createDeviceService } from './knxip/device.js';
+import { createRouterEts } from './knxip/router-ets.js';
+import { createOnlineService } from './knxip/online.js';
+import { createProgramService } from './knxip/program.js';
+import { createGroupSendService } from './knxip/group-send.js';
+import { sharedEventLog } from './knxip/connection-log.js';
+import { createTelegramLog } from './knxip/telegram-log.js';
+import { telegramLogRoutes } from './knxip/telegram-log-routes.js';
+import { buildProgramTargets, afterDevice, localOfTarget } from './knxip/program-target.js';
+import { writtenView } from './knxproj/loaded-image.js';
+import { readInterfaceApdu } from '../../shared/server/knxip/interface-apdu.js';
+import { createKeyringStore } from '../../shared/server/knx-secure/keyring-store.js';
+import { createKeyringApi } from '../../shared/server/knx-secure/keyring-api.js';
+import { keyringRoutes } from './keyring-routes.js';
+import { createInterfaceSecure } from './knxip/interface-secure.js';
+import { hardwareProducts } from '../../shared/core/meta.js';
+import { normalizeDiagnostics } from '../../shared/core/diagnostics-settings.js';
+import { DEFAULT_IDLE_LOCK_MINUTES, idleLockMinutesOf } from '../../shared/core/idle-lock.js';
+import { createLocalOnlyGuard } from './local-guard.js';
+import { createNullOriginGuard } from './null-origin-guard.js';
+import { createRequestTargetGuard } from './request-target.js';
+import { createTokenGuard } from './token-guard.js';
+import { createUploadStore } from './upload-store.js';
+import { createEvents } from './events.js';
+import { createApiGuard, parseAllowedHosts } from './api-guard.js';
+import { createAuthGuard } from './auth-guard.js';
+import { createServerOnlineCatalog } from './store/online-catalog.js';
+import { scrubPaths, scrubParams } from '../../shared/server/path-scrub.js';
+import { createOnlineCatalogRoutes } from '../core/online-catalog.js';
+import { createOpenKnxCatalog } from './store/openknx-catalog.js';
+import { createOpenKnxCatalogRoutes } from './routes/openknx-catalog.js';
+import { createProductSearch } from './store/product-search.js';
+import { createProductSearchRoutes } from './routes/product-search.js';
+import { LAYOUT } from '../../shared/repo/layout.mjs';
+import { createStaticFiles } from '../../shared/server/static-files.js';
+import { NO_CACHE, sendError, handle, windowOf } from './routes/kit.js';
+import { productRoutes } from './routes/products.js';
+import { masterRoutes } from './routes/master.js';
+import { projectRoutes } from './routes/projects.js';
+import { viewRoutes } from './routes/view.js';
+import { createViewStore, VIEW_PREFIX } from '../../shared/server/view-store.js';
+import { createMakerIconStore } from './store/maker-icons.js';
+
+export { NO_CACHE, CONTENT_HEADERS } from './routes/kit.js';
+export { LOCK_FREE, EDIT_FREE, isEditFree } from './routes/projects-guard.js';
+export const IMMUTABLE = 'public, max-age=31536000, immutable';
+const HASHED_ASSET = /^\/[a-z0-9-]+?-[0-9a-f]{8}\.[a-z0-9]+$/i;
+
+function sourceGuard(root) {
+  const dirRe = (d) => new RegExp(`^${d.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')}(?:/|$)`);
+  const files = createStaticFiles({
+    root, types: null, directories: true,
+    allow: LAYOUT.browser.map((m) => `${m.dir}/`),
+    deny: [/(?:^|\/)node_modules(?:\/|$)/, /\.md$/i, ...LAYOUT.browser.flatMap((m) => m.exclude).map(dirRe)],
+  });
+  return (req, res, next) => (files.resolve(`${req.baseUrl}${req.path}`) ? next() : res.status(404).end());
+}
+
+function pageCspFor(req, allowedHosts) {
+  const behind = Boolean(req.app?.locals?.behindGateway);
+  let host = '';
+  try { host = String(behind ? req.headers.host ?? '' : req.host ?? ''); } catch { }
+  const proto = publicProto(req);
+  const ok = host && hostAllowed(host, allowedHosts) && /^https?$/.test(proto);
+  return pageCsp('editor', ok ? { onlineEndpoint: `${proto}://${host.toLowerCase()}${publicPrefix(req)}${ONLINE_CAP_PATH}` } : {});
+}
+
+function serveSource(app, root, allowedHosts) {
+  const editorPage = path.join(root, ...LAYOUT.apps.editor.page.split('/'));
+  app.get(['/', '/index.html'], (req, res) => res.set({ 'Cache-Control': NO_CACHE, 'Content-Security-Policy': pageCspFor(req, allowedHosts) }).sendFile(path.basename(editorPage), { root: path.dirname(editorPage) }));
+  const guard = sourceGuard(root);
+  for (const mount of LAYOUT.browser) {
+    app.use(`/${mount.dir}`, guard);
+    app.use(`/${mount.dir}`, express.static(path.join(root, ...mount.dir.split('/')), { setHeaders: (res) => res.set('Cache-Control', NO_CACHE) }));
+  }
+  app.get(['/design', '/design/', '/design/index.html', '/styleguide', '/styleguide/', '/styleguide/index.html'], (req, res) => res.redirect(301, `${publicPrefix(req)}/${LAYOUT.apps.styleguide.dir}/`));
+}
+
+const clientStatus = (err) => { const st = err?.status ?? err?.statusCode; return Number.isInteger(st) && st >= 400 && st < 500 ? st : null; };
+
+function serveBuild(app, dir, allowedHosts) {
+  const index = path.join(dir, 'index.html');
+  if (!fs.existsSync(index)) throw new Error(`Oberfläche fehlt: ${index}`);
+  app.get(['/', '/index.html'], (req, res) => res.set({ 'Cache-Control': NO_CACHE, 'Content-Security-Policy': pageCspFor(req, allowedHosts) }).sendFile('index.html', { root: dir }));
+  app.use('/assets', (req, res, next) => (HASHED_ASSET.test(req.path) ? next() : res.status(404).end()));
+  app.use('/assets', express.static(path.join(dir, 'assets'), {
+    index: false, redirect: false, fallthrough: false, setHeaders: (res) => res.set('Cache-Control', IMMUTABLE),
+  }));
+}
+
+export const interfaceProbe = (endpoint, o) => readInterfaceApdu({ ip: endpoint.ip, port: endpoint.port, local: endpoint.local, nat: endpoint.nat, signal: o?.signal, ...(o?.secure && { secure: o.secure }), ...(o?.onEvent && { onEvent: o.onEvent }) });
+
+export const UPLOAD_FILE_MAX = 500 * 1024 * 1024;
+export const UPLOAD_FILES_MAX = 50;
+export const UPLOAD_TOTAL_MAX = 1024 * 1024 * 1024;
+export const MAX_IMPORTS = 2;
+
+function limitedUpload(m, total = UPLOAD_TOTAL_MAX) {
+  const wrap = (mw) => (req, res, next) => {
+    const tooBig = () => res.status(413).json({ error: req.t(N_('Die hochgeladenen Dateien sind zusammen zu groß (höchstens 1 GiB je Anfrage).')) });
+    if (Number(req.headers['content-length'] ?? 0) > total) return tooBig();
+    let seen = 0;
+    let aborted = false;
+    mw(req, res, (e) => (aborted ? undefined : next(e)));
+    req.on('data', (c) => {
+      seen += c.length;
+      if (seen > total && !aborted) { aborted = true; tooBig(); req.destroy(); }
+    });
+  };
+  return { single: (name) => wrap(m.single(name)), array: (name, max) => wrap(m.array(name, max)) };
+}
+
+export function createServer({ dataDir, ui = { kind: 'none' }, discovery = createDiscovery(), localOnly = false, token, browserToken, allowedHosts = parseAllowedHosts(), about = {}, dev = false, onlineFetch = globalThis.fetch, openknxFetch = onlineFetch, productSearchFetch = onlineFetch, productSearchBaseUrl, productSearchSleep, onlineSearchTimeoutMs, password = '', authNow, trustProxy = false, behindGateway = false, publicPort = '', gatewaySecret = '', masterFetch = process.env.OPENKNX_MASTER_FETCH === 'off' ? null : globalThis.fetch, kdf, timing, makerIconsFetch = onlineFetch, makerIconsUrl, editLockNow, calcSpawn, log = null }) {
+  const stateStore = createStateStore({ dataDir });
+  const catalog = createCatalog({ dataDir, stateStore });
+  const settings = createSettingsStore({ dataDir });
+  let telegramLogOn = settings.getSettings().telegramLog === true;
+  const maxWay = () => connections.wayCap();
+  const telegramLog = createTelegramLog({
+    file: dataLayout(dataDir).editor.telegramLog,
+    enabled: () => telegramLogOn,
+    info: () => ({ version: about.version ?? 'Entwicklungsstand', buildTime: about.buildTime ?? null, platform: `${process.platform} ${os.release()} ${process.arch}`, node: process.version }),
+    warn: (m) => console.warn(m),
+    ...(timing?.stall ?? {}),
+  });
+  const searchFolders = createSearchFolderStore({ dataDir });
+  const projects = createProjects({ dataDir, catalog, backup: () => settings.getSettingsStrict().backup, masterFetch, kdf, calcSpawn, ...(editLockNow && { now: editLockNow }) });
+  const importJobs = createImportJobs({ newId: () => crypto.randomBytes(12).toString('base64url') });
+  const serverId = crypto.randomBytes(9).toString('base64url');
+  const passwordJobs = createImportJobs({ newId: () => crypto.randomBytes(12).toString('base64url') });
+  const restoreJobs = createImportJobs({ newId: () => crypto.randomBytes(12).toString('base64url') });
+  const upgradeJobs = createImportJobs({ newId: () => crypto.randomBytes(12).toString('base64url') });
+  const exportJobs = createImportJobs({ newId: () => crypto.randomBytes(12).toString('base64url') });
+  const prepareJobs = createImportJobs({ newId: () => crypto.randomBytes(12).toString('base64url') });
+  const { getState, putState, removeStates } = stateStore;
+
+  const app = express();
+  app.locals.behindGateway = Boolean(behindGateway);
+  if (behindGateway) app.use(gatewayGuard(gatewaySecret));
+  app.use(createRequestTargetGuard());
+  app.use(createNullOriginGuard());
+  if (localOnly) app.use(createLocalOnlyGuard({ token }));
+  else if (browserToken) app.use(createTokenGuard({ token: browserToken }));
+  const upload = limitedUpload(multer({ storage: multer.memoryStorage(), limits: { fileSize: UPLOAD_FILE_MAX, files: UPLOAD_FILES_MAX } }));
+  const uploadStore = createUploadStore({ dir: dataLayout(dataDir).editor.uploads, log: (m) => console.warn(m) });
+  app.locals.sweepStale = () => { projects.removeStaleStages({ all: true, log: (m) => console.warn(m) }); uploadStore.sweep(); exportFiles.sweep(); };
+  const exportFiles = createUploadStore({ dir: dataLayout(dataDir).editor.exports, log: (m) => console.warn(m) });
+  const diskUpload = limitedUpload(multer({ storage: uploadStore.storage, limits: { fileSize: UPLOAD_FILE_MAX, files: UPLOAD_FILES_MAX } }));
+  let runningImports = 0;
+
+  if (ui.kind === 'build') serveBuild(app, ui.dir, allowedHosts);
+  else if (ui.kind === 'source') {
+    if (!ui.root) throw new Error("ui.kind 'source' braucht ui.root (Wurzel des Repos), z. B. aus repoRoot() in src/editor/server/index.js");
+    serveSource(app, ui.root, allowedHosts);
+  } else if (ui.kind !== 'none') throw new Error(`Unbekannte Oberflächenquelle: ${ui.kind}`);
+
+  const scrubRoots = [dataDir];
+  app.use('/api', (req, res, next) => {
+    const { t, tn, lang } = createI18n(uiLangOfHeaders((h) => req.get(h)));
+    req.uiLang = lang;
+    const tScrubbed = (text, params) => t(text, scrubParams(params, scrubRoots));
+    tScrubbed.locale = t.locale;
+    req.t = tScrubbed;
+    req.scrub = (text) => scrubPaths(text, scrubRoots);
+    req.tn = tn;
+    next();
+  });
+  app.use('/api', createApiGuard({ allowedHosts, ...(behindGateway ? { ownPort: publicPort } : {}) }));
+  if (behindGateway) app.set('trust proxy', GATEWAY_TRUST_PROXY);
+  else if (password && !localOnly && trustProxy) app.set('trust proxy', trustProxy);
+  const auth = createAuthGuard({ password: localOnly ? '' : password, now: authNow });
+  app.locals.auth = auth;
+  app.use('/api', auth.middleware);
+
+  app.get('/api/catalog', (req, res) => res.json(catalog.listProducts()));
+
+  app.post('/api/catalog', upload.array('file', 50), (req, res) => {
+    if (!req.files?.length) return res.status(400).json({ error: req.t('Keine Datei empfangen.') });
+    const overwrite = req.body?.overwrite === '1';
+    const results = [];
+    let storeFailure = null;
+    for (const f of req.files) {
+      const name = Buffer.from(f.originalname, 'latin1').toString('utf8');
+      try {
+        const t0 = Date.now();
+        checkProductFileName(name);
+        const { entry, isNew, conflict, superseded, replaced, check } = catalog.addProduct(f.buffer, name, { overwrite });
+        console.log(`${name}: ${conflict ? 'gleiche Version vorhanden (Rückfrage)' : superseded ? 'bereits ersetzt' : replaced?.length ? 'ersetzt' : isNew ? 'neu' : 'überschrieben'} (${Date.now() - t0} ms)`);
+        if (!conflict && !superseded) projects.adoptKnxprodMaster(f.buffer);
+        results.push(conflict ? { ok: false, conflict, file: name } : superseded ? { ok: false, superseded, file: name } : { ok: true, isNew, entry, replaced, ...(check && { report: translateProductCheck(check, req.t) }) });
+      } catch (e) {
+        if (e instanceof StoreError) {
+          storeFailure ??= e;
+          results.push({ ok: false, file: name, error: e.translate(req.t), ...e.extra });
+          continue;
+        }
+        if (e.code === 'NO_APPLICATION' || e.code === 'ZIP_FILE' || e.code === 'CORRUPT' || e.code === 'SCHEMA_OLD') console.log(`${name}: ${e.message}`);
+        else console.error(name, e);
+        results.push({ ok: false, file: name, error: importErrorText(e, req.t), ...(e.code === 'NO_APPLICATION' && { reason: e.code, products: e.products }) });
+      }
+    }
+    res.status(results.some((r) => r.ok || r.conflict || r.superseded) ? 200 : storeFailure ? storeFailure.status : 422).json(results);
+  });
+
+  app.get('/api/catalog/:pid/hardware', (req, res) => {
+    const parsed = catalog.getProduct(req.params.pid);
+    if (!parsed) return res.status(404).json({ error: req.t('Produkt oder Applikation nicht im Katalog.') });
+    try { res.json(hardwareProducts(parsed.zip, String(req.query.appId ?? ''))); } catch { res.json([]); }
+  });
+
+  app.get('/api/catalog/:pid/file', (req, res) => {
+    const entry = catalog.getEntry(req.params.pid);
+    const buffer = entry && catalog.getFile(entry.id);
+    if (!buffer) return res.status(404).json({ error: req.t('Produkt nicht im Katalog.') });
+    res.set({ 'Content-Type': 'application/octet-stream', 'Content-Disposition': attachmentHeader(entry.file), 'Cache-Control': 'no-store' });
+    res.send(buffer);
+  });
+
+  app.delete('/api/catalog/:pid', handle((req, res) => {
+    const ok = catalog.removeProduct(req.params.pid);
+    if (ok) removeStates(req.params.pid);
+    res.sendStatus(ok ? 204 : 404);
+  }));
+
+  const makerIcons = createMakerIconStore({ dataDir, fetch: makerIconsFetch, ...(makerIconsUrl && { url: makerIconsUrl }) });
+  app.get('/api/maker-icons', (req, res) => res.json({ icons: makerIcons.list() }));
+  app.post('/api/maker-icons/sync', async (req, res) => {
+    try { res.json(await makerIcons.sync()); } catch (e) { sendError(req, res, e); }
+  });
+  app.get('/api/maker-icons/:id', (req, res) => {
+    const data = makerIcons.get(req.params.id);
+    if (!data) return res.status(404).json({ error: req.t('Herstellersymbol nicht gefunden.') });
+    res.set({ 'Content-Type': 'image/png', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, max-age=86400' }).send(data);
+  });
+
+  const onlineCatalog = createOnlineCatalogRoutes(createServerOnlineCatalog({ dataDir, fetch: onlineFetch, ...(onlineSearchTimeoutMs && { searchTimeoutMs: onlineSearchTimeoutMs }) }),
+    { newId: () => crypto.randomBytes(12).toString('base64url') });
+  app.use('/api/online-catalog', express.json({ limit: '64kb', type: 'application/json' }), async (req, res) => {
+    const sub = req.path.replace(/\/+$/, '');
+    const r = await onlineCatalog.handle({ method: req.method, path: `online-catalog${sub}`, query: req.query, body: req.body, t: req.t });
+    if (!r) return res.sendStatus(404);
+    if (r.bytes) {
+      res.set({ 'Content-Type': 'application/octet-stream', 'Content-Disposition': attachmentHeader(r.name), 'Cache-Control': 'no-store', ...r.headers });
+      return res.send(Buffer.from(r.bytes.buffer, r.bytes.byteOffset, r.bytes.byteLength));
+    }
+    res.status(r.status).json(r.json);
+  });
+
+  const openknxMaster = projects.masterSource;
+  const openknxCatalog = createOpenKnxCatalog({ dataDir, fetch: openknxFetch, version: about?.version ?? '', masterOf: async (schema) => (await openknxMaster.official(schema)).master, log: (line) => console.error(`OpenKNX-Katalog: ${line}`) });
+  const openknxRoutes = createOpenKnxCatalogRoutes(openknxCatalog);
+  app.use('/api/openknx-catalog', express.json({ limit: '4kb', type: 'application/json' }), async (req, res) => {
+    const ac = new AbortController();
+    res.on('close', () => { if (!res.writableFinished) ac.abort(); });
+    const sub = req.path.replace(/\/+$/, '');
+    const r = await openknxRoutes.handle({ method: req.method, path: `openknx-catalog${sub}`, body: req.body, t: req.t, signal: ac.signal });
+    if (!r) return res.sendStatus(404);
+    if (r.bytes) {
+      res.set({ 'Content-Type': 'application/octet-stream', 'Content-Disposition': attachmentHeader(r.name), 'Cache-Control': 'no-store', ...r.headers });
+      return res.send(r.bytes);
+    }
+    res.status(r.status).json(r.json);
+  });
+
+  const productSearch = createProductSearch({ masterOf: async () => (await openknxMaster.official(23)).master?.data ?? null, fetch: productSearchFetch, token: () => settings.productSearchToken(), version: about?.version ?? '', ...(productSearchBaseUrl && { baseUrl: productSearchBaseUrl }), ...(productSearchSleep && { sleep: productSearchSleep }), log: (line) => console.error(`KNX Product Search Database: ${line}`) });
+  const productSearchRoutes = createProductSearchRoutes(productSearch);
+  app.use('/api/product-search', express.json({ limit: '4kb', type: 'application/json' }), async (req, res) => {
+    const ac = new AbortController();
+    res.on('close', () => { if (!res.writableFinished) ac.abort(); });
+    const sub = req.path.replace(/\/+$/, '');
+    const r = await productSearchRoutes.handle({ method: req.method, path: `product-search${sub}`, query: req.query, body: req.body, t: req.t, signal: ac.signal });
+    if (!r) return res.sendStatus(404);
+    if (r.bytes) {
+      res.set({ 'Content-Type': 'application/octet-stream', 'Content-Disposition': attachmentHeader(r.name), 'Cache-Control': 'no-store', ...r.headers });
+      return res.send(r.bytes);
+    }
+    res.status(r.status).json(r.json);
+  });
+
+  app.get('/api/state/:pid/:appId', (req, res) => {
+    try { res.json(getState(req.params.pid, req.params.appId) ?? {}); } catch (e) {
+      if (e instanceof StoreError && e.status === 409) return res.status(409).json({ error: e.translate(req.t), ...e.extra });
+      throw e;
+    }
+  });
+
+  app.put('/api/state/:pid/:appId', express.json({ limit: '20mb', type: 'application/json' }), (req, res) => {
+    if (!catalog.getEntry(req.params.pid)) return res.status(404).json({ error: req.t('Produkt nicht im Katalog.') });
+    try {
+      const saved = putState(req.params.pid, req.params.appId, req.body ?? {}, { base: req.get('X-OpenKNX-Base') ?? undefined });
+      res.json({ savedAt: saved.savedAt, ...(saved.changedAt ? { changedAt: saved.changedAt } : {}) });
+    } catch (e) {
+      if (e instanceof StoreError && e.status === 409) return res.status(409).json({ error: e.translate(req.t), ...e.extra });
+      res.status(400).json({ error: e instanceof StoreError ? e.translate(req.t) : req.scrub(e.message) });
+    }
+  });
+
+  const boot = crypto.randomUUID();
+  app.locals.boot = boot;
+  app.get('/api/about', (req, res) => {
+    const rebuild = catalog.rebuildStatus();
+    res.json({ version: about.version ?? null, buildTime: about.buildTime ?? null, boot, dev: !!dev, suite: behindGateway === true, ...(rebuild.total && { catalogRebuild: rebuild }) });
+  });
+  const events = createEvents({ boot, dev });
+  app.locals.events = events;
+  app.get('/api/events', (req, res) => events.route(req, res));
+
+  const settingsJson = express.json({ limit: '64kb', type: 'application/json' });
+  app.get('/api/settings', handle((req, res) => res.json(settings.getSettings())));
+  app.patch('/api/settings', settingsJson, handle((req, res) => {
+    const next = settings.updateSettings(req.body);
+    applyDiagnostics();
+    res.json(next);
+  }));
+
+  app.get('/api/apdu-max', handle((req, res) => res.json({ apduMax: connections.apduMax() })));
+  app.put('/api/apdu-max', settingsJson, (req, res) => {
+    try { res.json({ apduMax: connections.setApduMax(req.body?.apduMax) }); } catch (e) {
+      if (e instanceof ConnectionError) return res.status(e.status).json({ error: e.translate(req.t) });
+      return sendError(req, res, e);
+    }
+  });
+
+  const viewStore = createViewStore(dataLayout(dataDir).editor.view, { prefix: VIEW_PREFIX, rename: (from, to) => renameSync(from, to, { maxMs: 300, log: () => {} }), log: (m) => console.warn(m) });
+  app.locals.viewStore = viewStore;
+  viewRoutes(app, { store: viewStore, onChange: (c) => events.send('view', c) });
+
+  app.get('/api/search-folders', handle((req, res) => res.json(searchFolders.list())));
+  app.post('/api/search-folders', settingsJson, handle((req, res) => res.status(201).json(searchFolders.add(req.body))));
+  app.put('/api/search-folders/:id', settingsJson, handle((req, res) => res.json(searchFolders.update(req.params.id, req.body))));
+  app.delete('/api/search-folders/:id', handle((req, res) => res.json(searchFolders.remove(req.params.id))));
+
+  app.get('/api/model-cache', handle((req, res) => res.json(projects.modelDisk.usage())));
+  app.delete('/api/model-cache', handle((req, res) => res.json(projects.modelDisk.clear())));
+
+  masterRoutes(app, { source: projects.masterSource });
+
+  const connections = createConnectionStore({ file: dataLayout(dataDir).shared.connections, bak: dataLayout(dataDir).shared.connectionsBak, legacyFile: dataLayout(dataDir).editor.settings, legacyBak: dataLayout(dataDir).editor.settingsBak, rename: renameSync });
+  app.locals.maxWay = maxWay;
+  const monitor = createMonitor({ discovery, connections, ...(Number.isFinite(timing?.monitor?.deadMs) && { deadMs: timing.monitor.deadMs }) });
+  app.locals.monitor = monitor;
+  const keyring = createKeyringStore({ file: dataLayout(dataDir).shared.keyring, bak: dataLayout(dataDir).shared.keyringBak, lock: dataLayout(dataDir).shared.keyringLock, damaged: dataLayout(dataDir).shared.keyringDamaged, rename: renameSync });
+  app.locals.keyring = keyring;
+  keyringRoutes(app, createKeyringApi(keyring));
+  const secureAccess = createSecureAccess({ dataDir, keyring, projectAccess: (serial, opts) => projects.interfaceAccessOfAsync(serial, opts) });
+  setTimeout(() => { projects.warmInterfaceAccess().catch(() => {}); }, 2000).unref?.();
+  const maxTelegrams = () => normalizeDiagnostics(settings.getSettings().diagnostics).maxTelegrams;
+  const routingSeen = createRoutingSeen();
+  const lastValues = createLastValues();
+  let diagProject = null;
+  const fixedOf = (prj) => (typeof prj === 'string' && prj ? projects.backboneConnection(prj) : null);
+  const multicastOf = (prj) => (typeof prj === 'string' && prj ? projects.backboneMulticast(prj) ?? KNXIP_MULTICAST : null);
+  const multicastMemo = { prj: null, group: null, at: 0 };
+  const diagMulticast = () => {
+    const prj = lastValues.selected() ?? diagProject;
+    if (multicastMemo.prj !== prj || Date.now() - multicastMemo.at > 2000) { multicastMemo.prj = prj; multicastMemo.group = multicastOf(prj); multicastMemo.at = Date.now(); }
+    return multicastMemo.group;
+  };
+  const reservedOf = (prj) => { if (typeof prj === 'string' && prj) diagProject = prj; return diagProject ? projects.backboneAddresses(diagProject) : null; };
+  const securedCard = (tg) => {
+    const res = monitor.state()?.result;
+    const iface = (res?.interfaces ?? []).find((i) => `routing:${i.name}` === tg?.key);
+    return !!iface && routingSecuredBySearch(res, iface, tg?.group ?? null);
+  };
+  const routingSecure = createRoutingSecure({ projects, keyring, projectOf: () => lastValues.selected() ?? diagProject, secured: securedCard, log: (m) => console.warn(m) });
+  let monitorKeyCache = null;
+  const monitorKeysOfSelection = () => {
+    const id = lastValues.selected();
+    if (!id) return null;
+    if (monitorKeyCache?.id !== id || Date.now() - monitorKeyCache.at > 2000) monitorKeyCache = { id, at: Date.now(), keys: projects.monitorKeys(id) };
+    return monitorKeyCache.keys;
+  };
+  const bus = createBus({ monitor, onGroupValue: (t, dir) => lastValues.record(t, dir), capacity: maxTelegrams(), ...monitorKeys('group'), routingSeen, routingKey: (tg) => routingSecure.key(tg), routingGroup: diagMulticast, routingConfirmed: (id) => routingSecure.confirmed(id), routingMissing: (tg) => routingSecure.missingFor(tg), reserved: (prj) => reservedOf(prj), telegramLog, log, log, timing: timing?.bus, secureAccess: secureAccess.resolve, secureKeys: monitorKeysOfSelection });
+  const busmonitor = createBus({ monitor, mode: 'busmon', capacity: maxTelegrams(), ...monitorKeys('busmon'), routingSeen, routingKey: (tg) => routingSecure.key(tg), routingGroup: diagMulticast, routingConfirmed: (id) => routingSecure.confirmed(id), routingMissing: (tg) => routingSecure.missingFor(tg), log, timing: timing?.bus, secureAccess: secureAccess.resolve, secureKeys: monitorKeysOfSelection });
+  const toolBus = createBus({ monitor, capacity: 1000, holder: 'tools', targetKey: toolTargetKey, routingSeen, routingKey: (tg) => routingSecure.key(tg), routingGroup: diagMulticast, routingConfirmed: (id) => routingSecure.confirmed(id), routingMissing: (tg) => routingSecure.missingFor(tg), reserved: (prj) => reservedOf(prj), telegramLog, log, timing: timing?.bus, secureAccess: secureAccess.resolve });
+  const toolsPool = createToolsBusPool({
+    bus, toolBus, diagGroup: diagMulticast, defaultGroup: KNXIP_MULTICAST,
+    create: (g) => createBus({ monitor, capacity: 1000, holder: 'tools', targetKey: toolTargetKey, routingSeen, routingKey: (tg) => routingSecure.key(tg), routingGroup: () => g, routingConfirmed: (id) => routingSecure.confirmed(id), routingMissing: (tg) => routingSecure.missingFor(tg), reserved: (prj) => reservedOf(prj), telegramLog, log, timing: timing?.bus, secureAccess: secureAccess.resolve }),
+  });
+  const toolsBus = (key = null, forIa = null) => toolsPool.pick(key, forIa);
+  function applyDiagnostics() { bus.setCapacity(maxTelegrams()); busmonitor.setCapacity(maxTelegrams()); telegramLogOn = settings.getSettings().telegramLog === true; }
+  bus.exclude(busmonitor);
+  busmonitor.exclude(bus);
+  toolBus.exclude(busmonitor);
+  busmonitor.exclude(toolBus);
+  bus.watch(toolBus);
+  toolBus.watch(bus);
+  monitor.setBound(() => [bus, busmonitor, toolBus, ...toolsPool.all()].map((b) => b.bound()).filter(Boolean));
+  monitor.setMulticast?.(diagMulticast);
+  const fixedMemo = { prj: null, key: null, at: 0 };
+  monitor.setFixed(() => {
+    const prj = lastValues.selected() ?? diagProject;
+    if (fixedMemo.prj !== prj || Date.now() - fixedMemo.at > 2000) { fixedMemo.prj = prj; fixedMemo.key = fixedOf(prj); fixedMemo.at = Date.now(); }
+    return fixedMemo.key;
+  });
+  monitor.setAvoid((result, mode) => {
+    const keys = [];
+    const held = (b) => { const k = b.bound() ?? b.holds(); return typeof k === 'string' && k.startsWith('tunnel:') ? k : null; };
+    if (mode) {
+      for (const b of [mode === 'busmon' ? bus : busmonitor, toolBus]) { const k = held(b); if (k) keys.push(k); }
+    } else {
+      const bm = busmonitor.bound();
+      if (typeof bm === 'string' && bm.startsWith('tunnel:')) keys.push(bm);
+    }
+    if (!routingSecure.key() && !routingSecure.offByProject?.()) for (const i of routingInterfaces(result)) if (routingSecuredBySearch(result, i)) keys.push(`routing:${i.name}`);
+    return keys;
+  });
+  app.locals.bus = bus;
+  app.locals.busmonitor = busmonitor;
+  app.locals.toolBus = toolBus;
+  app.locals.toolsPool = toolsPool;
+  const routerEts = createRouterEts({ routerApdu: { get: (prj, address) => projects.routerApduOf(prj, address), remember: (prj, address, value) => projects.rememberRouterApdu(prj, address, value) } });
+  const lineScan = createLineScan({ bus: toolsBus, routerEts, lineKnown: (prj, line) => projects.hasLine(prj, line), segmentCouplers: (prj) => projects.segmentCouplers(prj), busmonitor, timing: timing?.scan, interfaceLink: (link, signal) => device.linkWithInterface(link, signal),
+    rememberApdus: (prj, list) => projects.rememberDeviceApdus(prj, list), reserved: reservedOf, fixedOf, multicastOf, telegramLog, maxWay, rfScanOf: (prj, line, local) => rfLineScanOf({ projects, project: prj, line, local }) });
+  app.locals.lineScan = lineScan;
+  const secureOf = (prj, address) => {
+    try {
+      const d = projects.readProjectShared(prj)?.devices?.find((x) => x.address === address);
+      if (!d || d.secureCommissioning !== true || d.secureLoaded !== true) return null;
+      const access = projects.secureAccess(prj, d.id);
+      const k = access.keys();
+      return k.loaded || k.toolKey ? { id: d.id, access } : null;
+    } catch { return null; }
+  };
+  const device = createDeviceService({ bus: toolsBus, fixedOf, multicastOf, busmonitor, timing: timing?.device, interfaceProbe: (endpoint, o) => interfaceProbe(endpoint, { ...o, onEvent: sharedEventLog(log, 'Schnittstellenabfrage', 'Device Management') }), interfaceSecure: createInterfaceSecure({ access: secureAccess.resolve, timing: timing?.bus?.secure }), reserved: reservedOf, telegramLog, secureOf, maxWay, lineKnown: (prj, line) => projects.hasLine(prj, line), segmentCouplers: (prj) => projects.segmentCouplers(prj), routerEts, rfOf: (prj, address, local) => rfOnlineContextOf({ projects, project: prj, address, local }), proxiesOf: (prj) => projects.blockingProxies(prj) });
+  device.exclude(lineScan);
+  lineScan.exclude(device);
+  app.locals.device = device;
+  const program = createProgramService({ bus: toolsBus, fixedOf, multicastOf, busmonitor, timing: timing?.program, reserved: reservedOf, telegramLog, interfaceLink: (link, signal) => device.linkWithInterface(link, signal), lineKnown: (prj, line) => projects.hasLine(prj, line), segmentCouplers: (prj) => projects.segmentCouplers(prj), maxWay,
+    chosenKey: () => { const a = connections.getActive(); return a === CONNECTION_AUTO ? null : a; },
+    routerEts, proxiesOf: (prj) => projects.blockingProxies(prj) });
+  for (const peer of [device, lineScan]) { peer.exclude(program); program.exclude(peer); }
+  app.locals.program = program;
+  const groupSend = createGroupSendService({ bus: toolsBus, fixedOf, multicastOf, busmonitor, timing: timing?.groupSend ?? timing?.program, reserved: reservedOf, telegramLog, interfaceLink: (link, signal) => device.linkWithInterface(link, signal), maxWay,
+    proxiesOf: (prj) => projects.blockingProxies(prj), segmentCouplers: (prj) => projects.segmentCouplers(prj) });
+  for (const peer of [device, lineScan, program]) { peer.exclude(groupSend); groupSend.exclude(peer); }
+  app.locals.groupSend = groupSend;
+  const online = createOnlineService({ bus: toolsBus, fixedOf, multicastOf, busmonitor, timing: { ...(timing?.program ?? {}), ...(timing?.online ?? {}) }, ttlMs: timing?.online?.ttlMs, watchMs: timing?.online?.watchMs, limits: timing?.online?.limits, reserved: reservedOf, telegramLog, secureOf, rfOf: (prj, address, local) => rfOnlineContextOf({ projects, project: prj, address, local }), interfaceLink: async (link, signal) => device.linkWithInterface(link, signal),
+    lineKnown: (prj, line) => projects.hasLine(prj, line), segmentCouplers: (prj) => projects.segmentCouplers(prj), rememberApdu: (prj, address, apdu) => projects.rememberDeviceApdu(prj, address, apdu), maxWay,
+    routerEts, proxiesOf: (prj) => projects.blockingProxies(prj) });
+  for (const peer of [device, lineScan, program, groupSend]) { peer.exclude(online); online.exclude(peer); }
+  app.locals.online = online;
+  app.locals.telegramLog = telegramLog;
+  telegramLogRoutes(app, telegramLog);
+  diagnosticsRoutes(app, { log, secureAccess, lastValues, projectExists: (id) => projects.exists(id), discovery, connections, routingSecure, monitor, bus, busmonitor, toolBus, toolsBus, lineScan, device, deviceTarget: (prj, dev) => (projects.memoryTarget(prj, dev)),
+    infoTarget: (prj, dev) => projects.infoTarget(prj, dev),
+    groupSend, groupSendTargets: (prj, ga) => projects.groupSendTargets(prj, ga), groupObjects: (prj, dev, ga) => projects.groupObjectNumbers(prj, dev, ga),
+    editGuard: (req, prj) => { if (typeof prj === 'string' && projects.exists(prj)) { projects.guardEdit(prj, windowOf(req)); projects.touchActivity(prj); } },
+    online, onlineTarget: (prj, dev) => {
+      const d = projects.readProjectShared(prj).devices?.find((x) => x.id === dev);
+      if (!d) throw new StoreError(404, N_('Gerät nicht gefunden.'));
+      if (!d.address) throw new StoreError(409, N_('Das Gerät hat keine physikalische Adresse.'));
+      let mask = null;
+      try { const x = projects.programInputs(prj, dev); const m = /^(?:MV-)?([0-9A-F]{4})/i.exec(String(x.model?.mask ?? x.maskText ?? '')); mask = m ? Number.parseInt(m[1], 16) : null; } catch { mask = null; }
+      return { address: d.address, mask };
+    },
+    program, programHooks: {
+      targets: ({ project, kind, devices, mode, oldIas, batch }) => buildProgramTargets({ projects, project, devices, kind, mode, oldIas, official: (schema) => projects.masterSource.official(schema),
+        local: ({ address } = {}) => localOfTarget(program.plannedTarget({ project, address, batch })) }),
+      onDevice: ({ project, keepIa }) => afterDevice({ projects, project, keepIa }),
+      written: (prj, dev) => writtenView(projects.getImage(prj, dev)),
+    } });
+
+  productRoutes(app, '/api', (req) => catalog.getProduct(req.params.pid), N_('Produkt oder Applikation nicht im Katalog.'),
+    (req, appId, lang) => catalog.getTemplate(req.params.pid, appId, lang));
+
+  const programBusy = (prj, ids) => { const j = program.latest?.(); const v = j && program.view(j); return !!v && v.state === 'running' && v.project === prj && (v.items ?? []).some((i) => ids.includes(i.id) && ['pending', 'running'].includes(i.state)); };
+  const projectBusy = (prj) => online.busyFor(prj) || (() => { const j = program.latest?.(); const v = j && program.view(j); return !!v && v.state === 'running' && v.project === prj; })();
+  projectRoutes(app, {
+    projectBusy,
+    historyBusy: (prj, ids) => programBusy(prj, ids),
+    deviceBusy: (prj, dev) => programBusy(prj, [dev]),
+    lastValues, projects, catalog, upload, diskUpload, exportFiles, serverId, importJobs, passwordJobs, restoreJobs, upgradeJobs, exportJobs, prepareJobs, imports: { acquire: () => { if (runningImports >= MAX_IMPORTS) return null; runningImports++; return () => { runningImports--; }; } }, dataDir, authNow });
+
+  app.locals.catalog = catalog;
+  app.locals.stateStore = stateStore;
+  app.locals.projects = projects;
+  app.locals.settings = settings;
+  let lastIdleMinutes = null;
+  app.locals.idleLockSweep = () => {
+    try { lastIdleMinutes = idleLockMinutesOf((settings.getSettingsStrict ?? settings.getSettings)()); } catch { }
+    const minutes = lastIdleMinutes ?? DEFAULT_IDLE_LOCK_MINUTES;
+    const locked = projects.idleSweep({ minutes, busy: !!(program.busy?.() || online.busy?.()) });
+    for (const l of locked) app.locals.events?.send('projectIdleLock', { prj: l.prj, minutes: l.minutes });
+    for (const f of locked.failed ?? []) app.locals.events?.send('projectIdleLockFailed', { prj: f.prj, minutes: f.minutes });
+    return locked;
+  };
+  app.locals.searchFolders = searchFolders;
+  app.locals.importJobs = importJobs;
+  app.locals.exportJobs = exportJobs;
+  app.locals.passwordJobs = passwordJobs;
+  app.locals.restoreJobs = restoreJobs;
+  app.locals.upgradeJobs = upgradeJobs;
+  app.locals.prepareJobs = prepareJobs;
+  app.locals.onlineCatalog = onlineCatalog;
+  app.locals.openknxCatalog = openknxCatalog;
+  app.locals.productSearch = productSearch;
+  app.use((err, req, res, next) => {
+    if (res.headersSent || !/^\/api(?:[/?#]|$)/i.test(req.originalUrl)) return next(err);
+    const t = req.t ?? ((x, p) => x.replace(/\{(\w+)\}/g, (m, k) => p?.[k] ?? m));
+    if (err?.type === 'entity.parse.failed') return res.status(400).json({ error: t('Ungültiges JSON.') });
+    if (err?.type === 'entity.too.large') return res.status(413).json({ error: t('Die Anfrage ist zu groß.') });
+    if (err instanceof multer.MulterError) {
+      const status = err.code === 'LIMIT_FILE_SIZE' || err.code === 'LIMIT_FILE_COUNT' ? 413 : 400;
+      return sendError(req, res, new StoreError(status, 'Upload fehlgeschlagen: {detail}', {}, { detail: err.message }));
+    }
+    if (err instanceof StoreError) return sendError(req, res, err);
+    const st = clientStatus(err);
+    if (st) return res.status(st).json({ error: t('Ungültige Anfrage.') });
+    console.error(err);
+    res.status(500).json({ error: t('Interner Fehler.') });
+  });
+  app.use((err, req, res, next) => {
+    if (res.headersSent) return next(err);
+    const st = clientStatus(err);
+    if (!st) console.error(err);
+    res.sendStatus(st ?? 500);
+  });
+
+  return app;
+}

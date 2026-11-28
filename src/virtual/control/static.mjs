@@ -1,0 +1,23 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createStaticFiles, TYPES } from '../bridge/server-static.mjs';
+
+export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+
+export const ERLAUBT = ['src/virtual/ui/', 'src/virtual/i18n/', 'src/shared/design/', 'src/shared/ui/', 'src/shared/core/', 'src/shared/assets/'];
+export const ERLAUBTE_DATEIEN = [
+  'src/shared/platform/sandbox.js', 'src/shared/platform/sandbox-worker.js', 'src/shared/platform/image-src.js',
+  'src/shared/device/source.js', 'src/shared/device/structure.js', 'src/shared/device/app-title.js',
+  'src/shared/platform/view-storage.js',
+];
+export const GESPERRT = [
+  /^src\/shared\/ui\/project-/,
+  /^src\/shared\/ui\/(?:settings-view|connections-section)\.js$/,
+  /^src\/shared\/platform\/(?:settings|auth)\.js$/,
+  /^src\/shared\/core\/knxproj-(?:write|import|read)\.js$/,
+];
+export const TYPEN = TYPES;
+
+export function createStatic({ root = REPO_ROOT } = {}) {
+  return createStaticFiles({ root, allow: ERLAUBT, files: ERLAUBTE_DATEIEN, deny: GESPERRT });
+}

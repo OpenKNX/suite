@@ -1,0 +1,152 @@
+import { isTrue } from './xsd-boolean.js';
+import { parseXml, child, kids, decode } from './xml.js';
+import { writeZip } from './zip-write.js';
+import { isCp437Name, recoverZipName } from './knxproj-container.js';
+import { isPeiProgramXml, primaryAppId } from './meta.js';
+
+const APP_FILE_RE = /^(M-[0-9A-Fa-f]{4})\/((M-[0-9A-Fa-f]{4})_A-[^/]+)\.xml$/;
+export const BAGGAGE_REF_RE = /"(M-[0-9A-Fa-f]{4}_BG-[^"]+)"/g;
+
+const manufacturerOf = (doc) => child(child(child(doc, 'KNX'), 'ManufacturerData'), 'Manufacturer');
+
+function deviceAppOf({ products, h2p, names }, D, built, busOf) {
+  const product = products.get(D.productRefId);
+  const manufacturerId = product?.manufacturer ?? D.manufacturer ?? null;
+  const info = {
+    ...(manufacturerId && { manufacturerId, manufacturer: names.get(manufacturerId) ?? manufacturerId }),
+    ...(product && { orderNumber: product.orderNumber, text: product.text, productRefId: product.id }),
+    ...(product && D.hardware2ProgramRefId && { hardware2ProgramRefId: D.hardware2ProgramRefId }),
+  };
+  const hp = h2p.get(D.hardware2ProgramRefId);
+  const ids = hp?.appIds ?? [];
+  const appId = ids.includes(D.appId) ? D.appId : hp?.primary ?? ids[0] ?? D.appId ?? null;
+  if (!appId) return { product: info, reason: 'noApplication' };
+  const b = built.get(appId);
+  if (!b) return { product: info, reason: 'appMissing' };
+  return { pid: b.pid, appId, productText: product?.text, product: info, busInterfaces: D.additionalAddresses?.length || D.busInterfaces?.length ? busOf(appId) : [] };
+}
+
+function leanDeviceApp(tables, bus) {
+  return (D, built) => deviceAppOf(tables, D, built, (id) => bus.get(id) ?? []);
+}
+
+export function readProductData(container) {
+  const has = (name) => container.has(name);
+  const apps = new Map();
+  const h2p = new Map();
+  const products = new Map();
+  const baggagePaths = new Map();
+
+  for (const m of container.manufacturers) {
+    for (const f of m.files) {
+      const a = APP_FILE_RE.exec(f);
+      if (a && a[1] === m.id) apps.set(a[2], { id: a[2], manufacturer: m.id, file: f });
+    }
+    const hwFile = `${m.id}/Hardware.xml`;
+    if (has(hwFile)) {
+      for (const hw of kids(child(manufacturerOf(parseXml(container.text(hwFile))), 'Hardware'), 'Hardware')) {
+        const withRef = kids(child(hw, 'Hardware2Programs'), 'Hardware2Program').some((hp) => kids(hp, 'ApplicationProgramRef').length > 0);
+        const hardware = { id: hw.attrs.Id ?? '', name: hw.attrs.Name ?? '', hasApplication: withRef, ...(isTrue(hw.attrs.HasApplicationProgram2) ? { hasAp2: true } : {}) };
+        for (const p of kids(child(hw, 'Products'), 'Product')) {
+          products.set(p.attrs.Id, { id: p.attrs.Id, manufacturer: m.id, text: p.attrs.Text ?? '', orderNumber: p.attrs.OrderNumber ?? '', hardware });
+        }
+        for (const hp of kids(child(hw, 'Hardware2Programs'), 'Hardware2Program')) {
+          const appIds = kids(hp, 'ApplicationProgramRef').map((r) => r.attrs.RefId).filter(Boolean);
+          h2p.set(hp.attrs.Id, { id: hp.attrs.Id, manufacturer: m.id, appIds, primary: appIds[0] ?? null, hardware });
+        }
+      }
+    }
+    const bgFile = `${m.id}/Baggages.xml`;
+    baggagePaths.set(m.id, has(bgFile) ? baggagePathsOf(m.id, container.text(bgFile)) : new Map());
+  }
+
+  const peiSeen = new Map();
+  const isPei = (id) => {
+    if (!peiSeen.has(id)) { const a = apps.get(id); let pei = null; try { pei = a ? isPeiProgramXml(container.text(a.file)) : null; } catch { pei = null; } peiSeen.set(id, pei); }
+    return peiSeen.get(id);
+  };
+  for (const hp of h2p.values()) if (hp.appIds.length > 1 && hp.hardware.hasAp2) hp.primary = primaryAppId(hp.appIds, isPei);
+
+  const names = new Map();
+  if (container.master) {
+    for (const x of container.text(container.master).matchAll(/<Manufacturer\s[^>]*>/g)) {
+      const id = /\sId="([^"]+)"/.exec(x[0])?.[1];
+      const name = /\sName="([^"]*)"/.exec(x[0])?.[1];
+      if (id && name !== undefined) names.set(id, decode(name));
+    }
+  }
+
+  const lower = new Map(container.names.map((n) => [n.toLowerCase(), n]));
+  const zipNameRepairs = new Map();
+  const knownPaths = new Set([...baggagePaths.values()].flatMap((m) => [...m.values()]).map((p) => p.toLowerCase()));
+  for (const n of container.names) {
+    const e = /^M-[0-9A-Fa-f]{4}\/Baggages\//.test(n) ? container.entry?.(n) : null;
+    if (!e || isCp437Name(e)) continue;
+    const r = recoverZipName(n, (p) => knownPaths.has(p.toLowerCase()), { c1: false });
+    if (r && r.name !== n && !lower.has(r.name.toLowerCase())) zipNameRepairs.set(n, r);
+  }
+  const repaired = new Map([...zipNameRepairs].map(([n, r]) => [r.name.toLowerCase(), n]));
+  const find = (p) => (has(p) ? p : lower.get(p.toLowerCase()) ?? repaired.get(p.toLowerCase()) ?? null);
+
+  function build(appId, { refs: known = null, onPart = null } = {}) {
+    const app = apps.get(appId);
+    if (!app) return null;
+    const m = app.manufacturer;
+    const files = [];
+    if (container.master) files.push(container.master);
+    for (const f of [`${m}/Baggages.xml`, `${m}/Catalog.xml`, `${m}/Hardware.xml`]) if (has(f)) files.push(f);
+    files.push(app.file);
+    const paths = baggagePaths.get(m) ?? new Map();
+    const refs = new Set(known ?? []);
+    if (!known) for (const x of container.text(app.file).matchAll(BAGGAGE_REF_RE)) refs.add(x[1]);
+    const bags = [...refs].map((id) => paths.get(id)).filter(Boolean).map(find).filter(Boolean);
+    files.push(...[...new Set(bags)].sort());
+    const entries = files.map((name) => ({ name: zipNameRepairs.get(name)?.name ?? name, raw: container.raw(name) }));
+    if (onPart) { writeZip(entries, { onPart }); return { files }; }
+    return { buffer: writeZip(entries), files };
+  }
+
+  const deviceApp = (D, built) => deviceAppOf({ products, h2p, names }, D, built, busInterfacesOf);
+
+  const busCache = new Map();
+  function busInterfacesOf(appId) {
+    if (busCache.has(appId)) return busCache.get(appId);
+    const app = apps.get(appId);
+    const block = app ? /<BusInterfaces>([\s\S]*?)<\/BusInterfaces>/.exec(container.text(app.file))?.[1] ?? '' : '';
+    const out = [];
+    for (const m of block.matchAll(/<BusInterface\s[^>]*>/g)) {
+      const at = (n) => new RegExp(`\\s${n}="([^"]*)"`).exec(m[0])?.[1];
+      const id = at('Id');
+      const addressIndex = /^\d+$/.test(at('AddressIndex') ?? '') ? Number(at('AddressIndex')) : null;
+      if (id && addressIndex !== null) out.push({ id, addressIndex, accessType: at('AccessType') ?? '' });
+    }
+    const flat = JSON.parse(JSON.stringify(out));
+    busCache.set(appId, flat);
+    return flat;
+  }
+
+  const detach = () => ({ deviceApp: leanDeviceApp({ products, h2p, names }, new Map(busCache)) });
+
+  const appEntry = (appId) => apps.get(appId) ?? null;
+
+  return { appEntry, apps, h2p, products, manufacturerName: (id) => names.get(id) ?? id, build, deviceApp, detach, zipNameRepairs };
+}
+
+export function baggagePathsOf(manufacturerId, text) {
+  const paths = new Map();
+  for (const b of kids(child(manufacturerOf(parseXml(text)), 'Baggages'), 'Baggage')) {
+    const dir = (b.attrs.TargetPath || '').replace(/\\/g, '/');
+    paths.set(b.attrs.Id, `${manufacturerId}/Baggages/${dir ? dir + '/' : ''}${b.attrs.Name}`);
+  }
+  return paths;
+}
+
+export function forApps(fields) {
+  const ids = new Set((fields.apps ?? []).map((a) => a.id));
+  const items = (fields.items ?? []).filter((it) => ids.has(it.appId));
+  const keep = new Set(items.map((it) => it.id));
+  const i18n = fields.i18n
+    ? { ...fields.i18n, items: Object.fromEntries(Object.entries(fields.i18n.items ?? {}).filter(([id]) => keep.has(id))) }
+    : fields.i18n;
+  return { ...fields, items, i18n };
+}

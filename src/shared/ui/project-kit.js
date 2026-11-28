@@ -1,0 +1,49 @@
+import { PANELS } from './project-window.js';
+import { FUNCTION_SELS } from './project-functions.js';
+import { lineLabel, findLine } from '../core/topology.js';
+import { t, locale } from './i18n.js';
+import { N_ } from '../core/i18n.js';
+import { secureState } from '../core/device-security.js';
+import { DEVICE_ICON_PROPS } from './device-icon.js';
+import { secureBadgeProps } from './secure-shield.js';
+
+const ID = '[A-Za-z0-9_-]{6,32}';
+export const ROUTE = new RegExp(`^#/prj(?:/(${ID})(?:/(none|noroom|dlreq|bdlreq|cabinets|gunassigned|trades|[tbg]folder/${ID}|line/(\\d{1,2}\\.\\d{1,2}(?:/seg/\\d{1,3})?)|space/(${ID})|ga/(${ID})|dev/(${ID})(?:/page/(.+)|/tunnel/(\\d{1,3})|/(coms|channels|memory)(?:/([^/]+))?)?|func/(${ID})(?:/ga/(${ID}))?|trade/(${ID})))?(?:/tab/([^/]+))?)?$`);
+export const BUILDING_SELS = ['space', 'noroom', 'bdlreq', 'bfolder', ...FUNCTION_SELS];
+export const TOPOLOGY_SELS = ['line', 'segment', 'none', 'dlreq', 'tfolder'];
+export const FIXED_SELS = ['none', 'noroom', 'gunassigned', 'dlreq', 'bdlreq'];
+export const GROUP_SELS = ['ga', 'gunassigned', 'gfolder'];
+export const PANEL_SELS = { buildings: BUILDING_SELS, topology: TOPOLOGY_SELS, groups: GROUP_SELS };
+export const RO_PANELS = PANELS.filter((x) => ['buildings', 'topology', 'groups', 'catalog', 'advanced'].includes(x.value));
+export const isDevSel = (s) => s?.kind === 'dev' || s?.kind === 'page';
+export const rootOf = (x) => (x?.isLower ? Object.getPrototypeOf(x) : x);
+export const PRIORITY = { Low: N_('Niedrig'), High: N_('Hoch'), Alert: N_('Alarm'), System: N_('System') };
+export const OK = () => [{ label: t('OK'), value: true, primary: true }];
+export const fromKnxproj = (e) => e?.source?.kind === 'knxproj' || !!e?.source?.knxproj;
+export const fmtDate = (iso) => (iso ? new Date(iso).toLocaleString(locale()) : '');
+export const parseAddr = (a) => (a ? a.split('.').map(Number) : null);
+export const lineKind = (line) => (line === '0.0' ? 'backbone' : line.endsWith('.0') ? 'area' : 'line');
+export const topoLabel = (topology, line) => lineLabel(topology, line, t);
+
+export function lineIcon(line, topology) {
+  const medium = (topology ? findLine(topology, line)?.medium : null) ?? (line === '0.0' ? 'IP' : 'TP');
+  return { icon: 'lan', iconCls: medium === 'IP' ? 'is-ip' : medium === 'RF' ? 'is-rf' : 'is-tp' };
+}
+
+export const segmentIcon = (medium) => ({ icon: 'ray-vertex', iconCls: medium === 'IP' ? 'is-ip' : medium === 'RF' ? 'is-rf' : 'is-tp' });
+
+export const deviceIconFor = (dv, appSecure) => (secureState(dv, appSecure) === 'on' ? secureBadgeProps(DEVICE_ICON_PROPS) : DEVICE_ICON_PROPS);
+
+export function lineIconFor(line, topology, backboneSecure = false) {
+  const icon = lineIcon(line, topology);
+  return lineKind(line) === 'backbone' && backboneSecure ? secureBadgeProps(icon) : icon;
+}
+
+export function tabLabels(open) {
+  const seen = new Map();
+  return new Map(open.map((o) => {
+    const n = (seen.get(o.name) ?? 0) + 1;
+    seen.set(o.name, n);
+    return [o.id, n > 1 ? `${o.name} (${n})` : o.name];
+  }));
+}

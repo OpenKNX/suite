@@ -1,0 +1,386 @@
+import { PANELS } from './project-window.js';
+import { tunnelsOf } from '../core/tunnels.js';
+import { isFolderSel } from './project-search-folders.js';
+import { findSpace } from '../core/buildings.js';
+import { findLine, findSegment } from '../core/topology.js';
+import { splitDirOf } from './split-button.js';
+import { splitProjectHash } from './routes.js';
+import { BUILDING_SELS, FIXED_SELS, GROUP_SELS, PANEL_SELS, TOPOLOGY_SELS, isDevSel, rootOf } from './project-kit.js';
+import { fitViews, canonJson } from '../core/project-views-format.js';
+import { isDeviceTab, panelTabOf } from './panel-tab.js';
+import { viewStorage } from '../platform/view-storage.js';
+
+const isPanel = (v) => PANELS.some((x) => x.value === v);
+const FREE_PANELS = ['catalog', 'products', 'advanced'];
+
+export function createProjectPanes(sh) {
+  const { ctx, P, RO } = sh;
+  const { B, F, G, SF } = sh;
+  const { hashOf, selKey, stamp, writeHash } = sh;
+  const tabKey = (...a) => sh.tabKey(...a);
+  const { isActive } = sh;
+  const loadAssocs = (...a) => sh.loadAssocs(...a);
+  const loadDpts = (...a) => sh.loadDpts(...a);
+  const loadGlobal = (...a) => sh.loadGlobal(...a);
+  const openLowerDevice = (...a) => sh.openLowerDevice(...a);
+  const renderBar = (...a) => sh.renderBar(...a);
+  const renderPane = (...a) => sh.renderPane(...a);
+  const renderWindow = (...a) => sh.renderWindow(...a);
+  const routeProjects = (...a) => sh.routeProjects(...a);
+  const syncLayout = (...a) => sh.syncLayout(...a);
+  const tabArgOf = (...a) => sh.tabArgOf(...a);
+
+  const act = (d) => (d.focus === 'lower' && d.lowerOpen ? d.lower : d);
+  const panesOf = (d) => [d, ...(d.lowerOpen ? [d.lower] : [])];
+
+  const VIEW_MS = 1000;
+  const VIEW_BUDGET = 240 * 1024;
+  const KEEPALIVE_BUDGET = 48 * 1024;
+  const viewTimers = new Map();
+  const viewPending = new Map();
+  const viewSent = new Map();
+  const viewState = new Map();
+  const viewRetry = new Set();
+  const viewLast = new Map();
+  function readPanes() {
+    if (RO) return {};
+    try {
+      const v = JSON.parse(viewStorage().getItem('openknx.prj.panes') || '{}');
+      return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+    } catch { return {}; }
+  }
+  function writePanes(all) {
+    if (RO) return;
+    try { viewStorage().setItem('openknx.prj.panes', JSON.stringify(all)); } catch { }
+  }
+  const isLegacy = (e) => !!e && typeof e === 'object' && typeof e.panel === 'string';
+  function saveSizes(d) {
+    const h = d.lowerHeight || 0, w = d.lowerWidth || 0;
+    const all = readPanes();
+    const cur = all[d.id];
+    if (cur && (cur.height || 0) === h && (cur.width || 0) === w) return;
+    all[d.id] = isLegacy(cur) ? { ...cur, height: h, width: w } : { height: h, width: w };
+    writePanes(all);
+  }
+  function trimLocal(id) {
+    const all = readPanes();
+    const cur = all[id];
+    if (!isLegacy(cur)) return;
+    all[id] = { height: cur.height || 0, width: cur.width || 0 };
+    writePanes(all);
+  }
+  function flushView(id, { keepalive = false, pool = null } = {}) {
+    if (viewState.get(id) !== 'ok') return Promise.resolve();
+    clearTimeout(viewTimers.get(id));
+    viewTimers.delete(id);
+    const d = viewPending.get(id) ?? P.data?.get(id);
+    viewPending.delete(id);
+    if (!d?.lower) return Promise.resolve();
+    let views;
+    try { views = sh.views?.dump?.(d); } catch { views = null; }
+    if (!views) return Promise.resolve();
+    const entry = { views: fitViews(views, VIEW_BUDGET) };
+    const json = JSON.stringify(entry);
+    if (viewSent.get(id) === json) return Promise.resolve();
+    let ka = false;
+    if (keepalive) {
+      const budget = pool ?? { left: KEEPALIVE_BUDGET, first: id };
+      ka = json.length <= budget.left;
+      if (ka) budget.left -= json.length;
+      else if (budget.first !== id) { viewPending.set(id, d); return Promise.resolve(); }
+    }
+    viewSent.set(id, json);
+    const failed = () => { if (viewSent.get(id) === json) viewSent.delete(id); if (!viewPending.has(id)) viewPending.set(id, d); };
+    try { return Promise.resolve(sh.api.projects.view.put(id, entry, { keepalive: ka })).then(() => trimLocal(id), failed); } catch { failed(); return Promise.resolve(); }
+  }
+  const flushAllViews = (o) => {
+    const ids = new Set(viewPending.keys());
+    for (const [id, st] of viewState) if (st === 'ok' && P.data?.get(id)?.project) ids.add(id);
+    const first = ids.has(P.active) ? P.active : [...ids][0];
+    const pool = { left: KEEPALIVE_BUDGET, first };
+    for (const id of [first, ...[...ids].filter((x) => x !== first)]) if (id !== undefined) flushView(id, { ...o, pool });
+  };
+  if (!RO && typeof window !== 'undefined') {
+    window.addEventListener('pagehide', () => flushAllViews({ keepalive: true }));
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushAllViews({ keepalive: true }); });
+  }
+  function retryView(id) {
+    if (viewRetry.has(id) || !sh.api.projects?.view) return;
+    viewRetry.add(id);
+    Promise.resolve(sh.api.projects.view.get(id)).then((v) => {
+      viewRetry.delete(id);
+      if (!viewState.has(id)) return;
+      if (v && typeof v === 'object' && Object.keys(v).length) return;
+      viewState.set(id, 'ok');
+      if (viewPending.has(id)) { clearTimeout(viewTimers.get(id)); viewTimers.set(id, setTimeout(() => flushView(id), VIEW_MS)); }
+    }, () => { viewRetry.delete(id); });
+  }
+  function savePanes(x) {
+    const d = rootOf(x);
+    if (!d?.lower) return;
+    if (RO) return;
+    if (sh.views?.applying?.(d.id)) return;
+    saveSizes(d);
+    viewLast.set(d.id, JSON.parse(JSON.stringify(paneEntry(d))));
+    if (viewState.has(d.id) && viewState.get(d.id) !== 'ok') retryView(d.id);
+    viewPending.set(d.id, d);
+    clearTimeout(viewTimers.get(d.id));
+    viewTimers.set(d.id, setTimeout(() => flushView(d.id), VIEW_MS));
+  }
+  const sizeOf = (v) => (Number.isFinite(v) && v > 0 ? Math.round(v) : 0);
+  const isSize = (v) => Number.isFinite(v) && v >= 0;
+  function paneEntry(d) {
+    const lo = d.lower;
+    return { devTab: panelTabOf(lo), open: !!d.lowerOpen, dir: d.lowerDir, height: sizeOf(d.lowerHeight), width: sizeOf(d.lowerWidth), treeUpper: sizeOf(d.treeUpperW), treeLower: sizeOf(d.treeLowerW), panel: lo.panel, focus: d.focus, sel: lo.sel, expanded: [...lo.expanded],
+      center: lo.center, tableSel: lo.tableSel, lineSel: lo.lineSel, spaceSel: lo.spaceSel, funcSel: lo.funcSel, tradeSel: lo.tradeSel, gaSel: lo.gaSel, entrySel: lo.entrySel,
+      pcatSel: lo.pcatSel, prevPanel: lo.prevPanel, upperPanel: d.panel, upperPrev: d.prevPanel, upperPcat: d.pcatSel, upper: upperState(d, viewLast.get(d.id)?.upper) };
+  }
+  function upperState(d, prev) {
+    const main = typeof d.lastHash === 'string' ? splitProjectHash(d.lastHash).main : null;
+    const own = main === `#/prj/${d.id}` || !!main?.startsWith(`#/prj/${d.id}/`);
+    let co = null;
+    if (isDevSel(d.sel) && d.sel.tunnel === undefined) {
+      const st = ctx.tabs?.find((v) => v.key === tabKey(d.id, d.sel.dev))?.state;
+      if (st?.tab === 'coms' && typeof st.highlightCo === 'string') co = { dev: d.sel.dev, id: st.highlightCo };
+    }
+    return { hash: own ? main : prev?.hash ?? null, devTab: panelTabOf(d), expanded: [...d.expanded], center: d.center, tableSel: d.tableSel, lineSel: d.lineSel, spaceSel: d.spaceSel, funcSel: d.funcSel,
+      tradeSel: d.tradeSel, gaSel: d.gaSel, entrySel: d.entrySel, co };
+  }
+  function forgetPanes(id) {
+    clearTimeout(viewTimers.get(id));
+    for (const m of [viewTimers, viewPending, viewSent, viewLast, viewState]) m.delete(id);
+    viewRetry.delete(id);
+    sh.views?.forget?.(id);
+    const all = readPanes();
+    if (!(id in all)) return;
+    delete all[id];
+    writePanes(all);
+  }
+  function selValid(d, sel) {
+    if (!sel || typeof sel !== 'object') return false;
+    if (RO && (FIXED_SELS.includes(sel.kind) || isFolderSel(sel))) return false;
+    if (sel.kind === 'root' || FIXED_SELS.includes(sel.kind)) return true;
+    if (isFolderSel(sel)) return SF.valid(sel);
+    if (F.owns(sel)) return F.valid(d, sel);
+    if (sel.kind === 'line') return typeof sel.line === 'string' && !!findLine(d.project.topology, sel.line);
+    if (sel.kind === 'segment') return typeof sel.line === 'string' && findSegment(findLine(d.project.topology, sel.line), sel.segment) !== null;
+    if (sel.kind === 'space') return typeof sel.space === 'string' && !!findSpace(d.project.buildings, sel.space);
+    if (sel.kind === 'ga') return typeof sel.ga === 'string' && !!G.find(d, sel.ga);
+    if (sel.kind === 'dev' || sel.kind === 'page') {
+      const dv = typeof sel.dev === 'string' ? d.project.devices.find((x) => x.id === sel.dev) : null;
+      return !!dv && (sel.tunnel === undefined || (Number.isInteger(sel.tunnel) && sel.tunnel >= 0 && sel.tunnel < tunnelsOf(dv).length));
+    }
+    return false;
+  }
+  function restorePanes(d, view = null) {
+    if (RO) return;
+    clearTimeout(viewTimers.get(d.id));
+    viewTimers.delete(d.id);
+    viewPending.delete(d.id);
+    const local = readPanes()[d.id];
+    const failed = view === null;
+    const known = !failed && !!view && typeof view === 'object' && !Array.isArray(view) && Object.keys(view).length > 0;
+    const keep = failed || view === undefined || (viewSent.has(d.id) && canonJson(JSON.parse(viewSent.get(d.id))) === canonJson(known ? view : {}));
+    const fromViews = sh.views?.restore?.(d, known ? view.views : undefined, { keep });
+    const panes = isLegacy(fromViews) ? fromViews : null;
+    const onServer = !panes && isLegacy(view);
+    const seed = !failed && !known && !panes && isLegacy(local);
+    const mine = (k) => (panes && isSize(panes[k]) ? panes[k] : local?.[k]);
+    const s = panes || onServer ? { ...(panes ?? view), height: mine('height'), width: mine('width') } : seed ? local : { height: local?.height, width: local?.width };
+    if (view !== undefined) viewState.set(d.id, failed ? 'failed' : 'ok');
+    if (known) { viewSent.set(d.id, JSON.stringify(view)); trimLocal(d.id); } else if (!failed && view !== undefined) viewSent.delete(d.id);
+    if (panes || onServer) viewLast.set(d.id, panes ?? view);
+    else if (seed) viewLast.set(d.id, local);
+    if (!isLegacy(s)) {
+      d.lowerHeight = Number.isFinite(s?.height) && s.height > 0 ? Math.round(s.height) : 0;
+      d.lowerWidth = Number.isFinite(s?.width) && s.width > 0 ? Math.round(s.width) : 0;
+      if (ctx.split) { d.lowerOpen = true; d.lowerDir = splitDirOf(ctx.splitDir); savePanes(d); }
+      return;
+    }
+    d.lowerHeight = Number.isFinite(s.height) && s.height > 0 ? Math.round(s.height) : 0;
+    d.lowerWidth = Number.isFinite(s.width) && s.width > 0 ? Math.round(s.width) : 0;
+    applyPaneEntry(d, s);
+  }
+  function applyPaneEntry(d, s) {
+    if (isSize(s.height)) d.lowerHeight = Math.round(s.height);
+    if (isSize(s.width)) d.lowerWidth = Math.round(s.width);
+    d.treeUpperW = isSize(s.treeUpper) ? Math.round(s.treeUpper) : 0;
+    d.treeLowerW = isSize(s.treeLower) ? Math.round(s.treeLower) : 0;
+    applyPaneRest(d, s);
+  }
+  function applyPaneRest(d, s) {
+    const lo = d.lower;
+    if (isPanel(s.panel)) lo.panel = s.panel;
+    if (isPanel(s.upperPanel)) d.panel = s.upperPanel;
+    if (isPanel(s.upperPrev)) d.prevPanel = s.upperPrev;
+    if (typeof s.upperPcat === 'string') d.pcatSel = s.upperPcat;
+    if (isPanel(s.prevPanel)) lo.prevPanel = s.prevPanel;
+    if (typeof s.pcatSel === 'string') lo.pcatSel = s.pcatSel;
+    d.devTab = isDeviceTab(s.upper?.devTab) ? s.upper.devTab : null;
+    lo.devTab = isDeviceTab(s.devTab) ? s.devTab : null;
+    if (d.panel === 'products' && lo.panel === 'products') lo.panel = lo.prevPanel && lo.prevPanel !== 'products' ? lo.prevPanel : 'buildings';
+    const u = s.upper;
+    if (u && typeof u === 'object' && !Array.isArray(u)) {
+      if (Array.isArray(u.expanded)) d.expanded = new Set(u.expanded.filter((k) => typeof k === 'string'));
+      d.restoreUpper = u;
+    }
+    if (Array.isArray(s.expanded)) lo.expanded = new Set(s.expanded.filter((k) => typeof k === 'string'));
+    for (const k of ['center', 'tableSel', 'lineSel', 'spaceSel', 'funcSel', 'tradeSel', 'gaSel', 'entrySel']) if (typeof s[k] === 'string') lo[k] = s[k];
+    d.lowerDir = splitDirOf(s.dir);
+    const free = FREE_PANELS.includes(lo.panel);
+    applySel(lo, !free && selValid(d, s.sel) ? s.sel : { kind: 'root' }, { keepMarks: true });
+    d.lowerOpen = !!s.open;
+    if (d.lowerOpen) lo.centerMid = true;
+    if (d.lowerOpen && lo.sel.kind !== 'root') lo.centerSel = true;
+    d.focus = d.lowerOpen && s.focus === 'lower' ? 'lower' : 'upper';
+  }
+
+  const hasNodeKey = (nodes, key) => nodes.some((v) => v.key === key || hasNodeKey(v.kids ?? [], key));
+  const hasDeviceTree = (x) => x.panel === 'topology' || x.panel === 'buildings';
+  const koOf = (x) => (Object.hasOwn(x, 'treeKo') ? x.treeKo : null);
+
+  function applySel(x, sel, { keepMarks = false } = {}) {
+    if (!keepMarks && selKey(sel) !== selKey(x.sel)) { if (Object.hasOwn(x, 'assocSel')) x.assocSel = null; if (Object.hasOwn(x, 'assocMarks')) x.assocMarks = null; x.lineSel = null; x.spaceSel = null; x.funcSel = null; x.tradeSel = null; x.gaSel = null; x.center = x.pendingTableSel ? 'devices' : null; x.tableSel = x.pendingTableSel ?? null; }
+    if (selKey(sel) !== selKey(x.sel)) {
+      if (x.multiKeepFor !== selKey(sel)) { x.treeMulti = null; x.tunnelMulti = null; x.gaTreeMulti = null; }
+      x.multiKeepFor = null;
+    }
+    x.pendingTableSel = null;
+    const sameSel = selKey(sel) === selKey(x.sel);
+    if (koOf(x) && !(sel.kind === 'dev' && sel.tunnel === undefined && x.treeKo.split(':')[1] === sel.dev)) x.treeKo = null;
+    x.sel = sel;
+    if (BUILDING_SELS.includes(sel.kind) && x.panel !== 'buildings') x.panel = 'buildings';
+    if (TOPOLOGY_SELS.includes(sel.kind) && x.panel !== 'topology') x.panel = 'topology';
+    if (GROUP_SELS.includes(sel.kind) && x.panel !== 'groups') x.panel = 'groups';
+    if (sel.kind === 'space') B.reveal(x, sel.space);
+    if (isFolderSel(sel) || FIXED_SELS.includes(sel.kind)) x.expanded.delete('search:closed');
+    if (F.owns(sel)) F.reveal(x, sel);
+    const assocsRunning = sameSel && x.assocsBusy && x.assocs?.ga === sel.ga && x.assocsGen === sh.api?.writeGeneration?.();
+    if (sel.kind === 'ga') { G.reveal(x, sel.ga); if (!assocsRunning) loadAssocs(x); }
+    if (sel.kind === 'fga') { if (!assocsRunning) loadAssocs(x); loadDpts(x); }
+    if (sel.kind === 'func') loadDpts(x);
+    if (x.panel === 'groups') loadDpts(x);
+    if ((sel.kind === 'dev' || sel.kind === 'page') && x.panel === 'products') x.panel = x.prevPanel && x.prevPanel !== 'products' ? x.prevPanel : 'buildings';
+    if ((sel.kind === 'dev' || sel.kind === 'page') && x.panel === 'buildings') { const dv = x.project.devices.find((v) => v.id === sel.dev); if (dv?.space) { B.reveal(x, dv.space); x.expanded.add(`space:${dv.space}`); } }
+    if (sel.kind === 'segment') x.expanded.add('line:0.0').add(`line:${sel.line.split('.')[0]}.0`).add(`line:${sel.line}`);
+    if (sel.kind === 'dev' && sel.tunnel !== undefined) x.expanded.add(`dev:${sel.dev}`);
+  }
+
+  function nav(x, sel) {
+    const d = rootOf(x);
+    if (P.active !== d.id) return;
+    sh.noteLeave(x, { soft: true });
+    if (x === d) {
+      const h = stamp(d, hashOf(d.id, sel, selKey(sel) === selKey(d.sel) ? tabArgOf(d) : undefined));
+      if (location.hash !== h) { location.hash = h; d.routePending = location.hash; if (P.keySel) P.keyNavHash = location.hash; return; }
+      P.leave = null;
+      if (!isDevSel(sel) || devShown(d, sel)) { renderWindow(d); ctx.renderProps(); return; }
+      routeProjects(h);
+      return;
+    }
+    applySel(x, sel);
+    d.pendingLowerPart = null;
+    if (isDevSel(sel)) {
+      d.focus = 'lower';
+      P.win?.update({ focus: 'lower' });
+    }
+    savePanes(d);
+    renderPane(x);
+    if (isDevSel(sel)) openLowerDevice(d, sel);
+    ctx.renderProps();
+    const before = location.hash;
+    writeHash(d);
+    if (location.hash === before) P.leave = null;
+    if (P.keySel && location.hash !== before) P.keyNavHash = location.hash;
+  }
+  function devShown(x, sel) {
+    const d = rootOf(x);
+    if (x.isLower) return P.lowerState?.prj === d.id && P.lowerState.dev === sel.dev && !!P.lowerArea?.alive;
+    return ctx.view === 'device' && P.upperState?.prj === d.id && P.upperState.dev === sel.dev;
+  }
+  function foldersChanged(d) {
+    const gone = (sel) => isFolderSel(sel) && !SF.valid(sel);
+    let hashed = false;
+    for (const x of P.data.values()) {
+      if (!x.project) continue;
+      if (gone(x.lower.sel)) applySel(x.lower, { kind: 'root' });
+      if (!gone(x.sel)) continue;
+      if (isActive(x.id)) hashed = retarget(x, gone, () => ({ kind: 'root' })) || hashed;
+      else applySel(x, { kind: 'root' });
+    }
+    const cur = d?.project ? rootOf(d) : null;
+    if (!hashed && cur && isActive(cur.id)) { renderWindow(cur); ctx.renderProps(); }
+  }
+  function retarget(d, pred, to) {
+    let hash = false;
+    if (pred(d.lower.sel)) applySel(d.lower, to(d.lower.sel));
+    if (pred(d.sel)) { const h = stamp(d, hashOf(d.id, to(d.sel))); if (location.hash !== h) { location.hash = h; hash = true; } }
+    savePanes(d);
+    return hash;
+  }
+
+  function toggleSplit(d) { setSplitMode(d, d.lowerOpen ? 'off' : d.lowerDir); }
+  function setSplitMode(d, mode) {
+    if (!d) return;
+    if (mode === 'off') { if (d.lowerOpen) setLower(d, null); return; }
+    const dir = splitDirOf(mode);
+    if (d.lowerOpen) {
+      if (dir === d.lowerDir) return;
+      d.lowerDir = dir;
+      savePanes(d);
+      P.win.update({ lowerDir: dir, lowerHeight: d.lowerHeight, lowerWidth: d.lowerWidth });
+      renderBar(d);
+      return;
+    }
+    d.lowerDir = dir;
+    const lo = d.lower;
+    let kind = lo.panel;
+    if (kind === 'products' && d.panel === 'products') kind = lo.prevPanel && lo.prevPanel !== 'products' ? lo.prevPanel : 'buildings';
+    d.focus = 'lower';
+    setLower(d, kind);
+  }
+
+  function setLower(x, panel) {
+    const d = rootOf(x);
+    if (!panel) {
+      d.lowerOpen = false;
+      if (d.focus === 'lower') d.focus = 'upper';
+    } else {
+      const lo = d.lower;
+      d.lowerOpen = true;
+      setPanel(lo, panel);
+    }
+    savePanes(d);
+    renderWindow(d, panel === 'products' ? null : 'lower');
+    syncLayout();
+    ctx.renderProps();
+    writeHash(d);
+  }
+  function setPanel(x, v) {
+    const r = setPanelRun(x, v);
+    sh.syncTabIcons?.(rootOf(x).id);
+    return r;
+  }
+  function setPanelRun(x, v) {
+    const d = rootOf(x);
+    if (x.panel !== v && x.panel !== 'products') x.prevPanel = x.panel;
+    x.panel = v;
+    if (v === 'catalog') loadGlobal(x);
+    if (v === 'groups') loadDpts(x);
+    if (v === 'products') {
+      const o = x.isLower ? d : d.lower;
+      if (o.panel === 'products') {
+        o.panel = o.prevPanel && o.prevPanel !== 'products' ? o.prevPanel : 'buildings';
+        if (o.panel === 'groups') loadDpts(o);
+        if (o.panel === 'catalog') loadGlobal(o);
+      }
+      ctx.catalog.render();
+    }
+    const free = FREE_PANELS.includes(v);
+    const other = free ? x.sel.kind !== 'root' : Object.entries(PANEL_SELS).some(([k, list]) => k !== v && list.includes(x.sel.kind));
+    if (x.isLower && other) { applySel(x, { kind: 'root' }); x.panel = v; return false; }
+    return other;
+  }
+
+  return { act, panesOf, savePanes, paneEntry, applyPaneEntry, flushView, forgetPanes, selValid, restorePanes, hasNodeKey, hasDeviceTree, koOf, applySel, nav, devShown, foldersChanged, retarget, toggleSplit, setSplitMode, setLower, setPanel };
+}

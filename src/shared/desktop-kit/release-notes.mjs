@@ -1,0 +1,49 @@
+import { imageTagNamen, assetNamen } from './release-tag.mjs';
+
+const ZEILEN = [
+  ['OpenKNX-Editor', 'OpenKNX Editor'],
+  ['OpenKNX-Devices', 'OpenKNX Device Manager'],
+  ['OpenKNX-Virtual', 'OpenKNX Virtual'],
+];
+const SPALTEN = [
+  ['windows-x64', 'Windows (x64)', 'exe'],
+  ['linux-x86_64', 'Linux (x86_64)', 'AppImage'],
+  ['mac-arm64', 'macOS (Apple Silicon)', 'app'],
+];
+
+export function releaseNotes({ version, tag, prerelease, repo, image, assets }) {
+  const dateien = assets ?? assetNamen(version);
+  const base = `https://github.com/${repo}/releases/download/${tag}`;
+  const blob = `https://github.com/${repo}/blob/${tag}`;
+  const title = `OpenKNX Suite ${version}`;
+  const zelle = (prog, plat, text) => {
+    const name = dateien.find((d) => d.startsWith(`${prog}-`) && d.endsWith(`-${plat}.zip`));
+    return name ? `[${text}](${base}/${name})` : '–';
+  };
+  const tabelle = [
+    `| | ${SPALTEN.map(([, k]) => k).join(' | ')} |`,
+    `|---|${SPALTEN.map(() => '---').join('|')}|`,
+    ...ZEILEN.map(([prog, name]) => `| **${name}** | ${SPALTEN.map(([plat, , text]) => zelle(prog, plat, text)).join(' | ')} |`),
+  ];
+  const pulls = imageTagNamen(prerelease ? 'test' : 'echt', version).map((t) => `docker pull ${image}:${t}`);
+  const paket = `https://github.com/orgs/${repo.split('/')[0]}/packages/container/package/${image.split('/').pop()}`;
+  const zeilen = [];
+  if (prerelease) zeilen.push('> **Pre-release** – this is a pre-release and may not be fully tested yet.  ', '> **Vorabversion** – dies ist eine Vorabversion und ggf. noch nicht final durchgetestet.', '');
+  zeilen.push(
+    '## Downloads',
+    '',
+    ...tabelle,
+    '',
+    `Installation and first start: [README (English)](${blob}/README.en.md) · [README (Deutsch)](${blob}/README.de.md)`,
+    '',
+    '## Docker',
+    '',
+    `Package: [${image.split('/').pop()}](${paket}) · platforms \`linux/amd64\` and \`linux/arm64\``,
+    '',
+    '```',
+    ...pulls,
+    '```',
+    '',
+  );
+  return { title, body: zeilen.join('\n') };
+}

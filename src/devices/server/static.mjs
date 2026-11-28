@@ -1,0 +1,29 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createStaticFiles, TYPES } from '../../shared/server/static-files.js';
+
+export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+
+export const PAGE = 'src/devices/ui/index.html';
+export const ERLAUBT = ['src/devices/ui/', 'src/devices/core/', 'src/devices/usb/', 'src/devices/checksum/', 'src/devices/flash-web/', 'src/devices/catalog/model/', 'src/devices/i18n/', 'src/shared/design/', 'src/shared/ui/', 'src/shared/core/', 'src/shared/assets/'];
+export const ERLAUBTE_DATEIEN = ['src/shared/platform/view-storage.js'];
+export const GESPERRT = [
+  /^src\/shared\/ui\/project-/,
+  /^src\/shared\/ui\/settings-view\.js$/,
+  /^src\/shared\/core\/knxproj-(?:write|import|read)\.js$/,
+];
+export const TYPEN = TYPES;
+
+export const DEV_RELOAD_DIRS = ['src/shared/ui', 'src/shared/design', 'src/shared/assets', 'src/shared/platform'];
+export const DEV_RELOAD_ONLY = ['src/shared/ui', 'src/shared/design', 'src/shared/assets', 'src/shared/platform/view-storage.js'];
+export const RESTART_PATHS = ['src/devices', 'src/shared/core', 'src/shared/server'];
+
+export function createStatic({ root = REPO_ROOT } = {}) {
+  const files = createStaticFiles({ root, allow: ERLAUBT, files: ERLAUBTE_DATEIEN, deny: GESPERRT, pages: { '/': PAGE, '/index.html': PAGE } });
+  const repoPfad = (urlPath) => {
+    if (urlPath === '/' || urlPath === '/index.html') return false;
+    const r = files.resolve(urlPath);
+    return r !== null && r.file === files.resolve('/')?.file;
+  };
+  return { root: files.root, resolve: (p) => (repoPfad(p) ? null : files.resolve(p)), serve: (req, res, p) => (repoPfad(p) ? false : files.serve(req, res, p)) };
+}

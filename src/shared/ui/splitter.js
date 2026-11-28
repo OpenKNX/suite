@@ -1,0 +1,114 @@
+import { t } from './i18n.js';
+import { isDragFollow, formatShortcut } from './keys.js';
+import { viewStorage } from '../platform/view-storage.js';
+
+export const SPLITTER_PLACE = 3;
+
+const SNAP_PX = 8;
+
+export function createSplitter(pane, { key, edge, min = 120, max = () => Infinity, standard = () => 0, snap, follow, followHint, onResize, onEnd }) {
+  let props = { min, max, standard, snap, follow, followHint, onResize, onEnd };
+  const ac = new AbortController();
+  const vertical = edge === 'top';
+  const prop = vertical ? 'height' : 'width';
+  const storeKey = `openknx.size.${key}`;
+  const clamp = (v) => { const hi = props.max(); return Math.round(Math.max(props.min, hi > props.min ? Math.min(hi, v) : v)); };
+  const snapped = (v) => {
+    const hi = props.max();
+    let best = v;
+    let dist = SNAP_PX + 1;
+    for (const raw of props.snap?.() ?? []) {
+      const target = Math.round(raw);
+      if (!Number.isFinite(target) || target < props.min || (hi > props.min && target > hi)) continue;
+      const d = Math.abs(target - v);
+      if (d <= SNAP_PX && d < dist) { best = target; dist = d; }
+    }
+    return best;
+  };
+  const remember = (v) => { try { viewStorage().setItem(storeKey, String(Math.round(v))); } catch { } };
+  const apply = (v) => { pane.style[prop] = v ? `${v}px` : ''; props.onResize?.(); };
+
+  const savedSize = () => { try { return Number(viewStorage().getItem(storeKey)) || 0; } catch { return 0; } };
+  const standardSize = () => { const v = Math.round(props.standard?.() || 0); return v > 0 ? clamp(v) : 0; };
+  const initial = () => { const v = savedSize(); return v ? clamp(v) : standardSize(); };
+  const first = initial();
+  if (first) pane.style[prop] = `${first}px`;
+
+  const grip = document.createElement('div');
+  grip.className = `splitter splitter--${edge}`;
+  const setTitle = () => {
+    grip.title = props.followHint?.()
+      ? t('Ziehen: Größe ändern · {shift}+Ziehen: beide Trenner gemeinsam verschieben · Doppelklick: Standardgröße', { shift: formatShortcut('shift') })
+      : t('Ziehen: Größe ändern · Doppelklick: Standardgröße');
+  };
+  setTitle();
+  grip.addEventListener('pointerenter', setTitle, { signal: ac.signal });
+  if (edge === 'right') pane.after(grip); else pane.before(grip);
+
+  let endDrag = null;
+  const refit = () => {
+    const cur = parseFloat(pane.style[prop]);
+    if (endDrag || !cur) return;
+    const fit = clamp(cur);
+    if (fit < cur) apply(fit);
+  };
+  window.addEventListener('resize', refit, { signal: ac.signal });
+  if (typeof ResizeObserver === 'function' && pane.parentElement) {
+    const ro = new ResizeObserver(refit);
+    ro.observe(pane.parentElement);
+    ac.signal.addEventListener('abort', () => ro.disconnect());
+  }
+
+  grip.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const start = vertical ? e.clientY : e.clientX;
+    const startSize = parseFloat(getComputedStyle(pane)[prop]);
+    const sign = edge === 'right' ? 1 : -1;
+    try { grip.setPointerCapture(e.pointerId); } catch { }
+    document.body.classList.add('is-splitting', vertical ? 'is-splitting-y' : 'is-splitting-x');
+    let size = startSize;
+    let following = false;
+    let lastFollowed = null;
+    const followTo = (v) => { lastFollowed = v; props.follow(v, false); };
+    if (props.follow && isDragFollow(e)) { following = true; followTo(Math.round(size)); }
+    const move = (ev) => {
+      following = !!props.follow && isDragFollow(ev);
+      size = clamp(startSize + sign * ((vertical ? ev.clientY : ev.clientX) - start));
+      if (!following) size = snapped(size);
+      apply(size);
+      if (following) followTo(Math.round(size));
+    };
+    const up = () => {
+      grip.removeEventListener('pointermove', move);
+      grip.removeEventListener('pointerup', up);
+      grip.removeEventListener('pointercancel', up);
+      document.body.classList.remove('is-splitting', 'is-splitting-x', 'is-splitting-y');
+      endDrag = null;
+      remember(size);
+      if (lastFollowed !== null) props.follow(lastFollowed, true);
+      props.onEnd?.(Math.round(size));
+    };
+    endDrag = up;
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('pointerup', up);
+    grip.addEventListener('pointercancel', up);
+  }, { signal: ac.signal });
+  grip.addEventListener('dblclick', () => {
+    try { viewStorage().removeItem(storeKey); } catch { }
+    apply(standardSize());
+    props.onEnd?.(0);
+  }, { signal: ac.signal });
+
+  return {
+    grip,
+    restore() { const v = initial(); pane.style[prop] = v ? `${v}px` : ''; },
+    setSize(v, save = false) { const c = clamp(v); pane.style[prop] = `${c}px`; if (save) remember(c); return c; },
+    update(next = {}) { props = { ...props, ...next }; setTitle(); },
+    destroy() {
+      endDrag?.();
+      ac.abort();
+      grip.remove();
+    },
+  };
+}

@@ -1,0 +1,338 @@
+import { findPath } from '../core/model.js';
+import { flatPages, multiOf, commonPath } from '../core/multi-page.js';
+import { singleLine } from '../core/format.js';
+import { appName } from '../core/meta.js';
+import { SAVE_BLOCKED_MSG, SAVE_CONFLICT_MSG, deviceTitle, appTitle } from '../device/state.js';
+import { $, el, showDeviceTools } from './dom.js';
+import { t, tn, uiLang } from './i18n.js';
+import { renderMemory, releaseMemory, memoryCheck } from './memory-view.js';
+import { deviceCharset } from './settings-view.js';
+import { TREE_TABS } from './split-view.js';
+import { comBadge } from './ko-table.js';
+import { developerModeOn, fallBackFromMemory } from '../platform/developer-mode.js';
+import { highlightOn } from './highlight-layer.js';
+import { modelStatusNote, idleNote, markAssignNote, syncAssignStatus } from './model-notes.js';
+import { ensureUiSelect } from './ui-select.js';
+import { deviceSearchSpec } from './device-search-fields.js';
+import { centerRow } from './reveal-row.js';
+
+export function createDeviceView(ctx) {
+  const setIdle = () => {
+    const mark = ctx.S.openMark;
+    delete ctx.S.openMark;
+    markAssignNote(ctx.S);
+    if (!modelStatusNote(ctx.S) && ctx.restoreStatus?.(mark)) return;
+    ctx.setStatus(idleStatus());
+  };
+  const idleStatus = () => idleNote(ctx.S);
+  function syncDeviceTools() {
+    if (!ctx.S?.meta) return;
+    syncParamTools();
+    const app = ctx.S.meta.apps.find((a) => a.id === ctx.S.appId);
+    const title = singleLine(deviceTitle(ctx.S, t));
+    const path = $('#toolbar-path');
+    if (!ctx.S.prj && path) {
+      $('#toolbar-context').textContent = t('Katalog');
+      path.textContent = title;
+      path.hidden = false;
+    } else {
+      $('#toolbar-context').textContent = title;
+      if (path) path.hidden = true;
+    }
+    const want = ctx.S.lang || app?.defaultLanguage;
+    const sel = $('#app-select');
+    ensureUiSelect(sel).setOptions(ctx.S.meta.apps.map((a) => ({ value: a.id, label: `${singleLine(appName(a, want))} (${a.number} · ${a.version >> 4}.${a.version & 15})`, selected: a.id === ctx.S.appId })));
+    sel.hidden = ctx.S.meta.apps.length < 2 || !!ctx.S.prj;
+    const langs = [...new Set([app?.defaultLanguage, ...(app?.languages ?? [])].filter(Boolean))];
+    const names = new Intl.DisplayNames([uiLang()], { type: 'language' });
+    const ls = $('#lang-select');
+    ensureUiSelect(ls).setOptions(langs.map((l) => ({ value: l, label: names.of(l) ?? l, selected: l === ctx.S.lang })), { keep: false });
+    ls.hidden = langs.length < 2 || !!ctx.config.features?.projects;
+    const sep = $('#device-tools-sep');
+    if (sep) sep.hidden = !path || path.hidden || (sel.hidden && ls.hidden);
+    document.title = `${ctx.config.name} – ${deviceTitle(ctx.S, t)}`;
+  }
+
+  function saveWarning() {
+    markAssignNote(ctx.S);
+    const msg = t(ctx.S.saveConflict ? SAVE_CONFLICT_MSG : SAVE_BLOCKED_MSG);
+    ctx.setStatus(msg, !ctx.S.saveWarned);
+    ctx.S.saveWarned = true;
+  }
+
+  function showDevice(only = null) {
+    if (!mainShown()) {
+      if (ctx.S.model) {
+        if (ctx.S.saveBlocked) { delete ctx.S.openMark; saveWarning(); }
+        else setIdle();
+        render(true, 'split', 'split');
+      }
+      ctx.renderProps();
+      return;
+    }
+    ctx.view = 'device';
+    $('#catalog').hidden = true;
+    $('#device').hidden = false;
+    showDeviceTools(true);
+    ctx.layoutProject?.();
+    syncDeviceTools();
+    guardMemoryTab();
+    document.querySelectorAll('.device-tabs button').forEach((x) => x.classList.toggle('active', x.dataset.tab === ctx.S.tab));
+    ctx.deviceSearch.set(ctx.S.search);
+    ctx.renderTabs();
+    if (ctx.S.model) {
+      if (ctx.S.saveBlocked) { delete ctx.S.openMark; saveWarning(); }
+      else setIdle();
+      render(false, 'main', only);
+    }
+    ctx.renderProps();
+  }
+
+  const HAS_TREE = TREE_TABS;
+  const projectAreas = () => (ctx.S?.prj && ctx.deviceAreas ? ctx.deviceAreas(ctx.S) : null);
+  const mainShown = () => projectAreas()?.main ?? true;
+  const splitShown = () => !!ctx.S?.model && (ctx.S.prj ? !!projectAreas()?.split : !!ctx.split && ctx.view === 'device');
+  const areaHosts = () => [...(mainShown() ? [$('#content')] : []), ...(splitShown() && ctx.splitBody?.() ? [ctx.splitBody()] : [])].filter(Boolean);
+  const areaView = (a) => (a === 'split' ? ctx.S.split : ctx.S);
+  const activeArea = () => (splitShown() && ctx.S.active === 'split' ? 'split' : 'main');
+  const activeView = () => areaView(activeArea());
+  const sidebar = () => document.querySelector('#device > .workspace > .sidebar');
+
+  const mainState = () => (ctx.S?.prj ? ctx.upperState?.() ?? null : ctx.S);
+
+  function syncToolsOf(tools, st, V, help) {
+    if (!tools || !st?.model) return;
+    const onComs = V.tab === 'coms';
+    const show = V.tab === 'params' || (onComs && !!st.prj);
+    if (tools.hidden === show) tools.hidden = !show;
+    const btn = (k) => tools.querySelector(`[data-tool="${k}"]`);
+    const h = btn('help');
+    if (h) {
+      if (h.hidden !== onComs) h.hidden = onComs;
+      const none = !st.helpSet?.size;
+      if (h.disabled !== none) h.disabled = none;
+      h.classList.toggle('is-pressed', !none && !!ctx.P.helpPane?.[help]);
+    }
+    const hl = btn('highlight');
+    if (hl) {
+      if (hl.hidden !== (onComs && !st.prj)) hl.hidden = onComs && !st.prj;
+      hl.classList.toggle('is-pressed', highlightOn(ctx, help));
+    }
+    const reset = btn('reset');
+    const noReset = onComs || !!st.readonly || !!st.busy;
+    if (reset && reset.hidden !== noReset) reset.hidden = noReset;
+    const recalc = btn('recalc');
+    const noRecalc = noReset || !developerModeOn(ctx) || !st.model.calcs?.some((c) => c.rl || c.lr);
+    if (recalc && recalc.hidden !== noRecalc) recalc.hidden = noRecalc;
+  }
+  function syncParamTools() {
+    const st = mainState();
+    if (st) syncToolsOf($('#param-tools'), st, st, 'main');
+  }
+
+  function markAreas() {
+    if (ctx.S?.prj) return;
+    const on = splitShown();
+    document.querySelector('.device-tabs')?.classList.toggle('is-inactive-area', on && activeArea() === 'split');
+    document.querySelector('#split-pane .split-tabs')?.classList.toggle('is-inactive-area', on && activeArea() === 'main');
+  }
+
+  function setActiveArea(a, force = false) {
+    const next = splitShown() && a === 'split' ? 'split' : 'main';
+    if (ctx.S.active === next && !force) return;
+    ctx.S.active = next;
+    if (ctx.S.model) markAreas();
+    if (syncFocus()) ctx.renderProps?.();
+  }
+
+  function contentFocus(e, area = 'main') {
+    setActiveArea(area);
+    const V = areaView(area);
+    const prm = e.target.closest('.param[data-ref]');
+    const co = e.target.closest('tr[data-ref]');
+    if (prm) { V.areaFocus = { kind: 'param', ref: prm.dataset.ref }; ctx.focusParamMemory?.(prm.dataset.ref); }
+    else if (co && V.tab === 'coms') V.areaFocus = { kind: 'com', id: co.dataset.ref };
+    syncFocus();
+    const page = e.target.closest('.page');
+    let h = e.target.closest('[data-help]');
+    if (h === page) h = null;
+    const onElement = e.target.closest('.param, .separator, .block, .btn-row, .grid-cell');
+    if (h) V.help = h.dataset.help;
+    else if (!onElement) { const ph = ctx.pageHelp(area); if (ph) V.help = ph; }
+    ctx.renderProps();
+    ctx.renderHelpPane();
+  }
+
+  function syncFocus() {
+    const V = ctx.S ? activeView() : null;
+    if (!V || V.areaFocus === undefined) return false;
+    const f = V.areaFocus ?? null;
+    if (ctx.S.focus === f) return false;
+    ctx.S.focus = f;
+    return true;
+  }
+
+  function noteAreaContext(area) {
+    const V = areaView(area);
+    if (!V || V.areaFocus === undefined) return false;
+    const key = `${V.tab}|${V.tab === 'params' ? V.selected?.params ?? '' : V.tab === 'coms' ? V.selected?.coms ?? '' : ''}`;
+    if (V.focusCtx === key) return false;
+    V.focusCtx = key;
+    if (!V.areaFocus) return false;
+    V.areaFocus = null;
+    return syncFocus();
+  }
+
+  function guardMemoryTab() {
+    if (!ctx.S) return;
+    const on = developerModeOn(ctx);
+    const changed = fallBackFromMemory(ctx.S, on);
+    fallBackFromMemory(ctx.S.split, on);
+    if (changed && mainShown()) document.querySelectorAll('.device-tabs button').forEach((x) => x.classList.toggle('active', x.dataset.tab === ctx.S.tab));
+  }
+
+  function renderTitle() {
+    if (!mainShown()) return;
+    $('#device-title').textContent = titleOf(ctx.S);
+    syncParamTools();
+  }
+
+  function titleOf(V) {
+    if (V.tab === 'assocs') return '';
+    const many = V === ctx.S ? ctx.multiDevices?.() : null;
+    const parts = [many ? appTitle(ctx.S) : ctx.S.label || appTitle(ctx.S)];
+    if (many) parts.unshift(tn(many.states.length, '1 Gerät', '{n} Geräte'));
+    if (V.tab === 'params') {
+      const multi = multiOf(V, flatPages(ctx.S.pages ?? []));
+      if (multi) parts.push(...commonPath(ctx.S.pages, multi).map((p) => p.title), '...');
+      else parts.push(...(findPath(ctx.S.pages ?? [], V.selected.params) ?? []).map((p) => p.title));
+    }
+    else if (V.tab === 'coms') {
+      parts.push(t('Kommunikationsobjekte'));
+    } else if (V.tab === 'memory') {
+      parts.push(t('Speicher'));
+      const seg = ctx.S.model.segments?.find((s) => s.id === V.mem.seg);
+      if (seg) parts.push(seg.name);
+    } else parts.push(t('Kanäle'));
+    return parts.map(singleLine).reduce((acc, p, i) => (i === 0 ? p : p ? `${acc} > ${p}` : `${acc} >`), '');
+  }
+
+  function memoryTools() {
+    const bar = document.querySelector('#device > .device-titlebar');
+    if (!bar) return null;
+    let mt = bar.querySelector('#mem-tools');
+    if (!mt) { mt = el('span', 'param-tools', { id: 'mem-tools', hidden: '' }); bar.append(mt); }
+    return mt;
+  }
+
+  function renderMainContent() {
+    if (!mainShown()) return;
+    const host = $('#content');
+    if (ctx.S.tab !== 'memory') releaseMemory(host);
+    const mt = memoryTools();
+    if (mt && ctx.S.tab !== 'memory') mt.hidden = true;
+    if (ctx.S.tab === 'assocs') ctx.renderTunnelAssocs?.(host);
+    else if (ctx.S.tab === 'params') ctx.renderParamsContent(host, 'main');
+    else if (ctx.S.tab === 'coms') ctx.renderComsContent();
+    else if (ctx.S.tab === 'memory') {
+      ctx.followParamMemory?.(ctx.S.mem);
+      renderMemory(host, ctx.S.model, ctx.S.values, ctx.S.mem, () => render(true), { charset: deviceCharset(ctx), actions: ctx.memoryActions?.(ctx.S), check: memoryCheck(ctx), tools: mt, search: ctx.S.search ?? '' });
+    } else ctx.renderChannelsContent();
+  }
+
+  function syncTunnelTabs() {
+    const nav = document.querySelector('.device-tabs');
+    if (!nav || !ctx.S) return;
+    const tun = mainShown() ? ctx.tunnelOf?.(ctx.S) ?? null : null;
+    if (tun && !tun.noBus && !nav.querySelector('button[data-tab="assocs"]')) {
+      const b = el('button', '', { role: 'tab', 'data-tab': 'assocs', title: t('Assoziationen') }, el('span', 'mdi mdi-link-variant'), el('span', '', { text: t('Assoziationen') }), el('span', 'tab-badge', { id: 'badge-assocs' }));
+      nav.prepend(b);
+      b.addEventListener('click', () => {
+        ctx.S.tab = 'assocs';
+        ctx.S.highlightCo = null;
+        ctx.setActiveArea('main');
+        render();
+      });
+    }
+    nav.classList.toggle('is-tunnel', !!tun);
+    for (const b of nav.querySelectorAll('button[data-tab]')) b.hidden = tun ? !(tun.noBus ? ['params'] : ['assocs', 'params']).includes(b.dataset.tab) : b.dataset.tab === 'assocs' || (b.dataset.tab === 'memory' && !developerModeOn(ctx));
+    if (tun) {
+      const key = `${tun.dv.id}:${tun.index}`;
+      if (ctx.S.tunnelTabFor !== key) {
+        if (ctx.S.tabBeforeTunnel === undefined && ctx.S.tab !== 'assocs') ctx.S.tabBeforeTunnel = ctx.S.tab;
+        ctx.S.tunnelTabFor = key;
+        ctx.S.tab = tun.count && !tun.noBus ? 'assocs' : 'params';
+      } else if ((ctx.S.tab !== 'assocs' || tun.noBus) && ctx.S.tab !== 'params') ctx.S.tab = 'params';
+    } else if (ctx.S.tunnelTabFor !== undefined) {
+      delete ctx.S.tunnelTabFor;
+      if (ctx.S.tab === 'assocs' || ctx.S.tabBeforeTunnel !== undefined) ctx.S.tab = ctx.S.tabBeforeTunnel ?? 'params';
+      delete ctx.S.tabBeforeTunnel;
+    }
+    document.querySelectorAll('.device-tabs button').forEach((x) => x.classList.toggle('active', x.dataset.tab === ctx.S.tab));
+  }
+
+  let searchSig = null;
+  function syncSearch() {
+    const box = ctx.deviceSearch;
+    if (!box?.update) return;
+    const kind = { coms: 'coms', params: 'pages', channels: 'channels', assocs: 'channels', memory: 'memory' }[ctx.S.tab];
+    const pl = ctx.projectLinks?.() ?? null;
+    const gaStyle = pl?.gaStyle;
+    const sig = `${kind}|${pl ? 1 : 0}|${gaStyle ?? ''}`;
+    if (sig === searchSig) return;
+    searchSig = sig;
+    box.update({ ...deviceSearchSpec(kind, { project: !!pl }), gaStyle });
+  }
+
+  function render(keepScroll, resetArea = 'main', only = null) {
+    const st = ctx.S;
+    renderNow(keepScroll, resetArea, only);
+    if (st?.model) syncAssignStatus(st, ctx.setStatus);
+    if (st?.model) ctx.onDeviceValuesChanged?.(st);
+  }
+  function renderNow(keepScroll, resetArea, only) {
+    if (!ctx.S.model) return;
+    guardMemoryTab();
+    ctx.memo.changed = new Map();
+    const main = mainShown() && only !== 'split';
+    const split = only !== 'main';
+    if (!main) {
+      if (split && splitShown()) {
+        if (ctx.S.split.tab === 'memory') ctx.followParamMemory?.(ctx.S.split.mem);
+        ctx.renderSplit(keepScroll || resetArea !== 'split');
+        ctx.paintHighlights('split');
+      }
+      return;
+    }
+    syncTunnelTabs();
+    syncSearch();
+    const content = $('#content');
+    const top = content.scrollTop;
+    const left = content.scrollLeft;
+    const treeTop = $('#tree').scrollTop;
+    if (ctx.S.tab === 'memory') ctx.followParamMemory?.(ctx.S.mem);
+    if (split && splitShown() && ctx.S.split.tab === 'memory') ctx.followParamMemory?.(ctx.S.split.mem);
+    ctx.renderTree();
+    renderMainContent();
+    if (noteAreaContext('main')) ctx.renderProps();
+    if (split) ctx.renderSplit(keepScroll || resetArea !== 'split');
+    renderTitle();
+    ctx.renderHelpPane();
+    sidebar().hidden = !HAS_TREE.has(ctx.S.tab);
+    const title = $('#device-title');
+    (title.closest('.device-titlebar') ?? title).hidden = !splitShown() && (ctx.S.tab === 'channels' || ctx.S.tab === 'assocs');
+    syncParamTools();
+    $('#badge-channels').textContent = String(ctx.buildChannels().length);
+    const tun = ctx.tunnelOf?.(ctx.S);
+    const badge = $('#badge-assocs');
+    if (badge) badge.textContent = tun ? String(tun.count) : '';
+    $('#badge-coms').textContent = comBadge(ctx.S, ctx.countComs(ctx.S.model.dynamic));
+    if (keepScroll || resetArea !== 'main') { content.scrollTop = top; content.scrollLeft = left; $('#tree').scrollTop = treeTop; } else content.scrollTop = 0;
+    if (ctx.S.revealCo) { const id = ctx.S.revealCo; ctx.S.revealCo = null; centerRow([...content.querySelectorAll('tr[data-ref]')].find((r) => r.dataset.ref === id)); }
+    ctx.paintHighlights(split ? null : 'main');
+    markAreas();
+  }
+
+  const syncAssignNote = () => syncAssignStatus(ctx.S, ctx.setStatus);
+  return { syncAssignNote, showDevice, guardMemoryTab, syncTunnelTabs, syncSearch, syncDeviceTools, renderTitle, titleOf, syncToolsOf, syncParamTools, mainState, render, renderMainContent, mainShown, splitShown, areaHosts, areaView, activeArea, activeView, setActiveArea, syncFocus, noteAreaContext, contentFocus };
+}

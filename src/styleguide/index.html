@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="de" class="sg-page">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-eval'; worker-src 'self' data:; connect-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
+  <title>OpenKNX Editor und Viewer – Musterseite</title>
+  <link rel="icon" type="image/svg+xml" href="../editor/web/icons/tool-favicon.svg">
+  <link rel="stylesheet" href="../shared/assets/vendor/mdi/css/materialdesignicons.min.css">
+  <link rel="stylesheet" href="../shared/design/openknx.css">
+  <link rel="stylesheet" href="styleguide.css">
+</head>
+<body>
+  <template id="sg-logo-mono"><img src="../shared/assets/logo-mono.svg" alt="" aria-hidden="true"></template>
+  <template id="sg-logo-img"><img class="shell-logo-img" src="../editor/web/icons/tool-logo.svg" alt="" aria-hidden="true"></template>
+  <nav id="sg-nav" class="sg-nav" aria-label="Abschnitte">
+    <div class="sg-nav-title"><span class="mdi mdi-view-quilt-outline" aria-hidden="true"></span> Musterseite</div>
+  </nav>
+  <main id="sg-main" class="sg-main">
+    <header class="sg-title">
+      <h1>OpenKNX Editor und Viewer – Designsystem</h1>
+      <p>Lebende Musterseite: jede Komponente aus <code>src/shared/design/components</code> mit den echten Modulen aus <code>src/shared/ui</code> in ihren Zuständen,
+        dazu die Tokens aus <code>src/shared/design/tokens.css</code>. Anlehnung an die ETS6, Beschreibung in <code>src/shared/design/DESIGN.md</code> (Index) und <code>src/shared/design/komponenten/</code>.</p>
+    </header>
+  </main>
+  <script type="module" src="main.js"></script>
+</body>
+</html>

@@ -1,0 +1,174 @@
+import { t } from './i18n.js';
+import { createToolMenu } from './tool-menu.js';
+import { createSearchBuilder } from './search-builder.js';
+import { compileQuery } from '../core/search-query.js';
+import { viewStorage } from '../platform/view-storage.js';
+
+export const SEARCH_DELAY_MS = 150;
+export const SEARCH_DELAY_MIN_ROWS = 250;
+export const searchDelayFor = (rows) => (rows >= SEARCH_DELAY_MIN_ROWS ? SEARCH_DELAY_MS : 0);
+
+export function createSearchBox(box, { onChange = () => {}, value, history: keep = true, fields, gaStyle, builder: withBuilder = true, named = true, delay = 0 } = {}) {
+  let props = { onChange, fields, gaStyle, builder: withBuilder, named };
+  const ac = new AbortController();
+  const on = (target, type, fn) => target.addEventListener(type, fn, { signal: ac.signal });
+
+  const input = box.querySelector('input');
+  const key = 'openknx.search.' + (box.dataset.history || input.id);
+  const menu = createToolMenu();
+  const field = document.createElement('span');
+  field.className = 'search-field';
+  const icon = document.createElement('span');
+  icon.className = 'search-icon mdi mdi-magnify';
+  const clear = document.createElement('button');
+  clear.type = 'button'; clear.className = 'search-clear'; clear.title = t('Suche löschen'); clear.hidden = true;
+  clear.innerHTML = '<span class="mdi mdi-close"></span>';
+  const drop = document.createElement('button');
+  drop.type = 'button'; drop.className = 'search-drop'; drop.title = t('Letzte Suchbegriffe'); drop.tabIndex = -1;
+  drop.innerHTML = '<span class="mdi mdi-chevron-down"></span>';
+  input.replaceWith(field);
+  field.append(icon, input, clear);
+  box.append(field, drop);
+
+  const history = () => { if (!keep) return []; try { const h = JSON.parse(viewStorage().getItem(key) || '[]'); return Array.isArray(h) ? h.filter((x) => typeof x === 'string') : []; } catch { return []; } };
+  const fill = () => { drop.disabled = !history().length; };
+  const hasPrivateTerm = () => {
+    const priv = props.named === false ? [] : (props.fields ?? []).filter((f) => f.history === false).map((f) => f.key);
+    if (!priv.length) return false;
+    return compileQuery(input.value, props.fields, { gaStyle: props.gaStyle, named: true }).terms.some((x) => priv.includes(x.field));
+  };
+  const remember = () => {
+    const v = input.value.trim();
+    if (!v || !keep || hasPrivateTerm()) return;
+    const h = [v, ...history().filter((x) => x !== v)].slice(0, 10);
+    try { viewStorage().setItem(key, JSON.stringify(h)); } catch { }
+    fill();
+  };
+  const show = () => { box.classList.toggle('is-active', !!input.value.trim()); clear.hidden = !input.value; };
+  let baseTitle = null;
+  let regexMsg = null;
+  let extMsg = null;
+  const paint = () => {
+    const msg = regexMsg ?? extMsg;
+    if (msg) {
+      if (baseTitle === null) baseTitle = input.getAttribute('title') ?? '';
+      input.title = msg;
+    } else if (baseTitle !== null) {
+      if (baseTitle) input.title = baseTitle; else input.removeAttribute('title');
+      baseTitle = null;
+    }
+    box.classList.toggle('is-invalid', !!msg);
+  };
+  const check = () => {
+    const fieldsOn = props.fields?.length > 0;
+    const query = fieldsOn ? compileQuery(input.value, props.fields, { gaStyle: props.gaStyle, named: props.named !== false }) : null;
+    const bad = query?.errors?.[0];
+    regexMsg = bad ? t('Ungültiger regulärer Ausdruck: {term}', { term: bad.term }) : null;
+    paint();
+    return query;
+  };
+  let timer = null;
+  const cancel = () => { if (timer !== null) { clearTimeout(timer); timer = null; } };
+  const changed = () => { cancel(); show(); const query = check(); if (query) props.onChange(input.value, query); else props.onChange(input.value); };
+  const typed = () => {
+    const wait = typeof delay === 'function' ? delay() : delay;
+    if (!(wait > 0)) { changed(); return; }
+    cancel(); show(); check();
+    timer = setTimeout(() => { timer = null; changed(); }, wait);
+  };
+  const flush = () => { if (timer !== null) changed(); };
+  on(input, 'input', typed);
+  on(input, 'change', () => { flush(); remember(); });
+  let pressed = false;
+  let blurred = false;
+  const UP = ['pointerup', 'pointercancel'];
+  const onUp = () => {
+    for (const ev of UP) document.removeEventListener(ev, onUp, true);
+    pressed = false;
+    if (blurred) { blurred = false; setTimeout(flush, 0); }
+  };
+  const stopWatch = () => document.removeEventListener('pointerdown', onDown, true);
+  function onDown(e) {
+    if (!input.isConnected) { stopWatch(); return; }
+    if (input.contains(e.target)) return;
+    pressed = true;
+    for (const ev of UP) document.addEventListener(ev, onUp, { capture: true, signal: ac.signal });
+  }
+  const watch = () => document.addEventListener('pointerdown', onDown, { capture: true, signal: ac.signal });
+  on(input, 'focus', watch);
+  if (document.activeElement === input) watch();
+  on(input, 'blur', () => {
+    stopWatch();
+    if (pressed) blurred = true; else flush();
+  });
+  const openMenu = (focus = false) => {
+    const items = history().map((v) => ({ kind: v, label: v, icon: 'history' }));
+    if (!items.length) return;
+    menu.open({ items, anchor: box, owner: drop, minWidth: box.getBoundingClientRect().width, cls: 'search-menu', focus,
+      onPick: (v) => { input.value = v; changed(); remember(); input.focus(); } });
+  };
+  on(input, 'keydown', (e) => {
+    if (e.defaultPrevented) return;
+    if (e.key === 'Escape') { input.value = ''; changed(); }
+    if (e.key === 'Enter') { flush(); remember(); }
+    if (e.key === 'ArrowDown' && !menu.isOpen()) { e.preventDefault(); openMenu(true); }
+  });
+  on(clear, 'click', () => { input.value = ''; changed(); input.focus(); });
+  on(drop, 'click', () => { if (menu.isOpen(drop)) menu.close(); else { input.focus(); openMenu(); } });
+  fill();
+
+  let builder = null;
+  let helpBtn = null;
+  const applyText = (text) => { input.value = text; changed(); remember(); input.focus(); };
+  const toggleBuilder = () => {
+    builder ??= createSearchBuilder();
+    if (builder.isOpen()) { builder.close(); return; }
+    builder.open({ anchor: box, owner: helpBtn, fields: props.fields, gaStyle: props.gaStyle, text: input.value, onApply: applyText, restoreFocus: input });
+  };
+  const syncHelp = () => {
+    const want = props.fields?.length > 0 && props.builder !== false;
+    box.classList.toggle('has-help', want);
+    if (want && !helpBtn) {
+      helpBtn = document.createElement('button');
+      helpBtn.type = 'button'; helpBtn.className = 'search-help'; helpBtn.title = t('Suche zusammenstellen'); helpBtn.tabIndex = 0;
+      helpBtn.setAttribute('aria-haspopup', 'dialog');
+      helpBtn.innerHTML = '<span class="mdi mdi-filter-variant"></span>';
+      helpBtn.addEventListener('click', toggleBuilder, { signal: ac.signal });
+      drop.before(helpBtn);
+    } else if (!want && helpBtn) {
+      builder?.close();
+      helpBtn.remove(); helpBtn = null;
+    }
+    check();
+  };
+  syncHelp();
+
+  const set = (v) => { cancel(); input.value = v ?? ''; show(); check(); };
+  if (value !== undefined) set(value);
+
+  return {
+    set,
+    flush,
+    setError(text) { extMsg = text || null; paint(); },
+    update(next = {}) {
+      if (next.onChange) props = { ...props, onChange: next.onChange };
+      if ('fields' in next || 'gaStyle' in next || 'builder' in next || 'named' in next) {
+        props = { ...props, ...('fields' in next && { fields: next.fields }), ...('gaStyle' in next && { gaStyle: next.gaStyle }), ...('builder' in next && { builder: next.builder }), ...('named' in next && { named: next.named }) };
+        syncHelp();
+      }
+      if ('value' in next) set(next.value);
+    },
+    destroy() {
+      ac.abort();
+      cancel();
+      extMsg = null;
+      menu.destroy();
+      builder?.destroy();
+      props = { ...props, fields: undefined };
+      syncHelp();
+      field.replaceWith(input);
+      drop.remove();
+      box.classList.remove('is-active', 'is-invalid', 'has-help');
+    },
+  };
+}

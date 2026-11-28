@@ -1,0 +1,318 @@
+
+import fs from 'node:fs';
+import { setImmediate as nextTurn } from 'node:timers/promises';
+import { renameSync, writeFileDurable } from '../fs-retry.js';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import AdmZip from 'adm-zip';
+import { readKnxprod, localize, appLang } from '../../../shared/core/knxprod.js';
+import { checkProductSchemaOld } from './product-schema-old.js';
+import {
+  readMeta, metaFields, metaStale, ownAppsOnly, rebuiltEntry, findSameVersion, latestStateIndex, movedAt, stateAt, entrySummary, conflictSummary, supersededBy, supersedesFor, remapState,
+} from '../../../shared/core/meta.js';
+import { forApps } from '../../../shared/core/knxproj-products.js';
+import { checkKnxprodFile } from '../knxproj/check.js';
+import { checkZipLimits } from '../zip-limits.js';
+import { StoreError } from './projects.js';
+import { N_ } from '../../../shared/core/i18n.js';
+import { dataLayout } from '../../../shared/repo/data-layout.mjs';
+import { readJsonState, unreadableError } from './read-safe.js';
+
+const CACHE_MAX = 4;
+
+export function createCatalog({ dataDir, stateStore }) {
+  if (!dataDir) throw new Error('createCatalog: dataDir fehlt');
+  const { products: PROD_DIR, catalogIndex: INDEX_FILE, catalogBak: INDEX_BAK } = dataLayout(dataDir).shared;
+
+  fs.mkdirSync(PROD_DIR, { recursive: true });
+
+  const readIndexFile = (file) => readJsonState(file, Array.isArray);
+
+  function loadIndex(log = console.error) {
+    const f = readIndexFile(INDEX_FILE);
+    if (f.state === 'ok') return { list: f.data, blocked: false };
+    if (f.state === 'none') return { list: [], blocked: false, none: true };
+    if (f.state === 'io') {
+      log(`catalog.json ist gerade nicht lesbar (${f.error?.code ?? 'E/A-Fehler'}) – der Katalog wird nicht verändert.`);
+      return { list: [], blocked: true };
+    }
+    const b = readIndexFile(INDEX_BAK);
+    if (b.state === 'ok') { log(`catalog.json ist unlesbar – es gilt die Sicherung ${path.basename(INDEX_BAK)}.`); return { list: b.data, blocked: false }; }
+    log('catalog.json ist unlesbar und es gibt keine lesbare Sicherung – der Katalog wird nicht verändert.');
+    return { list: [], blocked: true };
+  }
+  const start = loadIndex();
+  let blocked = start.blocked;
+  let index = start.list;
+  const cache = new Map();
+  const DELETE_MARK = /^([0-9a-f]{16})\.knxprod\.delete$/;
+  const pendingDelete = new Set();
+  function sweepOrphans() {
+    if (blocked) return;
+    let names;
+    try { names = fs.readdirSync(PROD_DIR); } catch { names = []; }
+    const marked = new Set([...pendingDelete, ...names.map((n) => DELETE_MARK.exec(n)?.[1]).filter(Boolean)]);
+    if (!marked.size) return;
+    const disk = readIndexFile(INDEX_FILE);
+    if (disk.state !== 'ok') return;
+    const known = new Set([...disk.data, ...index].map((p) => p?.id));
+    for (const id of marked) {
+      const mark = path.join(PROD_DIR, `${id}.knxprod.delete`);
+      try {
+        if (!known.has(id)) fs.rmSync(path.join(PROD_DIR, `${id}.knxprod`), { force: true });
+        fs.rmSync(mark, { force: true });
+        pendingDelete.delete(id);
+      } catch (e) { console.error('Verwaiste Produktdatei weiterhin nicht gelöscht', id, e?.message ?? e); }
+    }
+  }
+  const ioUnreadable = () => unreadableError('catalogIoUnreadable', N_('Der globale Katalog (catalog.json) ist gerade nicht lesbar – es wurde nichts geändert. Bitte später erneut versuchen.'));
+
+  function refresh() {
+    if (!blocked) return;
+    const next = loadIndex(() => {});
+    if (next.blocked) return;
+    if (next.none && fs.existsSync(INDEX_BAK)) return;
+    index = next.list;
+    cache.clear();
+    blocked = false;
+  }
+  function assertWritable() {
+    refresh();
+    const f = readIndexFile(INDEX_FILE);
+    if (f.state === 'io') throw ioUnreadable();
+    if (blocked) throw new StoreError(500, N_('Der globale Katalog (catalog.json) ist unlesbar – es wird nichts gespeichert, um ihn nicht zu überschreiben. Bitte die Datei im Datenordner reparieren oder catalog.bak.json als catalog.json zurückkopieren.'), { code: 'catalogUnreadable' });
+  }
+  function mutating(fn) {
+    const snapshot = structuredClone(index);
+    try { return fn(); } catch (e) { index = snapshot; cache.clear(); throw e; }
+  }
+  function saveIndex(list = index) {
+    const before = readIndexFile(INDEX_FILE);
+    if (before.state === 'io') throw ioUnreadable();
+    writeFileDurable(INDEX_FILE + '.tmp', JSON.stringify(list, null, 2));
+    if (before.state === 'ok') fs.copyFileSync(INDEX_FILE, INDEX_BAK);
+    renameSync(INDEX_FILE + '.tmp', INDEX_FILE);
+  }
+
+  function settleStates(targetPid, toApp, from) {
+    if (!stateStore) return;
+    const parts = [{ pid: targetPid, app: toApp }, ...from];
+    const states = parts.map((x) => stateStore.getState(x.pid, x.app));
+    const win = latestStateIndex(states);
+    if (win <= 0) return;
+    const winner = parts[win];
+    const own = states[0];
+    if (own && !winner.dropped) return;
+    stateStore.putState(targetPid, toApp, remapState(states[win], winner.app, toApp), { at: movedAt(states) });
+    if (own) stateStore.putState(winner.pid, winner.app, remapState(own, toApp, winner.app), { at: stateAt(own) });
+  }
+
+  function addProduct(buffer, fileName, opts = {}) {
+    assertWritable();
+    const r = mutating(() => addProductRaw(buffer, fileName, opts));
+    sweepOrphans();
+    return r;
+  }
+  function addProductRaw(buffer, fileName, { overwrite = false, onlyOwnApps = false, derivedFrom = null } = {}) {
+    const id = crypto.createHash('sha1').update(buffer).digest('hex').slice(0, 16);
+    const existing = index.find((p) => p.id === id);
+    if (existing) {
+      if (!overwrite) return { entry: existing, isNew: false, conflict: { identical: true, entries: [entrySummary(existing)] } };
+      existing.file = fileName;
+      existing.added = new Date().toISOString();
+      saveIndex();
+      return { entry: existing, isNew: false, replaced: [] };
+    }
+    const newer = !overwrite && supersededBy(index, id);
+    if (newer) return { entry: newer, isNew: false, superseded: { entries: [entrySummary(newer)] } };
+
+    checkZipLimits(buffer);
+    const check = checkKnxprodFile(buffer);
+    const zip = new AdmZip(buffer);
+    const apps = readKnxprod(buffer);
+    const all = metaFields(readMeta(zip), apps);
+    const fields = onlyOwnApps ? forApps(all) : all;
+    checkProductSchemaOld(fields.schema);
+    const same = findSameVersion(index, fields, id);
+    if (same.length && !overwrite) return { entry: null, isNew: false, conflict: { identical: false, entries: same.map(conflictSummary) } };
+
+    const prodFile = path.join(PROD_DIR, id + '.knxprod');
+    writeFileDurable(prodFile + '.tmp', buffer);
+    renameSync(prodFile + '.tmp', prodFile);
+    let entry;
+    const replaced = [];
+    const dropped = [];
+    let settleMoves = new Map();
+    try {
+      entry = { id, file: fileName, size: buffer.length, added: new Date().toISOString(), ...fields, ...(derivedFrom && { derivedFrom }) };
+      index.push(entry);
+      const moves = new Map();
+      for (const { entry: old, pairs, covered } of same) {
+        for (const [fromApp, toApp] of pairs) {
+          if (!moves.has(toApp)) moves.set(toApp, []);
+          moves.get(toApp).push({ pid: old.id, app: fromApp, dropped: !!covered });
+        }
+        if (!covered) continue;
+        index = index.filter((p) => p.id !== old.id);
+        cache.delete(old.id);
+        replaced.push({ from: old.id, to: id, apps: pairs });
+        dropped.push(old);
+      }
+      const supersedes = supersedesFor(dropped, id);
+      if (supersedes) entry.supersedes = supersedes;
+      saveIndex();
+      settleMoves = moves;
+    } catch (e) { fs.rmSync(prodFile, { force: true }); throw e; }
+    for (const [toApp, from] of settleMoves) {
+      try { settleStates(id, toApp, from); } catch (e) { console.error('Gerätestände nicht umgezogen', id, toApp, e?.message ?? e); }
+    }
+    for (const old of dropped) {
+      try { fs.rmSync(path.join(PROD_DIR, old.id + '.knxprod'), { force: true }); } catch (e) { console.error('Alte Produktdatei nicht gelöscht', old.id, e?.message ?? e); }
+    }
+    remember(id, { apps, zip });
+    return { entry, isNew: true, replaced, check };
+  }
+
+  function remember(id, parsed) {
+    cache.delete(id);
+    cache.set(id, parsed);
+    while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
+  }
+
+  function getProduct(id) {
+    refresh();
+    if (cache.has(id)) { const p = cache.get(id); remember(id, p); return p; }
+    if (!index.some((p) => p.id === id)) return null;
+    const file = path.join(PROD_DIR, id + '.knxprod');
+    if (!fs.existsSync(file)) return null;
+    const buffer = fs.readFileSync(file);
+    const parsed = { apps: readKnxprod(buffer), zip: new AdmZip(buffer) };
+    remember(id, parsed);
+    return parsed;
+  }
+
+  function getTemplate(id, appId, lang) {
+    const p = getProduct(id);
+    if (!p) return null;
+    p.localizedTemplates ??= new Map();
+    const raw = p.apps.find((a) => a.id === appId);
+    if (!raw) return null;
+    const l = appLang(raw, lang);
+    const key = `${appId}/${l}`;
+    let tpl = p.localizedTemplates.get(key);
+    if (!tpl) p.localizedTemplates.set(key, tpl = localize(raw, l));
+    return tpl;
+  }
+
+  function getFile(id) {
+    refresh();
+    if (!index.some((p) => p.id === id)) return null;
+    try { return fs.readFileSync(path.join(PROD_DIR, id + '.knxprod')); } catch { return null; }
+  }
+
+  function listProducts() { refresh(); return index; }
+  function getEntry(id) { refresh(); return index.find((p) => p.id === id) ?? null; }
+
+  function removeProduct(id) {
+    assertWritable();
+    const removed = mutating(() => {
+      const before = index.length;
+      index = index.filter((p) => p.id !== id);
+      if (index.length === before) return false;
+      saveIndex();
+      return true;
+    });
+    if (!removed) return false;
+    cache.delete(id);
+    try {
+      fs.rmSync(path.join(PROD_DIR, id + '.knxprod'), { force: true });
+      sweepOrphans();
+    } catch (e) {
+      console.error('Produktdatei nicht gelöscht', id, e?.message ?? e);
+      pendingDelete.add(id);
+      try { fs.writeFileSync(path.join(PROD_DIR, `${id}.knxprod.delete`), ''); } catch { }
+    }
+    return true;
+  }
+
+  const rebuild = { rebuilding: false, done: 0, total: 0, failed: 0 };
+  let rebuildRun = null;
+  let rebuildStopped = false;
+  const rebuildStatus = () => ({ ...rebuild });
+
+  function rebuildStale({ onProgress = null, log = console.log } = {}) {
+    if (!rebuildRun) {
+      rebuildStopped = false;
+      rebuildRun = runRebuild(onProgress, log).finally(() => { rebuildRun = null; });
+    }
+    return rebuildRun;
+  }
+  function stopRebuild() {
+    rebuildStopped = true;
+    return rebuildRun ?? Promise.resolve(null);
+  }
+
+  async function runRebuild(onProgress, log) {
+    refresh();
+    const stale = blocked ? [] : index.filter(metaStale).map((e) => e.id);
+    Object.assign(rebuild, { rebuilding: stale.length > 0, done: 0, total: stale.length, failed: 0 });
+    if (!stale.length) return { ...rebuild, written: false, ms: 0 };
+    const t0 = performance.now();
+    let last = 0;
+    const report = (force = false) => {
+      const now = performance.now();
+      if (!onProgress || (!force && now - last < 250)) return;
+      last = now;
+      try { onProgress(rebuildStatus()); } catch { }
+    };
+    report(true);
+    const fresh = new Map();
+    for (const id of stale) {
+      await nextTurn();
+      if (rebuildStopped) break;
+      const cur = index.find((e) => e.id === id);
+      if (cur && metaStale(cur)) {
+        try {
+          const buffer = await fs.promises.readFile(path.join(PROD_DIR, id + '.knxprod'));
+          const all = metaFields(readMeta(new AdmZip(buffer)), readKnxprod(buffer, { assets: false }));
+          fresh.set(id, ownAppsOnly(cur) ? forApps(all) : all);
+        } catch (e) {
+          rebuild.failed++;
+          console.error('Kurzfassung nicht neu abgeleitet, der Eintrag bleibt unverändert', id, e?.message ?? e);
+        }
+      }
+      rebuild.done++;
+      report();
+    }
+    let written = false;
+    if (fresh.size && !rebuildStopped) {
+      try {
+        assertWritable();
+        written = mutating(() => {
+          let n = 0;
+          const next = index.map((e) => {
+            const f = fresh.get(e.id);
+            if (!f || !metaStale(e)) return e;
+            n++;
+            return rebuiltEntry(e, f);
+          });
+          if (!n) return false;
+          index = next;
+          saveIndex();
+          return true;
+        });
+      } catch (e) {
+        console.error('Katalogindex nach dem Neuaufbau nicht gespeichert – alles bleibt wie vorher, der nächste Start versucht es erneut', e?.message ?? e);
+      }
+    }
+    const ms = Math.round(performance.now() - t0);
+    rebuild.rebuilding = false;
+    report(true);
+    if (written) log(`Katalog: ${fresh.size} Kurzfassungen aus den Produktdateien neu abgeleitet (${ms} ms${rebuild.failed ? `, ${rebuild.failed} unverändert` : ''})`);
+    return { ...rebuild, written, ms };
+  }
+
+  sweepOrphans();
+
+  return { addProduct, getProduct, getTemplate, getFile, getEntry, listProducts, removeProduct, rebuildStale, rebuildStatus, stopRebuild };
+}
