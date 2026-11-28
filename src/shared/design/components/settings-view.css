@@ -55,7 +55,7 @@
 .settings-keyring-entry-name { flex: none; min-width: 120px; color: var(--color-text); }
 .settings-keyring-entry-details { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-muted); }
 .settings-keyring-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.settings-keyring-bar { border: 1px solid var(--color-border-tab); overflow-x: auto; }
+.settings-keyring-bar { border: 1px solid var(--color-border-tab); }
 .settings-keyring-bar .tool-sep { align-self: flex-start; margin-top: 5px; }
 .settings-keyring-bar .cat-toolbar { flex: none; }
 .settings-master { grid-column: 1 / -1; }

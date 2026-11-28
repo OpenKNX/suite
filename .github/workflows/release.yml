@@ -179,6 +179,7 @@ jobs:
       SOURCE_DATE_EPOCH: ${{ needs.pruefen.outputs.epoch }}
       WERKZEUG: ${{ matrix.werkzeug }}
       SCHALTER: ${{ matrix.schalter }}
+      KPS_SCHALTER: ${{ matrix.werkzeug == 'devices' && matrix.plattform == 'windows' && '--kps-vorhanden' || '' }}
     steps:
       - name: Quellen holen
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -217,6 +218,23 @@ jobs:
           name: app-stufe-${{ matrix.werkzeug }}
           path: build/app-stufen/${{ matrix.werkzeug }}
 
+      - name: Zugang zu OpenKNX/kps (GitHub App, nur Devices · Windows)
+        id: kps-token
+        if: matrix.werkzeug == 'devices' && matrix.plattform == 'windows'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        with:
+          app-id: ${{ secrets.KPS_APP_ID }}
+          private-key: ${{ secrets.KPS_APP_KEY }}
+          owner: OpenKNX
+          repositories: kps
+          permission-contents: read
+
+      - name: kps.exe holen (nur Devices · Windows)
+        if: matrix.werkzeug == 'devices' && matrix.plattform == 'windows'
+        env:
+          GH_TOKEN: ${{ steps.kps-token.outputs.token }}
+        run: node scripts/devices/kps-holen.mjs
+
       - name: Ressourcen des Runners (vor dem Bau)
         run: |
           nproc
@@ -224,7 +242,7 @@ jobs:
           df -h .
 
       - name: ${{ matrix.titel }} für ${{ matrix.ziel }} packen (eine Zip)
-        run: node "scripts/${WERKZEUG}/build-desktop.mjs" --aus-stufe "build/app-stufen/${WERKZEUG}" $SCHALTER --nur-zips
+        run: node "scripts/${WERKZEUG}/build-desktop.mjs" --aus-stufe "build/app-stufen/${WERKZEUG}" $SCHALTER --nur-zips $KPS_SCHALTER
 
       - name: Ressourcen des Runners (nach dem Bau)
         if: always()
@@ -261,6 +279,15 @@ jobs:
           if [ -n "$fremd" ] || [ -z "$eintraege" ]; then echo "Falscher Inhalt in $zip (erwartet: $erwartet):"; echo "$eintraege" | head -n 5; exit 1; fi
           if [ "$ART" = "AppImage" ]; then
             unzip -Z "$zip" | grep -q '^-rwxr-xr-x' || { echo "AppImage nicht 0755:"; unzip -Z "$zip"; exit 1; }
+          fi
+          if [ "$WERKZEUG" = "devices" ]; then
+            if [ "$ART" = "exe" ]; then
+              kps="build/tmp/devices-desktop/win-unpacked/resources/kps.exe"
+              if [ ! -f "$kps" ] || [ "$(head -c 2 "$kps")" != "MZ" ]; then echo "kps.exe fehlt in der Windows-Fassung ($kps)"; exit 1; fi
+            else
+              fremd_kps="$(find build/tmp/devices-desktop -iname kps.exe 2>/dev/null)"
+              if [ -n "$fremd_kps" ] || echo "$eintraege" | grep -qi 'kps.exe'; then echo "kps.exe darf nur in der Windows-Fassung liegen"; exit 1; fi
+            fi
           fi
 
       - name: Zip als Artefakt hochladen
@@ -426,6 +453,7 @@ jobs:
             scripts/shared/release-notes.mjs
             src/shared/desktop-kit
             src/shared/repo/main.mjs
+            RELEASE_NOTES.md
           sparse-checkout-cone-mode: false
 
       - name: Die neun Zips holen (eine je Werkzeug und Plattform)

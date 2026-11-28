@@ -11,6 +11,7 @@ th.sortable { cursor: pointer; user-select: none; }
 .col-table { border-collapse: separate; border-spacing: 0; width: 100%; min-width: 100%; }
 .col-table th.fill, .col-table td.fill { width: 100%; padding: 0; }
 .col-table .cv { overflow: hidden; white-space: pre; line-height: var(--line-height); }
+.col-table .is-shrink > .cv { text-overflow: ellipsis; }
 .col-table tbody td { vertical-align: top; padding: 4px var(--space-col-cell-pad-r) 0 var(--space-col-cell-pad-x); }
 .col-table .lead, .col-table thead th.lead { width: var(--size-col-lead-w); min-width: var(--size-col-lead-w); max-width: var(--size-col-lead-w); }
 .col-table td.lead .mdi { display: block; width: var(--size-icon); font-size: var(--size-icon); line-height: var(--size-icon); color: var(--color-accent); }
@@ -46,6 +47,7 @@ thead th.drop-after { box-shadow: inset -2px 0 var(--color-accent); }
 .col-menu-check.is-on { background: var(--color-menu-check-bg); border: 1px solid var(--color-menu-check-border); }
 .col-menu-check .mdi { font-size: var(--font-size-m); line-height: 14px; color: var(--color-text); }
 .col-menu-text { margin-left: 13px; line-height: var(--line-height); }
+.col-menu-virtual { flex: none; margin-left: auto; padding-left: 8px; font-size: var(--font-size-m); line-height: 14px; color: var(--color-text-muted); }
 .col-menu-sep { height: 1px; margin: 3px 0 3px 34px; background: var(--color-border-tab); }
 
 .col-table tbody td:has(.cell-select) > .cv { overflow: visible; }

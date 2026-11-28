@@ -11,7 +11,7 @@ export function createNavHistory({ limit = 50 } = {}) {
     record(hash, info = {}) {
       const cur = list[pos];
       const given = Object.fromEntries(Object.entries(info ?? {}).filter(([, v]) => v !== undefined));
-      const sameRegion = given.region == null || rj(given.region) === rj(cur?.region);
+      const sameRegion = given.region == null || cur?.region == null || rj(given.region) === rj(cur.region);
       if (cur && cur.hash === hash && sameRegion) { Object.assign(cur, given); return cur; }
       list = list.slice(0, pos + 1);
       const entry = { hash, ...given };

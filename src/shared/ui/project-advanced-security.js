@@ -13,6 +13,7 @@ import { saveBlob } from './catalog-view.js';
 import { certificateSerialText, fdskText, parseCertificate } from '../core/device-security.js';
 import { N_ } from '../core/i18n.js';
 import { projectOp, stepLabel as L } from './project-step.js';
+import { createToolbarFit } from './toolbar-fit.js';
 
 const STEP_CERT_ADDED = N_('Gerätezertifikat hinzugefügt');
 const STEP_CERT_REPLACED = N_('Gerätezertifikat ersetzt');
@@ -31,13 +32,16 @@ export function renderSecurityPage({ d, api, setStatus, renderProps, onProjectCh
   let alive = true;
   const menu = createContextMenu();
 
-  const btn = (action, icon, text, extra = {}) => el('button', 'tool-btn', { type: 'button', 'data-action': action, title: text, 'aria-label': text, ...extra }, el('span', `mdi mdi-${icon}`), el('span', '', { text }));
+  const btn = (action, icon, text, extra = {}) => el('button', 'tool-btn', { type: 'button', 'data-action': action, title: text, 'aria-label': text, ...extra }, el('span', `mdi mdi-${icon}`), el('span', 'tool-btn-text', { text }));
   const add = btn('cert-add', 'plus', t('Gerätezertifikat hinzufügen'));
   const remove = btn('cert-remove', 'delete-outline', t('Gerätezertifikat entfernen'));
   const exportBtn = btn('keyring-export', 'export', t('Schlüsselbund exportieren'));
   const importBtn = btn('keyring-import', 'import', t('Schlüsselbund importieren'));
   const file = el('input', '', { type: 'file', accept: '.knxkeys', hidden: '', 'data-action': 'keyring-file' });
-  const bar = el('div', 'cat-top project-adv-bar', {}, el('div', 'cat-toolbar', {}, add, remove, el('span', 'tool-sep'), exportBtn, importBtn, file));
+  const toolbar = el('div', 'cat-toolbar', {}, add, remove, el('span', 'tool-sep'), exportBtn, importBtn, file);
+  const bar = el('div', 'cat-top project-adv-bar', {}, toolbar);
+  [add.dataset.fitPrio, remove.dataset.fitPrio, importBtn.dataset.fitPrio, exportBtn.dataset.fitPrio] = ['3', '2', '1', '0'];
+  const toolFit = createToolbarFit(toolbar);
   const box = el('div', 'project-adv-table');
   const sel = createTableSelection(box, {
     attr: 'data-serial', multi: false,
@@ -198,5 +202,5 @@ export function renderSecurityPage({ d, api, setStatus, renderProps, onProjectCh
   });
   draw();
   load();
-  return { element, destroy() { alive = false; sel.destroy(); menu.destroy(); state.destroy(); table?.destroy(); table = null; element.remove(); } };
+  return { element, destroy() { alive = false; toolFit.destroy(); sel.destroy(); menu.destroy(); state.destroy(); table?.destroy(); table = null; element.remove(); } };
 }

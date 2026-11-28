@@ -15,6 +15,7 @@ import { filesChoice } from './files/files-model.js';
 import { createDeviceActions, createBusyKeys } from './device-actions.js';
 import { UPDATE_ICON, updateTitle, nodeTitle } from './devices-found.js';
 import { askChoice, notify } from './dialog-kit.js';
+import { createToolbarFit } from '../../shared/ui/toolbar-fit.js';
 import { wayStates, pingChoice, pingTargets, pingKeys } from './reachability.js';
 
 const REACH_DOT = { reachable: ['is-ok', 'circle'], unknown: ['is-unknown', 'circle-outline'], unreachable: ['is-down', 'circle'] };
@@ -70,7 +71,9 @@ export function createDevicesView({ host, store, contextHost = null, contextSep 
   };
   const usbSep = el('span', 'tool-sep');
   const nodeNow = () => (selected ? tree.byKey.get(selected) ?? null : null);
+  buttons.create.dataset.fitPrio = '1';
   toolsHost?.replaceChildren(buttons.usb, buttons.create, usbSep, buttons.pingKnx, buttons.pingIp);
+  const toolFit = toolsHost ? createToolbarFit(toolsHost, { grow: toolsHost.parentElement?.querySelector('.view-tools-host') ?? null }) : null;
 
   function openConsole(node) {
     if (!alive) return;
@@ -337,7 +340,7 @@ export function createDevicesView({ host, store, contextHost = null, contextSep 
     nodeForTab: (tabKey) => nodeForTab(tree, tabKey), nodeByKey: (key) => tree.byKey.get(key) ?? null,
     refresh: () => { if (alive) { drawTiles(); drawTools(); } },
     destroy() {
-      alive = false; clearTimeout(localNetworkTimer); off(); actions.destroy(); menuNow?.close(); ctxMenu.destroy(); ac.abort(); splitter.destroy(); props.destroy(); reiter.destroy(); element.remove();
+      alive = false; clearTimeout(localNetworkTimer); off(); actions.destroy(); menuNow?.close(); ctxMenu.destroy(); ac.abort(); toolFit?.destroy(); splitter.destroy(); props.destroy(); reiter.destroy(); element.remove();
       toolsHost?.replaceChildren();
       if (contextHost) contextHost.textContent = '';
       if (contextSep) contextSep.hidden = true;

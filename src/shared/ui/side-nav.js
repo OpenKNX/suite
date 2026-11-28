@@ -1,6 +1,7 @@
 import { el } from './dom.js';
 import { createSplitter } from './splitter.js';
 import { tabDirection } from './keys.js';
+import { createToolbarFit } from './toolbar-fit.js';
 
 export function tabStops(root) {
   const laidOut = root.getClientRects().length > 0;
@@ -36,6 +37,7 @@ export function createViewFrame({ icon, title, items, selected = null, onSelect,
   }
   select(current);
   const toolbar = el('div', 'cat-toolbar view-toolbar', {}, ...tools);
+  const toolFit = createToolbarFit(toolbar);
   const main = el('section', 'cat-main view-main');
   const head = el('div', 'cat-pane-head view-head', {}, el('span', `mdi mdi-${icon}`, { 'aria-hidden': 'true' }), el('span', 'cat-pane-title', { text: title }));
   const nav = el('aside', 'cat-tree-pane view-nav', {}, list);
@@ -64,5 +66,5 @@ export function createViewFrame({ icon, title, items, selected = null, onSelect,
     target.focus();
   };
   element.addEventListener('keydown', onTab);
-  return { element, main, toolbar, select, restoreNavFocus, get navPicked() { return navPicked; }, destroy: () => { element.removeEventListener('keydown', onTab); splitter.destroy(); } };
+  return { element, main, toolbar, select, restoreNavFocus, get navPicked() { return navPicked; }, destroy: () => { element.removeEventListener('keydown', onTab); toolFit.destroy(); splitter.destroy(); } };
 }

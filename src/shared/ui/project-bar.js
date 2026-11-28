@@ -3,6 +3,9 @@ import { createCrumbPath } from './crumb-path.js';
 import { t } from './i18n.js';
 import { createSplitButton } from './split-button.js';
 import { createProgramButton } from './program-button.js';
+import { createToolbarFit } from './toolbar-fit.js';
+
+const PRIO = { program: 0, share: 1, split: 2, takeover: 3 };
 
 export function createProjectBar(toolbar, props) {
   let p = { crumbs: [], ...props };
@@ -14,7 +17,8 @@ export function createProjectBar(toolbar, props) {
   const readOnlyMark = el('span', 'project-readonly-mark', { title: t('Dieses Projekt wird in einem anderen Fenster bearbeitet – hier nur lesen.') },
     el('span', 'mdi mdi-eye-outline', { 'aria-hidden': 'true' }), el('span', '', { text: t('Lesemodus') }));
   const takeOverBtn = el('button', 'tool-btn project-takeover', { type: 'button', 'data-action': 'edit-takeover', title: t('Dieses Projekt hier bearbeiten; das andere Fenster wechselt auf „nur lesen“') },
-    el('span', 'mdi mdi-pencil-outline'), el('span', '', { text: t('Bearbeitung übernehmen') }));
+    el('span', 'mdi mdi-pencil-outline'), el('span', 'tool-btn-text', { text: t('Bearbeitung übernehmen') }));
+  takeOverBtn.dataset.fitPrio = String(PRIO.takeover);
   takeOverBtn.addEventListener('click', () => { if (alive) p.onTakeOver?.(); });
   const nav = el('span', 'project-bar', {}, crumbs);
   const split = createSplitButton({
@@ -23,8 +27,11 @@ export function createProjectBar(toolbar, props) {
   });
   const splitBtn = split.button;
   splitBtn.dataset.action = 'split';
+  splitBtn.dataset.fitPrio = String(PRIO.split);
+  programButton.button.dataset.fitPrio = String(PRIO.program);
   const shareBtn = el('button', 'tool-btn', { type: 'button', 'data-action': 'share', title: t('Ausgewählte Geräte ohne Projektdaten teilen (z. B. für den Support)') },
-    el('span', 'mdi mdi-share-variant-outline'), el('span', '', { text: t('Projekt teilen') }));
+    el('span', 'mdi mdi-share-variant-outline'), el('span', 'tool-btn-text', { text: t('Projekt teilen') }));
+  shareBtn.dataset.fitPrio = String(PRIO.share);
   shareBtn.addEventListener('click', () => { if (alive) p.onShare?.(); });
   const fixed = el('span', 'project-actions project-actions--fixed', {}, program, shareBtn, split.element);
   const place = () => { const tail = toolbar.querySelector('#connection-tools'); if (fixed.nextElementSibling !== tail || fixed.parentElement !== toolbar) toolbar.insertBefore(fixed, tail); };
@@ -53,19 +60,15 @@ export function createProjectBar(toolbar, props) {
     fit();
   }
 
-  function fit() {
-    const btn = programButton.element.classList;
-    const setIcons = (on) => { btn.toggle('is-icons', on); programButton.button.style.minWidth = ''; };
-    setIcons(false);
-    if (path.fit() && !nav.hidden) { setIcons(true); path.fit(); }
-    const cur = nav.hidden ? null : crumbs.querySelector('.is-current > span:not(.project-crumb-icon)');
-    if (cur && cur.scrollWidth > cur.clientWidth) setIcons(true);
-    const w = programButton.button.isConnected ? programButton.button.getBoundingClientRect().width : 0;
-    if (w) programButton.button.style.minWidth = `${Math.ceil(w)}px`;
-  }
+  const pathShort = () => {
+    if (nav.hidden) return false;
+    const short = path.fit();
+    const cur = crumbs.querySelector('.is-current > span:not(.project-crumb-icon)');
+    return short || !!(cur && cur.scrollWidth > cur.clientWidth);
+  };
+  const toolFit = createToolbarFit(fixed, { after: pathShort });
+  function fit() { if (!toolFit.update()) pathShort(); }
   apply();
-  const watch = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { if (alive) fit(); }) : null;
-  watch?.observe(toolbar);
 
   return {
     nav, fixed, split, shareBtn, programButton, fit,
@@ -74,8 +77,8 @@ export function createProjectBar(toolbar, props) {
     destroy() {
       if (!alive) return;
       alive = false;
+      toolFit.destroy();
       path.destroy();
-      watch?.disconnect();
       split.destroy();
       programButton.destroy();
       nav.remove();

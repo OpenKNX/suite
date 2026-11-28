@@ -33,6 +33,12 @@ export function groupVariants(files) {
   return [...map].map(([name, list]) => ({ name, files: list })).sort((a, b) => (a.name === '' ? 1 : 0) - (b.name === '' ? 1 : 0));
 }
 
+export const fwColumns = () => [
+  { key: 'device', title: t('Gerät'), grow: 1, minWidth: 80, shrink: 'middle' },
+  { key: 'arch', title: t('MCU'), grow: 0, minWidth: 64, sample: 'ESP32-S3', optional: 1 },
+  { key: 'size', title: t('Größe'), grow: 0, minWidth: 64, cls: 'catalog-size', sample: '2.048 KiB', optional: 2 },
+];
+
 export function createCatalogProps({ store, menu, onError = () => {} }) {
   let ctx = null;
   let alive = true;
@@ -90,11 +96,6 @@ export function createCatalogProps({ store, menu, onError = () => {} }) {
     const entries = item.v.files.map((f, i) => ({ action: `file:${i}`, icon: 'download', label: t('{typ} herunterladen', { typ: t(KIND_SHORT[f.kind] ?? f.kind) }) }));
     menu.open([...entries, { separator: true }], x, y, (action) => { const f = item.v.files[Number(action.slice(5))]; if (f && action.startsWith('file:')) download(f, item.a); }, { target });
   }
-  const fwColumns = () => [
-    { key: 'device', title: t('Gerät'), grow: 1, minWidth: 80 },
-    { key: 'arch', title: t('MCU'), grow: 0, minWidth: 64, sample: 'ESP32-S3' },
-    { key: 'size', title: t('Größe'), grow: 0, minWidth: 64, cls: 'catalog-size', sample: '2.048 KiB' },
-  ];
   const MAIN_ORDER = ['uf2', 'factory', 'bin', 'gz'];
   const NL = String.fromCharCode(10);
   const mainFile = (v) => [...v.files].sort((x, y) => MAIN_ORDER.indexOf(x.kind) - MAIN_ORDER.indexOf(y.kind))[0];
@@ -113,7 +114,7 @@ export function createCatalogProps({ store, menu, onError = () => {} }) {
     const decorate = () => { const first = ct.table.querySelector('tbody tr[data-file]'); if (first && !ct.table.querySelector('tbody tr[data-file][tabindex="0"]')) first.tabIndex = 0; };
     const redraw = () => { shownFiles = new Map(); ct.update({ items, columns: fwColumns() }); decorate(); };
     shownFiles = new Map();
-    const ct = createColumnTable(host, { storeKey: FW_COLS_KEY, cls: 'data-table catalog-fw-table', columns: fwColumns(), items, value: (it, k) => FW_VALUE[k](it), sessionSort: true, onChange: redraw, row });
+    const ct = createColumnTable(host, { storeKey: FW_COLS_KEY, cls: 'data-table catalog-fw-table', columns: fwColumns(), items, value: (it, k) => FW_VALUE[k](it), sessionSort: true, fit: true, onChange: redraw, row });
     decorate();
     fwTable = ct;
     return host;

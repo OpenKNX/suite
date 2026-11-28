@@ -7,6 +7,7 @@ import { createViewFrame } from '../../shared/ui/side-nav.js';
 import { renderKeyringSection } from '../../shared/ui/keyring-section.js';
 import { renderConnectionsSection } from '../../shared/ui/connections-section.js';
 import { renderApduMaxSection } from '../../shared/ui/apdu-max-section.js';
+import { signHintShown, setSignHintShown } from './sign-hint.js';
 
 function sectionHead(icon, title, action = null) {
   return el('header', 'settings-section-head', {},
@@ -48,13 +49,25 @@ function languageCard(api, { sectionHead, setStatus }) {
   return section;
 }
 
+function exportCard({ sectionHead, setStatus }) {
+  const box = el('input', 'form-check', { type: 'checkbox', id: 'devices-settings-sign-hint' });
+  box.checked = signHintShown();
+  box.addEventListener('change', () => {
+    if (!setSignHintShown(box.checked)) { box.checked = signHintShown(); setStatus(t('Einstellung konnte nicht auf dem Server gespeichert werden.'), true); }
+  });
+  return el('section', 'settings-section', { 'data-section': 'export' }, sectionHead('package-down', t('Export')),
+    el('div', 'project-setting', {},
+      el('label', 'settings-check', { for: 'devices-settings-sign-hint' }, box, el('span', '', { text: t('Hinweis beim Export ohne Signatur anzeigen') })),
+      el('p', 'settings-hint', { text: t('Fragt vor dem Herunterladen einer unsignierten Produktdatei (knxprod) aus dem Katalog nach. Abgeschaltet lädt „Erstelle .knxprod“ ohne Rückfrage – signiert, wenn signiert werden kann, sonst unsigniert.') })));
+}
+
 export function createSettingsPage({ host, api, setStatus = () => {} }) {
   const ctx = { config: { api: { keyring: api.keyring, apduMax: api.apduMax, diagnostics: api.diagnostics } }, setStatus };
   let current = 'general';
   const content = el('div', 'settings-sections');
 
   const areas = () => [
-    { id: 'general', icon: 'cog-outline', title: t('Allgemein'), build: () => [languageCard(api, { sectionHead, setStatus })] },
+    { id: 'general', icon: 'cog-outline', title: t('Allgemein'), build: () => [languageCard(api, { sectionHead, setStatus }), exportCard({ sectionHead, setStatus })] },
     { id: 'connections', icon: 'ethernet-cable', title: t('Verbindungen'), build: () => [renderConnectionsSection(ctx, { sectionHead }), renderKeyringSection(ctx, { sectionHead }), renderApduMaxSection(ctx, { sectionHead })] },
   ];
 

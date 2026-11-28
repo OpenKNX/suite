@@ -9,7 +9,7 @@ const nodesOf = (content) => (content == null ? [] : Array.isArray(content) ? co
 
 const deriveKind = (icon) => (icon === null ? 'info' : kindFromIcon(icon, 'question'));
 
-export function createDialog(host, { text = '', content = null, icon, kind = null, buttons = defaultButtons(), onClose, title = null } = {}) {
+export function createDialog(host, { text = '', content = null, icon, kind = null, buttons = defaultButtons(), check = null, onClose, title = null } = {}) {
   let props = { text, content, icon, buttons, onClose };
   let resolve;
   const result = new Promise((r) => { resolve = r; });
@@ -23,6 +23,11 @@ export function createDialog(host, { text = '', content = null, icon, kind = nul
   if (content) renderText();
   frame.body.append(textEl);
   dlg.setAttribute('aria-describedby', textEl.id);
+  const checkBox = check ? el('input', 'project-check', { type: 'checkbox', id: `msg-check-${textIds.n}` }) : null;
+  if (checkBox) {
+    checkBox.checked = check.checked !== false;
+    frame.setStatus(el('label', 'project-check-row msg-check', { for: checkBox.id }, checkBox, el('span', '', { text: check.label ?? '' })));
+  }
   const syncRole = () => { if (frame.kind === 'error' || frame.kind === 'danger') dlg.setAttribute('role', 'alertdialog'); else dlg.removeAttribute('role'); };
   syncRole();
   const done = (v) => {
@@ -30,7 +35,7 @@ export function createDialog(host, { text = '', content = null, icon, kind = nul
     closed = true;
     frame.close();
     props.onClose?.(v);
-    resolve(v);
+    resolve(checkBox ? { value: v, checked: checkBox.checked } : v);
   };
   const renderButtons = () => {
     frame.setButtons(props.buttons.map((b, i, all) => {
@@ -63,8 +68,8 @@ export function createDialog(host, { text = '', content = null, icon, kind = nul
 
 export const YES_NO_SAFE = () => [{ label: t('Ja'), value: true }, { label: t('Nein'), value: false, primary: true }];
 
-export function ask(text, { icon, kind = null, title = null, buttons = defaultButtons(), content = null } = {}) {
-  return createDialog(document.body, { text, content, icon, kind, title, buttons }).result;
+export function ask(text, { icon, kind = null, title = null, buttons = defaultButtons(), content = null, check = null } = {}) {
+  return createDialog(document.body, { text, content, icon, kind, title, buttons, check }).result;
 }
 
 export function messageBox(text, { title = '', kind = null, icon = null } = {}) {

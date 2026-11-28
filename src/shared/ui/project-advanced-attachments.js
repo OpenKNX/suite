@@ -4,6 +4,7 @@ import { t, tn, pt } from './i18n.js';
 import { createColumnTable } from './column-table.js';
 import { createContextMenu } from './context-menu.js';
 import { fmtSize } from './import-dialog.js';
+import { createToolbarFit } from './toolbar-fit.js';
 
 const kindText = (a) => (a.kind === 'etsApp' ? t('ETS App') : t('Datei'));
 const ICON = { etsApp: 'puzzle-outline', file: 'paperclip' };
@@ -14,13 +15,16 @@ export function createAttachmentsPage({ list = [], readonly = false, selected = 
   let sel = selected;
   let table = null;
   const menu = createContextMenu();
-  const btn = (action, icon, text) => el('button', 'tool-btn', { type: 'button', 'data-action': action, title: text, 'aria-label': text }, el('span', `mdi mdi-${icon}`), el('span', '', { text }));
+  const btn = (action, icon, text) => el('button', 'tool-btn', { type: 'button', 'data-action': action, title: text, 'aria-label': text }, el('span', `mdi mdi-${icon}`), el('span', 'tool-btn-text', { text }));
   const count = el('span', 'project-adv-count');
   const add = readonly ? null : btn('attachment-add', 'paperclip-plus', t('Datei anhängen'));
   const download = btn('attachment-download', 'download', pt('Anhang', 'Herunterladen'));
   const remove = readonly ? null : btn('attachment-remove', 'delete-outline', t('Entfernen'));
   const file = readonly ? null : el('input', '', { type: 'file', multiple: '', hidden: '', 'data-action': 'attachment-file' });
-  const bar = el('div', 'cat-top project-adv-bar', {}, el('div', 'cat-toolbar', {}, add, download, remove, file, el('span', 'tool-sep'), count));
+  const toolbar = el('div', 'cat-toolbar', {}, add, download, remove, file, el('span', 'tool-sep'), count);
+  const bar = el('div', 'cat-top project-adv-bar', {}, toolbar);
+  for (const [b, prio] of [[add, '2'], [download, '1'], [remove, '0']]) if (b) b.dataset.fitPrio = prio;
+  const toolFit = createToolbarFit(toolbar);
   const box = el('div', 'project-adv-table');
   const empty = el('p', 'project-adv-empty', { text: readonly ? t('Keine Anhänge im Projekt.') : t('Keine Anhänge im Projekt. Mit „Datei anhängen“ oder per Drag & Drop hinzufügen.') });
   const element = el('div', 'project-adv-view project-adv-attachments-view', {}, bar, box, empty);
@@ -109,6 +113,6 @@ export function createAttachmentsPage({ list = [], readonly = false, selected = 
       if (sel && !cur.some((a) => a.name === sel)) sel = null;
       redraw();
     },
-    destroy() { menu.destroy(); table?.destroy(); table = null; element.remove(); },
+    destroy() { toolFit.destroy(); menu.destroy(); table?.destroy(); table = null; element.remove(); },
   };
 }

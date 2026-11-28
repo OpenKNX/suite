@@ -20,6 +20,7 @@ import { scaleCover } from '../core/cover-scale.js';
 import { nextSchema, etsClassOf } from '../core/schema-caps.js';
 import { tagBars, schemaBadge, etsOfNamespace, allTags, keyOf } from './project-tags.js';
 import { viewStorage } from '../platform/view-storage.js';
+import { createToolbarFit } from './toolbar-fit.js';
 
 const SORT_KEY = 'openknx.prj.home.sort';
 const SORTS = ['modified', 'name', 'created'];
@@ -56,7 +57,7 @@ export function createProjectHome(host, props) {
   const coverCache = new Map();
   const ac = new AbortController();
 
-  const toolBtn = (action, icon, label, ...more) => el('button', 'tool-btn', { type: 'button', 'data-action': action }, el('span', `mdi mdi-${icon}`), el('span', '', { text: label }), ...more);
+  const toolBtn = (action, icon, label, ...more) => el('button', 'tool-btn', { type: 'button', 'data-action': action }, el('span', `mdi mdi-${icon}`), el('span', 'tool-btn-text', { text: label }), ...more);
   const newBtn = toolBtn('new', 'plus', t('Neues Projekt'));
   newBtn.title = t('Neues, leeres Projekt anlegen');
   newBtn.addEventListener('click', () => p.onNew?.());
@@ -91,6 +92,8 @@ export function createProjectHome(host, props) {
   });
   const tagBox = el('span', 'home-sort home-tags', { hidden: '' }, el('span', 'home-sort-label', { text: t('Tags') }), tagSelect.element);
   const toolbar = el('div', 'cat-toolbar home-toolbar', {}, newBtn, importBtn, exportBtn, shareBtn, el('span', 'spacer'), tagBox, sortBox, searchHost, fileInput);
+  [newBtn.dataset.fitPrio, importBtn.dataset.fitPrio, exportBtn.dataset.fitPrio, shareBtn.dataset.fitPrio] = ['3', '2', '1', '0'];
+  const toolFit = createToolbarFit(toolbar);
   const search = createSearchBox(searchHost, { fields: HOME_FIELDS, builder: false, named: false, onChange: (v, query) => { filter = query ?? compileQuery(v, HOME_FIELDS, HOME_OPTIONS); renderTiles(); } });
   const tiles = el('div', 'home-tiles', { role: 'listbox', 'aria-label': t('Projekte') });
   const empty = el('p', 'empty-hint home-empty');
@@ -358,6 +361,7 @@ export function createProjectHome(host, props) {
       closeMenu();
       coverCache.clear();
       ac.abort();
+      toolFit.destroy();
       sortSelect.destroy();
       tagSelect.destroy();
       search.destroy();

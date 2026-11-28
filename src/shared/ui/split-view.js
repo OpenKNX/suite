@@ -3,6 +3,7 @@ import { t } from './i18n.js';
 import { N_ } from '../core/i18n.js';
 import { createSplitter } from './splitter.js';
 import { createTabFit } from './tab-fit.js';
+import { createToolbarFit } from './toolbar-fit.js';
 import { centerRow } from './reveal-row.js';
 import { renderMemory, releaseMemory, memoryCheck } from './memory-view.js';
 import { deviceCharset } from './settings-view.js';
@@ -49,6 +50,14 @@ const AREA_TOOLS = [
   { key: 'recalc', icon: 'calculator-variant', text: N_('Neu berechnen'), title: N_('Alle Berechnungen der Applikation (ParameterCalculations) neu ausführen') },
 ];
 
+export const PARAM_TOOL_PRIO = { help: 3, highlight: 2, reset: 1, recalc: 0 };
+
+export function createTitlebarFit(bar) {
+  for (const b of bar.querySelectorAll('.tool-btn[data-tool]')) if (PARAM_TOOL_PRIO[b.dataset.tool] !== undefined) b.dataset.fitPrio = String(PARAM_TOOL_PRIO[b.dataset.tool]);
+  const title = bar.querySelector(':scope > .device-title');
+  return createToolbarFit(bar, { room: () => bar.clientWidth, after: () => !!title && title.scrollWidth > title.clientWidth });
+}
+
 export function createSplitView(host, { tab: start, renderTab, badge = () => '', memory = () => true, maxHeight = () => Infinity, maxWidth = () => Infinity, standardWidth = () => 0, onSelect = () => {}, onTool = () => {}, resizable = true, dir = 'h' }) {
   let props = { renderTab, badge, memory, maxHeight, maxWidth, standardWidth, onSelect, onTool };
   let destroyed = false;
@@ -71,7 +80,7 @@ export function createSplitView(host, { tab: start, renderTab, badge = () => '',
   const main = el('div', 'split-main', {}, sidebar, content);
   const title = el('div', 'device-title split-title');
   const tools = el('span', 'param-tools split-param-tools', { hidden: '' }, ...AREA_TOOLS.map((tl) => {
-    const b = el('button', 'tool-btn', { type: 'button', 'data-tool': tl.key, title: t(tl.title) }, el('span', `mdi mdi-${tl.icon}`), el('span', '', { text: t(tl.text) }));
+    const b = el('button', 'tool-btn', { type: 'button', 'data-tool': tl.key, title: t(tl.title) }, el('span', `mdi mdi-${tl.icon}`), el('span', 'tool-btn-text', { text: t(tl.text) }));
     b.addEventListener('click', () => { if (!destroyed) props.onTool(tl.key); });
     return b;
   }));
@@ -79,6 +88,7 @@ export function createSplitView(host, { tab: start, renderTab, badge = () => '',
   const head = el('div', 'device-titlebar split-titlebar', {}, title, tools, memTools);
   host.replaceChildren(nav, head, main);
   const fit = createTabFit(nav);
+  const headFit = createTitlebarFit(head);
   let curDir = null;
   let splitter = null;
   function setDir(next) {
@@ -166,6 +176,7 @@ export function createSplitView(host, { tab: start, renderTab, badge = () => '',
       if (destroyed) return;
       destroyed = true;
       fit.destroy();
+      headFit.destroy();
       treeSplitter.destroy();
       helpSplitter.destroy();
       splitter?.destroy();

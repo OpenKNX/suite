@@ -13,6 +13,7 @@ import { resolveBrowserToken } from '../../shared/server/access/token-source.js'
 import { createManagedStore, renameRetrySync } from '../store/managed-store.mjs';
 import { createMasterSource } from '../../shared/server/knx-master/master-source.js';
 import { createCatalogSource } from '../../shared/server/openknx-catalog/catalog-source.mjs';
+import { createKnxprodSigner } from '../../shared/server/openknx-catalog/knxprod-sign.mjs';
 import { createEditorProjects } from '../projects/editor-projects.mjs';
 import { suiteRoot, dataLayout, parseDataArg } from '../../shared/repo/data-layout.mjs';
 import { createDiscovery } from '../../shared/server/knxip/discovery.js';
@@ -69,7 +70,7 @@ const keyringNote = (info) => { const n = KEYRING_NOTES[info?.code]; return type
 const refuse = (e, port) => (e?.code === 'EADDRINUSE' ? new Error(`Port ${port} of the user interface is in use (is OpenKNX Devices already running?)`) : e);
 
 const DEV_STOP_MESSAGE = 'dev-watch:stop';
-export async function main(argv, { out = (t) => console.log(t), err = (t) => console.error(t), signals = true, defaultPort = UI_PORT, env = {}, staticRoot, about = null, dataRoot = null, managed = null, knx, keyring, language, view, catalog, projects, drives, serialList, serialSpawn = null, token = null, localToken = false, remote: remoteOpt = false, uiDir = null, discovery = null, discoveryOptions = {} } = {}) {
+export async function main(argv, { out = (t) => console.log(t), err = (t) => console.error(t), signals = true, defaultPort = UI_PORT, env = {}, staticRoot, about = null, dataRoot = null, managed = null, knx, keyring, language, view, catalog, projects, drives, serialList, serialSpawn = null, kpsPath = null, token = null, localToken = false, remote: remoteOpt = false, uiDir = null, discovery = null, discoveryOptions = {} } = {}) {
   if (argv.includes('--help') || argv.includes('-h')) { out(HILFE); return { code: 0 }; }
   if (argv.includes('--version') || argv.includes('-v')) {
     out(typeof OPENKNX_VERSION === 'string' ? OPENKNX_VERSION : JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
@@ -127,7 +128,7 @@ export async function main(argv, { out = (t) => console.log(t), err = (t) => con
   }
   let http;
   try {
-    http = await startServer({ ...(mode.network ? { host: mode.host, network: !mode.insecure, access: createAccess({ password: mode.password, allowedHosts: mode.allowedHosts, trustProxy: mode.trustProxy, ...(mode.behindGateway ? { ownPort: mode.publicPort, gatewaySecret: mode.gatewaySecret } : {}) }) } : {}), discovery: browser, knx: knxip, keyring: keyringStore, language: languageStore, view: viewStore, secureAccess, catalog: catalogSource, masterOf, projects: editorProjects, managed: store, drives: driveWatch, serialList: serials, serialSpawn, token, browserToken, dataDir, port, ...(staticRoot ? { staticRoot } : {}), ...(uiDir ? { uiDir } : {}), dev, about: { ...(about ?? {}), localUsb: !remote, suite: Boolean(mode.behindGateway) }, behindGateway: Boolean(mode.behindGateway), log: (e) => err(`Error: ${e?.message ?? e}`) });
+    http = await startServer({ ...(mode.network ? { host: mode.host, network: !mode.insecure, access: createAccess({ password: mode.password, allowedHosts: mode.allowedHosts, trustProxy: mode.trustProxy, ...(mode.behindGateway ? { ownPort: mode.publicPort, gatewaySecret: mode.gatewaySecret } : {}) }) } : {}), discovery: browser, knx: knxip, keyring: keyringStore, language: languageStore, view: viewStore, secureAccess, catalog: catalogSource, masterOf, knxprodSigner: createKnxprodSigner({ kpsPath }), projects: editorProjects, managed: store, drives: driveWatch, serialList: serials, serialSpawn, token, browserToken, dataDir, port, ...(staticRoot ? { staticRoot } : {}), ...(uiDir ? { uiDir } : {}), dev, about: { ...(about ?? {}), localUsb: !remote, suite: Boolean(mode.behindGateway) }, behindGateway: Boolean(mode.behindGateway), log: (e) => err(`Error: ${e?.message ?? e}`) });
   } catch (e) {
     err(`Error: ${refuse(e, port).message}`);
     return { code: 1 };

@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "description": "OpenKNX Virtual – eigenständiger virtueller KNX-Bus mit Anlagen-Config, Zustandsdatei und Fenster",
-  "license": "ISC",
+  "license": "EUPL-1.2",
   "engines": {
     "node": ">=24"
   },

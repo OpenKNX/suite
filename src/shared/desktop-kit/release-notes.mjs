@@ -11,24 +11,30 @@ const SPALTEN = [
   ['mac-arm64', 'macOS (Apple Silicon)', 'app'],
 ];
 
-export function releaseNotes({ version, tag, prerelease, repo, image, assets }) {
+export const releaseTitel = (version) => `OpenKNX Suite ${version}`;
+
+export const releaseNoteText = (roh) => String(roh ?? '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').trim();
+
+export function releaseNotes({ version, tag, prerelease, repo, image, assets, text }) {
   const dateien = assets ?? assetNamen(version);
   const base = `https://github.com/${repo}/releases/download/${tag}`;
   const blob = `https://github.com/${repo}/blob/${tag}`;
-  const title = `OpenKNX Suite ${version}`;
-  const zelle = (prog, plat, text) => {
+  const title = releaseTitel(version);
+  const zelle = (prog, plat, art) => {
     const name = dateien.find((d) => d.startsWith(`${prog}-`) && d.endsWith(`-${plat}.zip`));
-    return name ? `[${text}](${base}/${name})` : '–';
+    return name ? `[${art}](${base}/${name})` : '–';
   };
   const tabelle = [
     `| | ${SPALTEN.map(([, k]) => k).join(' | ')} |`,
     `|---|${SPALTEN.map(() => '---').join('|')}|`,
-    ...ZEILEN.map(([prog, name]) => `| **${name}** | ${SPALTEN.map(([plat, , text]) => zelle(prog, plat, text)).join(' | ')} |`),
+    ...ZEILEN.map(([prog, name]) => `| **${name}** | ${SPALTEN.map(([plat, , art]) => zelle(prog, plat, art)).join(' | ')} |`),
   ];
   const pulls = imageTagNamen(prerelease ? 'test' : 'echt', version).map((t) => `docker pull ${image}:${t}`);
   const paket = `https://github.com/orgs/${repo.split('/')[0]}/packages/container/package/${image.split('/').pop()}`;
   const zeilen = [];
   if (prerelease) zeilen.push('> **Pre-release** – this is a pre-release and may not be fully tested yet.  ', '> **Vorabversion** – dies ist eine Vorabversion und ggf. noch nicht final durchgetestet.', '');
+  const note = releaseNoteText(text);
+  if (note) zeilen.push(note, '');
   zeilen.push(
     '## Downloads',
     '',

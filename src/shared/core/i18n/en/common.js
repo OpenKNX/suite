@@ -40,5 +40,7 @@ export default {
   'Sprache': 'Language',
   'Aufklappen': 'Expand',
   'Zuklappen': 'Collapse',
+  'Spaltenbreiten an Inhalt anpassen': 'Fit columns to content',
   'Standardeinstellung': 'Default settings',
+  'Ausgeblendet, weil der Platz nicht reicht': 'Hidden because there is not enough room',
 };

@@ -7,7 +7,7 @@ import { $, el, showDeviceTools } from './dom.js';
 import { t, tn, uiLang } from './i18n.js';
 import { renderMemory, releaseMemory, memoryCheck } from './memory-view.js';
 import { deviceCharset } from './settings-view.js';
-import { TREE_TABS } from './split-view.js';
+import { TREE_TABS, createTitlebarFit } from './split-view.js';
 import { comBadge } from './ko-table.js';
 import { developerModeOn, fallBackFromMemory } from '../platform/developer-mode.js';
 import { highlightOn } from './highlight-layer.js';
@@ -217,6 +217,13 @@ export function createDeviceView(ctx) {
     return parts.map(singleLine).reduce((acc, p, i) => (i === 0 ? p : p ? `${acc} > ${p}` : `${acc} >`), '');
   }
 
+  let titleFit = null;
+  function fitTitlebar() {
+    if (titleFit) return;
+    const bar = document.querySelector('#device > .device-titlebar');
+    if (bar) titleFit = createTitlebarFit(bar);
+  }
+
   function memoryTools() {
     const bar = document.querySelector('#device > .device-titlebar');
     if (!bar) return null;
@@ -322,6 +329,7 @@ export function createDeviceView(ctx) {
     const title = $('#device-title');
     (title.closest('.device-titlebar') ?? title).hidden = !splitShown() && (ctx.S.tab === 'channels' || ctx.S.tab === 'assocs');
     syncParamTools();
+    fitTitlebar();
     $('#badge-channels').textContent = String(ctx.buildChannels().length);
     const tun = ctx.tunnelOf?.(ctx.S);
     const badge = $('#badge-assocs');

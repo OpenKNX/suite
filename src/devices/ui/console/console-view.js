@@ -1,4 +1,5 @@
 import { el } from '../../../shared/ui/dom.js';
+import { createToolbarFit } from '../../../shared/ui/toolbar-fit.js';
 import { t, tn, pt } from '../../../shared/ui/i18n.js';
 import { writeClipboard } from '../../../shared/ui/app-context-menu.js';
 import { createAnsiScreen, MAX_LINES } from './ansi-screen.js';
@@ -50,6 +51,8 @@ export function createConsoleView({ host, session, label = '', toolsHost = null,
   const element = el('div', 'view-frame console-frame', { 'data-console': label }, out);
   host.append(element);
   if (toolsHost) toolsHost.append(tools); else element.prepend(tools);
+  toggle.dataset.fitPrio = '1';
+  const toolFit = toolsHost ? createToolbarFit(tools, { room: () => toolsHost.clientWidth }) : null;
 
   const spanEl = (s) => el('span', `${s.fg ? `console-fg-${s.fg}` : ''}${s.bold ? ' console-bold' : ''}`.trim(), { text: s.text });
   const fill = (row, spans) => {
@@ -177,6 +180,7 @@ export function createConsoleView({ host, session, label = '', toolsHost = null,
       offSession();
       ac.abort();
       session.destroy();
+      toolFit?.destroy();
       tools.remove();
       element.remove();
     },

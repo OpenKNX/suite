@@ -2,7 +2,7 @@
   "name": "openknx-editor-desktop",
   "private": true,
   "description": "Desktop-Programm des OpenKNX Editor (Electron) – nur die Builder-Konfiguration; Build: npm run build:editor:desktop im Haupt-Projekt, siehe docs/editor/desktop.md. Die Werkzeuge (electron, electron-builder) liegen in scripts/shared/electron (src/shared/desktop-kit/tools.mjs).",
-  "license": "ISC",
+  "license": "EUPL-1.2",
   "build": {
     "appId": "org.openknx.editor",
     "productName": "OpenKNX Editor",

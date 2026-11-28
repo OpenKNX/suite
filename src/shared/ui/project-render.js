@@ -606,7 +606,8 @@ export function createProjectRender(sh) {
   function takeButton() {
     if (P.takeBtn) return P.takeBtn;
     const b = el('button', 'tool-btn', { type: 'button', id: 'catalog-take', 'data-action': 'take' },
-      el('span', 'mdi mdi-package-variant-closed-plus'), el('span', '', { text: t('In den Projektkatalog übernehmen') }));
+      el('span', 'mdi mdi-package-variant-closed-plus'), el('span', 'tool-btn-text', { text: t('In den Projektkatalog übernehmen') }));
+    b.dataset.fitPrio = '2';
     b.addEventListener('click', async () => {
       const d = P.data.get(P.active);
       const items = ctx.catalog.selection?.({ unlocked: true }) ?? [];

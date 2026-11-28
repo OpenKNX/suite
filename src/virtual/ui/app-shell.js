@@ -1,4 +1,4 @@
-import { el, t, ask, createTabScroller } from './bridge/editor-ui.mjs';
+import { el, t, ask, createTabScroller, createShellTab, renderShellTabs } from './bridge/editor-ui.mjs';
 import { errorText } from './labels.js';
 import { createPlantView } from './plant-view.js';
 import { createTelegramView } from './telegram-view.js';
@@ -65,25 +65,17 @@ export function createAppShell({ api, store, tabsHost, viewsHost, langOverride =
     return FIXED.find((f) => f.key === key)?.title() ?? key;
   };
 
-  function tab(key, icon, { cls = '', tip = null } = {}) {
-    const isActive = key === active;
-    const title = titleOf(key);
-    const b = el('div', `shell-tab${isActive ? ' active' : ''} ${cls}`.trim(), { role: 'tab', 'aria-selected': String(isActive), title: tip ?? title, 'data-tab': key },
-      el('span', `shell-tab-icon mdi mdi-${icon}`),
-      el('span', 'shell-tab-text', { 'data-title': title }, el('span', 'shell-tab-title', { text: title })));
-    b.addEventListener('click', () => { if (key !== active) { open(key); nav.record(here()); } });
-    return b;
-  }
+  const tab = (key, icon, { cls = '', tip = null } = {}) => createShellTab({ key, icon, title: titleOf(key), tip, active: key === active, cls,
+    onClick: () => { if (key !== active) { open(key); nav.record(here()); } } });
 
   function renderTabs() {
     if (!alive) return;
     const sig = JSON.stringify([active, t('Anlage'), FIXED.map((f) => f.title())]);
     if (sig === tabSig) return;
     tabSig = sig;
-    const list = [tab('plant', 'sitemap-outline')];
-    list[0].classList.add('is-home');
-    const fixed = FIXED.map((f, i) => tab(f.key, f.icon, { cls: `is-monitor${i === 0 ? ' is-first' : ''}`, tip: f.tip() }));
-    scroller.render(list, fixed);
+    const home = tab('plant', 'sitemap-outline', { cls: 'is-home' });
+    const fixed = FIXED.map((f) => tab(f.key, f.icon, { tip: f.tip() }));
+    renderShellTabs(scroller, [], fixed, { fixedLeft: [home] });
   }
 
   function open(key) {

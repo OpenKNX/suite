@@ -3,6 +3,7 @@ import { el } from './dom.js';
 import { t } from './i18n.js';
 import { NATURAL } from './collator.js';
 import { viewStorage } from '../platform/view-storage.js';
+import { fitColumns, truncateText } from './column-fit.js';
 
 const MIN_W = 12;
 
@@ -56,6 +57,14 @@ const SLIVER_W = 24;
 const minDragOf = (c) => Math.max(MIN_W, c?.minDrag ?? 0);
 
 const availOf = (box) => { const cs = getComputedStyle(box); return Math.floor(box.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0)); };
+const fitAvailOf = (box) => {
+  const cs = getComputedStyle(box);
+  const n = (v) => parseFloat(v) || 0;
+  const borders = n(cs.borderLeftWidth) + n(cs.borderRightWidth);
+  const gap = Math.round((box.offsetWidth || 0) - borders - box.clientWidth);
+  const bar = gap > 1 ? gap : 0;
+  return Math.floor(box.getBoundingClientRect().width - borders - n(cs.paddingLeft) - n(cs.paddingRight) - bar);
+};
 
 const SESSION_SORTS = Symbol.for('columnTable.sessionSorts');
 const sessionSorts = () => (globalThis[SESSION_SORTS] ??= new Map());
@@ -104,9 +113,11 @@ export function columnState(storeKey, columns, defaultSort = null, legacyKey = n
   const sameSort = (a, b) => (a?.key ?? null) === (b?.key ?? null) && (a?.dir ?? 1) === (b?.dir ?? 1);
   const st = {
     order, hidden, widths,
+    storeKey,
     sort: initialSort,
+    fitted: saved?.fitted === true,
     isDefault: () => st.order.join('|') === defOrder.join('|') && hidden.size === defHidden.length && defHidden.every((k) => hidden.has(k))
-      && Object.keys(widths).length === 0 && sameSort(st.sort, defaultSort) && st.grouped === true,
+      && (Object.keys(widths).length === 0 || st.fitted) && sameSort(st.sort, defaultSort) && st.grouped === true,
     reset() {
       order.splice(0, order.length, ...defOrder);
       hidden.clear();
@@ -115,6 +126,7 @@ export function columnState(storeKey, columns, defaultSort = null, legacyKey = n
       unknownOrder.length = 0; unknownHidden.length = 0;
       for (const k of Object.keys(unknownWidths)) delete unknownWidths[k];
       keptSort = null; saved = null;
+      st.fitted = false;
       st.sort = defaultSort;
       st.grouped = true;
       sessionSorts().delete(storeKey);
@@ -126,7 +138,7 @@ export function columnState(storeKey, columns, defaultSort = null, legacyKey = n
       if (sessionSort) sessionSorts().set(storeKey, st.sort);
       try {
         viewStorage().setItem(storeKey, JSON.stringify({ order: unknownOrder.length ? mergedOrder() : st.order,
-          hidden: [...hidden, ...unknownHidden.filter((k) => !hidden.has(k))], widths: { ...unknownWidths, ...widths }, ...(sessionSort ? {} : { sort }), grouped: st.grouped }));
+          hidden: [...hidden, ...unknownHidden.filter((k) => !hidden.has(k))], widths: { ...unknownWidths, ...widths }, ...(sessionSort ? {} : { sort }), grouped: st.grouped, ...(st.fitted ? { fitted: true } : {}) }));
         if (legacyKey) viewStorage().removeItem(legacyKey);
       } catch { }
     },
@@ -135,7 +147,8 @@ export function columnState(storeKey, columns, defaultSort = null, legacyKey = n
 }
 
 export function createColumnTable(host, props) {
-  let cur = buildColumnTable({ ...props, host });
+  const fitMemo = new WeakMap();
+  let cur = buildColumnTable({ ...props, host, fitMemo });
   host.append(cur.table);
   cur.bind();
   return {
@@ -153,7 +166,7 @@ export function createColumnTable(host, props) {
     update(next) {
       const old = cur;
       const mem = rememberRow(old.table);
-      cur = buildColumnTable({ ...props, ...next, host });
+      cur = buildColumnTable({ ...props, ...next, host, fitMemo });
       props = { ...props, ...next };
       if (old.table.parentNode) old.table.replaceWith(cur.table); else host.append(cur.table);
       old.destroy();
@@ -182,7 +195,7 @@ function restoreRow(table, mem, host) {
   host.focus({ preventScroll: true });
 }
 
-function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = false, value = null, defaultSort = null, grouping = null, onChange, scope = '', fitCells = false, presorted = false, emptyKeys = null, virtual = false, host = null, orderRuns = null, sessionSort = false }) {
+function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = false, value = null, defaultSort = null, grouping = null, onChange, scope = '', fitCells = false, presorted = false, emptyKeys = null, virtual = false, host = null, orderRuns = null, sessionSort = false, fit = false, fitMemo = null }) {
   const st = columnState(storeKey, columns, defaultSort, null, sessionSort);
   const byKey = new Map(columns.map((c) => [c.key, c]));
   const pinned = columns.filter((c) => c.pinned);
@@ -197,12 +210,31 @@ function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = fals
   let extra = {};
   let measured = false;
   let lastAvail = -1;
+  const isShrink = (c) => fit && (c?.shrink === 'end' || c?.shrink === 'middle');
+  let fitW = null;
+  let drop = [];
+  const pad = {};
+  let outside = 0;
+  const fullMax = {};
+  const fulls = new WeakMap();
+  const known = fitMemo ?? new WeakMap();
+  let gen = 0;
+  let stale = false;
+  let dead = false;
+  let pen = null;
+  let penFont = '';
   const applyWidths = () => {
+    if (fit && fitW) {
+      const cvW = Object.fromEntries(Object.entries(fitW).map(([k, w]) => [k, Math.max(0, w - (pad[k] ?? 0))]));
+      rules.set([...Object.entries({ ...cvW, ...pinW }).map(([k, w]) => `${sel} .c-${k} > .cv { width: ${w}px; }`), ...drop.map((k) => `${sel} .c-${k} { display: none; }`)].join('\n'));
+      return;
+    }
     const auto = Object.fromEntries(Object.entries(base).map(([k, w]) => [k, w + (extra[k] ?? 0)]));
-    const kept = Object.fromEntries(Object.entries(st.widths).map(([k, w]) => [k, w + (extra[k] ?? 0)]));
+    const kept = Object.fromEntries(Object.entries(fit ? {} : st.widths).map(([k, w]) => [k, w + (extra[k] ?? 0)]));
     rules.set(Object.entries({ ...auto, ...kept, ...pinW }).map(([k, w]) => `${sel} .c-${k} > .cv { width: ${w}px; }`).join('\n'));
   };
   const distribute = () => {
+    if (fit) { fitLayout(); return; }
     extra = {};
     applyWidths();
     const box = table.parentElement;
@@ -232,6 +264,110 @@ function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = fals
     extra[pool.at(-1).key] += left;
     applyWidths();
   };
+  const fontOf = (node) => { const cs = getComputedStyle(node); return `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`; };
+  const penOf = () => (pen ??= globalThis.document?.createElement('canvas').getContext?.('2d') ?? null);
+  const measureIn = (p, font, s) => { if (penFont !== font) { p.font = font; penFont = font; } return p.measureText(s).width; };
+  const probe = globalThis.document?.createRange?.();
+  const rangeW = (node) => { if (!probe?.getBoundingClientRect) return null; probe.selectNodeContents(node); return probe.getBoundingClientRect().width; };
+  const rendered = () => table.isConnected && table.getClientRects().length > 0;
+  const fitCols = () => visible.filter((c) => !c.pinned);
+  const shrinkCells = (c) => [...tb.querySelectorAll(`td.c-${c.key} > .cv`)].filter((cv) => fulls.has(cv));
+  const prep = (p, cv, f) => {
+    if (f.gen === gen) return;
+    const font = fontOf(f.node?.parentElement ?? cv);
+    const whole = rangeW(cv);
+    if (f.node) {
+      const text = rangeW(f.node);
+      f.extra = whole !== null && text !== null ? Math.max(0, whole - text) : 0;
+      f.w = Math.ceil(measureIn(p, font, f.rec.full) + f.extra);
+    } else {
+      f.extra = 0;
+      f.w = Math.ceil(whole ?? measureIn(p, font, f.rec.full));
+    }
+    f.font = font;
+    f.gen = gen;
+    f.room = null;
+  };
+  const scanFull = () => {
+    const p = penOf();
+    if (!p) return false;
+    let grew = false;
+    for (const c of fitCols().filter(isShrink)) {
+      for (const cv of shrinkCells(c)) {
+        const f = fulls.get(cv);
+        prep(p, cv, f);
+        if (f.w > (fullMax[c.key] ?? 0)) { fullMax[c.key] = f.w; grew = true; }
+      }
+    }
+    return grew;
+  };
+  const setText = (f, s) => { if (f.node.nodeValue !== s) f.node.nodeValue = s; f.rec.shown = s; };
+  const setTip = (f, tip) => {
+    if (tip === null) { if (f.target.hasAttribute('title')) f.target.removeAttribute('title'); } else if (f.target.getAttribute('title') !== tip) f.target.setAttribute('title', tip);
+    f.rec.tip = tip;
+  };
+  const shrinkTexts = () => {
+    const p = penOf();
+    if (!p || !fitW) return;
+    for (const c of fitCols().filter(isShrink)) {
+      if (!(c.key in fitW)) continue;
+      const room = fitW[c.key] - (pad[c.key] ?? 0);
+      for (const cv of shrinkCells(c)) {
+        const f = fulls.get(cv);
+        prep(p, cv, f);
+        if (f.room === room) continue;
+        f.room = room;
+        const { full, title } = f.rec;
+        const cut = f.w > room;
+        if (c.shrink === 'middle' && f.node) setText(f, cut ? truncateText(full, room - f.extra, (s) => measureIn(p, f.font, s), 'middle') : full);
+        setTip(f, cut ? (title && title !== full ? `${full}\n${title}` : full) : title);
+      }
+    }
+  };
+  const restoreTexts = () => {
+    for (const cv of tb.querySelectorAll('td.is-shrink > .cv')) {
+      const f = fulls.get(cv);
+      if (!f || (f.node && !cv.contains(f.node)) || (f.target !== cv.parentElement && !cv.contains(f.target))) continue;
+      if (f.node) setText(f, f.rec.full);
+      setTip(f, f.rec.title);
+      f.room = null;
+    }
+  };
+  const pinRules = () => rules.set(Object.entries(pinW).map(([k, w]) => `${sel} .c-${k} > .cv { width: ${w}px; }`).join('\n'));
+  const remeasureFit = () => {
+    stale = false;
+    fitW = null;
+    drop = [];
+    pinRules();
+    measureBase();
+    for (const k of Object.keys(fullMax)) delete fullMax[k];
+    scanFull();
+  };
+  function fitLayout() {
+    const box = table.parentElement;
+    if (!box || !rendered()) { lastAvail = -1; return; }
+    if (stale) remeasureFit();
+    const avail = fitAvailOf(box);
+    lastAvail = avail;
+    const cols = fitCols().map((c) => {
+      const p = pad[c.key] ?? 0;
+      if (isShrink(c)) return { key: c.key, natural: Math.max(base[c.key] ?? 0, fullMax[c.key] ?? 0) + p, min: (c.minWidth ?? 0) + p, grow: c.grow ?? 1, optional: c.optional ?? null, shrink: c.shrink };
+      const w = (c.key in pinW ? pinW[c.key] : base[c.key] ?? 0) + p;
+      return { key: c.key, natural: w, min: w, grow: 0, optional: c.optional ?? null, shrink: null };
+    });
+    const res = fitColumns({ avail: avail - outside, cols });
+    fitW = res.widths;
+    drop = res.drop;
+    applyWidths();
+    shrinkTexts();
+  }
+  const refit = () => { stale = true; lastAvail = -1; fitLayout(); };
+  const fitDrawn = () => {
+    if (!rendered()) { lastAvail = -1; return; }
+    if (stale) fitLayout();
+    else if (scanFull()) fitLayout();
+    else shrinkTexts();
+  };
   const relayout = () => (measured ? distribute() : applyWidths());
   applyWidths();
   let observer = null;
@@ -245,20 +381,32 @@ function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = fals
       }
       return;
     }
+    measureBase();
+    if (fit) { for (const k of Object.keys(fullMax)) delete fullMax[k]; scanFull(); }
+    measured = true;
+    distribute();
+    virt.calibrate();
+    if (typeof ResizeObserver === 'function' && table.parentElement) {
+      const availNow = fit ? fitAvailOf : availOf;
+      observer = new ResizeObserver(() => { if (table.isConnected && table.getClientRects().length && availNow(table.parentElement) !== lastAvail) distribute(); });
+      observer.observe(table.parentElement);
+    }
+  };
+  function measureBase() {
     const range = fitCells ? document.createRange?.() : null;
-    const swap = fitCells ? virt.swapIn(300) : null;
+    const swap = fitCells || fit ? virt.swapIn(300) : null;
     const rows = [...table.querySelectorAll('tbody tr:not(.group-row):not(.spacer)')].slice(0, 300);
     const probes = new Map();
     for (const th of table.querySelectorAll('thead th[data-key]')) {
       const k = th.dataset.key;
-      if (k in st.widths || k in pinW || !byKey.get(k)?.sample) continue;
+      if ((!fit && k in st.widths) || k in pinW || !byKey.get(k)?.sample) continue;
       const probe = el('span', '', { style: 'position:absolute;visibility:hidden;white-space:pre', text: byKey.get(k).sample });
       th.querySelector('.cv').append(probe);
       probes.set(k, probe);
     }
     for (const th of table.querySelectorAll('thead th[data-key]')) {
       const k = th.dataset.key;
-      if (k in st.widths || k in pinW) continue;
+      if ((!fit && k in st.widths) || k in pinW) continue;
       const cv = th.querySelector('.cv');
       let w = Math.max(cv.getBoundingClientRect().width, byKey.get(k)?.minWidth ?? 0);
       if (probes.has(k)) w = Math.max(w, probes.get(k).getBoundingClientRect().width);
@@ -273,23 +421,57 @@ function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = fals
       base[k] = Math.ceil(w);
     }
     for (const probe of probes.values()) probe.remove();
-    swap?.();
-    measured = true;
-    distribute();
-    virt.calibrate();
-    if (typeof ResizeObserver === 'function' && table.parentElement) {
-      observer = new ResizeObserver(() => { if (table.isConnected && table.getClientRects().length && availOf(table.parentElement) !== lastAvail) distribute(); });
-      observer.observe(table.parentElement);
+    if (fit) {
+      const padOf = (node) => { if (!node) return 0; const cs = getComputedStyle(node); return (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0); };
+      const hr = document.createRange?.();
+      const contentOf = (cv) => { if (!hr?.getBoundingClientRect) return cv.getBoundingClientRect().width; hr.selectNodeContents(cv); return hr.getBoundingClientRect().width; };
+      for (const th of table.querySelectorAll('thead th[data-key]')) {
+        const k = th.dataset.key;
+        pad[k] = Math.round(Math.max(padOf(th), padOf(tb.querySelector(`td.c-${k}`))));
+        if (k in pinW) continue;
+        const shrink = isShrink(byKey.get(k));
+        if (!shrink && !rows.length) continue;
+        let w = contentOf(th.querySelector('.cv'));
+        if (!shrink) {
+          for (const tr of rows) {
+            const tcv = tr.querySelector(`td.c-${k} > .cv`);
+            if (tcv?.firstChild) w = Math.max(w, contentOf(tcv));
+          }
+        }
+        base[k] = Math.ceil(w);
+      }
+      outside = Math.ceil([...table.querySelectorAll('thead th.lead, thead th.pin')].reduce((sum, th) => sum + th.getBoundingClientRect().width, 0));
     }
-  };
+    swap?.();
+  }
   const raf = requestAnimationFrame(measure);
+  if (fit) globalThis.document?.fonts?.ready?.then?.(() => { if (dead || !measured) return; gen++; refit(); });
 
   const cell = (tag, c, content, attrs = {}) => {
     const v = el('div', 'cv');
     if (content instanceof Node) v.append(content);
     else if (content !== undefined && content !== null) v.textContent = singleLine(content);
-    return el(tag, `c-${c.key} ${c.cls ?? ''}${c.pinned ? ' pin' : c.fixedWidth ? ' fixed' : ''}`.trim(), attrs, v);
+    const shrink = isShrink(c);
+    const td = el(tag, `c-${c.key} ${c.cls ?? ''}${c.pinned ? ' pin' : c.fixedWidth ? ' fixed' : ''}${shrink ? ' is-shrink' : ''}`.trim(), attrs, v);
+    if (shrink && tag === 'td') remember(v, td, content);
+    return td;
   };
+  function remember(v, td, content) {
+    const target = content instanceof Element ? content : td;
+    const texts = [];
+    const walker = document.createTreeWalker(v, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) if (n.nodeValue) texts.push(n);
+    const node = texts.length === 1 ? texts[0] : null;
+    const now = node ? node.nodeValue : v.textContent;
+    const tip = target.getAttribute('title');
+    let rec = target === td ? null : known.get(target);
+    if (!rec || (now !== rec.shown && now !== rec.full) || tip !== rec.tip) {
+      rec = { full: now, title: tip, shown: now, tip };
+      if (target !== td) known.set(target, rec);
+    }
+    rec.shown = now;
+    fulls.set(v, { node, target, rec, gen: -1, font: '', w: 0, extra: 0, room: null });
+  }
 
   const head = el('tr');
   if (lead) head.append(el('th', 'lead'));
@@ -315,6 +497,9 @@ function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = fals
     resetWidth: onChange,
     onChange,
     onSort: value && ((c) => { st.sort = { key: c.key, dir: st.sort?.key === c.key ? -st.sort.dir : 1 }; st.save(); onChange(); }),
+    gripless: fit ? () => true : null,
+    fitContent: { cell: (th) => th.querySelector('.cv') ?? th, prepare: () => virt.swapIn(300) },
+    dropped: fit ? () => new Set(drop) : null,
     extras: grouping && (() => [{ label: grouping, on: st.grouped, onClick: () => { st.grouped = !st.grouped; st.save(); onChange(); } }]),
   });
 
@@ -336,6 +521,7 @@ function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = fals
       win = windowAt(host?.scrollTop ?? 0);
       drawWindow();
     } else draw(all);
+    if (fit && measured) refit();
   };
   const windowAt = (scrollTop) => {
     let top = Math.max(0, Math.floor((scrollTop - headH) / rowH) - VIRTUAL_OVERSCAN);
@@ -386,6 +572,7 @@ function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = fals
       win.count = Math.min(all.length - win.top, win.count);
     }
     drawWindow();
+    if (fit && measured) fitDrawn();
     lostFocus = null;
     if (had === null) return;
     const tr = rowAt(had);
@@ -459,7 +646,12 @@ function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = fals
       }, { signal: scrollAc.signal, passive: true });
       calibrate();
     },
-    destroy() { cancelAnimationFrame(raf); cancelAnimationFrame(scrollFrame); scrollAc?.abort(); observer?.disconnect(); waiter?.disconnect(); wiring.destroy(); rules.dispose(); },
+    destroy() {
+      cancelAnimationFrame(raf); cancelAnimationFrame(scrollFrame); scrollAc?.abort(); observer?.disconnect(); waiter?.disconnect(); wiring.destroy(); rules.dispose();
+      if (fit && !dead) restoreTexts();
+      dead = true;
+      pen = null;
+    },
   };
 }
 
@@ -520,7 +712,7 @@ function groupRow(g, span) {
   return tr;
 }
 
-export function wireColumns(thead, st, columns, { width, setWidth, resetWidth, onChange, onSort, extras }) {
+export function wireColumns(thead, st, columns, { width, setWidth, resetWidth, onChange, onSort, extras, gripless = null, dropped = null, fitContent = {} }) {
   const ac = new AbortController();
   const on = (target, type, fn) => target.addEventListener(type, fn, { signal: ac.signal });
   const byKey = new Map(columns.map((c) => [c.key, c]));
@@ -542,7 +734,7 @@ export function wireColumns(thead, st, columns, { width, setWidth, resetWidth, o
       const startX = e.clientX;
       const startW = width(th, c);
       try { grip.setPointerCapture(e.pointerId); } catch { }
-      const move = (ev) => { st.widths[c.key] = Math.max(minDragOf(c), Math.round(startW + ev.clientX - startX)); setWidth(c); };
+      const move = (ev) => { st.widths[c.key] = Math.max(minDragOf(c), Math.round(startW + ev.clientX - startX)); st.fitted = false; setWidth(c); };
       const up = () => {
         grip.removeEventListener('pointermove', move);
         grip.removeEventListener('pointerup', up);
@@ -556,9 +748,9 @@ export function wireColumns(thead, st, columns, { width, setWidth, resetWidth, o
       grip.addEventListener('pointerup', up);
       grip.addEventListener('pointercancel', up);
     });
-    on(grip, 'dblclick', (e) => { e.stopPropagation(); delete st.widths[c.key]; st.save(); resetWidth(c); });
+    on(grip, 'dblclick', (e) => { e.stopPropagation(); delete st.widths[c.key]; st.fitted = false; st.save(); resetWidth(c); });
     on(grip, 'click', (e) => e.stopPropagation());
-    if (!c.fixedWidth) th.append(grip);
+    if (!c.fixedWidth && !gripless?.(c)) th.append(grip);
 
     if (onSort) on(th, 'click', () => onSort(c));
     on(th, 'dragstart', (e) => {
@@ -604,20 +796,98 @@ export function wireColumns(thead, st, columns, { width, setWidth, resetWidth, o
       st.save();
       onChange();
     }, extras?.() ?? [], () => { menu = null; }, e.target?.closest?.('dialog[open]') ?? document.body,
-    typeof st.reset === 'function' ? { disabled: st.isDefault(), onClick: () => { st.reset(); onChange(); } } : null);
+    typeof st.reset === 'function' ? { disabled: st.isDefault(), onClick: resetAndFit } : null, dropped?.() ?? null, fitKeys().length ? { onClick: fitNow } : null);
   });
+  function fitKeys() {
+    if (fitContent === false) return [];
+    return [...thead.querySelectorAll('th[data-key]')].map((th) => byKey.get(th.dataset.key))
+      .filter((c) => c && !c.pinned && !c.fixedWidth && !gripless?.(c)).map((c) => c.key);
+  }
+  function fitNow() {
+    const keys = fitKeys();
+    const got = keys.length ? contentWidths(thead, keys, fitContent || {}) : null;
+    if (!got) return false;
+    for (const k of keys) if (k in got) st.widths[k] = Math.max(minDragOf(byKey.get(k)), got[k]);
+    st.fitted = true;
+    st.save();
+    for (const k of keys) if (k in got) setWidth(byKey.get(k));
+    return true;
+  }
+  const reg = fitRegistry();
+  const self = { thead, fit: fitNow, seq: ++reg.seq };
+  const regKey = st.storeKey ?? st;
+  const ref = new WeakRef(self);
+  if (!reg.map.has(regKey)) reg.map.set(regKey, new Set());
+  for (const r of reg.map.get(regKey)) if (!r.deref()) reg.map.get(regKey).delete(r);
+  reg.map.get(regKey).add(ref);
+  function resetAndFit() {
+    st.reset();
+    onChange();
+    if (fitContent === false) return;
+    const next = () => [...(reg.map.get(regKey) ?? [])].map((r) => r.deref()).filter((x) => x && x.seq > self.seq && x.thead.isConnected).at(-1) ?? null;
+    const now = next();
+    if (now) now.fit();
+    else if (thead.isConnected && !ac.signal.aborted) { if (fitKeys().length) fitNow(); }
+    else requestAnimationFrame(() => next()?.fit());
+  }
   return {
     destroy() {
       endResize?.();
       menu?.destroy();
       ac.abort();
+      const set = reg.map.get(regKey);
+      set?.delete(ref);
+      if (set && !set.size) reg.map.delete(regKey);
     },
   };
 }
 
+const FIT_REGISTRY = Symbol.for('columnTable.contentFit');
+const fitRegistry = () => (globalThis[FIT_REGISTRY] ??= { seq: 0, map: new Map() });
+
+function contentWidths(thead, keys, { cell = (th) => th, prepare = null } = {}) {
+  const table = thead.closest('table');
+  if (!table?.isConnected || !table.getClientRects().length) return null;
+  const undo = prepare?.() ?? null;
+  const copy = table.cloneNode(false);
+  copy.removeAttribute('data-cols');
+  copy.append(thead.cloneNode(true));
+  let left = 300;
+  for (const body of table.tBodies) {
+    const b = body.cloneNode(false);
+    for (const tr of body.rows) {
+      if (left <= 0) break;
+      if (tr.classList.contains('group-row') || tr.classList.contains('spacer')) continue;
+      b.append(tr.cloneNode(true));
+      left--;
+    }
+    copy.append(b);
+  }
+  undo?.();
+  copy.removeAttribute('id');
+  for (const n of copy.querySelectorAll('[id]')) n.removeAttribute('id');
+  for (const n of copy.querySelectorAll('th, td')) { n.style.setProperty('width', 'auto', 'important'); n.style.setProperty('min-width', '0', 'important'); n.style.setProperty('max-width', 'none', 'important'); }
+  const imp = (k, v) => copy.style.setProperty(k, v, 'important');
+  imp('position', 'absolute'); imp('left', '0'); imp('top', '0'); imp('visibility', 'hidden'); imp('pointer-events', 'none');
+  imp('table-layout', 'auto'); imp('width', 'max-content'); imp('min-width', '0'); imp('max-width', 'none');
+  copy.setAttribute('aria-hidden', 'true');
+  table.after(copy);
+  const out = {};
+  try {
+    for (const th of copy.tHead?.querySelectorAll('th[data-key]') ?? []) {
+      if (!keys.includes(th.dataset.key)) continue;
+      const w = (cell(th) ?? th).getBoundingClientRect().width;
+      if (w > 0) out[th.dataset.key] = Math.ceil(w);
+    }
+  } finally {
+    copy.remove();
+  }
+  return out;
+}
+
 const MENU_OPEN_EVENT = 'openknx:col-menu-open';
 
-function openColumnMenu(x, y, cols, hidden, onToggle, extras = [], onClose, host = document.body, reset = null) {
+function openColumnMenu(x, y, cols, hidden, onToggle, extras = [], onClose, host = document.body, reset = null, dropped = null, fit = null) {
   document.dispatchEvent(new CustomEvent(MENU_OPEN_EVENT));
   const ac = new AbortController();
   const opts = (capture) => ({ signal: ac.signal, capture });
@@ -630,18 +900,26 @@ function openColumnMenu(x, y, cols, hidden, onToggle, extras = [], onClose, host
     menu.remove();
     onClose?.();
   };
-  const entry = (label, on, onClick) => {
+  const entry = (label, on, onClick, away = false) => {
     const item = el('div', 'col-menu-item', { role: 'menuitemcheckbox', 'aria-checked': String(on) },
       el('span', `col-menu-check${on ? ' is-on' : ''}`, {}, on ? el('span', 'mdi mdi-check') : null),
-      el('span', 'col-menu-text', { text: label }));
+      el('span', 'col-menu-text', { text: label }),
+      away ? el('span', 'col-menu-virtual mdi mdi-eye-off-outline', { title: t('Ausgeblendet, weil der Platz nicht reicht'), 'aria-label': t('Ausgeblendet, weil der Platz nicht reicht') }) : null);
     item.addEventListener('click', () => { close(); onClick(); });
     menu.append(item);
   };
   for (const ex of extras) entry(ex.label, ex.on, ex.onClick);
   if (extras.length) menu.append(el('div', 'col-menu-sep', { role: 'separator' }));
-  for (const c of cols) entry(c.title, !hidden.has(c.key), () => onToggle(c.key));
+  for (const c of cols) entry(c.title, !hidden.has(c.key), () => onToggle(c.key), !hidden.has(c.key) && !!dropped?.has(c.key));
+  if (fit || reset) menu.append(el('div', 'col-menu-sep', { role: 'separator' }));
+  if (fit) {
+    const item = el('div', 'col-menu-item col-menu-fit', { role: 'menuitem' },
+      el('span', 'col-menu-check'),
+      el('span', 'col-menu-text', { text: t('Spaltenbreiten an Inhalt anpassen') }));
+    item.addEventListener('click', () => { close(); fit.onClick(); });
+    menu.append(item);
+  }
   if (reset) {
-    menu.append(el('div', 'col-menu-sep', { role: 'separator' }));
     const item = el('div', `col-menu-item col-menu-reset${reset.disabled ? ' is-disabled' : ''}`, { role: 'menuitem', 'aria-disabled': reset.disabled ? 'true' : false },
       el('span', 'col-menu-check'),
       el('span', 'col-menu-text', { text: t('Standardeinstellung') }));

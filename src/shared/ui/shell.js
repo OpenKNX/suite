@@ -4,8 +4,8 @@ import { $, el, showDeviceTools } from './dom.js';
 import { ask } from './dialog.js';
 import { createStatusNotify } from './status-notify.js';
 import { isUnreachable } from '../platform/api-client.js';
-import { singleLine, keepSpaces } from '../core/format.js';
-import { fitTabTitles } from './tab-title-fit.js';
+import { singleLine } from '../core/format.js';
+import { createShellTab, renderShellTabs } from './shell-tab.js';
 import { renderSettingsView } from './settings-view.js';
 import { createStartView } from './start-view.js';
 import { createTabScroller } from './tab-scroller.js';
@@ -271,57 +271,29 @@ export function createShell(ctx) {
       scrollerHost = host;
       scroller = host ? createTabScroller(host, { onMove: moveTab }) : null;
     }
-    const tab = (active, icon, title, onClick, onClose, drag = null) => {
-      const text = singleLine(title);
-      const b = el('div', 'shell-tab' + (active ? ' active' : ''), { role: 'tab', 'aria-selected': String(active), title: keepSpaces(title) },
-        el('span', `shell-tab-icon mdi mdi-${icon}`),
-        el('span', 'shell-tab-text', { 'data-title': text }, el('span', 'shell-tab-title', { text })));
-      if (drag) { b.dataset.dragGroup = drag.group; b.dataset.dragId = drag.id; }
-      if (drag?.suffix) b.dataset.titleSuffix = singleLine(drag.suffix);
-      if (drag?.tooltip) b.addEventListener('mouseenter', () => { b.title = String(drag.tooltip() ?? title).split('\n').map(keepSpaces).join('\n'); });
-      if (drag?.onMenu) b.addEventListener('contextmenu', (e) => { e.preventDefault(); drag.onMenu(e, b); });
-      b.addEventListener('click', (e) => {
-        const before = location.hash;
-        onClick(e);
-        if (location.hash === before && viewDiverged()) route();
-      });
-      if (onClose) {
-        const x = el('button', 'shell-tab-close', { type: 'button', title: t('Schließen') });
-        x.addEventListener('click', (e) => { e.stopPropagation(); onClose(); });
-        b.append(x);
-        b.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });
-        b.addEventListener('auxclick', (e) => { if (e.button !== 1) return; e.preventDefault(); e.stopPropagation(); onClose(); });
-      }
-      return b;
-    };
+    const tab = (o) => createShellTab({ ...o, onClick: (e) => {
+      const before = location.hash;
+      o.onClick(e);
+      if (location.hash === before && viewDiverged()) route();
+    } });
     const own = ctx.tabs.filter((d) => !d.prj);
     const projects = !!ctx.config.features?.projects;
-    const start = startView ? tab(ctx.view === 'start', 'home-outline', t('Start'), () => { location.hash = '#/start'; }) : null;
-    start?.classList.add('is-home');
-    const home = projects ? tab(ctx.view === 'projects', 'home-outline', t('Projekte'), () => { location.hash = '#/prj'; }) : null;
-    home?.classList.add('is-home');
-    const catalog = tab(ctx.view === 'catalog', 'book-open-page-variant-outline', t('Katalog'), () => { location.hash = '#/'; });
-    if (editorHome) catalog.classList.add('is-catalog');
+    const start = startView ? tab({ key: 'start', icon: 'home-outline', title: t('Start'), active: ctx.view === 'start', cls: 'is-home', onClick: () => { location.hash = '#/start'; } }) : null;
+    const home = projects ? tab({ key: 'projects', icon: 'home-outline', title: t('Projekte'), active: ctx.view === 'projects', cls: 'is-home', onClick: () => { location.hash = '#/prj'; } }) : null;
+    const catalog = tab({ key: 'catalog', icon: 'book-open-page-variant-outline', title: t('Katalog'), active: ctx.view === 'catalog', cls: editorHome ? 'is-catalog' : '', onClick: () => { location.hash = '#/'; } });
+    const fixedLeft = [...(start ? [start] : []), ...(home ? [home] : []), ...(editorHome ? [] : [catalog])];
     const list = [
-      ...(start ? [start] : []),
-      ...(home ? [home] : []),
-      ...(editorHome ? [] : [catalog]),
       ...(ctx.projectTabs?.(tab) ?? []),
       ...own.map((d) => {
         const st = d.state;
         const title = deviceTitle(st, t);
-        return tab(ctx.view === 'device' && ctx.S === st, 'network-outline', title,
-          () => { location.hash = ctx.deviceHash(st) ?? d.lastHash ?? `#/p/${st.pid}/${encodeURIComponent(st.appId)}`; },
-          () => closeTab(d.key), { group: 'dev', id: d.key });
+        return tab({ key: `dev:${d.key}`, icon: 'network-outline', title, active: ctx.view === 'device' && ctx.S === st,
+          onClick: () => { location.hash = ctx.deviceHash(st) ?? d.lastHash ?? `#/p/${st.pid}/${encodeURIComponent(st.appId)}`; },
+          onClose: () => closeTab(d.key), drag: { group: 'dev', id: d.key } });
       })];
-    const settings = tab(ctx.view === 'settings', 'cog-outline', t('Einstellungen'), () => { location.hash = viewHash('settings', ctx.settingsArea); });
-    settings.classList.add('is-settings');
-    const diag = ctx.diagnostics ? tab(ctx.view === 'diagnostics', 'stethoscope', t('Diagnose'), () => { location.hash = diagHash(); }) : null;
-    diag?.classList.add('is-diagnostics');
-    scroller?.render(list, [...(editorHome ? [catalog] : []), ...(diag ? [diag] : []), settings]);
-    const shown = [...list, catalog, ...(diag ? [diag] : []), settings];
-    fitTabTitles(shown);
-    if (document.fonts?.ready && document.fonts.status !== 'loaded') document.fonts.ready.then(() => fitTabTitles(shown));
+    const settings = tab({ key: 'settings', icon: 'cog-outline', title: t('Einstellungen'), active: ctx.view === 'settings', cls: 'is-settings', onClick: () => { location.hash = viewHash('settings', ctx.settingsArea); } });
+    const diag = ctx.diagnostics ? tab({ key: 'diagnostics', icon: 'stethoscope', title: t('Diagnose'), active: ctx.view === 'diagnostics', cls: 'is-diagnostics', onClick: () => { location.hash = diagHash(); } }) : null;
+    renderShellTabs(scroller, list, [...(editorHome ? [catalog] : []), ...(diag ? [diag] : []), settings], { fixedLeft });
     const saved = own.map((t) => ({ pid: t.state.pid, appId: t.state.appId }));
     if (ctx.catalogLoaded) try { viewStorage().setItem('openknx.tabs', JSON.stringify(editorHome ? { boot: ctx.boot ?? ctx.storedBoot ?? null, tabs: saved } : saved)); } catch { }
   }

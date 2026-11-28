@@ -20,7 +20,7 @@ export function createSplitButton(props = {}) {
   const menu = createToolMenu();
   const own = !p.element;
   const element = p.element ?? el('span', 'tool-split has-menu', {},
-    el('button', 'tool-btn', { type: 'button', 'data-split-main': '' }, el('span', 'mdi'), el('span', '', { text: p.text ?? t('Geteilte Ansicht') })),
+    el('button', 'tool-btn', { type: 'button', 'data-split-main': '' }, el('span', 'mdi'), el('span', 'tool-btn-text', { text: p.text ?? t('Geteilte Ansicht') })),
     el('button', 'tool-btn tool-btn-drop', { type: 'button', 'aria-haspopup': 'menu' }, el('span', 'mdi mdi-chevron-down')));
   const button = element.querySelector('[data-split-main]');
   const drop = element.querySelector('.tool-btn-drop');

@@ -444,7 +444,7 @@ async function start(spec, settings, preloaded = null) {
   route();
 
   const snapButtons = () => {
-    const buttons = [...document.querySelectorAll('.tool-btn:not(.icon-only)')];
+    const buttons = [...document.querySelectorAll('.tool-btn:not(.icon-only):not(.is-icons)')];
     for (const b of buttons) if (b.style.minWidth) b.style.minWidth = '';
     const widths = buttons.map((b) => b.getBoundingClientRect().width);
     buttons.forEach((b, i) => { if (widths[i]) b.style.minWidth = `${Math.ceil(widths[i])}px`; });

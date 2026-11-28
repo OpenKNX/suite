@@ -58,6 +58,16 @@ const warningsOf = (value) => {
   } catch { return []; }
 };
 
+const SIGN_STATES = new Set(['signed', 'unsupported', 'no-ets', 'failed']);
+const signErrorOf = (value) => {
+  if (!value) return null;
+  try {
+    const b64 = value.replace(/-/g, '+').replace(/_/g, '/');
+    const e = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))));
+    return e && typeof e.text === 'string' ? { text: e.text, params: e.params ?? null } : null;
+  } catch { return null; }
+};
+
 const HANDLERS = { snapshot: 'onSnapshot', change: 'onChange', status: 'onStatus', managed: 'onManaged', drive: 'onDrive', drivestatus: 'onDriveStatus', serial: 'onSerial', serialstatus: 'onSerialStatus', serialinfo: 'onSerialInfo', flash: 'onFlash', chipinfo: 'onChipInfo', assetload: 'onAssetLoad', catalog: 'onCatalog', console: 'onConsole', files: 'onFiles', ping: 'onPing', project: 'onProject', view: 'onView', hello: 'onHello', reload: 'onReload' };
 
 export async function readEvents(body, onEvent) {
@@ -224,12 +234,13 @@ export function createApi({ fetchImpl: rawFetch = (...a) => fetch(...a), auth = 
     catalogAssetRemove: (url) => call(`${API}catalog/asset?${query({ url })}`, 'DELETE'),
     catalogAssetStates: () => get(`${API}catalog/asset-states`),
     catalogKnxprodSign: () => get(`${API}catalog/knxprod-sign`),
-    catalogKnxprod: async ({ repository, tag, asset, import: imported }) => {
+    catalogKnxprod: async ({ repository, tag, asset, import: imported, sign = false, signal = null }) => {
       const sent = auth.header()[AUTH_HEADER] ?? null;
       let res;
-      try { res = await fetchImpl(`${API}catalog/knxprod`, { method: 'POST', cache: 'no-store', credentials: 'same-origin', headers: { ...auth.header(), 'Content-Type': 'application/json' }, body: JSON.stringify(imported ? { import: imported } : { repository, tag, asset }) }); } catch (e) { throw new ApiError(0, { code: 'network', msg: e?.message }); }
+      try { res = await fetchImpl(`${API}catalog/knxprod`, { method: 'POST', cache: 'no-store', credentials: 'same-origin', headers: { ...auth.header(), 'Content-Type': 'application/json' }, body: JSON.stringify({ ...(imported ? { import: imported } : { repository, tag, asset }), ...(sign ? { sign: true } : {}) }), ...(signal ? { signal } : {}) }); } catch (e) { if (signal?.aborted) throw e; throw new ApiError(0, { code: 'network', msg: e?.message }); }
       if (!res.ok) return read(res, sent);
-      return { blob: await res.blob(), name: fileNameFromHeader(res.headers.get('Content-Disposition')), warnings: warningsOf(res.headers.get('X-OpenKNX-Warnings')) };
+      const state = res.headers.get('X-OpenKNX-Sign');
+      return { blob: await res.blob(), name: fileNameFromHeader(res.headers.get('Content-Disposition')), warnings: warningsOf(res.headers.get('X-OpenKNX-Warnings')), sign: SIGN_STATES.has(state) ? state : null, signError: signErrorOf(res.headers.get('X-OpenKNX-Sign-Error')) };
     },
     catalogZip: async ({ repository, tag, asset, import: imported }) => {
       const sent = auth.header()[AUTH_HEADER] ?? null;

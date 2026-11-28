@@ -557,7 +557,7 @@ export function createProjectLinks(sh) {
     const coId = koEntriesOf(d, dv)?.find((e) => e.com === r.com)?.id ?? null;
     const target = !opt.split ? x : x !== d ? d : d.lowerOpen ? d.lower : null;
     if (target) {
-      if (target.isLower && target.panel !== 'topology' && target.panel !== 'buildings') sh.setPanel(target, 'topology');
+      if (target.isLower && !sh.hasDeviceTree(target)) sh.setPanel(target, sh.deviceViewOf(target));
       showDeviceCom(target, r.dev, coId, devShown(target, { dev: r.dev }), r.com);
       return;
     }
@@ -565,7 +565,7 @@ export function createProjectLinks(sh) {
     const st = prepDeviceCom(lo, r.dev, coId, r.com);
     if (!st) return;
     st.openMark = statusMark();
-    if (lo.panel !== 'topology' && lo.panel !== 'buildings') sh.setPanel(lo, 'topology');
+    if (!sh.hasDeviceTree(lo)) sh.setPanel(lo, sh.deviceViewOf(lo));
     sh.applySel(lo, { kind: 'dev', dev: r.dev });
     d.focus = 'lower';
     sh.setLower(d, lo.panel);
@@ -655,7 +655,12 @@ export function createProjectLinks(sh) {
     try { c = JSON.parse(dt.getData(COM_DRAG_TYPE) || 'null'); } catch { c = null; }
     const gas = (Array.isArray(ga) ? ga : [ga]).filter(Boolean);
     if (!gas.length || !c?.dev || !c.com || (c.prj && c.prj !== d.id)) return null;
-    const onDone = () => showLinkedCom(d, c.dev, c.com);
+    const onDone = () => {
+      const root = rootOf(d);
+      const shown = [root, root.lowerOpen ? root.lower : null].some((p) => p && devShown(p, { dev: c.dev }));
+      if (!sh.hasDeviceTree(d) && !shown) { nav(d, { kind: 'ga', ga: gas[0] }); return; }
+      showLinkedCom(d, c.dev, c.com);
+    };
     if (c.fromGa) {
       if (gas.length !== 1) { setStatus(t('Eine Verknüpfung lässt sich nur auf eine Gruppenadresse verschieben.'), 'hint'); return null; }
       return moveLinkCom(d, c.dev, Array.isArray(c.coms) && c.coms[0] ? c.coms[0] : { com: c.com, number: c.number }, c.fromGa, gas[0], onDone);

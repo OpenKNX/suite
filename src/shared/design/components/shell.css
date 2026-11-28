@@ -1,5 +1,5 @@
 .shell-title { flex: none; display: flex; align-items: flex-end; height: var(--size-titlebar-h); background: var(--color-openknx-green); color: var(--color-text-inverse); user-select: none; }
-.shell-logo { box-sizing: border-box; height: var(--size-titlebar-h); flex: none; display: flex; align-items: center; gap: 9px; padding-left: 12px; padding-right: var(--size-shell-logo-right); }
+.shell-logo { box-sizing: border-box; height: var(--size-titlebar-h); flex: none; display: flex; align-items: center; gap: var(--size-shell-logo-gap); padding-left: 12px; padding-right: var(--size-shell-logo-right); }
 .shell-logo-box { flex: none; box-sizing: border-box; position: relative; top: var(--size-shell-logo-img-dy); isolation: isolate; width: var(--size-shell-logo-box); height: var(--size-shell-logo-box); padding: calc((var(--size-shell-logo-box) - var(--size-shell-logo-img)) / 2); border-radius: var(--size-shell-logo-box-radius); background: var(--color-shell-logo-box); }
 .shell-logo-img { display: block; width: var(--size-shell-logo-img); height: var(--size-shell-logo-img); filter: invert(1); }
 .shell-logo-box::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: var(--color-openknx-green); mix-blend-mode: lighten; pointer-events: none; }
@@ -31,16 +31,17 @@
 .shell-tab-title { grid-area: 1 / 1; min-width: 0; }
 .shell-tab-text::after { content: attr(data-title); grid-area: 1 / 1; min-width: 0; height: 0; overflow: hidden; visibility: hidden;
   white-space: pre; font-size: var(--font-size-tab); font-weight: var(--font-weight-semibold); }
-.shell-tab.is-settings { margin-left: auto; margin-right: var(--size-shell-tab-gap); }
-.shell-tab.is-diagnostics { margin-left: auto; }
-.shell-tab.is-catalog { margin-left: auto; }
-.shell-tab.is-catalog + .shell-tab.is-diagnostics,
-.shell-tab.is-catalog + .shell-tab.is-settings,
-.shell-tab.is-diagnostics + .shell-tab.is-settings { margin-left: 0; }
+.shell-tabs-scroll + .shell-tab.is-fixed-right { margin-left: auto; }
+.shell-tabs > .shell-tab.is-fixed-right:last-child { margin-right: var(--size-shell-tab-gap); }
+.shell-tab-icon.is-busy { color: var(--color-accent); animation: devinfo-spin var(--duration-spin) linear infinite; }
+.shell-tab-icon.is-error { color: var(--color-error-border); }
 .shell-tabs-strip { flex: 0 1 auto; min-width: 0; display: flex; gap: var(--size-shell-tab-gap); height: var(--size-shell-tabs-h);
   overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain; }
 .shell-tabs-strip::-webkit-scrollbar { display: none; }
-.shell-tabs-strip > .shell-tab.is-catalog, .shell-tabs-strip > .shell-tab.is-diagnostics, .shell-tabs-strip > .shell-tab.is-settings { margin-left: 0; margin-right: 0; }
+.shell-tabs.is-icons-right > .shell-tab.is-fixed-right .shell-tab-text,
+.shell-tabs.is-icons-left > .shell-tab.is-fixed-left .shell-tab-text { display: none; }
+.shell-tabs.is-icons-right > .shell-tab.is-fixed-right,
+.shell-tabs.is-icons-left > .shell-tab.is-fixed-left { padding: 0 10px; }
 .shell-tabs-scroll { flex: none; display: flex; gap: var(--size-shell-scroll-btn-gap); margin-left: calc(var(--size-shell-scroll-gap) - var(--size-shell-tab-gap)); }
 .shell-tabs-scroll-btn {
   flex: none; display: flex; align-items: flex-start; padding-top: 2px; justify-content: center; width: var(--size-shell-scroll-btn); height: var(--size-shell-tabs-h);
@@ -61,7 +62,7 @@
 .shell-body { flex: 1; display: flex; min-height: 0; }
 .shell-main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 
-.drop-overlay { position: fixed; inset: 40px 0 0 0; z-index: 100; display: flex; align-items: center; justify-content: center; gap: 12px; background: var(--color-overlay-drop); border: 3px dashed var(--color-accent); color: var(--color-accent); font-size: var(--font-size-overlay); font-weight: var(--font-weight-semibold); pointer-events: none; }
+.drop-overlay { position: fixed; inset: var(--size-titlebar-h) 0 0 0; z-index: 100; display: flex; align-items: center; justify-content: center; gap: 12px; background: var(--color-overlay-drop); border: 3px dashed var(--color-accent); color: var(--color-accent); font-size: var(--font-size-overlay); font-weight: var(--font-weight-semibold); pointer-events: none; }
 .drop-overlay .mdi { font-size: 36px; }
 
 .wiped { max-width: 480px; margin: 96px auto; padding: 0 16px; }

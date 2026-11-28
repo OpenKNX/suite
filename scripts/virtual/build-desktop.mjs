@@ -32,7 +32,7 @@ export const APP_PRODUCT = 'OpenKNX Virtual';
 export { BUILDER_CLI };
 export const PRODUCTS = path.join(root, ...LAYOUT.apps.virtual.products.split('/'));
 
-export function appPackage(version, license = 'ISC') {
+export function appPackage(version, license = 'EUPL-1.2') {
   return { name: 'openknx-virtual', productName: 'OpenKNX Virtual', version, description: 'OpenKNX Virtual – virtueller KNX-Bus', author: 'OpenKNX', license, type: 'module', main: 'main.mjs', desktopName: 'openknx-virtual.desktop' };
 }
 

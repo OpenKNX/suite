@@ -2,7 +2,7 @@
   "name": "openknx-devices-desktop",
   "private": true,
   "description": "Desktop-Programm von OpenKNX Devices (Electron) – Build: npm run build:devices:desktop im Haupt-Projekt. Die Werkzeuge (electron, electron-builder) liegen in scripts/shared/electron (src/shared/desktop-kit/tools.mjs).",
-  "license": "ISC",
+  "license": "EUPL-1.2",
   "build": {
     "appId": "org.openknx.devices",
     "productName": "OpenKNX Devices",
@@ -46,7 +46,13 @@
           ]
         }
       ],
-      "icon": "resources/icon.ico"
+      "icon": "resources/icon.ico",
+      "extraResources": [
+        {
+          "from": "../../../build/kps/kps.exe",
+          "to": "kps.exe"
+        }
+      ]
     },
     "portable": {
       "unpackDirName": true,

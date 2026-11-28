@@ -16,7 +16,12 @@ export function createTabScroller(host, { onMove = null } = {}) {
   const prev = el('button', 'shell-tabs-scroll-btn is-prev', { type: 'button' }, el('span', 'mdi mdi-chevron-left', { 'aria-hidden': 'true' }));
   const next = el('button', 'shell-tabs-scroll-btn is-next', { type: 'button' }, el('span', 'mdi mdi-chevron-right', { 'aria-hidden': 'true' }));
   const box = el('div', 'shell-tabs-scroll', { hidden: true }, prev, next);
-  let fixedEls = [];
+  let fixedL = [];
+  let fixedR = [];
+  const fixedAll = () => [...fixedL, ...fixedR];
+  const origTitle = new WeakMap();
+  const origAria = new WeakMap();
+  let stage = 0;
   const labels = () => {
     for (const [b, text] of [[prev, t('Reiter nach links blättern')], [next, t('Reiter nach rechts blättern')]]) {
       b.title = text;
@@ -39,24 +44,59 @@ export function createTabScroller(host, { onMove = null } = {}) {
   const tabs = () => [...strip.children];
   const maxScroll = () => Math.max(0, strip.scrollWidth - strip.clientWidth);
 
+  const sumW = (list) => list.reduce((sum, c) => sum + c.getBoundingClientRect().width, 0);
+  function setStage(n) {
+    stage = n;
+    host.classList.toggle('is-icons-right', n >= 1);
+    host.classList.toggle('is-icons-left', n >= 2);
+  }
+  function paintNames() {
+    for (const [list, from] of [[fixedL, 2], [fixedR, 1]]) {
+      for (const c of list) {
+        const orig = origTitle.get(c) ?? '';
+        if (stage >= from) {
+          const name = c.querySelector('.shell-tab-title')?.textContent || orig;
+          c.setAttribute('aria-label', name);
+          c.title = !orig ? name : (orig === name || orig.startsWith(name)) ? orig : `${name} – ${orig}`;
+        } else {
+          const aria = origAria.get(c) ?? null;
+          if (aria === null) c.removeAttribute('aria-label'); else c.setAttribute('aria-label', aria);
+          c.title = orig;
+        }
+      }
+    }
+  }
+
   function update(x = strip.scrollLeft) {
     if (destroyed) return;
     box.hidden = true;
-    const all = [...tabs().filter((c) => !fixedEls.includes(c)), ...fixedEls];
-    const need = all.reduce((sum, c) => sum + c.getBoundingClientRect().width + GAP_PX, 0);
+    strip.style.width = '';
+    const kids = tabs();
+    strip.hidden = kids.length === 0;
     const avail = host.getBoundingClientRect().width;
-    const over = all.length > 0 && avail > 0 && need > avail + EPS;
-    for (const f of fixedEls) {
-      if (over && f.parentElement !== strip) strip.append(f);
-      else if (!over && f.parentElement !== host) host.append(f);
+    const sw = kids.length ? sumW(kids) + GAP_PX * (kids.length - 1) : 0;
+    const need = (n) => {
+      setStage(n);
+      const items = fixedL.length + (kids.length ? 1 : 0) + fixedR.length;
+      return sumW(fixedL) + sw + sumW(fixedR) + GAP_PX * Math.max(0, items - 1) + (fixedR.length ? GAP_PX : 0);
+    };
+    let n = 0;
+    let over = false;
+    if (kids.length + fixedL.length + fixedR.length > 0 && avail > 0) {
+      for (; n < 2; n++) if (need(n) <= avail + EPS) break;
+      over = kids.length > 0 && n === 2 && need(2) > avail + EPS;
     }
+    setStage(n);
+    paintNames();
     box.hidden = !over;
     host.classList.toggle('is-overflow', over);
-    box.style.marginRight = '';
+    box.style.marginRight = over && !fixedR.length ? `${GAP_PX}px` : '';
     if (over) {
-      const right = box.getBoundingClientRect().right;
-      const frac = right - Math.floor(right);
-      box.style.marginRight = `${GAP_PX + (frac > 0.001 ? frac : 0)}px`;
+      const boxW = box.getBoundingClientRect().width + (parseFloat(getComputedStyle(box).marginLeft) || 0);
+      const items = fixedL.length + 2 + fixedR.length;
+      const room = avail - sumW(fixedL) - sumW(fixedR) - boxW - GAP_PX * (items - 1) - GAP_PX;
+      const x0 = strip.getBoundingClientRect().left;
+      strip.style.width = `${Math.max(0, Math.floor(x0 + room) - x0)}px`;
     }
     strip.scrollLeft = over ? x : 0;
     sync();
@@ -69,7 +109,7 @@ export function createTabScroller(host, { onMove = null } = {}) {
   }
 
   function reveal(tab = strip.querySelector('.active')) {
-    if (!tab || box.hidden) return;
+    if (!tab || box.hidden || tab.parentElement !== strip) return;
     const { left, right } = span(tab);
     const w = strip.clientWidth;
     if (left < strip.scrollLeft - EPS) strip.scrollLeft = left;
@@ -185,9 +225,9 @@ export function createTabScroller(host, { onMove = null } = {}) {
     e.preventDefault();
   }, { capture: true, signal });
 
-  const order = () => [...tabs().filter((c) => !fixedEls.includes(c)), ...fixedEls];
+  const order = () => [...fixedL, ...tabs(), ...fixedR];
   const tabKey = (tab) => (tab.dataset.dragGroup ? `${tab.dataset.dragGroup}:${tab.dataset.dragId}`
-    : ([...tab.classList].find((c) => /^is-(home|catalog|diagnostics|settings)$/.test(c)) ?? tab.title));
+    : (tab.dataset.tab ?? [...tab.classList].find((c) => /^is-(home|catalog|diagnostics|settings)$/.test(c)) ?? origTitle.get(tab) ?? tab.title));
   function stops(stop = null) {
     const all = order();
     const one = (stop && all.includes(stop) ? stop : null) ?? all.find((c) => c.classList.contains('active')) ?? all[0];
@@ -221,25 +261,35 @@ export function createTabScroller(host, { onMove = null } = {}) {
     reveal(to);
   }, { signal });
 
-  const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
+  let raf = 0;
+  const refit = () => {
     update();
     if (follow) reveal();
+  };
+  const ro = typeof ResizeObserver === 'function' ? new ResizeObserver((entries) => {
+    if (typeof requestAnimationFrame !== 'function' || entries?.some((e) => e.target === host || e.target === strip)) { refit(); return; }
+    if (raf) return;
+    raf = requestAnimationFrame(() => { raf = 0; if (!destroyed) refit(); });
   }) : null;
   ro?.observe(strip);
 
-  function render(list, fixed = []) {
+  function render(list, fixedRight = [], { fixedLeft = [] } = {}) {
     if (destroyed) return;
     endDrag(false);
     const x = strip.scrollLeft;
     const hadFocus = focusedTab();
     const focusKey = hadFocus ? tabKey(hadFocus) : null;
+    for (const f of fixedAll()) f.remove();
+    fixedL = [...fixedLeft];
+    fixedR = [...fixedRight];
+    for (const f of fixedAll()) if (!origTitle.has(f)) { origTitle.set(f, f.title); origAria.set(f, f.getAttribute('aria-label')); }
+    for (const f of fixedL) f.classList.add('is-fixed-left');
+    for (const f of fixedR) f.classList.add('is-fixed-right');
     strip.replaceChildren(...list);
-    for (const f of fixedEls) f.remove();
-    fixedEls = [...fixed];
-    host.append(...fixedEls);
+    host.replaceChildren(...fixedL, strip, box, ...fixedR);
     labels();
-    if (ro) { ro.disconnect(); ro.observe(strip); ro.observe(host); for (const tab of [...list, ...fixedEls]) ro.observe(tab); }
-    const every = [...list, ...fixedEls];
+    if (ro) { ro.disconnect(); ro.observe(strip); ro.observe(host); for (const tab of [...list, ...fixedAll()]) ro.observe(tab); }
+    const every = [...fixedL, ...list, ...fixedR];
     const active = every.findIndex((x) => x.classList.contains('active'));
     const sig = `${active}|${every[active]?.title ?? ''}`;
     if (sig !== shown) { shown = sig; follow = true; }
@@ -256,7 +306,9 @@ export function createTabScroller(host, { onMove = null } = {}) {
     endDrag(false);
     ac.abort();
     ro?.disconnect();
-    host.classList.remove('is-overflow');
+    if (raf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf);
+    raf = 0;
+    host.classList.remove('is-overflow', 'is-icons-right', 'is-icons-left');
     host.replaceChildren();
   }
 

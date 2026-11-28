@@ -7,7 +7,7 @@ export function createProgramButton(props = {}) {
   const ac = new AbortController();
   const label = t('Programmieren');
   const button = el('button', 'tool-btn', { type: 'button', 'data-action': 'program', 'aria-label': label },
-    el('span', 'mdi mdi-download-outline'), el('span', 'program-button-text', { text: label }));
+    el('span', 'mdi mdi-download-outline'), el('span', 'tool-btn-text program-button-text', { text: label }));
   const element = el('span', 'program-button', {}, button);
 
   button.addEventListener('click', () => { if (alive && !p.disabled) p.onProgram?.(); }, { signal: ac.signal });

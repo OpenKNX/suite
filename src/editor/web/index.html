@@ -45,7 +45,7 @@
     <span class="spacer"></span>
     <span id="status" class="status" role="status" aria-live="polite"></span>
     <span id="view-tools" class="device-tools view-tools" hidden>
-      <span id="split-tools" class="tool-split has-menu"><button id="split-toggle" class="tool-btn" type="button" data-split-main title="Unten einen zweiten Bereich mit eigenem Reiter zeigen (Kanäle, Kommunikationsobjekte, Parameter, Speicher)" data-i18n-title><span class="mdi mdi-view-agenda-outline"></span><span data-i18n>Geteilte Ansicht</span></button><button id="split-drop" class="tool-btn tool-btn-drop" type="button" aria-haspopup="menu"><span class="mdi mdi-chevron-down"></span></button></span>
+      <span id="split-tools" class="tool-split has-menu"><button id="split-toggle" class="tool-btn" type="button" data-split-main title="Unten einen zweiten Bereich mit eigenem Reiter zeigen (Kanäle, Kommunikationsobjekte, Parameter, Speicher)" data-i18n-title><span class="mdi mdi-view-agenda-outline"></span><span class="tool-btn-text" data-i18n>Geteilte Ansicht</span></button><button id="split-drop" class="tool-btn tool-btn-drop" type="button" aria-haspopup="menu"><span class="mdi mdi-chevron-down"></span></button></span>
     </span>
     <span id="connection-tools" class="connection-tools" hidden></span>
     <span id="server-status" class="server-status" role="img" hidden></span>
@@ -61,15 +61,15 @@
           </div>
           <div class="cat-toolbar">
             <label class="tool-btn" title="knxprod-Dateien in den Katalog importieren" data-i18n-title>
-              <span class="mdi mdi-tray-arrow-down"></span><span data-i18n>Import</span>
+              <span class="mdi mdi-tray-arrow-down"></span><span class="tool-btn-text" data-i18n>Import</span>
               <input type="file" id="catalog-import" accept=".knxprod,.vd4,.vd5" multiple hidden>
             </label>
-            <button id="catalog-online" class="tool-btn" type="button" title="Produkte im Online-Katalog der KNX Association suchen und in den Katalog laden" data-i18n-title hidden><span class="mdi mdi-cloud-search-outline"></span><span data-i18n>Online-Katalog</span></button>
-            <button id="catalog-maker-icons" class="tool-btn" type="button" title="Symbole der Hersteller von der KNX Association laden und im Katalogbaum zeigen" data-i18n-title><span class="mdi mdi-image-sync-outline"></span><span data-i18n>Herstellericons laden</span></button>
-            <button id="catalog-export" class="tool-btn" type="button" disabled title="Zum Exportieren zuerst Produkte im Katalog markieren" data-i18n-title><span class="mdi mdi-tray-arrow-up"></span><span data-i18n>Exportieren</span></button>
-            <button id="catalog-open" class="tool-btn" type="button" disabled><span class="mdi mdi-tune-variant"></span><span data-i18n>Öffnen</span></button>
-            <button id="catalog-delete" class="tool-btn" type="button" disabled><span class="mdi mdi-delete-outline"></span><span data-i18n>Entfernen</span></button>
-            <button id="catalog-wipe" class="tool-btn" type="button" title="Alle im Browser gespeicherten Daten löschen (Produkte, Einstellungen, Merkzettel)" data-i18n-title hidden><span class="mdi mdi-delete-forever-outline"></span><span data-i18n>Alle Daten löschen</span></button>
+            <button id="catalog-online" class="tool-btn" type="button" title="Produkte im Online-Katalog der KNX Association suchen und in den Katalog laden" data-i18n-title hidden><span class="mdi mdi-cloud-search-outline"></span><span class="tool-btn-text" data-i18n>Online-Katalog</span></button>
+            <button id="catalog-maker-icons" class="tool-btn" type="button" title="Symbole der Hersteller von der KNX Association laden und im Katalogbaum zeigen" data-i18n-title><span class="mdi mdi-image-sync-outline"></span><span class="tool-btn-text" data-i18n>Herstellericons laden</span></button>
+            <button id="catalog-export" class="tool-btn" type="button" disabled title="Zum Exportieren zuerst Produkte im Katalog markieren" data-i18n-title><span class="mdi mdi-tray-arrow-up"></span><span class="tool-btn-text" data-i18n>Exportieren</span></button>
+            <button id="catalog-open" class="tool-btn" type="button" disabled><span class="mdi mdi-tune-variant"></span><span class="tool-btn-text" data-i18n>Öffnen</span></button>
+            <button id="catalog-delete" class="tool-btn" type="button" disabled><span class="mdi mdi-delete-outline"></span><span class="tool-btn-text" data-i18n>Entfernen</span></button>
+            <button id="catalog-wipe" class="tool-btn" type="button" title="Alle im Browser gespeicherten Daten löschen (Produkte, Einstellungen, Merkzettel)" data-i18n-title hidden><span class="mdi mdi-delete-forever-outline"></span><span class="tool-btn-text" data-i18n>Alle Daten löschen</span></button>
             <span class="spacer"></span>
             <div id="catalog-searchbox" class="search-box" data-history="catalog"><input id="catalog-search" type="text" placeholder="Suchen" data-i18n-placeholder autocomplete="off" spellcheck="false"></div>
           </div>
@@ -100,10 +100,10 @@
         <div class="device-titlebar">
           <div id="device-title" class="device-title"></div>
           <span id="param-tools" class="param-tools">
-            <button id="help-toggle" class="tool-btn is-pressed" type="button" data-tool="help" title="Kontexthilfe ein-/ausblenden" data-i18n-title><span class="mdi mdi-help-circle"></span><span data-i18n>Kontexthilfe</span></button>
-            <button id="hl-toggle" class="tool-btn" type="button" data-tool="highlight" title="Geänderte Parameter, Seiten und Kommunikationsobjekte gelb hervorheben" data-i18n-title><span class="mdi mdi-marker"></span><span data-i18n>Änderungen hervorheben</span></button>
-            <button id="reset-values" class="tool-btn" type="button" data-tool="reset" title="Alle Parameter auf Standardwerte zurücksetzen" data-i18n-title><span class="mdi mdi-restore"></span><span data-i18n>Standardwerte</span></button>
-            <button id="recalc-values" class="tool-btn" type="button" data-tool="recalc" title="Alle Berechnungen der Applikation (ParameterCalculations) neu ausführen" data-i18n-title hidden><span class="mdi mdi-calculator-variant"></span><span data-i18n>Neu berechnen</span></button>
+            <button id="help-toggle" class="tool-btn is-pressed" type="button" data-tool="help" title="Kontexthilfe ein-/ausblenden" data-i18n-title><span class="mdi mdi-help-circle"></span><span class="tool-btn-text" data-i18n>Kontexthilfe</span></button>
+            <button id="hl-toggle" class="tool-btn" type="button" data-tool="highlight" title="Geänderte Parameter, Seiten und Kommunikationsobjekte gelb hervorheben" data-i18n-title><span class="mdi mdi-marker"></span><span class="tool-btn-text" data-i18n>Änderungen hervorheben</span></button>
+            <button id="reset-values" class="tool-btn" type="button" data-tool="reset" title="Alle Parameter auf Standardwerte zurücksetzen" data-i18n-title><span class="mdi mdi-restore"></span><span class="tool-btn-text" data-i18n>Standardwerte</span></button>
+            <button id="recalc-values" class="tool-btn" type="button" data-tool="recalc" title="Alle Berechnungen der Applikation (ParameterCalculations) neu ausführen" data-i18n-title hidden><span class="mdi mdi-calculator-variant"></span><span class="tool-btn-text" data-i18n>Neu berechnen</span></button>
           </span>
         </div>
         <main class="workspace">

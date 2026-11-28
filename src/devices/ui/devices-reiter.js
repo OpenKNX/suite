@@ -1,7 +1,7 @@
 import { el } from '../../shared/ui/dom.js';
 import { t } from '../../shared/ui/i18n.js';
 import { tabButton } from './tab-bar.js';
-import { createTabFit } from '../../shared/ui/tab-fit.js';
+import { createReiterFit } from './reiter-fit.js';
 import { createSearchBox } from '../../shared/ui/search-box.js';
 import { compileQuery } from '../../shared/core/search-query.js';
 import { DEVICE_SEARCH_FIELDS, DEVICE_SEARCH_OPTIONS } from './devices-model.js';
@@ -32,9 +32,9 @@ export function createDevicesReiter({ store, showNote = () => {}, askPassword = 
   const searchBox = el('div', 'search-box', { 'data-history': 'devices' },
     el('input', '', { id: 'devices-search', type: 'text', placeholder: t('Suchen'), 'aria-label': t('Suchen'), autocomplete: 'off', spellcheck: 'false' }));
   let query = compileQuery('', DEVICE_SEARCH_FIELDS, DEVICE_SEARCH_OPTIONS);
-  bar.append(nav, spacer, searchBox);
+  const fit = createReiterFit(bar, nav);
+  bar.append(nav, fit.box, spacer, searchBox);
   const search = createSearchBox(searchBox, { fields: DEVICE_SEARCH_FIELDS, builder: false, named: false, onChange: (v, q) => { query = q ?? compileQuery(v, DEVICE_SEARCH_FIELDS, DEVICE_SEARCH_OPTIONS); onSearch(query); } });
-  const fit = createTabFit(bar);
 
   const project = () => store.state.project;
   const projects = () => {
@@ -72,7 +72,7 @@ export function createDevicesReiter({ store, showNote = () => {}, askPassword = 
     if (!alive) return;
     const list = items();
     nav.replaceChildren(...list.map((i) => tabButton(i, i.key === active, (key) => { setActive(key); }, { signal: ac.signal })));
-    fit.update?.();
+    fit.remeasure();
   }
   nav.addEventListener('keydown', (e) => {
     const dir = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
@@ -138,6 +138,6 @@ export function createDevicesReiter({ store, showNote = () => {}, askPassword = 
       foundMark = found;
       if (!same) draw();
     },
-    destroy() { if (!alive) return; alive = false; off(); ac.abort(); fit.destroy?.(); search.destroy(); bar.remove(); },
+    destroy() { if (!alive) return; alive = false; off(); ac.abort(); fit.destroy(); search.destroy(); bar.remove(); },
   };
 }

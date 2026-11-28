@@ -5,7 +5,7 @@ import { applyDevicePart } from './routes.js';
 import { t } from './i18n.js';
 import { modelStatusNote, markAssignNote } from './model-notes.js';
 import { developerModeOn } from '../platform/developer-mode.js';
-import { isDevSel, parseAddr } from './project-kit.js';
+import { isDevSel } from './project-kit.js';
 import { applyPanelTab, adoptPanelTab, setPanelTab } from './panel-tab.js';
 
 export function createProjectDeviceAreas(sh) {
@@ -280,7 +280,7 @@ export function createProjectDeviceAreas(sh) {
     d.pendingUpperCo = null;
     const dv = d.project.devices.find((x) => x.id === devId);
     if (!dv.appId) {
-      if (dv.address) { const [bb, ll] = parseAddr(dv.address); d.expanded.add(`line:${bb}.0`).add(`line:${bb}.${ll}`); if (dv.segment) d.expanded.add(`segment:${bb}.${ll}:${dv.segment}`); } else d.expanded.add('none');
+      sh.revealDeviceLine(d, dv);
       showWindow(d);
       return;
     }
@@ -297,7 +297,7 @@ export function createProjectDeviceAreas(sh) {
     else if (switched) (st.panelTabWant ??= {}).upper = true;
     const applied = !!part && !!st.model && applyDevicePart(st, part, st.model.segments);
     if (d.focus !== 'upper') { d.focus = 'upper'; savePanes(d); P.win.update({ focus: 'upper' }); }
-    if (dv.address) { const [bb, ll] = parseAddr(dv.address); d.expanded.add(`line:${bb}.0`).add(`line:${bb}.${ll}`); if (dv.segment) d.expanded.add(`segment:${bb}.${ll}:${dv.segment}`); } else d.expanded.add('none');
+    sh.revealDeviceLine(d, dv);
     renderWindow(d, 'upper');
     openLowerIfClosed(d);
     syncLowerMemory(d);

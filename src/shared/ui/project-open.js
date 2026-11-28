@@ -17,6 +17,7 @@ import { PANELS } from './project-window.js';
 import { viewTooltipText } from './view-tooltip.js';
 import { isDevSel } from './project-kit.js';
 import { viewStorage } from '../platform/view-storage.js';
+import { setShellTabState } from './shell-tab.js';
 
 export const PROJECT_TAB_ICON = 'home-city-outline';
 export const viewTabIcon = (kind) => (kind ? PANELS.find((x) => x.value === kind)?.icon : null) ?? PROJECT_TAB_ICON;
@@ -297,8 +298,8 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
       const label = texts.get(prj)?.get(view) ?? names.get(prj);
       const name = names.get(prj);
       const suffix = label !== name && label.startsWith(name) ? label.slice(name.length) : '';
-      return tab(active, tabIconOf(prj, view), label, () => activateView(prj, view),
-        () => closeView(prj, view), { group: 'prj', id: tabKeyOf(prj, view), onMenu: (e) => openTabMenu(e, prj, view), suffix, tooltip: () => tooltipOf(prj, view, label) });
+      return tab({ key: `prj:${tabKeyOf(prj, view)}`, icon: tabIconOf(prj, view), title: label, active, onClick: () => activateView(prj, view), onClose: () => closeView(prj, view),
+        drag: { group: 'prj', id: tabKeyOf(prj, view) }, onMenu: (e) => openTabMenu(e, prj, view), suffix, tooltip: () => tooltipOf(prj, view, label) });
     });
   }
 
@@ -344,9 +345,7 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
     for (const b of host.querySelectorAll('.shell-tab[data-drag-group="prj"]')) {
       const [id, view] = b.dataset.dragId.split('|');
       if (id !== prj) continue;
-      const icon = b.querySelector(':scope > .shell-tab-icon');
-      const cls = `shell-tab-icon mdi mdi-${tabIconOf(prj, view || null)}`;
-      if (icon && icon.className !== cls) icon.className = cls;
+      setShellTabState(b, { icon: tabIconOf(prj, view || null) });
     }
   }
 

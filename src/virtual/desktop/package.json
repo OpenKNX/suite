@@ -2,7 +2,7 @@
   "name": "openknx-virtual-desktop",
   "private": true,
   "description": "Desktop-Programm von OpenKNX Virtual (Electron) – Build: npm run build:virtual:desktop im Haupt-Projekt, siehe docs/virtual/entwicklung.md. Die Werkzeuge (electron, electron-builder) liegen in scripts/shared/electron (src/shared/desktop-kit/tools.mjs).",
-  "license": "ISC",
+  "license": "EUPL-1.2",
   "build": {
     "appId": "org.openknx.virtual",
     "productName": "OpenKNX Virtual",

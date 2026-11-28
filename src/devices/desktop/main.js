@@ -10,7 +10,7 @@ import { attachPermissionPolicy } from '../../shared/desktop-kit/permissions.mjs
 import { createUtilityReaderSpawn } from './reader-spawn.mjs';
 import { createFlashPortGate, FLASH_PORT_CHANNEL, FLASH_PORT_CANCEL_CHANNEL } from './flash-port.mjs';
 import { createOpenLocalNetworkHandler, OPEN_LOCAL_NETWORK_CHANNEL } from './system-settings.mjs';
-import { APP_NAME, appTitle, devicesPaths, resourcePaths, dialogLang, chosenLanguage, startupErrorText, crashText, startOnFreePort, flashSerialAllowed, attachLocalToken, macMenuTemplate, quitWhileFlashingPrompt, quitConfirmed, pageUnloadDecision } from './launch.mjs';
+import { APP_NAME, appTitle, devicesPaths, resourcePaths, kpsPathFor, dialogLang, chosenLanguage, startupErrorText, crashText, startOnFreePort, flashSerialAllowed, attachLocalToken, macMenuTemplate, quitWhileFlashingPrompt, quitConfirmed, pageUnloadDecision } from './launch.mjs';
 import { newToken } from '../server/local-token.mjs';
 
 const version = typeof OPENKNX_VERSION === 'string' ? OPENKNX_VERSION : app.getVersion();
@@ -93,6 +93,7 @@ function run() {
       const r = await startOnFreePort(startDevices, [], {
         out: (line) => log(line), err: (line) => { errors.push(line); log(line); }, signals: false,
         staticRoot: res.webRoot, about: { version, buildTime }, token,
+        kpsPath: kpsPathFor({ packaged: app.isPackaged, res }),
         serialSpawn: createUtilityReaderSpawn({ utilityProcess, scriptPath: res.serialReader }),
       });
       if (r.code !== 0) throw new Error(errors.length ? errors.join(' ').replace(/^Error: /, '') : `Code ${r.code}`);

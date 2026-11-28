@@ -3,9 +3,22 @@ import { ManagedError } from '../store/managed-store.mjs';
 import { buildCatalog } from '../../shared/core/openknx-catalog-model.js';
 import { buildKnxprodFromRelease, knxprodNameOf, ReleaseError } from '../../shared/server/openknx-catalog/release-knxprod.js';
 import { ZipError } from '../../shared/server/openknx-catalog/zip-reader.mjs';
-import { createKnxprodSigner } from '../../shared/server/openknx-catalog/knxprod-sign.mjs';
+import { createKnxprodSigner, KnxprodSignError } from '../../shared/server/openknx-catalog/knxprod-sign.mjs';
 
 const isZip = (a) => /\.zip$/i.test(a.name) && a.url;
+export const unsignedName = (name) => `${name.replace(/\.knxprod$/i, '')}.nosign.knxprod`;
+const b64 = (value) => Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
+
+async function signed(signer, bytes, signal) {
+  try {
+    if (!(await signer.status())?.available) return { bytes, state: 'unsupported' };
+    return { bytes: Buffer.from(await signer.sign(bytes, { signal })), state: 'signed' };
+  } catch (e) {
+    if (e instanceof KnxprodSignError && (e.code === 'unsupported' || e.code === 'no-ets' || e.code === 'aborted')) return { bytes, state: e.code };
+    const error = e instanceof KnxprodSignError ? { text: e.text, params: e.params ?? null } : { text: N_('Signieren fehlgeschlagen: {reason}'), params: { reason: String(e?.message ?? e) } };
+    return { bytes, state: 'failed', error };
+  }
+}
 
 export function createCatalogKnxprod({ source, assets, imports = null, masterOf = null, signer = createKnxprodSigner(), json, readJson }) {
   function find({ repository, tag, asset }) {
@@ -27,7 +40,7 @@ export function createCatalogKnxprod({ source, assets, imports = null, masterOf 
     return { name: file.name, buffer: loaded.buffer };
   }
 
-  async function build(res, body) {
+  async function build(res, body, signal) {
     const file = await sourceOf(body);
     const loaded = file;
     let built;
@@ -38,14 +51,18 @@ export function createCatalogKnxprod({ source, assets, imports = null, masterOf 
       if (e instanceof ZipError) throw new ManagedError(422, 'badZip', N_('Das Zip lässt sich nicht lesen ({reason})'), { reason: e.code });
       throw e;
     }
-    const name = knxprodNameOf(file.name);
+    const out = body?.sign === true ? await signed(signer, Buffer.from(built.bytes), signal) : { bytes: Buffer.from(built.bytes), state: null };
+    if (out.state === 'aborted' || signal.aborted) return;
+    const name = out.state === 'signed' ? knxprodNameOf(file.name) : unsignedName(knxprodNameOf(file.name));
     const headers = {
-      'Content-Type': 'application/octet-stream', 'Content-Length': built.bytes.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+      'Content-Type': 'application/octet-stream', 'Content-Length': out.bytes.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
       'Content-Disposition': `attachment; filename="${name.replace(/[^\x20-\x7e]|"/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name)}`,
     };
-    if (built.warnings?.length) headers['X-OpenKNX-Warnings'] = Buffer.from(JSON.stringify(built.warnings.map((w) => ({ text: w.text, params: w.params ?? null }))), 'utf8').toString('base64url');
+    if (built.warnings?.length) headers['X-OpenKNX-Warnings'] = b64(built.warnings.map((w) => ({ text: w.text, params: w.params ?? null })));
+    if (out.state) headers['X-OpenKNX-Sign'] = out.state;
+    if (out.error) headers['X-OpenKNX-Sign-Error'] = b64(out.error);
     res.writeHead(200, headers);
-    res.end(Buffer.from(built.bytes));
+    res.end(out.bytes);
   }
 
   async function zip(res, body) {
@@ -65,7 +82,9 @@ export function createCatalogKnxprod({ source, assets, imports = null, masterOf 
       if (req.method !== (p === '/api/catalog/knxprod-sign' ? 'GET' : 'POST')) throw new ManagedError(405, 'method', N_('Diese Methode ist hier nicht erlaubt'));
       if (p === '/api/catalog/knxprod-sign') return json(res, 200, await signer.status());
       if (p === '/api/catalog/zip') return zip(res, await readJson(req));
-      return build(res, await readJson(req));
+      const ac = new AbortController();
+      res.once('close', () => { if (!res.writableEnded) ac.abort(); });
+      return build(res, await readJson(req), ac.signal);
     };
     run().catch((e) => fail(res, e));
     return true;

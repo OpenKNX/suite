@@ -40,4 +40,3 @@
 
 .project-bar-program { flex: none; display: inline-flex; align-items: center; gap: 8px; }
 .project-bar-program:empty { display: none; }
-.program-button.is-icons .program-button-text { display: none; }

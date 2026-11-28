@@ -5,10 +5,7 @@
 .home-sort[hidden] { display: none; }
 .home-sort-select, .home-tags-select { height: var(--size-search-h); min-width: 120px; color: var(--color-text); }
 .home-toolbar .tool-btn[hidden] { display: none; }
-@container (max-width: 760px) {
-  .home-toolbar .tool-btn > span:not(.mdi) { display: none; }
-  .home-sort-label { display: none; }
-}
+.home-toolbar.is-fit-icons .home-sort-label { display: none; }
 .home-tiles { display: flex; flex-wrap: wrap; gap: var(--size-tile-gap); }
 .home-tiles[hidden], .home-archives[hidden] { display: none; }
 .home-archives { margin-top: var(--size-home-section-gap); }

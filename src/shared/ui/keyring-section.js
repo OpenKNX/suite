@@ -6,6 +6,7 @@ import { createKeyringDialog } from './keyring-dialog.js';
 import { parseBackboneKey } from './backbone-key-dialog.js';
 import { saveBlob } from './save-blob.js';
 import { createToolMenu } from './tool-menu.js';
+import { createToolbarFit } from './toolbar-fit.js';
 
 const IMPORT_MAX_BYTES = 1024 * 1024;
 const FILE_PASSWORD_MAX = 1024;
@@ -34,11 +35,12 @@ export function renderKeyringSection(ctx, { sectionHead }) {
   const body = el('div', 'settings-keyring-body');
   const menu = createToolMenu();
   let seq = 0;
+  let barFit = null;
 
   const ok = (text) => ctx.setStatus?.(text);
   const bad = (e) => ctx.setStatus?.(message(e), true);
   const button = (action, icon, label, onClick, { title = '' } = {}) => {
-    const b = el('button', 'tool-btn', { type: 'button', 'data-action': action, ...(title && { title }) }, el('span', `mdi mdi-${icon}`), el('span', '', { text: label }));
+    const b = el('button', 'tool-btn', { type: 'button', 'data-action': action, ...(title && { title }) }, el('span', `mdi mdi-${icon}`), el('span', 'tool-btn-text', { text: label }));
     b.addEventListener('click', onClick);
     return b;
   };
@@ -163,7 +165,7 @@ export function renderKeyringSection(ctx, { sectionHead }) {
 
   function menuButton(action, icon, label, title, items) {
     const b = el('button', 'tool-btn', { type: 'button', 'data-action': action, 'aria-haspopup': 'menu', 'aria-expanded': 'false', title },
-      el('span', `mdi mdi-${icon}`), el('span', '', { text: label }), el('span', 'mdi mdi-chevron-down'));
+      el('span', `mdi mdi-${icon}`), el('span', 'tool-btn-text', { text: label }), el('span', 'mdi mdi-chevron-down'));
     b.addEventListener('click', () => menu.open({ anchor: b, owner: b, focus: true, items, onPick: (kind) => items.find((i) => i.kind === kind)?.run() }));
     return b;
   }
@@ -181,6 +183,8 @@ export function renderKeyringSection(ctx, { sectionHead }) {
 
   function draw(focus = captureFocus()) {
     menu.close();
+    barFit?.destroy();
+    barFit = null;
     const s = st.s;
     if (!s) {
       body.replaceChildren(st.error ? el('p', 'settings-hint is-error', { text: st.error }) : el('p', 'settings-hint', { 'data-empty': 'keyring', text: t('Schlüsselbund wird gelesen …') }));
@@ -196,14 +200,18 @@ export function renderKeyringSection(ctx, { sectionHead }) {
       const rows = entries(s);
       const importInput = el('input', '', { type: 'file', accept: '.knxkeys', hidden: '', 'data-action': 'import-file' });
       importInput.addEventListener('change', () => { const f = importInput.files?.[0]; importInput.value = ''; if (f) importFile(f); });
-      parts.push(el('div', 'cat-top settings-keyring-bar', {}, el('div', 'cat-toolbar', {},
-        addMenuButton(),
+      const prio = (b, n) => { b.dataset.fitPrio = String(n); return b; };
+      const toolbar = el('div', 'cat-toolbar', {},
+        prio(addMenuButton(), 3),
         el('span', 'tool-sep'),
-        button('import', 'upload-outline', t('Importieren'), () => importInput.click(), { title: t('.knxkeys importieren') }),
-        button('export', 'download-outline', t('Exportieren'), exportKeyring),
+        prio(button('import', 'upload-outline', t('Importieren'), () => importInput.click(), { title: t('.knxkeys importieren') }), 1),
+        prio(button('export', 'download-outline', t('Exportieren'), exportKeyring), 0),
         el('span', 'tool-sep'),
-        passwordMenuButton(s),
-        importInput)));
+        prio(passwordMenuButton(s), 2),
+        importInput);
+      const bar = el('div', 'cat-top settings-keyring-bar', {}, toolbar);
+      parts.push(bar);
+      barFit = createToolbarFit(toolbar, { room: () => bar.clientWidth });
       parts.push(el('div', 'settings-keyring-list', { role: 'list' }, ...(rows.length ? rows.map(entryRow) : [el('p', 'settings-hint', { 'data-empty': 'entries', text: t('Noch keine Einträge.') })])));
     }
     body.replaceChildren(...parts);
@@ -339,7 +347,7 @@ export function renderKeyringSection(ctx, { sectionHead }) {
     el('p', 'settings-hint', { 'data-hint': 'intro', text: t('Der Schlüsselbund ermöglicht gesicherte Verbindungen (KNX IP Secure), auch ohne das passende Projekt. Ist es gewählt, werden dessen Zugangsdaten und Backbone Key genutzt. Passwörter und Schlüssel werden nie angezeigt.') }),
     body);
   const ctl = new AbortController();
-  ctl.signal.addEventListener('abort', () => menu.destroy());
+  ctl.signal.addEventListener('abort', () => { menu.destroy(); barFit?.destroy(); barFit = null; });
   const reread = () => {
     if (!root.isConnected) { ctl.abort(); return; }
     if (root.closest('[hidden]')) return;

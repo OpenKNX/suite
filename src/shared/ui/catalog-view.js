@@ -25,6 +25,9 @@ import { buildCatalogTree, pathUnder } from '../core/catalog-tree.js';
 import { appName, fassungenOf, fassungSummary, displayManufacturerOf, makerSymbol, makerIconId, compareMakers } from '../core/meta.js';
 import { etsClassOf } from '../core/schema-caps.js';
 import { createOnlineCatalogDialog } from './online-catalog-dialog.js';
+import { createToolbarFit } from './toolbar-fit.js';
+
+const TOOL_PRIO = { 'catalog-open': 2, 'catalog-delete': 2, 'catalog-export': 1, 'catalog-online': 1, 'catalog-maker-icons': 0, 'catalog-wipe': 0 };
 
 const COLUMNS = [
   { key: 'secure', title: N_('Sicherheit'), pinned: true, w: PIN_W },
@@ -177,6 +180,11 @@ export function createCatalogView(host, props) {
     }
     return compiled.query;
   };
+  const toolbar = q('.cat-toolbar');
+  for (const [id, prio] of Object.entries(TOOL_PRIO)) { const b = q(`#${id}`); if (b) b.dataset.fitPrio = String(prio); }
+  const importLabel = q('#catalog-import')?.closest('.tool-btn');
+  if (importLabel) importLabel.dataset.fitPrio = '3';
+  const toolFit = toolbar ? createToolbarFit(toolbar) : null;
   const search = createSearchBox(q('#catalog-searchbox'), { fields: CATALOG_SEARCH.products.fields, delay: () => searchDelayFor(C.rows.length), onChange: (v) => { C.filter = v; renderTree(); renderList(); } });
   q('#catalog-import').addEventListener('change', (e) => { importFiles([...e.target.files]); e.target.value = ''; }, { signal: ac.signal });
   let online = null;
@@ -779,6 +787,7 @@ export function createCatalogView(host, props) {
     load, render, importFiles, productEntry, stats, details, selection, nodePath,
     update(next = {}) { props = { ...props, ...next }; },
     destroy() {
+      toolFit?.destroy();
       menu.destroy();
       online?.destroy();
       sel.destroy();

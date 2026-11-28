@@ -20,13 +20,7 @@
 .devices-icon + .topology-label { margin-left: 3px; }
 
 .shell-toolbar .tool-btn[hidden] { display: none; }
-.shell-toolbar { min-width: 0; overflow: hidden; container-type: inline-size; }
-@container (max-width: 1560px) {
-  body:not([data-tab="catalog"]) .shell-toolbar .tool-btn > span:not(.mdi) { display: none; }
-  body:not([data-tab="catalog"]) .shell-toolbar .tool-btn { min-width: 0 !important; }
-  body[data-tab="devices"] .shell-toolbar .tool-btn[data-action="create"] > span:not(.mdi) { display: revert; }
-  body[data-tab="devices"] .shell-toolbar [data-action="pingAll"] > span:not(.mdi) { display: inline; }
-}
+.shell-toolbar { min-width: 0; overflow: hidden; }
 .shell-toolbar > .connection-tools { flex: 0 0 auto; }
 .shell-toolbar > .device-tools, .shell-toolbar > .view-tools-host { min-width: 0; overflow: hidden; }
 
@@ -53,7 +47,7 @@ body[data-tab="catalog"] #catalog-tools { display: inline-flex; }
 body[data-tab]:not([data-tab="catalog"]) #catalog-tools { display: none; }
 
 .console-frame { display: flex; flex-direction: column; min-height: 0; }
-.view-tools .console-status { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-muted); }
+.view-tools .console-status { margin-left: auto; min-width: 80px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-muted); }
 .view-tools .console-status.is-ok { color: var(--color-openknx-green); }
 .view-tools .console-status.devices-warn { color: var(--color-error-border); }
 .console-output { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 6px 12px; background: var(--color-console-bg); color: var(--color-console-fg); color-scheme: dark; font-family: var(--font-family-mono); white-space: pre; line-height: 1.35; }
@@ -98,8 +92,6 @@ body[data-tab]:not([data-tab="catalog"]) #catalog-tools { display: none; }
 .files-pane[data-side="local"] { width: 50%; flex: none; border-right: 1px solid var(--color-line); }
 .files-pane[data-side="device"] { flex: 1; }
 .files-pane-head { flex: none; border-bottom: 1px solid var(--color-line); background: var(--color-surface-chrome); }
-.shell-tab-icon.is-busy { color: var(--color-accent); animation: devinfo-spin var(--duration-spin) linear infinite; }
-.shell-tab-icon.is-error { color: var(--color-error-border); }
 .files-pane-bar { box-sizing: border-box; display: flex; align-items: center; gap: var(--size-toolbar-gap); height: var(--size-bar-tool-h); padding: 0 var(--size-bar-inset); border-top: 1px solid var(--color-line); }
 .files-pane-bar .tool-btn.icon-only { width: var(--size-search-h); height: var(--size-search-h); flex: none; }
 .files-pane-bar .tool-sep { height: 16px; margin-left: var(--size-sep-m-bar); margin-right: var(--size-sep-m-bar); }
@@ -203,3 +195,20 @@ button.devices-state.is-running { color: var(--color-accent); }
 .catalog-props .catalog-fw-file:focus-visible { outline: 1px solid var(--color-accent); outline-offset: -1px; }
 .catalog-props .catalog-props-progress { margin: 8px 0 0; }
 .catalog-props .details-warning { margin: 8px 0 0; }
+
+.device-tabs.devices-list-tabs button[role=tab] { flex: none; }
+.device-tabs.devices-list-tabs button[role=tab][data-tab^="project:"] { max-width: var(--size-shell-tab-w); }
+.device-tabs.devices-list-tabs.is-nobadge .tab-badge { display: none; }
+.device-tabs.devices-list-tabs.is-short button[role=tab][data-tab=found] > :not(.mdi), .device-tabs.devices-list-tabs.is-short button[role=tab][data-tab=manual] > :not(.mdi) { display: none; }
+.device-tabs.devices-list-tabs > .tab-list { flex: none; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; margin-bottom: -1px; }
+.device-tabs.devices-list-tabs > .tab-list::-webkit-scrollbar { display: none; }
+.device-tabs.devices-list-tabs > .tab-list > button[role=tab] { margin-bottom: 0; }
+.device-tabs.devices-list-tabs > .tab-list > button[role=tab]:not(.active) { margin-bottom: 1px; }
+.device-tabs.devices-list-tabs.is-scroll > .tab-list { flex: 0 1 auto; }
+.device-tabs.devices-list-tabs.is-scroll > .search-box { flex: 0 0 60px; }
+.devices-tabs-scroll { flex: none; display: flex; align-self: flex-end; }
+.devices-tabs-scroll[hidden] { display: none; }
+.devices-tabs-scroll-btn { flex: none; display: flex; align-items: center; justify-content: center; width: 24px; height: calc(var(--size-tab-h) - 2px); border: 0; padding: 0; background: transparent; color: var(--color-text-tab); cursor: pointer; }
+.devices-tabs-scroll-btn .mdi { font-size: var(--size-icon-l); line-height: var(--size-icon-l); }
+.devices-tabs-scroll-btn:hover:not(:disabled) { background: var(--color-tabbar-hover); }
+.devices-tabs-scroll-btn:disabled { opacity: .4; cursor: default; }

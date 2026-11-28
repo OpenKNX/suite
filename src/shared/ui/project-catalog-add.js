@@ -49,7 +49,8 @@ export function createProjectCatalogAdd(sh) {
   function addButton() {
     if (P.addBtn) return P.addBtn;
     const b = el('button', 'tool-btn', { type: 'button', id: 'catalog-add-devices', 'data-action': 'add-devices' },
-      el('span', 'mdi mdi-plus-box-multiple-outline'), el('span', '', { text: t('Zum Projekt hinzufügen …') }));
+      el('span', 'mdi mdi-plus-box-multiple-outline'), el('span', 'tool-btn-text', { text: t('Zum Projekt hinzufügen …') }));
+    b.dataset.fitPrio = '4';
     b.addEventListener('click', () => { if (!b.disabled) openAddDialog(); });
     P.addBtn = b;
     return b;

@@ -104,12 +104,12 @@ export function createProjectHash(sh) {
   const derivedPanel = (sel) => Object.entries(PANEL_SELS).find(([, list]) => list.includes(sel?.kind))?.[0] ?? null;
   const viewSuffix = (panel, sel) => {
     if (!panel || derivedPanel(sel)) return '';
-    if (isDevSel(sel)) return panel === 'topology' || panel === 'groups' ? `/view/${panel}` : '';
+    if (isDevSel(sel)) return panel === 'topology' ? '/view/topology' : '';
     return panel !== 'buildings' ? `/view/${panel}` : '';
   };
   const VIEW_KEYS = PANELS.map((x) => x.value);
   const viewFits = (sel, view) => VIEW_KEYS.includes(view) && (!RO || RO_PANELS.some((x) => x.value === view))
-    && (derivedPanel(sel) ? derivedPanel(sel) === view : isDevSel(sel) ? ['buildings', 'topology', 'groups'].includes(view) : true);
+    && (derivedPanel(sel) ? derivedPanel(sel) === view : isDevSel(sel) ? ['buildings', 'topology'].includes(view) : true);
   const lowerPart = (d) => {
     const lo = d.lower;
     const sel = lo.sel.kind === 'page' && stateFor(d.id, lo.sel.dev) ? { kind: 'dev', dev: lo.sel.dev } : lo.sel;
@@ -118,7 +118,11 @@ export function createProjectHash(sh) {
     const tab = sel.kind !== 'dev' && sel.kind !== 'page' ? tabArgOf(lo) : undefined;
     return `/lower${base}${tab ? `/tab/${encodeURIComponent(tab)}` : ''}${viewSuffix(lo.panel, sel)}`;
   };
-  const stamp = (d, h) => `${h}${viewSuffix(d.panel, selOfHash(h) ?? d.sel)}${d.lowerOpen ? lowerPart(d) : ''}`;
+  const stamp = (d, h) => {
+    const sel = selOfHash(h) ?? d.sel;
+    const panel = isDevSel(sel) && !sh.hasDeviceTree(d) ? sh.deviceViewOf(d) : d.panel;
+    return `${h}${viewSuffix(panel, sel)}${d.lowerOpen ? lowerPart(d) : ''}`;
+  };
   const stampFor = (h) => { const d = P.data.get(routeId(h)); return d?.project ? stamp(d, h) : h; };
   const fullHash = (d) => stamp(d, hashOf(d.id, d.sel.kind === 'page' && upperPart(d.id, d.sel.dev) ? { kind: 'dev', dev: d.sel.dev } : d.sel, tabArgOf(d)));
   function writeHash(d) {

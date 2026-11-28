@@ -1074,13 +1074,15 @@ export function createDiagnosticsView(ctx) {
   }
 
   function buildTools() {
-    const btn = (action, icon, text, title) => el('button', 'tool-btn', { type: 'button', 'data-action': action, ...(title && { title }) }, el('span', `mdi mdi-${icon}`), el('span', '', { text }));
+    const btn = (action, icon, text, title) => el('button', 'tool-btn', { type: 'button', 'data-action': action, ...(title && { title }) }, el('span', `mdi mdi-${icon}`), el('span', 'tool-btn-text', { text }));
     st.toggle = createRunToggle({ action: 'toggle', startText: t('Start'), stopText: t('Stopp'), onStart: start, onStop: stop,
       startTitle: isBus() ? t('Busmonitor starten') : t('Mitlesen starten'), stopTitle: isBus() ? t('Busmonitor beenden') : t('Mitlesen beenden') });
     const clr = btn('clear', 'delete-outline', t('Leeren'), t('Alle Telegramme aus der Liste entfernen'));
+    st.toggle.element.dataset.fitPrio = '2';
+    clr.dataset.fitPrio = '1';
     clr.addEventListener('click', clear);
     const exp = el('button', 'tool-btn tool-btn-menu', { type: 'button', 'data-action': 'export', 'aria-haspopup': 'menu', 'aria-expanded': 'false', title: t('Markierte Telegramme exportieren, ohne Markierung alle angezeigten') },
-      el('span', 'mdi mdi-export-variant'), el('span', '', { text: t('Exportieren') }), el('span', 'mdi mdi-chevron-down tool-btn-menu-chevron', { 'aria-hidden': 'true' }));
+      el('span', 'mdi mdi-export-variant'), el('span', 'tool-btn-text', { text: t('Exportieren') }), el('span', 'mdi mdi-chevron-down tool-btn-menu-chevron', { 'aria-hidden': 'true' }));
     exp.disabled = !st.telegrams.length;
     exp.addEventListener('click', (e) => {
       if (exportMenu.isOpen(exp)) { exportMenu.close(); return; }

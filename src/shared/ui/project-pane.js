@@ -26,6 +26,7 @@ import { centerRow } from './reveal-row.js';
 import { bindLinkItemClick } from './link-item-click.js';
 import { BUS_CURRENT_GUESS } from '../core/bus-current.js';
 import { viewStorage } from '../platform/view-storage.js';
+import { createToolbarFit } from './toolbar-fit.js';
 
 const SEGMENT_COLUMNS = [
   { key: 'name', title: N_('Name') },
@@ -241,7 +242,7 @@ export function createProjectPane(host, props) {
   const head = el('header', 'project-panel-head', {}, select);
   const treeHost = el('div', 'project-panel-body');
   const tree = createTopologyTree(treeHost, p.tree ?? {});
-  const btn = (icon, text, title) => el('button', 'tool-btn', { type: 'button', title }, el('span', `mdi mdi-${icon}`), el('span', '', { text }));
+  const btn = (icon, text, title) => el('button', 'tool-btn', { type: 'button', title }, el('span', `mdi mdi-${icon}`), el('span', 'tool-btn-text', { text }));
   const replaceBtn = btn('swap-horizontal', t('Ersetzen'), t('Ersetzen'));
   const removeBtn = btn('delete-outline', t('Entfernen'), t('Entfernen'));
   const cleanupBtn = btn('broom', t('Aufräumen'), t('Alle Einträge entfernen, die kein Gerät verwendet'));
@@ -258,6 +259,8 @@ export function createProjectPane(host, props) {
   globalBtn.addEventListener('click', () => { const ids = selectedEntries(); if (ids.length) p.onToGlobal?.(ids); });
   allGlobalBtn.addEventListener('click', () => p.onAllToGlobal?.());
   const catalogTools = el('div', 'project-catalog-tools', {}, replaceBtn, removeBtn, cleanupBtn, globalBtn, allGlobalBtn);
+  [removeBtn.dataset.fitPrio, replaceBtn.dataset.fitPrio, cleanupBtn.dataset.fitPrio, globalBtn.dataset.fitPrio, allGlobalBtn.dataset.fitPrio] = ['4', '3', '2', '1', '0'];
+  const catalogFit = createToolbarFit(catalogTools);
   const selectedEntries = () => entrySel.ids().filter((id) => p.entries.some((e) => e.id === id));
   const entryList = el('div', 'project-devices-list project-catalog-list');
   const entryEmpty = el('p', 'project-devices-empty');
@@ -930,6 +933,7 @@ export function createProjectPane(host, props) {
     destroy() {
       if (!alive) return;
       alive = false;
+      catalogFit.destroy();
       p.advDispose?.(advSlot);
       table?.destroy();
       for (const tb of Object.values(simple)) tb?.destroy();

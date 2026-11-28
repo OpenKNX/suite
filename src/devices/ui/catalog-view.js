@@ -8,12 +8,14 @@ import { createSearchBox } from '../../shared/ui/search-box.js';
 import { createToolMenu } from '../../shared/ui/tool-menu.js';
 import { DEVICE_ICON } from '../../shared/ui/device-icon.js';
 import { viewStorage } from '../../shared/platform/view-storage.js';
-import { messageBox, ask, YES_NO_SAFE } from '../../shared/ui/dialog.js';
+import { messageBox, ask, createDialog, messageBlocks, YES_NO_SAFE } from '../../shared/ui/dialog.js';
+import { loadingBox } from '../../shared/ui/loading-box.js';
 import { N_ } from '../../shared/core/i18n.js';
 import { createColumnTable, columnState } from '../../shared/ui/column-table.js';
 import { createTableSelection } from '../../shared/ui/table-select.js';
 import { buildCatalog, compareVersion, parseVersion, normalizeAppId } from '../../shared/core/openknx-catalog-model.js';
 import { saveBlob } from '../../shared/ui/save-blob.js';
+import { signHintShown, setSignHintShown } from './sign-hint.js';
 import { errorText } from './labels.js';
 import { createCatalogProps } from './catalog-props.js';
 import { zipParts, zipVariant } from '../catalog/model/zip-name.mjs';
@@ -58,21 +60,21 @@ const SORT_COLS = [
 ];
 export const releaseColumns = () => [
   { key: 'loaded', title: t('Geladen'), headIcon: 'tray-arrow-down', fixedWidth: true, grow: 0, cls: 'catalog-loaded' },
-  { key: 'version', title: t('Version'), grow: 0, minWidth: 150, sample: `14.12.100 ${t('Vorabversion')}` },
-  { key: 'variant', title: t('Variante'), grow: 0, minWidth: 100, sample: 'OneWire' },
-  { key: 'date', title: t('Datum'), grow: 0, minWidth: 100, sample: '30.12.2026' },
+  { key: 'version', title: t('Version'), grow: 0, sample: '88.88.88' },
+  { key: 'variant', title: t('Variante'), grow: 0, sample: 'OneWire' },
+  { key: 'date', title: t('Datum'), grow: 0, minWidth: 100, sample: '30.12.2026', optional: 2 },
   { key: 'appid', title: t('App-ID'), grow: 0, minWidth: 110, sample: '$A012, $A013' },
-  { key: 'file', title: t('Datei'), grow: 1, minWidth: 240 },
-  { key: 'size', title: t('Größe'), grow: 0, minWidth: 90, cls: 'catalog-size', sample: '2.048 KiB' },
+  { key: 'file', title: t('Datei'), grow: 1, minWidth: 120, shrink: 'middle' },
+  { key: 'size', title: t('Größe'), grow: 0, minWidth: 90, cls: 'catalog-size', sample: '2.048 KiB', optional: 1 },
 ];
 export const importColumns = () => [
-  { key: 'name', title: t('Name'), grow: 0, minWidth: 160, sample: 'RaumController' },
-  { key: 'version', title: t('Version'), grow: 0, minWidth: 100, sample: '14.12.100' },
-  { key: 'variant', title: t('Variante'), grow: 0, minWidth: 100, sample: 'OneWire' },
+  { key: 'name', title: t('Name'), grow: 0, sample: 'RaumController' },
+  { key: 'version', title: t('Version'), grow: 0, sample: '88.88.88' },
+  { key: 'variant', title: t('Variante'), grow: 0, sample: 'OneWire' },
   { key: 'appid', title: t('App-ID'), grow: 0, minWidth: 110, sample: '$A012, $A013' },
-  { key: 'date', title: t('Datum'), grow: 0, minWidth: 100, sample: '30.12.2026' },
-  { key: 'file', title: t('Datei'), grow: 1, minWidth: 240 },
-  { key: 'size', title: t('Größe'), grow: 0, minWidth: 90, cls: 'catalog-size', sample: '2.048 KiB' },
+  { key: 'date', title: t('Datum'), grow: 0, minWidth: 100, sample: '30.12.2026', optional: 2 },
+  { key: 'file', title: t('Datei'), grow: 1, minWidth: 120, shrink: 'middle' },
+  { key: 'size', title: t('Größe'), grow: 0, minWidth: 90, cls: 'catalog-size', sample: '2.048 KiB', optional: 1 },
 ];
 const importKey = (imp) => imp.sha256 ?? imp.id;
 const importRelease = (imp) => ({
@@ -205,7 +207,7 @@ export function createCatalogView({ host, store, toolsHost = null, initial = nul
       ...(hit && !isLoaded(hit.a)
         ? [{ action: 'load', icon: 'tray-arrow-down', label: t('Lokal herunterladen (neueste Version)'), disabled: loading.has(hit.a.url) }]
         : [
-          { action: 'knxprod', icon: 'package-down', label: t('knxprod (neueste Version)'), disabled: !hit || busy.has(busyKey('knxprod', app.repository, hit.r, hit.asset)), title: why },
+          { action: 'knxprod', icon: 'package-down', label: t('Erstelle .knxprod (neueste Version)'), disabled: !hit || busy.has(busyKey('knxprod', app.repository, hit.r, hit.asset)), title: why },
           { action: 'zip', icon: 'tray-arrow-down', label: t('Exportieren (neueste Version)'), disabled: !hit || busy.has(busyKey('zip', app.repository, hit.r, hit.asset)), title: why },
         ]),
     ];
@@ -258,9 +260,32 @@ export function createCatalogView({ host, store, toolsHost = null, initial = nul
     return body;
   }
 
+  const SIGN_WHY = { unsupported: N_('Die Produktdatei kann nicht signiert werden. Voraussetzung ist die Desktopversion des Gerätemanagers unter Windows sowie eine originale ETS inkl. gültiger Lizenz.'), 'no-ets': N_('Die Produktdatei kann nicht signiert werden, weil auf diesem Rechner keine passende ETS gefunden wurde. Voraussetzung ist eine originale ETS inkl. gültiger Lizenz.'), failed: N_('Die Produktdatei konnte nicht signiert werden. Voraussetzung ist eine originale ETS inkl. gültiger Lizenz.') };
   const busy = new Set();
   const busyKey = (kind, repository, r, asset) => `${kind}|${repository}|${r.tag}|${asset}`;
   const refOf = (repository, r, asset) => (r.import ? { import: importKey(r.import) } : { repository, tag: r.tag, asset });
+  async function signing(ref) {
+    const ctl = new AbortController();
+    let finished = false;
+    const wait = createDialog(document.body, {
+      title: t('Produktdatei wird signiert …'), kind: 'info', icon: 'information-outline', text: '',
+      content: loadingBox(t('Die ETS signiert die Produktdatei. Das kann einen Moment dauern.'), true),
+      buttons: [{ label: t('Abbrechen'), value: 'cancel', cancel: true }],
+    });
+    wait.result.then(() => { if (!finished) ctl.abort(); });
+    const close = () => wait.destroy();
+    ac.signal.addEventListener('abort', close, { once: true });
+    try {
+      return await store.knxprodExport({ ...ref, sign: true, signal: ctl.signal });
+    } catch (e) {
+      if (!ctl.signal.aborted && alive) onError(e);
+      return null;
+    } finally {
+      finished = true;
+      ac.signal.removeEventListener('abort', close);
+      wait.destroy();
+    }
+  }
   async function exportKnxprod(repository, r, asset) {
     const key = busyKey('knxprod', repository, r, asset);
     if (busy.has(key)) return;
@@ -268,14 +293,22 @@ export function createCatalogView({ host, store, toolsHost = null, initial = nul
     try {
       const sign = await guard(() => store.knxprodSign());
       if (!sign) return;
-      if (!sign.available) {
-        const go = await ask(t('Die Produktdatei ist nicht signiert und lässt sich so nicht in die ETS importieren. Signieren geht nur mit der Windows-Version und einer installierten ETS.'),
-          { title: t('Produktdatei nicht signiert'), kind: 'warning', icon: 'alert-outline', buttons: [{ label: t('Download'), value: true, primary: true }, { label: t('Abbrechen'), value: false }] });
-        if (!go || !alive) return;
-      }
-      const out = await guard(() => store.knxprodExport(refOf(repository, r, asset)));
+      const unsignedOk = async (why, error = null) => {
+        if (!signHintShown()) return true;
+        const r = await ask(t(SIGN_WHY[why] ?? SIGN_WHY.unsupported), {
+          title: t('Produktdatei kann nicht signiert werden'), kind: 'warning', icon: 'alert-outline',
+          buttons: [{ label: t('Unsigniert herunterladen'), value: true, primary: true }, { label: t('Abbrechen'), value: false }],
+          check: { label: t('Diesen Dialog erneut anzeigen'), checked: true },
+          ...(error?.params?.reason ? { content: messageBlocks([t('Ursache: {reason}', { reason: error.params.reason })]) } : {}),
+        });
+        if (r.value && !r.checked) setSignHintShown(false);
+        return r.value;
+      };
+      if (!sign.available && (!(await unsignedOk(sign.reason)) || !alive)) return;
+      const out = sign.available ? await signing(refOf(repository, r, asset)) : await guard(() => store.knxprodExport(refOf(repository, r, asset)));
       if (!out || !alive) return;
-      saveBlob(out.blob, out.name ?? `${asset.replace(/\.zip$/i, '')}.knxprod`);
+      if (sign.available && out.sign !== 'signed' && (!(await unsignedOk(out.sign ?? 'failed', out.sign === 'failed' ? out.signError : null)) || !alive)) return;
+      saveBlob(out.blob, out.name ?? `${asset.replace(/\.zip$/i, '')}${out.sign === 'signed' ? '' : '.nosign'}.knxprod`);
       for (const w of out.warnings ?? []) setStatus(t(w.text, w.params ?? undefined), 'hint');
     } finally { busy.delete(key); }
   }
@@ -312,7 +345,7 @@ export function createCatalogView({ host, store, toolsHost = null, initial = nul
   let pick = { repository: null, tag: null, row: null };
 
   const zipItems = (repository, r, a) => (a && !isLoaded(a) ? [{ action: 'load', icon: 'tray-arrow-down', label: t('Lokal herunterladen'), disabled: loading.has(a.url) }, { separator: true }] : [
-    { action: 'knxprod', icon: 'package-down', label: t('knxprod'), disabled: !a || busy.has(busyKey('knxprod', repository, r, a.name)) || Boolean(r.import && !r.import.hasApp), title: !a ? t('Dieses Release hat kein Zip') : r.import && !r.import.hasApp ? t('Dieses Zip enthält keine Applikation') : '' },
+    { action: 'knxprod', icon: 'package-down', label: t('Erstelle .knxprod'), disabled: !a || busy.has(busyKey('knxprod', repository, r, a.name)) || Boolean(r.import && !r.import.hasApp), title: !a ? t('Dieses Release hat kein Zip') : r.import && !r.import.hasApp ? t('Dieses Zip enthält keine Applikation') : '' },
     { action: 'zip', icon: 'tray-arrow-down', label: t('Exportieren'), disabled: !a || busy.has(busyKey('zip', repository, r, a.name)), title: a ? '' : t('Dieses Release hat kein Zip') },
     { separator: true },
     ...(a?.url ? [{ action: 'unload', icon: 'trash-can-outline', label: t('Lokal entfernen'), disabled: loading.has(a.url) || busy.has(busyKey('knxprod', repository, r, a.name)) || busy.has(busyKey('zip', repository, r, a.name)) }, { separator: true }] : []),
@@ -406,7 +439,7 @@ export function createCatalogView({ host, store, toolsHost = null, initial = nul
       }
     };
     const redraw = () => { ct.update({ items: items(), columns: columnsOf() }); decorate(); sel.sync(); };
-    const ct = createColumnTable(pane, { storeKey: src.storeKey, cls: 'data-table catalog-releases', columns: columnsOf(), items: items(), presorted: true, value: () => '', defaultSort: DEFAULT_SORT, sessionSort: true, onChange: () => redraw(), row });
+    const ct = createColumnTable(pane, { storeKey: src.storeKey, cls: 'data-table catalog-releases', columns: columnsOf(), items: items(), presorted: true, value: () => '', defaultSort: DEFAULT_SORT, sessionSort: true, fit: true, onChange: () => redraw(), row });
     decorate();
     const sel = createTableSelection(pane, {
       attr: 'data-row', multi: false, order: () => order.flatMap(rowsOf).map(rowId),

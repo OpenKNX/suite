@@ -16,6 +16,7 @@ import { isMain } from '../../src/shared/repo/main.mjs';
 import { niedrigePrioritaet } from '../../src/shared/repo/prioritaet.mjs';
 import { desktopStand, writeBuildStand } from '../../src/shared/repo/build-stand.mjs';
 import { parseStufeArgs, stufeAblauf } from '../../src/shared/desktop-kit/stufe.mjs';
+import { holeKps, pruefeKpsDatei, KPS_ZIEL } from './kps-holen.mjs';
 
 const root = repoRoot(import.meta.url);
 export const DDESKTOP = path.join(root, ...LAYOUT.apps.devices.desktop.split('/'));
@@ -31,7 +32,7 @@ export const ICON_SOURCE = path.join(root, 'src', 'devices', 'ui', 'icons', 'too
 export const APP_PRODUCT = 'OpenKNX Devices';
 export { BUILDER_CLI };
 
-export function appPackage(version, license = 'ISC') {
+export function appPackage(version, license = 'EUPL-1.2') {
   return { name: 'openknx-devices', productName: 'OpenKNX Devices', version, description: 'OpenKNX Devices – OpenKNX-Geräte finden und verwalten', author: 'OpenKNX', license, type: 'module', main: 'main.mjs', desktopName: 'openknx-devices.desktop' };
 }
 
@@ -127,6 +128,17 @@ export function assertPackage(opts) {
   if (problems.length) throw new Error(`Das Paket ist nicht verpackbar (nichts gebaut):\n- ${problems.join('\n- ')}`);
 }
 
+export async function stelleKpsBereit({ vorhanden = false, holen = holeKps, pruefen = pruefeKpsDatei, ziel = KPS_ZIEL } = {}) {
+  if (!vorhanden) await holen({ ziel });
+  return pruefen(ziel);
+}
+
+export function kpsImPaket(work = DESKTOP_WORK) {
+  const res = path.join(work, 'win-unpacked', 'resources');
+  if (!fs.existsSync(res)) return [];
+  return ['kps.exe', 'web', SERIAL_READER_NAME].filter((n) => !fs.existsSync(path.join(res, n))).map((n) => `win-unpacked/resources/${n} fehlt (extraResources in src/devices/desktop/package.json)`);
+}
+
 export async function buildDesktopApp({ stamp, icon = true } = {}) {
   fs.rmSync(STAGE, { recursive: true, force: true });
   fs.mkdirSync(STAGE, { recursive: true });
@@ -151,6 +163,8 @@ async function lauf() {
   const step = (name, fn) => { try { fn(); } catch (e) { throw new Error(`Schritt „${name}“ fehlgeschlagen: ${e.message}`); } };
   const sa = await stufeAblauf({ stufe, desktop: DDESKTOP, werkzeug: 'devices', baue: (stamp) => buildDesktopApp({ stamp }), pruefe: () => assertPackage() });
   if (sa.fertig) return;
+  const windowsKommt = !flags.has('--run') && !flags.has('--linux') && !flags.has('--mac');
+  if (windowsKommt) await stelleKpsBereit({ vorhanden: flags.has('--kps-vorhanden') });
   ensureTools(TOOLS_DIR);
   if (all) assertPrereqs();
   const stamp = sa.stamp;
@@ -169,7 +183,11 @@ async function lauf() {
   const env = { OPENKNX_BUILD: stamp.version };
   const outDir = buildOutDir(stamp, DESKTOP_OUT);
   const builder = (extra) => runTool(toolBin('electron-builder'), ['--projectDir', '.', ...extra, ...builderArgs(stamp), '--publish', 'never'], { cwd: DDESKTOP, env });
-  const windows = () => builder([...winTargetArgs(), ...(flags.has('--dir') ? ['--dir'] : [])]);
+  const windows = () => {
+    builder([...winTargetArgs(), ...(flags.has('--dir') ? ['--dir'] : [])]);
+    const fehlt = kpsImPaket();
+    if (fehlt.length) throw new Error(`Windows-Fassung ohne Signierprogramm: ${fehlt.join(', ')}`);
+  };
   const linux = () => runLinuxBuilder(['--projectDir', '.', '--linux', 'AppImage', '--x64', ...builderArgs(stamp), '--publish', 'never'], env, { cwd: DDESKTOP, nativeBin: toolBin('electron-builder'), cli: BUILDER_CLI, out: DESKTOP_WORK });
   const mac = () => (process.platform === 'darwin'
     ? (builder(['--mac', 'zip', '--arm64']), publishMacZip(stamp, DESKTOP_WORK, DESKTOP_OUT))

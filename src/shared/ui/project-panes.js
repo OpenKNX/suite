@@ -2,7 +2,7 @@ import { PANELS } from './project-window.js';
 import { tunnelsOf } from '../core/tunnels.js';
 import { isFolderSel } from './project-search-folders.js';
 import { findSpace } from '../core/buildings.js';
-import { findLine, findSegment } from '../core/topology.js';
+import { deviceLine, deviceSegment, findLine, findSegment } from '../core/topology.js';
 import { splitDirOf } from './split-button.js';
 import { splitProjectHash } from './routes.js';
 import { BUILDING_SELS, FIXED_SELS, GROUP_SELS, PANEL_SELS, TOPOLOGY_SELS, isDevSel, rootOf } from './project-kit.js';
@@ -237,6 +237,13 @@ export function createProjectPanes(sh) {
 
   const hasNodeKey = (nodes, key) => nodes.some((v) => v.key === key || hasNodeKey(v.kids ?? [], key));
   const hasDeviceTree = (x) => x.panel === 'topology' || x.panel === 'buildings';
+  const deviceViewOf = (x) => (x.prevPanel === 'topology' || x.prevPanel === 'buildings' ? x.prevPanel : 'buildings');
+  function revealDeviceLine(x, dv) {
+    const line = deviceLine(dv);
+    if (!line) { x.expanded.delete('search:closed'); x.expanded.add('none'); return; }
+    x.expanded.add(`line:${line.split('.')[0]}.0`).add(`line:${line}`);
+    if (deviceSegment(dv)) x.expanded.add(`segment:${line}:${deviceSegment(dv)}`);
+  }
   const koOf = (x) => (Object.hasOwn(x, 'treeKo') ? x.treeKo : null);
 
   function applySel(x, sel, { keepMarks = false } = {}) {
@@ -249,9 +256,10 @@ export function createProjectPanes(sh) {
     const sameSel = selKey(sel) === selKey(x.sel);
     if (koOf(x) && !(sel.kind === 'dev' && sel.tunnel === undefined && x.treeKo.split(':')[1] === sel.dev)) x.treeKo = null;
     x.sel = sel;
-    if (BUILDING_SELS.includes(sel.kind) && x.panel !== 'buildings') x.panel = 'buildings';
-    if (TOPOLOGY_SELS.includes(sel.kind) && x.panel !== 'topology') x.panel = 'topology';
-    if (GROUP_SELS.includes(sel.kind) && x.panel !== 'groups') x.panel = 'groups';
+    const follow = (p) => { if (x.panel !== p) { if (x.panel !== 'products') x.prevPanel = x.panel; x.panel = p; } };
+    if (BUILDING_SELS.includes(sel.kind)) follow('buildings');
+    if (TOPOLOGY_SELS.includes(sel.kind)) follow('topology');
+    if (GROUP_SELS.includes(sel.kind)) follow('groups');
     if (sel.kind === 'space') B.reveal(x, sel.space);
     if (isFolderSel(sel) || FIXED_SELS.includes(sel.kind)) x.expanded.delete('search:closed');
     if (F.owns(sel)) F.reveal(x, sel);
@@ -260,8 +268,9 @@ export function createProjectPanes(sh) {
     if (sel.kind === 'fga') { if (!assocsRunning) loadAssocs(x); loadDpts(x); }
     if (sel.kind === 'func') loadDpts(x);
     if (x.panel === 'groups') loadDpts(x);
-    if ((sel.kind === 'dev' || sel.kind === 'page') && x.panel === 'products') x.panel = x.prevPanel && x.prevPanel !== 'products' ? x.prevPanel : 'buildings';
-    if ((sel.kind === 'dev' || sel.kind === 'page') && x.panel === 'buildings') { const dv = x.project.devices.find((v) => v.id === sel.dev); if (dv?.space) { B.reveal(x, dv.space); x.expanded.add(`space:${dv.space}`); } }
+    if (isDevSel(sel) && !hasDeviceTree(x)) follow(deviceViewOf(x));
+    if (isDevSel(sel) && x.panel === 'buildings') { const dv = x.project.devices.find((v) => v.id === sel.dev); if (dv?.space) { B.reveal(x, dv.space); x.expanded.add(`space:${dv.space}`); } }
+    if (isDevSel(sel) && x.panel === 'topology') { const dv = x.project.devices.find((v) => v.id === sel.dev); if (dv) revealDeviceLine(x, dv); }
     if (sel.kind === 'segment') x.expanded.add('line:0.0').add(`line:${sel.line.split('.')[0]}.0`).add(`line:${sel.line}`);
     if (sel.kind === 'dev' && sel.tunnel !== undefined) x.expanded.add(`dev:${sel.dev}`);
   }
@@ -377,10 +386,10 @@ export function createProjectPanes(sh) {
       ctx.catalog.render();
     }
     const free = FREE_PANELS.includes(v);
-    const other = free ? x.sel.kind !== 'root' : Object.entries(PANEL_SELS).some(([k, list]) => k !== v && list.includes(x.sel.kind));
+    const other = free ? x.sel.kind !== 'root' : Object.entries(PANEL_SELS).some(([k, list]) => k !== v && list.includes(x.sel.kind)) || (isDevSel(x.sel) && !hasDeviceTree(x));
     if (x.isLower && other) { applySel(x, { kind: 'root' }); x.panel = v; return false; }
     return other;
   }
 
-  return { act, panesOf, savePanes, paneEntry, applyPaneEntry, flushView, forgetPanes, selValid, restorePanes, hasNodeKey, hasDeviceTree, koOf, applySel, nav, devShown, foldersChanged, retarget, toggleSplit, setSplitMode, setLower, setPanel };
+  return { act, panesOf, savePanes, paneEntry, applyPaneEntry, flushView, forgetPanes, selValid, restorePanes, hasNodeKey, hasDeviceTree, deviceViewOf, revealDeviceLine, koOf, applySel, nav, devShown, foldersChanged, retarget, toggleSplit, setSplitMode, setLower, setPanel };
 }

@@ -1,5 +1,5 @@
 import { guardDropTargets } from './move-dialog.js';
-import { createCrumbPath, el, t, ask, createStatusNotify, DEVICE_ICON, onDoubleClick, createTopologyTree, createColumnTable, wireTableKeys, createContextMenu, createSplitter, DEVICE_DRAG_TYPE, isDeviceDrag, deviceDragIds } from './bridge/editor-ui.mjs';
+import { createCrumbPath, el, t, ask, createStatusNotify, DEVICE_ICON, onDoubleClick, createTopologyTree, createColumnTable, wireTableKeys, createContextMenu, createSplitter, createToolbarFit, DEVICE_DRAG_TYPE, isDeviceDrag, deviceDragIds } from './bridge/editor-ui.mjs';
 import { buildTree, scopeEntries, entryIcon, entryWarnings } from './plant-model.js';
 import { busShort, iaCellWarn, serialCell, productText, productCell, applicationInfo, deviceState, deviceStateRank, couplerKindText } from './labels.js';
 import { askAddDevice } from './add-device-dialog.js';
@@ -82,6 +82,10 @@ export function createPlantView({ host, api, store, restore = null, onNav = () =
   treeBar.firstElementChild.append(buttons.add, buttons.addCoupler);
   const mainActions = el('div', 'project-actions virtual-head-actions', { role: 'toolbar', 'aria-label': t('Eigene knxprods') }, buttons.importKnxprod, buttons.downloadAll);
   const tools = el('div', 'virtual-tools spacer', {}, buttons.prog, buttons.restart, buttons.power, buttons.factory);
+  buttons.prog.dataset.fitPrio = '3';
+  buttons.power.dataset.fitPrio = '2';
+  buttons.restart.dataset.fitPrio = '1';
+  buttons.factory.dataset.fitPrio = '0';
   const toolbar = el('div', 'cat-toolbar view-toolbar virtual-headbar', {}, pathbar);
   const element = el('div', 'view-frame virtual-frame', {}, el('div', 'cat-top', {}, toolbar), body);
   toolbar.append(mainActions);
@@ -89,12 +93,14 @@ export function createPlantView({ host, api, store, restore = null, onNav = () =
 
   const navSplitter = createSplitter(nav, { key: 'virtual-nav', edge: 'right', min: 160, max: () => body.clientWidth - 280 });
   const propsSplitter = createSplitter(props.element, { key: 'virtual-props', edge: 'left', min: 200, max: () => body.clientWidth - nav.getBoundingClientRect().width - 280 });
-  const fitHead = () => {
-    mainActions.classList.remove('is-icons');
-    if (crumbPath.fit()) { mainActions.classList.add('is-icons'); crumbPath.fit(); }
+  const pathShort = () => {
+    const short = crumbPath.fit();
+    const cur = pathbar.querySelector('.is-current > span:not(.project-crumb-icon)');
+    return short || !!(cur && cur.scrollWidth > cur.clientWidth);
   };
-  const pathObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(fitHead) : null;
-  pathObserver?.observe(toolbar);
+  const headFit = createToolbarFit(mainActions, { after: pathShort });
+  const toolsFit = createToolbarFit(tools, { keepMin: true, room: () => tools.clientWidth, after: () => !!tools.parentElement?.classList.contains('is-icons') });
+  const fitHead = () => { if (!headFit.update()) crumbPath.fit(); };
   const topologyAddItems = (n) => {
     const kind = n.kind === 'plant' ? 'backbone' : n.bus?.kind;
     if (kind === 'backbone') return [{ action: 'addArea', icon: 'vector-polyline-plus', label: t('Bereich hinzufügen …') }];
@@ -396,7 +402,8 @@ export function createPlantView({ host, api, store, restore = null, onNav = () =
       menu.destroy();
       keys.destroy();
       mainActions.remove();
-      pathObserver?.disconnect();
+      headFit.destroy();
+      toolsFit.destroy();
       crumbPath.destroy();
       navSplitter.destroy();
       pane?.destroy();

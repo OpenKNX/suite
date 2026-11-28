@@ -6,6 +6,7 @@ import { TODO_TEXT_MAX } from '../core/todo-edit.js';
 import { isDeleteKey, isRenameKey, inField } from './keys.js';
 import { createTableSelection } from './table-select.js';
 import { createContextMenu } from './context-menu.js';
+import { createToolbarFit } from './toolbar-fit.js';
 
 const DONE = 'Accomplished';
 const NEW = '\u0000neu';
@@ -17,9 +18,12 @@ export function createTasksPage(info) {
   let busy = Promise.resolve();
   const queue = (fn) => { busy = busy.then(fn, fn); return busy; };
 
-  const add = el('button', 'tool-btn', { type: 'button', 'data-action': 'todo-add', title: t('Aufgabe hinzufügen'), 'aria-label': t('Aufgabe hinzufügen') }, el('span', 'mdi mdi-plus'), el('span', '', { text: t('Aufgabe hinzufügen') }));
-  const clean = el('button', 'tool-btn', { type: 'button', 'data-action': 'todo-remove-done', title: t('Erledigte Aufgaben entfernen'), 'aria-label': t('Erledigte Aufgaben entfernen') }, el('span', 'mdi mdi-broom'), el('span', '', { text: t('Erledigte entfernen') }));
-  const bar = el('div', 'cat-top project-adv-bar', {}, el('div', 'cat-toolbar', {}, add, clean));
+  const add = el('button', 'tool-btn', { type: 'button', 'data-action': 'todo-add', title: t('Aufgabe hinzufügen'), 'aria-label': t('Aufgabe hinzufügen') }, el('span', 'mdi mdi-plus'), el('span', 'tool-btn-text', { text: t('Aufgabe hinzufügen') }));
+  const clean = el('button', 'tool-btn', { type: 'button', 'data-action': 'todo-remove-done', title: t('Erledigte Aufgaben entfernen'), 'aria-label': t('Erledigte Aufgaben entfernen') }, el('span', 'mdi mdi-broom'), el('span', 'tool-btn-text', { text: t('Erledigte entfernen') }));
+  const toolbar = el('div', 'cat-toolbar', {}, add, clean);
+  const bar = el('div', 'cat-top project-adv-bar', {}, toolbar);
+  add.dataset.fitPrio = '1';
+  const toolFit = createToolbarFit(toolbar);
   const box = el('div', 'project-adv-table');
   const empty = el('p', 'project-adv-empty', { text: t('Keine Aufgaben.') });
   const element = el('div', 'project-adv-view project-adv-tasks-view', { tabindex: '-1' }, bar, box, empty);
@@ -156,6 +160,6 @@ export function createTasksPage(info) {
       sel.prune(cur.todos.map((x) => x.id));
       redraw();
     },
-    destroy() { commitEdit?.(); sel.destroy(); menu.destroy(); table?.destroy(); table = null; element.remove(); },
+    destroy() { commitEdit?.(); toolFit.destroy(); sel.destroy(); menu.destroy(); table?.destroy(); table = null; element.remove(); },
   };
 }

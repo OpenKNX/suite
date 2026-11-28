@@ -7,5 +7,5 @@
   "main": "src/index.js",
   "exports": { ".": "./src/index.js" },
   "sideEffects": false,
-  "license": "ISC"
+  "license": "EUPL-1.2"
 }

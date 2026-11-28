@@ -8,6 +8,7 @@ import { ask } from './dialog.js';
 import { fmtSize } from './import-dialog.js';
 import { etsVersionText } from '../core/schema-ets-version.js';
 import { createProgressItem, setProgressStep, rowProgress } from './row-progress.js';
+import { createToolbarFit } from './toolbar-fit.js';
 
 export const masterSchemaText = (n) => { const v = etsVersionText(n, t); return v ? t('{schema} (ETS {version})', { schema: n, version: v }) : String(n); };
 const dateText = (v) => { const d = v ? new Date(v) : null; return d && !Number.isNaN(d.getTime()) ? d.toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' }) : ''; };
@@ -32,14 +33,17 @@ export function createMasterSection({ api, sectionHead, errorText = defaultError
   const busy = (r) => !!r && loading.has(r.schema);
   const report = (e) => { if (!destroyed) showError(errorText(e)); };
 
-  const btn = (action, icon, label, title) => el('button', 'tool-btn', { type: 'button', 'data-action': action, title: title ?? label, 'aria-label': label }, el('span', `mdi mdi-${icon}`), el('span', '', { text: label }));
+  const btn = (action, icon, label, title) => el('button', 'tool-btn', { type: 'button', 'data-action': action, title: title ?? label, 'aria-label': label }, el('span', `mdi mdi-${icon}`), el('span', 'tool-btn-text', { text: label }));
   const loadBtn = el('button', 'tool-btn', { type: 'button', 'data-action': 'master-load', 'aria-haspopup': 'menu', title: t('Master eines Schemas von update.knx.org laden (ein vorhandener wird ersetzt)') },
-    el('span', 'mdi mdi-cloud-download-outline'), el('span', '', { text: t('Aus Internet laden') }), el('span', 'mdi mdi-chevron-down'));
+    el('span', 'mdi mdi-cloud-download-outline'), el('span', 'tool-btn-text', { text: t('Aus Internet laden') }), el('span', 'mdi mdi-chevron-down'));
   const uploadBtn = btn('master-upload', 'upload-outline', t('Hochladen'), t('knx_master.xml hochladen (das Schema wird aus der Datei erkannt)'));
   const downloadBtn = btn('master-download', 'download-outline', pt('Master', 'Herunterladen'), t('Master als Datei speichern'));
   const removeBtn = btn('master-remove', 'delete-outline', t('Entfernen'));
   const fileInput = el('input', '', { type: 'file', accept: '.xml', hidden: '', 'data-action': 'master-file' });
-  const bar = el('div', 'cat-top settings-keyring-bar', {}, el('div', 'cat-toolbar', {}, loadBtn, uploadBtn, downloadBtn, el('span', 'tool-sep'), removeBtn, fileInput));
+  const toolbar = el('div', 'cat-toolbar', {}, loadBtn, uploadBtn, downloadBtn, el('span', 'tool-sep'), removeBtn, fileInput);
+  const bar = el('div', 'cat-top settings-keyring-bar', {}, toolbar);
+  [loadBtn.dataset.fitPrio, uploadBtn.dataset.fitPrio, downloadBtn.dataset.fitPrio, removeBtn.dataset.fitPrio] = ['3', '2', '1', '0'];
+  const toolFit = createToolbarFit(toolbar, { room: () => bar.clientWidth });
   const box = el('div', 'settings-master-table');
   const empty = el('p', 'settings-hint', { text: t('Noch kein Master geladen. Er wird bei Bedarf automatisch geladen oder aus einer eingelesenen knxprod übernommen; „Aus Internet laden“ holt ihn von update.knx.org, „Hochladen“ nimmt eine Datei.') });
   const list = el('div', 'settings-master-list', {}, bar, box);
@@ -211,6 +215,7 @@ export function createMasterSection({ api, sectionHead, errorText = defaultError
       destroyed = true;
       ++seq;
       ac.abort();
+      toolFit.destroy();
       menu.destroy?.();
       toolMenu.destroy?.();
       sel.destroy();

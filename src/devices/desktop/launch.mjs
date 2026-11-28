@@ -17,7 +17,9 @@ export function devicesPaths(env = process.env, platform = process.platform, hom
   return { root: p.root, home: p.dir, profile: p.profile, window: p.window, view: p.view, logsDir: p.logsDir, log: p.log, language: p.layout.shared.language, languageBak: p.layout.shared.languageBak };
 }
 
-export const resourcePaths = (resourcesPath) => ({ webRoot: path.join(resourcesPath, 'web'), serialReader: path.join(resourcesPath, 'serial-reader.cjs') });
+export const resourcePaths = (resourcesPath) => ({ webRoot: path.join(resourcesPath, 'web'), serialReader: path.join(resourcesPath, 'serial-reader.cjs'), kps: path.join(resourcesPath, 'kps.exe') });
+
+export const kpsPathFor = ({ packaged, platform = process.platform, res }) => (packaged && platform === 'win32' ? res.kps : null);
 
 export function chosenLanguage(file, bak = file.replace(/.json$/i, '.bak.json')) {
   try {

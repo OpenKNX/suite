@@ -67,20 +67,20 @@ function exportTools(actions) {
   const canExport = actions.canExport !== false;
   const exp = el('button', 'tool-btn', { type: 'button', 'data-mem': 'export', disabled: !canExport,
     title: canExport ? t('Speicherabbild des Geräts als OpenKNX-Speicherabbild speichern (.okxmem)') : t('Diese Applikation beschreibt keine Speichersegmente.') },
-  el('span', 'mdi mdi-file-export-outline'), el('span', '', { text: t('Export') }));
+  el('span', 'mdi mdi-file-export-outline'), el('span', 'tool-btn-text', { text: t('Export') }));
   exp.addEventListener('click', () => actions.onExport());
   const input = el('input', '', { type: 'file', accept: OKXMEM_ACCEPT, hidden: '', 'data-mem': 'import-file' });
   input.addEventListener('change', () => { const f = input.files?.[0]; input.value = ''; if (f) actions.onImport(f); });
   const imp = el('button', 'tool-btn', { type: 'button', 'data-mem': 'import', disabled: !actions.canImport,
     title: actions.canImport ? t('OpenKNX-Speicherabbild (.okxmem) laden und die Parameterwerte daraus zurückrechnen – nur bei gleicher Applikation und Version') : (canExport ? t('Dieses Gerät ist schreibgeschützt.') : t('Diese Applikation beschreibt keine Speichersegmente.')) },
-  el('span', 'mdi mdi-file-import-outline'), el('span', '', { text: t('Import …') }));
+  el('span', 'mdi mdi-file-import-outline'), el('span', 'tool-btn-text', { text: t('Import …') }));
   imp.addEventListener('click', () => input.click());
   return [exp, imp, input];
 }
 
 function toggleTool(key, icon, text, title, on, onToggle, disabled = false) {
   const b = el('button', 'tool-btn' + (on ? ' is-pressed' : ''), { type: 'button', 'data-mem': key, title, 'aria-pressed': on ? 'true' : 'false', disabled },
-    el('span', `mdi mdi-${icon}`), el('span', '', { text }));
+    el('span', `mdi mdi-${icon}`), el('span', 'tool-btn-text', { text }));
   b.addEventListener('click', () => onToggle(!on));
   return b;
 }
@@ -102,7 +102,7 @@ function checkTools(state, check, rerender, model, values) {
   const running = state.check?.app === check.app && !!state.check.running;
   const btn = el('button', 'tool-btn', { type: 'button', 'data-mem': 'check', disabled: running,
     title: t('Aus der Applikation ermitteln, ob eine Rekonstruktion aus dem Gerät eindeutig möglich ist – ohne Gerät, es wird nichts geändert') },
-  el('span', `mdi ${running ? 'mdi-loading mdi-spin' : 'mdi-clipboard-check-outline'}`), el('span', '', { text: t('Rekonstruierbarkeit prüfen') }));
+  el('span', `mdi ${running ? 'mdi-loading mdi-spin' : 'mdi-clipboard-check-outline'}`), el('span', 'tool-btn-text', { text: t('Rekonstruierbarkeit prüfen') }));
   btn.addEventListener('click', () => {
     state.check = { app: check.app, running: true };
     rerender();

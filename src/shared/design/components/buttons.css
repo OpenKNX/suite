@@ -7,6 +7,8 @@
 .tool-btn:hover:not(:disabled) { background: var(--color-surface-hover); border-color: var(--color-border-hover); }
 .tool-btn:disabled { color: var(--color-text-disabled); cursor: default; }
 .tool-btn.is-pressed { background: var(--color-surface-pressed); border-color: var(--color-border-pressed); }
+.tool-btn.is-icons > .tool-btn-text { display: none; }
+.tool-btn.is-icons { min-width: 0 !important; flex-shrink: 0; }
 .tool-btn-menu { padding-right: 4px; }
 .tool-btn-menu-chevron { color: var(--color-split-chevron); }
 .tool-btn-menu:hover:not(:disabled) .tool-btn-menu-chevron, .tool-btn-menu.is-open .tool-btn-menu-chevron { color: var(--color-text); }

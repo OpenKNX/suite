@@ -421,13 +421,15 @@ export function createLineScanView(ctx, deps) {
     return el('span', 'diag-line-box', {}, lab, field);
   }
   function tools() {
-    const btn = (action, icon, text, title) => el('button', 'tool-btn', { type: 'button', 'data-action': action, title }, el('span', `mdi mdi-${icon}`), el('span', '', { text }));
+    const btn = (action, icon, text, title) => el('button', 'tool-btn', { type: 'button', 'data-action': action, title }, el('span', `mdi mdi-${icon}`), el('span', 'tool-btn-text', { text }));
     st.toggle = createRunToggle({ action: 'scan-toggle', startText: t('Start'), stopText: t('Stopp'), onStart: start, onStop: stop, startTitle: t(TX.startTitle), stopTitle: t(TX.stopTitle) });
     const clr = btn('scan-clear', 'delete-outline', t('Leeren'), t('Ergebnisse aus der Liste entfernen'));
     clr.addEventListener('click', clear);
     const rec = btn('scan-reconstruct', 'playlist-plus', t('Rekonstruktion'), t('Markierte Geräte rekonstruieren'));
     rec.dataset.tip = rec.title;
     rec.addEventListener('click', () => { if (!adoptWhy()) openReconstruct(markedRows()); });
+    st.toggle.element.dataset.fitPrio = '2';
+    clr.dataset.fitPrio = '1';
     st.adoptToggle = { element: rec, update({ disabled = false, title = '' } = {}) { rec.disabled = disabled; rec.title = disabled && title ? title : rec.dataset.tip; } };
     return [st.toggle.element, st.adoptToggle.element, clr, lineChooser(), el('span', 'spacer')];
   }

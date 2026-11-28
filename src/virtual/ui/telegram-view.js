@@ -1,4 +1,4 @@
-import { el, t, tn, pt, locale, uiSelect, labelSelect, createColumnTable, createSearchBox, wireTableKeys } from './bridge/editor-ui.mjs';
+import { el, t, tn, pt, locale, uiSelect, labelSelect, createColumnTable, createSearchBox, wireTableKeys, createToolbarFit } from './bridge/editor-ui.mjs';
 import { searchFields, searchValue } from './telegram-search.js';
 import { busLabel, busShort, timeText, hexText, prioText, dstTypeText, transportText, flagsText, rfText, errorText, plainView, secureCell } from './labels.js';
 
@@ -259,6 +259,7 @@ export function createTelegramView({ host, api, store, kind = 'all', storeKey, e
       el('div', 'cat-body', {}, el('section', 'cat-main view-main', {}, scroll, el('div', 'cat-bottom diag-bottom', {}, count, sep, status))));
   }
   host.append(element);
+  const toolFit = createToolbarFit(element.querySelector('.cat-toolbar'));
 
   const busNames = () => new Map(store.state.lines.map((b) => [b.id, busShort(b)]));
   names = busNames();
@@ -334,6 +335,7 @@ export function createTelegramView({ host, api, store, kind = 'all', storeKey, e
       off();
       ac.abort();
       if (!keepFeed) feed.destroy();
+      toolFit.destroy();
       keys.destroy();
       table.destroy();
       search.destroy();

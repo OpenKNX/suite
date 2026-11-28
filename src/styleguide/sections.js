@@ -14,6 +14,7 @@ import { createSearchBuilder } from '../shared/ui/search-builder.js';
 import { askSearchFolder } from '../shared/ui/search-folder-dialog.js';
 import { renderSearchFoldersSection } from '../shared/ui/search-folders-section.js';
 import { createTabScroller } from '../shared/ui/tab-scroller.js';
+import { createShellTab, renderShellTabs } from '../shared/ui/shell-tab.js';
 import { createTabFit } from '../shared/ui/tab-fit.js';
 import { createDialog } from '../shared/ui/dialog.js';
 import { createDialogFrame } from '../shared/ui/dialog-frame.js';
@@ -80,6 +81,7 @@ import { allObjs } from '../shared/core/model.js';
 import { flatPages, multiOf, commonPath } from '../shared/core/multi-page.js';
 import { markdown } from '../shared/core/markdown.js';
 import { FLAT_PAGES, GRID_BLOCK, TABLE_BLOCK, COVER, createDemoCtx } from './demo.js';
+import { createToolbarFit } from '../shared/ui/toolbar-fit.js';
 
 export function html(text) {
   const t = document.createElement('template');
@@ -275,18 +277,16 @@ function multiDemo() {
   };
 }
 
-const toolBtn = (icon, text, cls = '') => html(`<button class="tool-btn ${cls}" type="button"><span class="mdi mdi-${icon}"></span><span>${text}</span></button>`);
+const toolBtn = (icon, text, cls = '') => html(`<button class="tool-btn ${cls}" type="button"><span class="mdi mdi-${icon}"></span><span class="tool-btn-text">${text}</span></button>`);
 const SPLIT_TITLES = { h: 'Unten einen zweiten Bereich mit eigenem Reiter zeigen (Kanäle, Kommunikationsobjekte, Parameter, Speicher)',
   v: 'Rechts einen zweiten Bereich mit eigenem Reiter zeigen (Kanäle, Kommunikationsobjekte, Parameter, Speicher)' };
 const splitBtn = (props = {}) => createSplitButton({ on: false, dir: 'h', titles: SPLIT_TITLES, ...props });
 const dropBtn = (cls = '', disabled = false) => html(`<button class="tool-btn tool-btn-menu ${cls}" type="button" aria-haspopup="menu" aria-expanded="${cls === 'is-open'}"${disabled ? ' disabled' : ''}><span class="mdi mdi-console"></span><span class="tool-btn-text">Konsole öffnen</span><span class="mdi mdi-chevron-down tool-btn-menu-chevron" aria-hidden="true"></span></button>`);
 const splitForce = (sb, state) => { force(sb.drop, state); return sb.element; };
 const splitOpen = (sb) => { sb.drop.classList.add('is-open'); sb.drop.setAttribute('aria-expanded', 'true'); return sb.element; };
-function shellTab(active, icon, title, closable) {
-  const b = el('div', 'shell-tab' + (active ? ' active' : ''), { role: 'tab', 'aria-selected': String(active), title },
-    el('span', `shell-tab-icon mdi mdi-${icon}`), el('span', 'shell-tab-text', {}, el('span', 'shell-tab-title', { text: title })));
-  if (closable) b.append(el('button', 'shell-tab-close', { type: 'button', title: 'Schließen' }));
-  return b;
+const tabSeq = (() => { let n = 0; return () => `sg-tab-${++n}`; })();
+function shellTab(active, icon, title, closable, extra = {}) {
+  return createShellTab({ key: tabSeq(), icon, title, active, onClose: closable ? () => {} : undefined, ...extra });
 }
 function deviceTabs(active = 'params', { inactiveArea = false, hover = null, search = null } = {}) {
   const tabs = [['channels', 'view-column-outline', 'Kanäle', '3'], ['coms', 'swap-horizontal-bold', 'Kommunikationsobjekte', '7'],
@@ -442,12 +442,12 @@ export const SECTIONS = [
       ));
     } },
 
-  { name: 'shell', group: 'Rahmen', title: 'Shell und Titelleiste', css: 'src/shared/design/components/shell.css', api: 'shell.js: renderTabs (Fenster-Reiter) · tab-scroller.js: createTabScroller(host) → { strip, prev, next, render(tabs, fixed), scroll(dir), reveal(), update(), destroy() } · boot.js: Name neben dem Bild-Logo',
-    intro: 'Titelleiste 44 px OpenKNX-Grün; links das grüne Zeichen des Werkzeugs im weißen Kasten (24 px, 2 px Rundung, kein heller Block dahinter; jedes Werkzeug hat ein eigenes Zeichen, hier gezeigt das des Editors, das Fenster mit Baumspalte) mit dem Namen der App, erstes Wort halbfett, Rest dünn („OpenKNX Viewer“, „OpenKNX Editor“). Erster Reiter: Viewer „Start“, Editor „Projekte“ (Projektübersicht). Fenster-Reiter so breit wie ihr Text (höchstens 196 px, sonst „…“) ab 4 px unter der Oberkante, aktiv #f5f5f5; „Einstellungen“ rechtsbündig. Zu viele Reiter: sie behalten ihre Breite, der Streifen rollt waagerecht (‹ › wie ETS6, Mausrad), passt alles, steht „Einstellungen“ fest rechts, sonst als letzter Reiter in derselben Liste.',
+  { name: 'shell', group: 'Rahmen', title: 'Shell und Titelleiste', css: 'src/shared/design/components/shell.css', api: 'shell-tab.js: createShellTab({ key, icon, title, tip, active, cls, onClick, onClose, drag, onMenu, suffix, tooltip, state }) → Reiter · setShellTabState(node, { icon, state, tip }) · renderShellTabs(scroller, list, fixedRight, { fixedLeft }) (alle Werkzeuge) · shell.js: renderTabs · tab-scroller.js: createTabScroller(host) → { strip, prev, next, render(tabs, fixedRight, { fixedLeft }), scroll(dir), reveal(), update(), destroy() } · boot.js: Name neben dem Bild-Logo',
+    intro: 'Titelleiste 44 px OpenKNX-Grün; links das grüne Zeichen des Werkzeugs im weißen Kasten (24 px, 2 px Rundung, kein heller Block dahinter; jedes Werkzeug hat ein eigenes Zeichen, hier gezeigt das des Editors, das Fenster mit Baumspalte) mit dem Namen der App, erstes Wort halbfett, Rest dünn („OpenKNX Viewer“, „OpenKNX Editor“). Erster Reiter: Viewer „Start“, Editor „Projekte“ (Projektübersicht). Fenster-Reiter so breit wie ihr Text (höchstens 196 px; längere Namen werden in der Mitte gekürzt, das letzte Wort bleibt: „Sensormodul … Namen“) ab 4 px unter der Oberkante, aktiv #f5f5f5; „Einstellungen“ rechtsbündig. Drei Gruppen: feste Reiter links · Rollbereich (nur die schließbaren Reiter) · feste Reiter rechts. Zu viele Reiter: die variablen behalten ihre Breite, der Rollbereich rollt waagerecht (‹ › wie ETS6, Mausrad), die festen Reiter rollen nie mit; bei Platzmangel zeigen erst die rechten, dann die linken festen Reiter nur ihr Symbol, erst danach wird geblättert.',
     build(body) {
       const imgs = [];
       const scrollers = [];
-      const titleBar = (name, tabs, fixed) => {
+      const titleBar = (name, tabs, fixed, fixedLeft = []) => {
         const [first, ...rest] = name.split(' ');
         const img = document.getElementById('sg-logo-img').content.firstElementChild.cloneNode(true);
         imgs.push(img);
@@ -456,36 +456,49 @@ export const SECTIONS = [
         box.append(img);
         bar.querySelector('.shell-logo').prepend(box);
         bar.querySelector('.shell-logo-text strong').append(el('span', 'shell-logo-line1', { text: first }), ' ', el('span', 'shell-logo-line2', { text: rest.join(' ') }));
-        const sc = createTabScroller(bar.querySelector('.shell-tabs'));
+        const list = [...tabs];
+        const sc = createTabScroller(bar.querySelector('.shell-tabs'), { onMove: (from, to, before) => {
+          const i = list.findIndex((n) => n.dataset.dragId === from.id);
+          if (i < 0 || from.id === to.id) return;
+          const [n] = list.splice(i, 1);
+          const j = list.findIndex((x) => x.dataset.dragId === to.id);
+          list.splice(j < 0 ? list.length : j + (before ? 0 : 1), 0, n);
+          renderShellTabs(sc, list, fixed, { fixedLeft });
+        } });
         scrollers.push(sc);
-        sc.render(tabs, fixed);
+        renderShellTabs(sc, list, fixed, { fixedLeft });
         return { bar, sc };
       };
       const cls = (node, c) => { node.classList.add(c); return node; };
       const settingsTab = (active = false) => cls(shellTab(active, 'cog-outline', 'Einstellungen', false), 'is-settings');
+      const catalogTab = (cl = '') => cls(shellTab(false, 'book-open-page-variant-outline', 'Katalog', false), cl || 'is-catalog');
       const viewer = titleBar('OpenKNX Viewer', [
-        cls(shellTab(false, 'home-outline', 'Start', false), 'is-home'),
-        shellTab(false, 'book-open-page-variant-outline', 'Katalog', false),
         shellTab(true, 'network-outline', 'Musterseite – Kanal A', true),
-        force(shellTab(false, 'network-outline', 'Sensormodul mit sehr langem Namen', true), 'hover')], [settingsTab()]).bar;
+        force(shellTab(false, 'network-outline', 'Sensormodul mit sehr langem Namen', true), 'hover')], [settingsTab()],
+      [cls(shellTab(false, 'home-outline', 'Start', false), 'is-home'), shellTab(false, 'book-open-page-variant-outline', 'Katalog', false)]).bar;
       const editor = titleBar('OpenKNX Editor', [
-        cls(shellTab(true, 'home-outline', 'Projekte', false), 'is-home'),
-        shellTab(false, 'book-open-page-variant-outline', 'Katalog', false),
-        shellTab(false, 'home-city-outline', 'Eigenheim', true)], [force(settingsTab(), 'hover')]).bar;
+        shellTab(false, 'home-city-outline', 'Eigenheim', true)], [catalogTab(), force(settingsTab(), 'hover')],
+      [cls(shellTab(true, 'home-outline', 'Projekte', false), 'is-home')]).bar;
       const overflowBar = (activeIdx, hoverPrev) => {
-        const tabs = [cls(shellTab(false, 'home-outline', 'Projekte', false), 'is-home'), shellTab(false, 'book-open-page-variant-outline', 'Katalog', false),
-          ...['Eigenheim', 'Bürogebäude', 'Werkstatt', 'Ferienhaus', 'Garage'].map((n, i) => shellTab(i + 2 === activeIdx, 'home-city-outline', n, true))];
-        const { bar, sc } = titleBar('OpenKNX Editor', tabs, [settingsTab()]);
+        const tabs = ['Eigenheim', 'Bürogebäude', 'Werkstatt', 'Ferienhaus', 'Garage', 'Lagerhalle', 'Kellerbar'].map((n, i) => shellTab(i === activeIdx, 'home-city-outline', n, true));
+        const { bar, sc } = titleBar('OpenKNX Editor', tabs, [catalogTab(), settingsTab()], [cls(shellTab(false, 'home-outline', 'Projekte', false), 'is-home')]);
         if (hoverPrev) force(sc.prev, 'hover');
         return bar;
       };
       const atStart = overflowBar(-1, false);
       const atEnd = overflowBar(6, true);
+      const stageBar = () => titleBar('OpenKNX Editor', [shellTab(true, 'home-city-outline', 'Eigenheim', true), shellTab(false, 'home-city-outline', 'Werkstatt', true)],
+        [catalogTab(), settingsTab()], [cls(shellTab(false, 'home-outline', 'Projekte', false), 'is-home')]).bar;
+      const stateBar = titleBar('OpenKNX Gerätemanager', [shellTab(true, 'console', 'Konsole 1.1.20', true), shellTab(false, 'file-tree-outline', 'Dateien 1.1.21', true, { state: 'busy' }),
+        shellTab(false, 'file-tree-outline', 'Dateien 1.1.22', true, { state: 'error' }), shellTab(false, 'console', 'Konsole (fest)', true, { drag: null })],
+      [settingsTab()], [cls(shellTab(false, 'network-outline', 'Geräte', false), 'is-home'), shellTab(false, 'package-variant-closed', 'Katalog', false)]).bar;
       body.append(
         sample('Viewer: Logo „OpenKNX Viewer“ · „Start“ · Katalog · aktiver Reiter · zu langer Name mit „…“ (höchstens 196 px) unter der Maus (Schließen-Kreuz sichtbar) · „Einstellungen“ rechts', frame('sg-wide', '', viewer)),
         sample('Editor: Logo „OpenKNX Editor“ · „Projekte“ (Projektübersicht, aktiv) · Katalog · Projekt · „Einstellungen“ unter der Maus', frame('sg-wide', '', editor)),
-        sample('Zu viele Reiter (Fenster 900 px): Reiter behalten ihre Breite, Streifen abgeschnitten · 20 px · ‹ › je 32 × 32 (4 px Abstand) · „Einstellungen“ als letzter Reiter in derselben Liste; am Anfang ‹ gesperrt', frame('sg-fixed', 'width:900px', atStart)),
+        sample('Zu viele Reiter (Fenster 900 px): Reiter behalten ihre Breite, Rollbereich abgeschnitten · 20 px · ‹ › je 32 × 30 am rechten Ende des Rollbereichs, links neben den festen rechten Reitern (Symbol) · feste Reiter links bleiben stehen; am Anfang ‹ gesperrt', frame('sg-fixed', 'width:900px', atStart)),
+        sample('Reiter mit Ladezustand: Symbol dreht sich (busy), Warnsymbol (error) · schließbare Reiter lassen sich ziehen, außer mit drag: null', frame('sg-wide', '', stateBar)),
         sample('Zu viele Reiter, letzter Reiter aktiv (ganz in Sicht gerollt): › gesperrt, ‹ unter der Maus', frame('sg-fixed', 'width:900px', atEnd)),
+        sample('Platzmangel in Stufen (Breite 800 / 700 / 600 px): erst zeigen die rechten festen Reiter nur ihr Symbol, dann auch die linken, erst dann blättert der Rollbereich (‹ › links neben den festen rechten Reitern); die festen Reiter rollen nie mit', frame('sg-fixed', 'width:800px', stageBar()), frame('sg-fixed', 'width:700px', stageBar()), frame('sg-fixed', 'width:600px', stageBar())),
         row(
           sample('Ablegefläche beim Ziehen (drop-overlay)', frame('sg-fixed', 'width:470px;height:130px', html('<div class="drop-overlay"><span class="mdi mdi-tray-arrow-down"></span> knxprod-Dateien zum Import ablegen</div>'))),
           sample('Hinweis nach „Alle Daten löschen“ (wiped)', frame('sg-clip', 'width:470px;height:250px', el('div', 'wiped', {},
@@ -602,6 +615,32 @@ export const SECTIONS = [
               el('button', 'tool-btn', { type: 'button', 'aria-pressed': 'false' }, el('span', 'mdi mdi-file-compare'), el('span', '', { text: 'Markiere Änderung' })),
               el('button', 'tool-btn', { type: 'button' }, el('span', 'mdi mdi-file-export-outline'), el('span', '', { text: 'Export' })),
               el('button', 'tool-btn', { type: 'button' }, el('span', 'mdi mdi-file-import-outline'), el('span', '', { text: 'Import …' })))))));
+      const fitBtn = (icon, text, prio, title = '') => { const b = toolBtn(icon, text); b.dataset.fitPrio = String(prio); if (title) b.title = title; return b; };
+      const fitBar = (width) => {
+        const bar = el('div', 'cat-toolbar', {}, fitBtn('plus', 'Neues Projekt', 3, 'Ein neues Projekt anlegen'), fitBtn('tray-arrow-down', 'Importieren', 2), fitBtn('tray-arrow-up', 'Exportieren', 1),
+          fitBtn('share-variant-outline', 'Projekt teilen', 0, 'Projekt für den Support teilen'), el('span', 'spacer'), html('<div class="search-box"><input type="text" placeholder="Suchen" aria-label="Suchen"></div>'));
+        createSearchBox(bar.querySelector('.search-box'), { history: false });
+        createToolbarFit(bar);
+        return frame('sg-fit', `width:${width}px`, el('div', 'cat-top', {}, bar));
+      };
+      const devicesBar = (width) => {
+        const tools = el('span', 'device-tools', {}, fitBtn('usb-port', 'Remote-USB verbinden', 0, 'Im Browser eine lokale USB-Schnittstelle über Web Serial freigeben'),
+          fitBtn('plus-box-outline', 'Manuelles Gerät anlegen', 1, 'Ein Gerät von Hand anlegen; es steht danach in der manuellen Liste'), el('span', 'tool-sep'),
+          fitBtn('access-point-network', 'Alle PAs pingen', 0, 'Alle Geräte des Reiters über ihre Physikalische Adresse (KNX) anpingen'), fitBtn('ip-network-outline', 'Alle IPs pingen', 0, 'Alle Geräte des Reiters über ihre IP-Adresse anpingen'));
+        const grow = el('span', 'view-tools-host', { style: 'flex:1 1 auto;min-width:0' });
+        const t = el('div', 'shell-toolbar', { style: 'overflow:hidden' }, navTools(true, false), grow, tools,
+          el('span', 'connection-tools', { style: 'flex:0 0 auto' }, el('span', 'tool-sep', { 'aria-hidden': 'true' }),
+            el('div', 'ui-sel tool-select conn-sel st-on', { role: 'combobox', tabindex: '0', 'aria-haspopup': 'menu', 'aria-expanded': 'false', title: 'Aktiv genutzte Verbindung (KNXnet/IP)' },
+              el('span', 'ui-sel-body', {}, el('span', 'mdi conn-ic mdi-lan-connect', { 'aria-hidden': 'true' }), el('span', 'ui-sel-text', { text: 'OpenKNX: IP-Router (Dev)' })))));
+        tools.style.cssText = 'min-width:0;overflow:hidden';
+        createToolbarFit(tools, { grow });
+        return frame('sg-wide sg-fit-devices', `width:${width}px`, t);
+      };
+      body.append(
+        sample('Schrumpfende Knopfleiste (toolbar-fit.js, BED-40) in fünf Breiten (700 · 580 · 500 · 430 · 380 px; wie weit eine Breite reicht, hängt von der Schrift ab – „Neues Projekt“ als höchste Priorität behält den Text, solange er passt; schmaler als alle Symbole samt Suchfeld – rund 370 px – ist der Mindestplatz, das Suchfeld der Katalogleiste schrumpft nicht): Text, solange er passt; schmaler verliert zuerst „Projekt teilen“ (Priorität 0) den Text, dann „Exportieren“, „Importieren“, zuletzt „Neues Projekt“ (Name im Tooltip und aria-label)', frame('sg-pad', '',
+          ...[700, 580, 500, 430, 380].map(fitBar))),
+        sample('Werkzeugleiste „Geräte“ des Gerätemanagers (DEV-14.12) in drei Breiten (1100 · 640 · 520 px): Text, solange er passt; schmaler zuerst Remote-USB und die Pings nur Symbol, „Manuelles Gerät anlegen“ behält den Text am längsten; die Verbindungsauswahl bleibt ganz', frame('sg-pad', '',
+          ...[1100, 640, 520].map(devicesBar))));
     } },
 
   { name: 'buttons', group: 'Rahmen', title: 'Schaltflächen', css: 'src/shared/design/components/buttons.css', api: 'param-page.js: buttonEl(n) · .tool-btn/.icon-btn im Markup · split-button.js: createSplitButton(props) → { element, button, drop, update, destroy }',
@@ -944,6 +983,13 @@ export const SECTIONS = [
           sample('KO-Tabelle: Gruppenzeilen (offen, zu, unter der Maus), Zeile gewählt und unter der Maus, sortiert nach Nummer', frame('', 'width:690px', host)),
           sample('Spalte „Name“ wird gezogen (is-dragging), Ablage hinter „Länge“ (drop-after); Suche „Kanal A“', frame('', 'width:690px', host2))),
         sample('Spaltenmenü (Abbild des geöffneten Menüs, Eintrag unter der Maus)', menuFrame)));
+      const fitHost = el('section', 'content', { style: 'height:150px;width:520px;min-width:160px;max-width:100%;overflow:hidden;resize:horizontal' });
+      const FIT = [['OpenKNX-Taster-Aktor-Kombination-Pro-Edition', 'ESP32-S3', '2.048 KiB'], ['Dimmer 4fach', 'RP2040', '812 KiB'], ['Wetterstation mit Windsensor und Regenmelder', 'ESP32', '1.536 KiB']];
+      createColumnTable(fitHost, { storeKey: 'sg.cols.fit', cls: 'data-table', items: FIT, fit: true, presorted: true, value: () => '',
+        columns: [{ key: 'device', title: 'Gerät', grow: 1, minWidth: 80, shrink: 'middle' }, { key: 'arch', title: 'MCU', grow: 0, minWidth: 64, sample: 'ESP32-S3', optional: 1 },
+          { key: 'size', title: 'Größe', grow: 0, minWidth: 64, sample: '2.048 KiB', optional: 2 }],
+        row: ([device, arch, size]) => ({ tr: el('tr'), cells: { device, arch, size } }) });
+      body.append(sample('Auto-Fit (fit): Bereich unten rechts ziehen – erst fällt „Größe“, dann „MCU“ weg (Symbol im Spaltenmenü), dann kürzt „Gerät“ in der Mitte; Tooltip = Volltext', fitHost));
       return () => {
         host.querySelector('thead').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 0, clientY: 0 }));
         const menu = document.querySelector('body > .col-menu');
@@ -1850,7 +1896,7 @@ export const SECTIONS = [
         sample('ohne eigene Suchordner: Leerhinweis', frame('sg-fixed', 'width:520px;height:180px', empty))));
     } },
 
-  { name: 'dialog', group: 'Überlagerungen', title: 'Dialog (Rückfrage/Hinweis, Dialogknöpfe)', css: 'src/shared/design/components/dialog.css', api: 'dialog.js: createDialog(host, { text, content, icon, kind, title, buttons, onClose }) → { result, element, update, destroy } · ask(text, opts) · messageBox(text, { title, kind }) · Knöpfe .msg-btn (.is-primary, .is-danger, .is-cancel)',
+  { name: 'dialog', group: 'Überlagerungen', title: 'Dialog (Rückfrage/Hinweis, Dialogknöpfe)', css: 'src/shared/design/components/dialog.css', api: 'dialog.js: createDialog(host, { text, content, icon, kind, title, buttons, check: { label, checked }, onClose }) → { result ({ value, checked } mit check), element, update, destroy } · ask(text, opts) · messageBox(text, { title, kind }) · Knöpfe .msg-btn (.is-primary, .is-danger, .is-cancel)',
     intro: 'ask() und messageBox() laufen auf dem Dialoggerüst (Abschnitt „Dialog-Gerüst“); dialog.css liefert die Dialogknöpfe .msg-btn für alle Dialoge und die Inhaltsklassen von ask() (.msg-text, .msg-para, .msg-list, .msg-more); das frühere Altgerüst .msg-dialog ist entfallen (EINST-11). Hier die echten Rückfragen als Abbild.',
     build(body) {
       const shot = (opts, mark) => {
@@ -1867,6 +1913,10 @@ export const SECTIONS = [
           buttons: [{ label: 'Ja', value: true }, { label: 'Nein', value: false, primary: true }] }, (c) => force(c.querySelector('.msg-btn'), 'hover')))),
         sample('Hinweis mit „OK“', frame('sg-scrim', '', shot({ text: 'Bereits identisch im Katalog vorhanden – es wurde nichts geändert.', icon: 'information-outline',
           buttons: [{ label: 'OK', value: true, primary: true }] }))),
+        sample('Hinweis mit Kontrollkästchen in der Fußleiste (Option check, Muster .project-check-row): Gerätemanager, knxprod ohne Signatur (DEV-23.11)', frame('sg-scrim', '', shot({
+          title: 'Produktdatei kann nicht signiert werden', icon: 'alert-outline', kind: 'warning',
+          text: 'Die Produktdatei kann nicht signiert werden. Voraussetzung ist die Desktopversion des Gerätemanagers unter Windows sowie eine originale ETS inkl. gültiger Lizenz.',
+          buttons: [{ label: 'Unsigniert herunterladen', value: true, primary: true }, { label: 'Abbrechen', value: false }], check: { label: 'Diesen Dialog erneut anzeigen' } }))),
         sample('Bearbeitungssperre (BED-36): Projekt ist bereits geöffnet – Warnung, Symbol Schloss, „Nur lesen“ primär, „Übernehmen“, „Abbrechen“ (Esc)', frame('sg-scrim', '', shot({
           title: 'Projekt ist bereits geöffnet', icon: 'lock-outline', kind: 'warning',
           text: 'Das Projekt „Eigenheim“ wird seit 07.11.26, 09:12 in einem anderen Fenster bearbeitet.\n\n„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearbeitet es hier; das andere Fenster wechselt dann auf „nur lesen“.',
