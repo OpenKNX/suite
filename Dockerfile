@@ -7,7 +7,7 @@ FROM node:${NODE_VERSION}-alpine
 ARG VERSION=dev
 ARG COMMIT=""
 LABEL org.opencontainers.image.title="OpenKNX Suite" \
-      org.opencontainers.image.description="OpenKNX Suite: Editor, Devices und Virtual unter einem Port" \
+      org.opencontainers.image.description="OpenKNX Suite: Editor, Devices und Virtual" \
       org.opencontainers.image.source="https://github.com/OpenKNX/suite" \
       org.opencontainers.image.version="$VERSION" \
       org.opencontainers.image.revision="$COMMIT"
