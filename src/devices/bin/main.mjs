@@ -33,7 +33,7 @@ Usage:
   openknx-devices [--port <n>] [--data <folder>]
 
   --port <n>       port of the user interface (default ${UI_PORT}; 0 = chosen freely)
-  --data <folder>  root of the data folder shared by the Suite (default: <repo>/data in development, /data in Docker; layout: README.Data.md)
+  --data <folder>  root of the data folder shared by the Suite (default: <repo>/data in development, /data in Docker; layout: README.Data.en.md)
   --help, -h       this help
   --version, -v    print the version
 

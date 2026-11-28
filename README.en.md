@@ -183,10 +183,10 @@ The address is then `http://<address-of-your-computer>:6569/`.
 
 The programs store everything in one data folder. On Windows it is `%LOCALAPPDATA%\OpenKNX\Suite`, on macOS `~/Library/Application Support/OpenKNX/Suite`, on Linux `~/.local/share/OpenKNX/Suite`.
 In the Docker image it is the volume `/data`. Everything stays there, even if you delete or update the container.
-The layout is described in [README.Data.md](README.Data.md) (in German).
+The layout is described in [README.Data.en.md](README.Data.en.md).
 
 ## License
 
 The OpenKNX Suite is licensed under the [European Union Public Licence 1.2 (EUPL-1.2)](LICENSE). You may use it freely, including commercially, modify it and pass it on. If you distribute a modified version or offer it as a service, you must publish the source code under the same licence, keep the copyright notices and mark your changes.
 
-A note on development with AI is in [README.AI.md](README.AI.md) (in German).
+A note on development with AI is in [README.AI.en.md](README.AI.en.md).
