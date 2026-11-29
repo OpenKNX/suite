@@ -453,6 +453,9 @@ jobs:
             scripts/shared/release-notes.mjs
             src/shared/desktop-kit
             src/shared/repo/main.mjs
+            src/shared/repo/root.mjs
+            src/shared/repo/laufwerk.mjs
+            package.json
             RELEASE_NOTES.md
           sparse-checkout-cone-mode: false
 
