@@ -21,7 +21,7 @@ import { tunnelSecure } from '../core/tunnel-security.js';
 import { projectBackboneSecure } from '../core/backbone-security.js';
 import { BUILDING_SELS, RO_PANELS, isDevSel, lineIcon, lineIconFor, deviceIconFor, lineKind, rootOf, segmentIcon, topoLabel } from './project-kit.js';
 
-const EDIT_CALLBACKS = ['onDeviceDelete', 'onDevicesDelete', 'onTableDrop', 'onGaDrop', 'onGaDpt', 'onAssocUnlink', 'onAssocSend', 'onBusifDrop', 'onBusifUnlink', 'onCatalogDrop', 'onReplace', 'onRemoveEntry', 'onRemoveEntries', 'onCleanup'];
+const EDIT_CALLBACKS = ['onDeviceDelete', 'onDevicesDelete', 'onTableDrop', 'onGaDrop', 'onGaDpt', 'onAssocUnlink', 'onAssocSend', 'onAssocCut', 'onAssocCopy', 'onBusifDrop', 'onBusifUnlink', 'onCatalogDrop', 'onReplace', 'onRemoveEntry', 'onRemoveEntries', 'onCleanup'];
 const stripEdit = (nodes) => nodes.map(({ drop: _a, drag: _b, dragSpace: _c, dropSpace: _d, dragGa: _e, dropCom: _f, refuse: _g, dragFunc: _h, dropFunc: _i, dropGa: _j, dropDevice: _k, dropKo: _l, dragCom: _m, dragRange: _n, dropRange: _o, dragTunnel: _p, ...n }) => ({ ...n, ...(n.kids && { kids: stripEdit(n.kids) }) }));
 
 export function createProjectRender(sh) {
@@ -187,6 +187,8 @@ export function createProjectRender(sh) {
       onAssocOpen: (dev) => nav(X(), { kind: 'dev', dev }),
       onAssocDevice: (r, opt) => openAssocDevice(X(), r, opt),
       onAssocUnlink: (r) => unlinkCom(X(), r.dev, { com: r.com, number: r.number, ga: r.ga, assoc: true }),
+      onAssocCut: (r) => sh.cutAssoc(X(), r),
+      onAssocCopy: (r) => sh.copyAssoc(X(), r),
       onAssocSend: (r) => linkCom(X(), r.dev, { com: r.com, number: r.number, ga: r.ga, send: true, assoc: true }),
       onBusifDrop: (items) => { const x = X(); const ga = sh.assocGa(x); if (ga) sh.gaTunnels(rootOf(x), ga, items, 'add'); },
       onBusifUnlink: (r) => { const x = X(); const ga = sh.assocGa(x); if (ga) sh.gaTunnels(rootOf(x), ga, [{ dev: r.dev, index: r.index }], 'remove'); },
@@ -496,7 +498,7 @@ export function createProjectRender(sh) {
       gas: inGroups(x) && tabs.some((c) => c.key === 'gas') ? loadGaLengths(x, G.gaRows(x)) : x.panel === 'buildings' && x.sel.kind === 'func' ? F.gaRows(x) : [], gaSel: x.gaSel,
       gasAddText: (inGroups(x) || (x.panel === 'buildings' && x.sel.kind === 'func')) && !ro ? addTextOf(x) : null,
       ...(inGroups(x) && {
-        gaDptOptions: ro ? undefined : (id) => G.dptOptions(rootOf(x), G.find(rootOf(x), id)?.node.dpt),
+        gaDptOptions: ro ? undefined : (id) => G.dptOptions(rootOf(x), G.find(rootOf(x), id)?.node.dpt, id),
         onGaDpt: ro ? undefined : (id, dpt) => G.patch(x, id, { dpt }),
         onGasDelete: ro ? undefined : (ids) => removeGasHere(x, ids),
       }),
@@ -620,6 +622,7 @@ export function createProjectRender(sh) {
   }
   function syncTakeButton() {
     sh.syncAddButton?.();
+    sh.syncTabButton?.();
     const b = P.takeBtn;
     const d = P.data.get(P.active);
     if (!b || !b.isConnected || !d) return;

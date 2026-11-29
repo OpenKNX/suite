@@ -45,7 +45,6 @@
   --color-border-pressed: #99c9ef;
   --color-border-hover: #cce4f7;
   --color-tree-hover: #eaebec;
-  --color-tree-scrollbar: #bdbdbd;
   --color-cat-tree-head: #eaeaea;
   --color-files-path-bg: #eaeaea;
   --color-cat-tree-head-selected: #dcdcdc;
@@ -449,10 +448,6 @@
   --space-form-action: 5px;
   --size-form-action-pad-x: 8px;
   --color-form-action-text: #0c4b9d;
-  --size-scrollbar: 14px;
-  --color-scrollbar-thumb: #e5e5e5;
-  --color-scrollbar-border: #dadbdc;
-  --color-scrollbar-track: #ffffff;
   --size-clear: 16px;
 
   --size-field-h: 24px;
@@ -632,4 +627,14 @@
   --size-dialog-m: 560px;
   --size-dialog-l: 760px;
   --size-dialog-xl: 1000px;
+
+  --size-overlay-scrollbar: 4px;
+  --size-overlay-scrollbar-hot: 6px;
+  --size-overlay-scrollbar-grab: 12px;
+  --space-overlay-scrollbar-edge: 2px;
+  --size-overlay-scrollbar-min: 24px;
+  --color-overlay-scrollbar: rgba(0, 0, 0, .35);
+  --color-overlay-scrollbar-hot: rgba(0, 0, 0, .6);
+  --duration-overlay-scrollbar: 200ms;
+  --z-overlay-scrollbar: 9000;
 }

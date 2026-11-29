@@ -23,8 +23,8 @@
   background: var(--color-surface-chrome); font-weight: var(--font-weight-normal); text-align: left; white-space: nowrap; }
 .link-dialog-list tbody tr:nth-child(odd) td { background: var(--color-surface-raised); }
 .link-dialog-list td { height: 24px; padding: 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: default; }
-.link-dialog-list tr.selected td { background: var(--color-surface-pressed); color: var(--color-accent); }
 .link-dialog-list tbody tr:hover td { background: var(--color-surface-hover); }
+.link-dialog-list tbody tr.selected td, .link-dialog-list tbody tr.selected:hover td { background: var(--color-surface-pressed); color: var(--color-accent); }
 .link-dialog-list .mdi { font-size: 14px; line-height: 14px; }
 .link-dialog-empty { padding: 8px; color: var(--color-text-muted); }
 .link-dialog-label { margin-top: 8px; font-weight: var(--font-weight-semibold); }

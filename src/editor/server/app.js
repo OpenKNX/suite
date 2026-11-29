@@ -75,6 +75,7 @@ import { productRoutes } from './routes/products.js';
 import { masterRoutes } from './routes/master.js';
 import { projectRoutes } from './routes/projects.js';
 import { viewRoutes } from './routes/view.js';
+import { createSupersede, deviceKey, sendSuperseded } from './routes/state-supersede.js';
 import { createViewStore, VIEW_PREFIX } from '../../shared/server/view-store.js';
 import { createMakerIconStore } from './store/maker-icons.js';
 
@@ -321,10 +322,14 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
     }
   });
 
+  const lateState = createSupersede();
   app.put('/api/state/:pid/:appId', express.json({ limit: '20mb', type: 'application/json' }), (req, res) => {
     if (!catalog.getEntry(req.params.pid)) return res.status(404).json({ error: req.t('Produkt nicht im Katalog.') });
+    const stateKey = deviceKey(req.params.pid, req.params.appId);
+    if (lateState.isLate(stateKey, req)) return sendSuperseded(req, res);
     try {
       const saved = putState(req.params.pid, req.params.appId, req.body ?? {}, { base: req.get('X-OpenKNX-Base') ?? undefined });
+      lateState.retire(stateKey, req);
       res.json({ savedAt: saved.savedAt, ...(saved.changedAt ? { changedAt: saved.changedAt } : {}) });
     } catch (e) {
       if (e instanceof StoreError && e.status === 409) return res.status(409).json({ error: e.translate(req.t), ...e.extra });

@@ -104,8 +104,7 @@ body[data-tab]:not([data-tab="catalog"]) #catalog-tools { display: none; }
 .files-crumbs .files-roots[hidden] { display: none; }
 .files-pane.is-active .files-pane-head { box-shadow: inset 0 -2px 0 var(--color-accent); }
 .files-crumbs { box-sizing: border-box; display: flex; flex-wrap: nowrap; align-items: center; gap: 0; height: calc(2 * var(--size-bar-inset) + var(--size-search-h)); padding: 0 var(--size-bar-inset); background: var(--color-files-path-bg); overflow: hidden; white-space: nowrap; }
-.files-crumbs-path { flex: 1; min-width: 0; display: flex; flex-wrap: nowrap; align-items: center; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
-.files-crumbs-path::-webkit-scrollbar { display: none; }
+.files-crumbs-path { flex: 1; min-width: 0; display: flex; flex-wrap: nowrap; align-items: center; overflow-x: auto; overflow-y: hidden; }
 .files-pane-name { flex: 0 1 auto; min-width: 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 4px; padding: 0 4px; border: 0; background: transparent; color: var(--color-text-param); cursor: pointer; font: inherit; font-weight: var(--font-weight-semibold); }
 .files-pane-name:hover { background: var(--color-surface-hover); }
 .files-crumb { flex: none; }
@@ -200,8 +199,7 @@ button.devices-state.is-running { color: var(--color-accent); }
 .device-tabs.devices-list-tabs button[role=tab][data-tab^="project:"] { max-width: var(--size-shell-tab-w); }
 .device-tabs.devices-list-tabs.is-nobadge .tab-badge { display: none; }
 .device-tabs.devices-list-tabs.is-short button[role=tab][data-tab=found] > :not(.mdi), .device-tabs.devices-list-tabs.is-short button[role=tab][data-tab=manual] > :not(.mdi) { display: none; }
-.device-tabs.devices-list-tabs > .tab-list { flex: none; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; margin-bottom: -1px; }
-.device-tabs.devices-list-tabs > .tab-list::-webkit-scrollbar { display: none; }
+.device-tabs.devices-list-tabs > .tab-list { flex: none; overflow-x: auto; overflow-y: hidden; margin-bottom: -1px; }
 .device-tabs.devices-list-tabs > .tab-list > button[role=tab] { margin-bottom: 0; }
 .device-tabs.devices-list-tabs > .tab-list > button[role=tab]:not(.active) { margin-bottom: 1px; }
 .device-tabs.devices-list-tabs.is-scroll > .tab-list { flex: 0 1 auto; }

@@ -3,6 +3,8 @@ import { t } from './i18n.js';
 import { createCatalogAddDialog } from './catalog-add-dialog.js';
 import { ADD_VIEWS, addTargets, pickTarget, viewLabel, initialChoice, parseAddState } from './catalog-add-targets.js';
 import { rootOf } from './project-kit.js';
+import { PROJECT_TAB_ICON } from './project-open.js';
+import { createToolMenu } from './tool-menu.js';
 import { viewStorage } from '../platform/view-storage.js';
 
 const ADD_STATE_KEY = 'openknx.catalogAdd';
@@ -21,7 +23,7 @@ export function createProjectCatalogAdd(sh) {
 
   const otherPanes = (d) => panesOf(d).filter((p) => p.panel !== 'products');
 
-  async function openAddDialog(x) {
+  async function openAddDialog(x, { fromTab = false } = {}) {
     const d = rootOf(x ?? P.data.get(P.active));
     const items = marked();
     if (!d || !items.length || sh.frozen(d)) return null;
@@ -41,9 +43,31 @@ export function createProjectCatalogAdd(sh) {
     if (!hit) return null;
     saveState(res.view, res.value, saved);
     const wanted = res.view === 'topology' ? 'topology' : 'buildings';
-    const pane = others.find((p) => p.panel === wanted) ?? others[0] ?? null;
+    let pane = others.find((p) => p.panel === wanted) ?? others[0] ?? null;
+    if (fromTab && !pane) { sh.setPanel(d, wanted); pane = d; }
     const list = items.flatMap((it) => Array.from({ length: res.count }, () => it));
     return addDevices(pane ?? d, { items: list, ...hit.target, stay: !pane });
+  }
+
+  const usableProjects = () => P.open.filter((o) => !sh.frozen(o.id) && !(P.projects ?? []).find((x) => x.id === o.id)?.archived && !P.data.get(o.id)?.project?.archived);
+
+  const projectName = (o) => P.data.get(o.id)?.project?.name ?? o.name ?? o.id;
+
+  function catalogMenuItems() {
+    if (RO || ctx.view !== 'catalog' || !marked().length) return [];
+    const list = usableProjects();
+    if (!list.length) return [];
+    return [{ separator: true }, { icon: PROJECT_TAB_ICON, label: t('Zum Projekt'),
+      items: list.map((o) => ({ action: `add-to:${o.id}`, icon: PROJECT_TAB_ICON, label: projectName(o) })) }];
+  }
+  async function catalogMenuPick(action) {
+    if (!action?.startsWith('add-to:')) return null;
+    const id = action.slice('add-to:'.length);
+    if (!usableProjects().some((o) => o.id === id)) return null;
+    try {
+      const d = P.data.get(id)?.project ? P.data.get(id) : await sh.ensureProject(id);
+      return await openAddDialog(d, { fromTab: true });
+    } catch (e) { if (!e?.editCancelled) ctx.setStatus?.(e.message, e); return null; }
   }
 
   function addButton() {
@@ -68,8 +92,46 @@ export function createProjectCatalogAdd(sh) {
           : t('Markierte Produkte als Geräte zum Projekt hinzufügen (Anzahl und Ziel wählen)');
   }
 
+  let tabMenu = null;
+  function tabButton() {
+    if (P.tabBtn) return P.tabBtn;
+    const b = el('button', 'tool-btn', { type: 'button', id: 'catalog-to-project', 'aria-haspopup': 'menu', 'aria-expanded': 'false' },
+      el('span', `mdi mdi-${PROJECT_TAB_ICON}`), el('span', 'tool-btn-text', { text: t('Zum Projekt') }), el('span', 'mdi mdi-chevron-down'));
+    b.dataset.fitPrio = '4';
+    b.addEventListener('click', () => {
+      if (b.disabled) return;
+      const items = usableProjects().map((o) => ({ kind: `add-to:${o.id}`, icon: PROJECT_TAB_ICON, label: projectName(o) }));
+      tabMenu ??= createToolMenu();
+      tabMenu.open({ anchor: b, owner: b, focus: true, items, onPick: (k) => catalogMenuPick(k) });
+    });
+    P.tabBtn = b;
+    return b;
+  }
+  function syncTabButton() {
+    const b = P.tabBtn;
+    if (!b || !b.isConnected) return;
+    const noProject = !usableProjects().length;
+    const noMarked = !marked().length;
+    b.disabled = noProject || noMarked;
+    b.title = noProject ? t('Kein Projekt geöffnet')
+      : noMarked ? t('Zum Hinzufügen zuerst Produkte im Katalog markieren')
+        : t('Markierte Produkte als Geräte zum Projekt hinzufügen (Anzahl und Ziel wählen)');
+    if (b.disabled) tabMenu?.close();
+  }
+  function placeTabButton() {
+    if (RO) return;
+    const btn = tabButton();
+    if (!btn.isConnected) {
+      const bar = document.querySelector('#catalog .cat-toolbar');
+      const anchor = bar?.querySelector('#catalog-export');
+      if (anchor) anchor.before(btn); else bar?.querySelector('.spacer')?.before(btn);
+    }
+    syncTabButton();
+  }
+
   function placeAddButton(catalog) {
     if (RO) return;
+    P.tabBtn?.remove();
     const btn = addButton();
     if (!btn.isConnected) {
       const bar = catalog.querySelector('.cat-toolbar');
@@ -80,5 +142,5 @@ export function createProjectCatalogAdd(sh) {
     syncAddButton();
   }
 
-  return { openAddDialog, addButton, syncAddButton, placeAddButton };
+  return { openAddDialog, catalogMenuItems, catalogMenuPick, addButton, syncAddButton, placeAddButton, placeTabButton, syncTabButton };
 }

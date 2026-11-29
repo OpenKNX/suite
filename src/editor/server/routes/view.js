@@ -22,7 +22,7 @@ export function viewRoutes(app, { store, onChange = () => {} }) {
   app.patch('/api/view', json, run((req, res) => {
     const body = req.body;
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ViewError(400, N_('Die Anfrage muss ein JSON-Objekt sein'));
-    const delta = store.patch({ set: body.set ?? {}, remove: body.remove ?? [] });
+    const delta = store.patch({ set: body.set ?? {}, remove: body.remove ?? [], from: body.from, supersedes: body.supersedes });
     if (delta) notify(viewChangeOf(body, delta));
     res.json({ ok: true });
   }));

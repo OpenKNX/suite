@@ -63,7 +63,7 @@ export default {
   'BaseOffset (Argument fehlt)': 'BaseOffset (argument missing)',
   'BaseIndex (Argument fehlt)': 'BaseIndex (argument missing)',
   'BaseValue (Argument fehlt)': 'BaseValue (argument missing)',
-  'BaseValue an Modul-Parametern': 'BaseValue on module parameters',
+  'BaseValue (Parametertyp nicht numerisch)': 'BaseValue (parameter type not numeric)',
   'BaseOccurrence (Property in Modulen)': 'BaseOccurrence (property in modules)',
   'Ladeschritt im Modul (Argument fehlt)': 'Load step in module (argument missing)',
   'LdCtrlRelSegment ohne LsmIdx (ObjType/Occurrence nicht zuordenbar)': 'LdCtrlRelSegment without LsmIdx (ObjType/Occurrence cannot be assigned)',
@@ -225,6 +225,7 @@ export default {
   'Die Applikation dieses Schritts ist im Projektkatalog nicht mehr vorhanden – Rückgängig ist nicht möglich.': 'The application of this step is no longer in the project catalog – undo is not possible.',
   'Verknüpfung nicht gefunden.': 'Link not found.',
   'adoptDpt muss ja oder nein sein.': 'adoptDpt must be yes or no.',
+  'mixedDpt muss ja oder nein sein.': 'mixedDpt must be yes or no.',
   'Ungültige Liste der Kommunikationsobjekte bzw. Gruppenadressen.': 'Invalid list of group objects or group addresses.',
   'Ungültige Liste der Kommunikationsobjekte.': 'Invalid list of group objects.',
   'Ungültige Liste der Schritte.': 'Invalid list of steps.',
@@ -235,6 +236,9 @@ export default {
     'The group address "{ga}" cannot be linked with the group object "{com}". The object size differs.',
   'Eine oder mehrere Gruppenadressen haben vom Kommunikationsobjekt abweichende Objektgrößen. Klicken Sie auf OK, um den Datentyp des Kommunikationsobjekts für die Gruppenadressen zu übernehmen. Andernfalls klicken Sie auf Abbrechen.':
     'One or more group addresses have divergent object sizes from group object. Click OK to take the group object data type for the group addresses. Otherwise click Cancel.',
+  'Sollen Datentypen aus verschiedenen Hauptdatentypen zugewiesen werden?': 'Should data types from different main data types be assigned?',
+  'Die Operation konnte nicht ausgeführt werden, weil die Datenpunkttypen der Gruppenadresse „{ga}“ und des Kommunikationsobjekts „{com}“ unterschiedlich sind.':
+    'The operation could not be executed because the data point types of the group address "{ga}" and the group object "{com}" differ.',
 
   'Die Datei ist kein ZIP-Archiv.': 'The file is not a ZIP archive.',
   'Die Datei ist beschädigt: Inhaltsverzeichnis nicht lesbar.': 'The file is damaged: table of contents not readable.',
@@ -552,6 +556,8 @@ export default {
   "Text des Kommunikationsobjekts enthält Steuerzeichen.": "Group object text contains control characters.",
   "Ungültiger Datentyp.": "Invalid datapoint type.",
   "Unbekannter Datentyp „{dpt}“.": "Unknown datapoint type \"{dpt}\".",
+  "Der Datentyp „{dpt}“ passt nicht zur Objektgröße des Kommunikationsobjekts ({bits} Bit).": "The datapoint type \"{dpt}\" does not match the object size of the group object ({bits} bit).",
+  "Der Datentyp „{dpt}“ passt nicht zur Objektgröße der verknüpften Kommunikationsobjekte ({bits} Bit).": "The datapoint type \"{dpt}\" does not match the object size of the linked group objects ({bits} bit).",
   "Ungültige Priorität (Low, High oder Alert).": "Invalid priority (Low, High or Alert).",
   "Ungültige Flags.": "Invalid flags.",
   "Unbekanntes Flag „{flag}“.": "Unknown flag \"{flag}\".",
@@ -712,6 +718,8 @@ export default {
     'The name contains invalid control characters.',
   'Der Stand wurde inzwischen an anderer Stelle geändert – bitte neu laden. Dieser Stand wurde nicht gespeichert.':
     'The state was changed elsewhere in the meantime – please reload. This state was not saved.',
+  'Dieser Stand stammt von einer inzwischen neu geladenen Seite und wurde nicht gespeichert.':
+    'This state comes from a page that has since been reloaded and was not saved.',
   'Die Datei enthält unplausibel große Daten (entpackt zu groß oder extrem hoch komprimiert) und wird nicht gelesen.':
     'The file contains implausibly large data (too large when unpacked or extremely highly compressed) and is not read.',
   'Die Datei ist beschädigt (ungültiges ZIP-Verzeichnis).':

@@ -173,6 +173,7 @@ const NO_SECURE_TABLES = { groupKeys: { count: 0 }, individualAddresses: { count
 export function planDeviceProgram({ kind, model, device, tree, values, loaded = {}, charset, master, filterProject = null, ipMulticast = null, loadedImage = null, preferPartial = false, secureState = null, rfRoute = null } = {}) {
   if (!['full', 'partial', 'unloadApp'].includes(kind)) throw new ProgramError('badKind', { kind });
   if (!model) throw new ProgramError('noApplication');
+  const product = device?.productText ?? null;
   if (kind !== 'unloadApp' && (model.downloadPlugin === true || device?.downloadPlugin === true)) throw new ProgramError('downloadPlugin');
   if (kind !== 'unloadApp' && device?.applicationNotLoadable === true) throw new ProgramError('applicationNotLoadable');
   if (!master) throw new ProgramError('noMaster');
@@ -249,9 +250,9 @@ export function planDeviceProgram({ kind, model, device, tree, values, loaded = 
     else { want = p.sub; fallback = p.fallback; }
   }
   secureGate();
-  let r = want === 'all' && device?.hasAp2 === false ? resolveProcedure(model, master, { type: 'Load', sub: 'ap1', values }) : null;
+  let r = want === 'all' && device?.hasAp2 === false ? resolveProcedure(model, master, { type: 'Load', sub: 'ap1', values, product }) : null;
   const bimPeiApp = bimPei && !cfgOnly;
-  if (!r?.ok) r = kind === 'partial' && !cfgOnly ? resolvePartial(model, master, { sub: want, values, hasAp2: device?.hasAp2 ?? null, ap2 }) : resolveProcedure(model, master, { type: 'Load', sub: want, values, ap2: cfgOnly || bimPei ? null : ap2 });
+  if (!r?.ok) r = kind === 'partial' && !cfgOnly ? resolvePartial(model, master, { sub: want, values, hasAp2: device?.hasAp2 ?? null, ap2, product }) : resolveProcedure(model, master, { type: 'Load', sub: want, values, ap2: cfgOnly || bimPei ? null : ap2, product });
   if (r.ok && bimPeiApp) {
     if (r.steps.some((x) => x.op === 'Load' && (x.target?.lsm ?? x.LsmIdx) === 4)) throw new ProgramError('ap2Unsupported', { mask: model.mask ?? null, ap2: ap2.id ?? null });
     const pr = resolveProcedure(ap2, master, { type: 'Load', sub: 'all', values: {} });
@@ -408,8 +409,8 @@ export function planDeviceProgram({ kind, model, device, tree, values, loaded = 
   let preferSteps = null;
   if (prefer && familyOfMask(mask) === 'systemB') {
     try {
-      let alt = want === 'all' && device?.hasAp2 === false ? resolveProcedure(model, master, { type: 'Load', sub: 'ap1', values, kinds: ['par', 'grp'] }) : null;
-      if (!alt?.ok) alt = resolveProcedure(model, master, { type: 'Load', sub: want, values, kinds: ['par', 'grp'], ap2 });
+      let alt = want === 'all' && device?.hasAp2 === false ? resolveProcedure(model, master, { type: 'Load', sub: 'ap1', values, kinds: ['par', 'grp'], product }) : null;
+      if (!alt?.ok) alt = resolveProcedure(model, master, { type: 'Load', sub: want, values, kinds: ['par', 'grp'], ap2, product });
       if (alt.ok) {
         const altSteps = withSecure(withLegacyOptions(withoutRepeaterClear(secureMasterReset(lsmStepsBySpec(dynamicSteps(alt.steps, tables).steps, maskData).steps, model), device), model));
         planProcedure(altSteps, { image, tables, values: runValues, part, identity });
@@ -420,7 +421,7 @@ export function planDeviceProgram({ kind, model, device, tree, values, loaded = 
   let preferPart = null;
   if (prefer && BIM_PREFER_PLAIN_MASKS.has(mask)) {
     try {
-      const alt = resolvePartial(model, master, { sub: 'par,grp', values });
+      const alt = resolvePartial(model, master, { sub: 'par,grp', values, product });
       if (alt.ok && alt.part) {
         const altSteps = withSecure(withLegacyOptions(withoutRepeaterClear(secureMasterReset(lsmStepsBySpec(dynamicSteps(alt.steps, tables).steps, maskData).steps, model), device), model));
         planProcedure(altSteps, { image, tables, values: runValues, part: alt.part, identity });
@@ -494,16 +495,21 @@ function writtenSourceOf(plan, obj) {
     const whole = segmentKnownWhole(seg, { part: plan.part, mode: alloc?.Mode ?? 0 });
     const device = deviceImageOf(plan, seg, obj);
     const unwritten = !plan.part && seg.activeOctets && (plan.image?.invisibleMode === 'None' || plan.image?.invisibleMode === 'Background');
-    if (unwritten) return { data: device, device, known: whole ? null : Uint8Array.from(seg.activeOctets, (x, i) => (x || seg.staticOctets?.[i] ? 1 : 0)) };
-    return { data: Uint8Array.from(seg.bytes), device, known: whole ? null : seg.staticOctets ? Uint8Array.from(seg.paramOctets, (x, i) => (x || seg.staticOctets[i] ? 1 : 0)) : seg.paramOctets };
+    const extra = { allocSize: Number.isInteger(alloc?.Size) ? alloc.Size : null, param: seg.paramOctets ?? null };
+    if (unwritten) return { data: device, device, known: whole ? null : Uint8Array.from(seg.activeOctets, (x, i) => (x || seg.staticOctets?.[i] ? 1 : 0)), ...extra };
+    return { data: Uint8Array.from(seg.bytes), device, known: whole ? null : seg.staticOctets ? Uint8Array.from(seg.paramOctets, (x, i) => (x || seg.staticOctets[i] ? 1 : 0)) : seg.paramOctets, ...extra };
   }
   const table = Object.values(plan.tables ?? {}).find((t) => t && typeof t === 'object' && t.object === obj && t.bytes?.length);
-  if (table) { const data = Uint8Array.from(table.bytes); return { data, device: data, known: null }; }
+  if (table) {
+    const data = Uint8Array.from(table.bytes);
+    const alloc = (plan.steps ?? []).some((s) => s.op === 'RelSegment' && stepObjectIndex(plan.mask, s) === obj);
+    return { data, device: data, known: null, allocSize: alloc && Number.isInteger(table.size) ? table.size : data.length };
+  }
   return null;
 }
 
-export function imageOfPlan(plan, { mcb = null } = {}) {
-  if (!plan || plan.kind === 'unloadApp' || plan.upToDate || !plan.parts?.includes('params')) return null;
+export function imageOfPlan(plan, { mcb = null, diff } = {}) {
+  if (!plan || plan.kind === 'unloadApp' || plan.upToDate || !(plan.parts?.includes('params') || hasOpenKnxKoStep(plan))) return null;
   const objects = [];
   for (const s of plan.steps ?? []) {
     if (s.op !== 'LoadImageProp' || s.PropId !== 27) continue;
@@ -512,6 +518,7 @@ export function imageOfPlan(plan, { mcb = null } = {}) {
   }
   if (!objects.length) return null;
   const writtenTo = new Set((plan.steps ?? []).filter((s) => s.op === 'WriteRelMem' && s.dataFrom === 'image').map((s) => stepObjectIndex(plan.mask, s)));
+  const ko = new Set((plan.steps ?? []).filter((s) => s.op === 'LoadImageProp' && s.PropId === 27 && s.inserted === 'openknxKoImage').map((s) => stepObjectIndex(plan.mask, s)));
   const blocks = [];
   const sums = [];
   for (const obj of objects) {
@@ -539,33 +546,86 @@ export function imageOfPlan(plan, { mcb = null } = {}) {
     }
     const src = writtenTo.has(obj) ? writtenSourceOf(plan, obj) : null;
     const reported = mcb ? (mcb.find((m) => m.object === obj)?.entries ?? null) : undefined;
+    if (ko.has(obj)) {
+      const none = reported === null || (Array.isArray(reported) && reported.length > 0 && reported.every((e) => e.size === 0));
+      const own = none ? null : src ? relativeStand(plan, obj, src, reported, diff, { table: true }) : keptStand(plan, obj, reported);
+      if (own) { blocks.push(...own.blocks); sums.push({ obj, entries: own.entries }); }
+      continue;
+    }
     if (reported === null) return null;
     if (reported && reported.length && reported.every((e) => e.size === 0)) {
       if (writtenTo.has(obj)) return null;
       sums.push({ obj, entries: [{ ctl: 1, crc: 0 }] });
       continue;
     }
-    if (!src) { if (mcb) return null; sums.push({ obj, entries: [{ ctl: 1, crc: 0 }] }); continue; }
-    const entries = reported ?? [{ size: src.data.length, ctl: 0, crc: crc16Mcb(src.device) }];
-    if (!entries.length) return null;
-    let at = 0;
-    const list = [];
-    for (const e of entries) {
-      const valid = (e.ctl & 1) === 0;
-      const to = at + e.size;
-      if (valid && e.size > 0 && at < src.data.length) {
-        if (!src.known && (to > src.data.length || crc16Mcb(src.device.subarray(at, to)) !== e.crc)) return null;
-        let first = -1;
-        let last = -1;
-        for (let i = at; i < Math.min(to, src.data.length); i++) if (!src.known || src.known[i]) { if (first < 0) first = i; last = i; }
-        if (first >= 0) blocks.push({ obj, offset: first, data: src.data.slice(first, last + 1), mask: Uint8Array.from({ length: last - first + 1 }, (_, k) => (!src.known || src.known[first + k] ? 0xff : 0)) });
-      }
-      list.push({ ctl: valid ? 1 : 0, crc: e.crc });
-      at = to;
+    if (!src && mcb && ko.size) {
+      const kept = keptStand(plan, obj, reported);
+      if (!kept) continue;
+      blocks.push(...kept.blocks);
+      sums.push({ obj, entries: kept.entries });
+      continue;
     }
-    sums.push({ obj, entries: list });
+    if (!src) { if (mcb) return null; sums.push({ obj, entries: [{ ctl: 1, crc: 0 }] }); continue; }
+    const own = relativeStand(plan, obj, src, reported, diff);
+    if (!own) return null;
+    blocks.push(...own.blocks);
+    sums.push({ obj, entries: own.entries });
   }
   return { blocks, objects: sums };
+}
+
+function relativeStand(plan, obj, src, reported, diff, { table = false } = {}) {
+  const blocks = [];
+  const entries = reported ?? [{ size: src.data.length, ctl: 0, crc: crc16Mcb(src.device) }];
+  if (!entries.length) return null;
+  let at = 0;
+  const list = [];
+  for (const e of entries) {
+    const valid = (e.ctl & 1) === 0;
+    const to = at + e.size;
+    if (valid && e.size > 0 && at < src.data.length) {
+      const wider = !table && to > Math.max(src.allocSize ?? 0, src.data.length);
+      const diffed = !src.known && plan.part && src.param && (Array.isArray(diff) ? diff.includes(obj) : wider);
+      if (!src.known && !wider && !diffed && (to > src.data.length || crc16Mcb(src.device.subarray(at, to)) !== e.crc)) return null;
+      const view = diffed ? partKnownOf(plan, obj, src) : src;
+      let first = -1;
+      let last = -1;
+      for (let i = at; i < Math.min(to, view.data.length); i++) if (!view.known || view.known[i]) { if (first < 0) first = i; last = i; }
+      if (first >= 0) blocks.push({ obj, offset: first, data: view.data.slice(first, last + 1), mask: Uint8Array.from({ length: last - first + 1 }, (_, k) => (!view.known || view.known[first + k] ? 0xff : 0)) });
+    }
+    list.push({ ctl: valid ? 1 : 0, crc: e.crc });
+    at = to;
+  }
+  return { blocks, entries: list };
+}
+
+export function hasOpenKnxKoStep(plan) {
+  return (plan?.steps ?? []).some((s) => s.op === 'LoadImageProp' && s.PropId === 27 && s.inserted === 'openknxKoImage');
+}
+
+function keptStand(plan, obj, reported) {
+  const old = plan.loadedImage?.checkSums?.find((x) => x.obj === obj)?.entries;
+  if (!plan.part || !Array.isArray(reported) || !old?.length || reported.length !== old.length || !reported.every((e, i) => e.crc === old[i].crc)) return null;
+  const blocks = (plan.loadedImage.blocks ?? []).filter((b) => b?.obj === obj && b.space !== 'mem' && b.data?.length)
+    .map((b) => ({ obj, offset: b.offset ?? 0, data: Uint8Array.from(b.data), mask: b.mask ? Uint8Array.from(b.mask) : new Uint8Array(b.data.length).fill(b.complete === false ? 0 : 0xff) }));
+  return { blocks, entries: reported.map((e) => ({ ctl: (e.ctl & 1) === 0 ? 1 : 0, crc: e.crc })) };
+}
+
+function partKnownOf(plan, obj, src) {
+  if (!src.param) return src;
+  const data = Uint8Array.from(src.data);
+  const known = Uint8Array.from(src.param, (x) => (x ? 1 : 0)).subarray(0, data.length);
+  for (const b of plan.loadedImage?.blocks ?? []) {
+    if (!b?.data || b.obj !== obj || b.space === 'mem') continue;
+    const from = b.offset ?? 0;
+    for (let j = 0; j < b.data.length; j++) {
+      const i = from + j;
+      if (i < 0 || i >= data.length || known[i] || !(b.mask ? b.mask[j] === 0xff : b.complete !== false)) continue;
+      known[i] = 1;
+      data[i] = b.data[j];
+    }
+  }
+  return { data, known };
 }
 
 export function loadedImageAttrsOfPlan(plan, deflateRaw, options) {

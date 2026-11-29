@@ -318,7 +318,14 @@ function moduleNode(st, n, ctx, lv, chain, out) {
   const extra = argTr ? { argTr } : {};
 
   for (const [rid, { baseValue, ...p }] of Object.entries(def.params)) {
-    if (baseValue) st.warnings.add(N_('BaseValue an Modul-Parametern'));
+    if (baseValue) {
+      const kind = st.tpl.types?.[p.type]?.kind;
+      const b = argNum(baseValue);
+      const v = Number(p.value);
+      if (!['number', 'checkbox', 'enum', 'float'].includes(kind) || !Number.isFinite(v) || String(p.value).trim() === '') st.warnings.add(N_('BaseValue (Parametertyp nicht numerisch)'));
+      else if (!Number.isFinite(b)) st.warnings.add(N_('BaseValue (Argument fehlt)'));
+      else { const s = v + b; p.value = String(Number.isInteger(s) ? s : parseFloat(s.toPrecision(12))); }
+    }
     const q = { ...p, id: remap(rid), tid: rid, pid: remap(p.pid), tpid: p.pid, ...(p.tpr ? { tpr: remap(p.tpr) } : {}), args, ...extra };
     st.params[remap(rid)] = argsT ? localized(q, argsT, ['text', 'suffix']) : q;
   }

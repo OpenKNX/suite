@@ -133,7 +133,7 @@ export function createProjectShell(ctx) {
     onEditLock: (data) => sh.editSession?.handleEvent({ type: 'editLock', data }),
     onProjectClosed: (data) => sh.onProjectClosed?.(data),
     onProjectIdleLock: (data) => sh.onProjectIdleLock?.(data),
-    routeProjects, restoreProjectTabs, projectTabs, moveProjectTab, layoutProject: syncLayout, projectPropsTabs, projectTodos, todoUndo: todoUndoApi, projectProps, projectSettings: (d) => sh.projectSettings(d ?? P.data.get(P.active)), projectSettingsInfo: (d) => sh.projectSettingsInfo(d ?? P.data.get(P.active)), projectLinks, projectChannelFunctions, linkGuard,
+    routeProjects, restoreProjectTabs, restoreView: sh.restoreView, projectTabs, moveProjectTab, layoutProject: syncLayout, projectPropsTabs, projectTodos, todoUndo: todoUndoApi, projectProps, projectSettings: (d) => sh.projectSettings(d ?? P.data.get(P.active)), projectSettingsInfo: (d) => sh.projectSettingsInfo(d ?? P.data.get(P.active)), projectLinks, projectChannelFunctions, linkGuard,
     projectCharset: (id) => P.data.get(id)?.project?.charset,
     monitorProjects: () => P.open.map((o) => ({ id: o.id, name: o.name })),
     activeProjectId: () => P.active ?? null,
@@ -164,6 +164,8 @@ export function createProjectShell(ctx) {
     afterProjectHistory: (prj, resp) => sh.afterProjectHistory(prj, resp), jumpToStep: (prj, jump, step, opts) => sh.jumpToStep(prj, jump, step, opts),
     projectName: (prj) => P.data.get(prj)?.project?.name ?? P.open.find((o) => o.id === prj)?.name ?? '',
     onCatalogSelect: () => syncTakeButton(),
+    catalogContextItems: () => sh.catalogMenuItems(),
+    catalogContextPick: (action) => sh.catalogMenuPick(action),
     catalogLock: (entry, opts) => {
       const d = P.data.get(P.active);
       if (!d?.project || ctx.view === 'projects' || P.winHost?.hidden || !catalogWhere(d)) return null;

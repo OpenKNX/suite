@@ -36,8 +36,7 @@
 .shell-tab-icon.is-busy { color: var(--color-accent); animation: devinfo-spin var(--duration-spin) linear infinite; }
 .shell-tab-icon.is-error { color: var(--color-error-border); }
 .shell-tabs-strip { flex: 0 1 auto; min-width: 0; display: flex; gap: var(--size-shell-tab-gap); height: var(--size-shell-tabs-h);
-  overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain; }
-.shell-tabs-strip::-webkit-scrollbar { display: none; }
+  overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; }
 .shell-tabs.is-icons-right > .shell-tab.is-fixed-right .shell-tab-text,
 .shell-tabs.is-icons-left > .shell-tab.is-fixed-left .shell-tab-text { display: none; }
 .shell-tabs.is-icons-right > .shell-tab.is-fixed-right,

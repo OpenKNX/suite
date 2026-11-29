@@ -1,6 +1,7 @@
 
 import { N_ } from './i18n.js';
 import { unpadIds } from './id-zeros.js';
+import { objectSizeBits, dptFitsBits } from './dpt-spec.js';
 import { fmt } from './logic.js';
 
 export const COM_FLAGS = { c: 'CommunicationFlag', r: 'ReadFlag', w: 'WriteFlag', t: 'TransmitFlag', u: 'UpdateFlag', i: 'ReadOnInitFlag' };
@@ -120,7 +121,7 @@ export function applyComPatch(cur, patch, def = null) {
   return hasComSettings(out) ? out : null;
 }
 
-export function checkComPatch(body, { dpts = null, com = null } = {}) {
+export function checkComPatch(body, { dpts = null, com = null, dptBits = null, own = null } = {}) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return { error: N_('Ungültige Einstellungen des Kommunikationsobjekts.') };
   const patch = {};
   for (const [k, v] of Object.entries(body)) {
@@ -137,6 +138,12 @@ export function checkComPatch(body, { dpts = null, com = null } = {}) {
       if (v && dpts?.size) {
         const bad = v.split(' ').find((x) => !dpts.has(x));
         if (bad) return { error: N_('Unbekannter Datentyp „{dpt}“.'), params: { dpt: bad } };
+      }
+      const bits = dptBits && com ? objectSizeBits(com.size) : null;
+      if (v && bits) {
+        const allowed = new Set([com.dpt, own].filter(Boolean).flatMap((x) => x.split(' ')));
+        const odd = v.split(' ').find((x) => !allowed.has(x) && !dptFitsBits(x, bits, dptBits));
+        if (odd) return { error: N_('Der Datentyp „{dpt}“ passt nicht zur Objektgröße des Kommunikationsobjekts ({bits} Bit).'), params: { dpt: odd, bits }, code: 'dptSize' };
       }
       patch.dpt = v;
     } else if (k === 'priority') {

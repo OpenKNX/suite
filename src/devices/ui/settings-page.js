@@ -7,6 +7,7 @@ import { createViewFrame } from '../../shared/ui/side-nav.js';
 import { renderKeyringSection } from '../../shared/ui/keyring-section.js';
 import { renderConnectionsSection } from '../../shared/ui/connections-section.js';
 import { renderApduMaxSection } from '../../shared/ui/apdu-max-section.js';
+import { renderAboutSection } from '../../shared/ui/about-section.js';
 import { signHintShown, setSignHintShown } from './sign-hint.js';
 
 function sectionHead(icon, title, action = null) {
@@ -62,12 +63,13 @@ function exportCard({ sectionHead, setStatus }) {
 }
 
 export function createSettingsPage({ host, api, setStatus = () => {} }) {
-  const ctx = { config: { api: { keyring: api.keyring, apduMax: api.apduMax, diagnostics: api.diagnostics } }, setStatus };
+  const ctx = { config: { api: { keyring: api.keyring, apduMax: api.apduMax, diagnostics: api.diagnostics, about: api.about } }, setStatus };
   let current = 'general';
   const content = el('div', 'settings-sections');
 
   const areas = () => [
-    { id: 'general', icon: 'cog-outline', title: t('Allgemein'), build: () => [languageCard(api, { sectionHead, setStatus }), exportCard({ sectionHead, setStatus })] },
+    { id: 'general', icon: 'cog-outline', title: t('Allgemein'), build: () => [languageCard(api, { sectionHead, setStatus }), exportCard({ sectionHead, setStatus }),
+      ...(api.about ? [renderAboutSection(ctx, { sectionHead, versionOnly: false })] : [])] },
     { id: 'connections', icon: 'ethernet-cable', title: t('Verbindungen'), build: () => [renderConnectionsSection(ctx, { sectionHead }), renderKeyringSection(ctx, { sectionHead }), renderApduMaxSection(ctx, { sectionHead })] },
   ];
 

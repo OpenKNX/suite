@@ -6,6 +6,9 @@ import { renderConnectionsSection } from './connections-section.js';
 import { renderKeyringSection } from './keyring-section.js';
 import { numberSpinner, parseNumber } from './number-spinner.js';
 import { renderApduMaxSection } from './apdu-max-section.js';
+import { aboutRows, renderAboutSection as renderAbout } from './about-section.js';
+
+export { aboutRows };
 import { renderModelCacheSection } from './model-cache-section.js';
 import { createMasterSection } from './master-section.js';
 import { renderThirdPartySection } from './third-party-section.js';
@@ -137,7 +140,7 @@ export function renderSettingsView(host, ctx) {
 
   const areas = [
     { id: 'general', icon: 'cog-outline', title: t('Allgemein'),
-      build: () => [langSection, charsetSection, ...(developerModeSelectable(ctx) ? [developerSection] : []), ...(ctx.config?.features?.welcome ? [welcomeSection] : []), ...(ctx.config?.features?.projects ? [renderIdleLockSection(ctx)] : []), ...(ctx.config?.features?.projects && ctx.config.api?.modelCache ? [renderModelCacheSection(ctx, { sectionHead })] : []), ...(ctx.config?.features?.projects && ctx.config?.api?.master ? [masterCard()] : []), ...((ctx.config?.features?.projects || ctx.config?.features?.about) && ctx.config.api?.about ? [renderAboutSection(ctx)] : [])] },
+      build: () => [langSection, charsetSection, ...(developerModeSelectable(ctx) ? [developerSection] : []), ...(ctx.config?.features?.welcome ? [welcomeSection] : []), ...(ctx.config?.features?.projects ? [renderIdleLockSection(ctx)] : []), ...(ctx.config?.features?.projects && ctx.config.api?.modelCache ? [renderModelCacheSection(ctx, { sectionHead })] : []), ...(ctx.config?.features?.projects && ctx.config?.api?.master ? [masterCard()] : []), ...((ctx.config?.features?.projects || ctx.config?.features?.about) && ctx.config.api?.about ? [renderAbout(ctx, { sectionHead })] : [])] },
     ctx.config?.features?.diagnostics && ctx.config.api?.diagnostics?.connections
       ? { id: 'connections', icon: 'ethernet-cable', title: t('Verbindungen'), build: () => [renderConnectionsSection(ctx, { sectionHead }), ...(ctx.config.api?.keyring ? [renderKeyringSection(ctx, { sectionHead })] : []), ...(ctx.config.api?.apduMax ? [renderApduMaxSection(ctx, { sectionHead })] : [])] } : null,
     ctx.config?.features?.projects && ctx.config.api?.searchFolders
@@ -170,6 +173,7 @@ export function renderSettingsView(host, ctx) {
   };
   const frame = createViewFrame({ icon: 'cog-outline', title: t('Einstellungen'), items: areas, selected: ctx.settingsArea,
     onSelect: (id) => { show(id); ctx.navigateArea?.('settings', id); }, cls: 'settings-frame' });
+  frame.toolbar.classList.add('split-tabs');
   frame.main.append(el('div', 'settings-page', {}, content));
   frames.get(host)?.destroy();
   frames.set(host, { destroy() { master?.destroy(); master = null; frame.destroy(); } });
@@ -344,26 +348,6 @@ export async function pageMemory(win = globalThis) {
 export function openProjectRows(info, list) {
   if (Array.isArray(info?.projects)) return info.projects;
   return Array.isArray(list) ? list.map((p) => ({ id: p.id, name: p.name })) : [];
-}
-
-export function aboutRows(about, loc, { versionOnly = false } = {}) {
-  const version = about?.version ?? null;
-  const time = about?.buildTime ? new Date(about.buildTime) : null;
-  return [
-    [t('Version'), version ?? (about ? t('Entwicklungsstand') : t('nicht verfügbar')), 'version'],
-    ...(!versionOnly && time && !Number.isNaN(time.getTime())
-      ? [[t('Build-Zeit'), `${time.toLocaleString(loc, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' })} (UTC)`, 'build-time']] : []),
-  ];
-}
-
-function renderAboutSection(ctx) {
-  const row = ([label, value, key]) => el('div', 'project-setting-row', { 'data-key': key },
-    el('span', 'project-setting-label', { text: label }), el('span', 'project-setting-value', { text: value }));
-  const grid = el('div', 'settings-values settings-stats', {}, row([t('Version'), t('wird ermittelt …'), 'version']));
-  ctx.config.api.about().then((about) => about, () => null)
-    .then((about) => grid.replaceChildren(...aboutRows(about, locale(), { versionOnly: !ctx.config.features?.projects }).map(row)));
-  return el('section', 'settings-section settings-about', { 'data-section': 'about' },
-    sectionHead('information-outline', t('Über')), grid);
 }
 
 function renderStorageSection(ctx) {

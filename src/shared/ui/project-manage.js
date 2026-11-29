@@ -41,7 +41,7 @@ export function createProjectManage(sh) {
       ? createProjectTransfer({
         api, setStatus, ask, mode: 'open',
         onImported: async (p) => {
-          if (!P.open.some((o) => o.id === p.id)) P.open.push({ id: p.id, name: p.name });
+          if (!P.open.some((o) => o.id === p.id)) { P.open.push({ id: p.id, name: p.name }); sh.views?.dropPoint?.(); }
           ctx.renderTabs();
         },
         onOpen: (id) => { location.hash = openHashOf(id); },

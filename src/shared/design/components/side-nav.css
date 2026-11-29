@@ -3,3 +3,4 @@
 .view-nav-item { padding-left: 12px; }
 .view-nav-list:focus-visible .view-nav-item.selected { outline: 1px dotted var(--color-text); outline-offset: -1px; }
 .view-main { min-height: 0; }
+.cat-top > .split-tabs { flex: 1; background: linear-gradient(to right, var(--color-splitter-mid) 2px, var(--color-border) 2px 3px, var(--color-tabbar) 3px); }

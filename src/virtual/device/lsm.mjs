@@ -5,10 +5,17 @@ export const RUN_STATE = { HALTED: 0, RUNNING: 1, READY: 2, TERMINATED: 3, START
 const S = LSM_STATE;
 const u16 = (a, i) => (a[i] << 8) | a[i + 1];
 const u32 = (a, i) => ((a[i] << 24) | (a[i + 1] << 16) | (a[i + 2] << 8) | a[i + 3]) >>> 0;
+function* tailBytes(tail, n) { const t = tail?.length ? tail : [0xa5]; for (let i = 0; i < n; i++) yield t[i % t.length] & 0xff; }
 
 export function createLsmSet({ profile, sw, T, clock, mem, onChange, setId }) {
   const spec = profile.lsm;
   const lsms = new Map();
+  const regionSize = (l, e) => Math.max(e.size, e.fromAlloc ? (sw.mcbRegion[l.id]?.size ?? 0) : 0);
+  const crcOf = (l, e) => {
+    const c = crc16Ccitt(mem.subarray(e.start, e.start + e.size), sw.crcInit);
+    const rest = regionSize(l, e) - e.size;
+    return rest > 0 ? crc16Ccitt(tailBytes(sw.mcbRegion[l.id].tail, rest), c) : c;
+  };
   const runs = new Map();
   const newLsm = (def) => ({ id: def.id, type: def.type, name: def.name, carriesId: def.carriesId, subtypes: def.subtypes ?? spec.subtypes, state: S.UNLOADED, error: 0, segments: [], task: {}, alloc: null, reserve: null, mcb: [], loads: 0, timer: null, delayed: null, stale: false });
   for (const def of spec?.ids ?? []) lsms.set(def.id, newLsm(def));
@@ -74,7 +81,7 @@ export function createLsmSet({ profile, sw, T, clock, mem, onChange, setId }) {
   }
   function finalizeLoad(l) {
     clearTimer(l);
-    for (const e of l.mcb) e.crc = crc16Ccitt(mem.subarray(e.start, e.start + e.size), sw.crcInit);
+    for (const e of l.mcb) e.crc = crcOf(l, e);
     l.loads++;
     return setState(l, S.LOADED);
   }
@@ -92,12 +99,13 @@ export function createLsmSet({ profile, sw, T, clock, mem, onChange, setId }) {
     const heap = sw.heapBase ? { ...spec.heap, base: sw.heapBase } : spec.heap;
     const others = occupied(l);
     const align = (a) => Math.ceil(a / heap.align) * heap.align;
-    const fits = (base) => base + size <= heap.limit && !others.some((o) => base < o.base + o.size && o.base < base + size);
+    const fixed = sw.allocBase[l.id] ?? null;
+    const fits = (base) => (fixed !== null ? base + size <= mem.length : base + size <= heap.limit) && !others.some((o) => base < o.base + o.size && o.base < base + size);
     let base = null;
     if (l.alloc) { if (fits(l.alloc.base)) base = l.alloc.base; } else if (l.reserve && fits(l.reserve.base)) base = l.reserve.base;
     if (base === null && !l.alloc) {
-      let cand = align(heap.base);
-      for (const o of others) { if (cand + size <= o.base) break; cand = Math.max(cand, align(o.base + o.size)); }
+      let cand = fixed ?? align(heap.base);
+      if (fixed === null) for (const o of others) { if (cand + size <= o.base) break; cand = Math.max(cand, align(o.base + o.size)); }
       if (fits(cand)) base = cand;
     }
     if (base === null) { l.alloc = null; return setState(l, S.ERROR, 0x20); }
@@ -105,7 +113,7 @@ export function createLsmSet({ profile, sw, T, clock, mem, onChange, setId }) {
     l.reserve = { base, size };
     if (mode & 1) mem.fill(fill, base, base + size);
     l.mcb = l.mcb.filter((e) => !e.fromAlloc);
-    l.mcb.push({ start: base, size, crcCtl: sw.mcbCtlValid, access: 0x32, crc: 0, fromAlloc: true });
+    l.mcb.push({ start: base, size, crcCtl: sw.mcbCtlValid, access: sw.mcbAccess[l.id] ?? 0x32, crc: 0, fromAlloc: true });
     return setState(l, S.LOADING);
   }
 
@@ -220,7 +228,7 @@ export function createLsmSet({ profile, sw, T, clock, mem, onChange, setId }) {
     },
     has: (id) => lsms.has(id),
     get: (id) => lsms.get(id),
-    refreshCrc(id) { const l = lsms.get(id); if (l) for (const e of l.mcb) e.crc = crc16Ccitt(mem.subarray(e.start, e.start + e.size), sw.crcInit); },
+    refreshCrc(id) { const l = lsms.get(id); if (l) for (const e of l.mcb) e.crc = crcOf(l, e); },
     state: (id) => lsms.get(id)?.state ?? null,
     states: () => Object.fromEntries([...lsms].map(([id, l]) => [id, l.state])),
     event, restart, reset,
@@ -235,7 +243,7 @@ export function createLsmSet({ profile, sw, T, clock, mem, onChange, setId }) {
     mcb(id) {
       const l = lsms.get(id);
       if (!l) return [];
-      const entries = l.mcb.map((e) => ({ size: e.size, ctl: e.crcCtl, access: e.access, crc: e.crc }));
+      const entries = l.mcb.map((e) => ({ size: regionSize(l, e), ctl: e.crcCtl, access: e.access, crc: e.crc }));
       if (l.state !== S.UNLOADED && l.state !== S.UNLOADING) {
         for (const x of sw.mcbExtra[id] ?? []) {
           const data = Uint8Array.from({ length: x.size }, (_, i) => x.data?.[i] ?? 0);

@@ -95,6 +95,36 @@ function serialTableRaw(e) {
   const t = kid(e, 'serialTable');
   return t ? kids(t, 'sn').map((x) => (x.text ?? '').trim()) : undefined;
 }
+const octetsText = (v) => (Array.isArray(v) ? v.map((b) => (Number.isInteger(b) && b >= 0 && b <= 255 ? b.toString(16).toUpperCase().padStart(2, '0') : String(b))).join(' ') : sc(v));
+const octetsRaw = (t) => (t === undefined ? undefined : /^\s*([0-9a-fA-F]{2}[\s,]*)*$/.test(t) ? (t.match(/[0-9a-fA-F]{2}/g) ?? []).map((h) => parseInt(h, 16)) : t);
+function switchesEls(v) {
+  if (!isObj(v)) return [];
+  const kidsOf = (key, make) => (isObj(v[key]) ? Object.entries(v[key]).flatMap(([lsm, x]) => make(lsm, x)) : []);
+  return [el('switches', { heapBase: sc(v.heapBase), mcbCtlValid: sc(v.mcbCtlValid), mcbCrcInvalid: sc(v.mcbCrcInvalid), mcbWrite: sc(v.mcbWrite) }, [
+    ...kidsOf('mcbRegion', (lsm, x) => [el('mcbRegion', { lsm, size: sc(x?.size), tail: octetsText(x?.tail) })]),
+    ...kidsOf('allocBase', (lsm, x) => [el('allocBase', { lsm, address: sc(x) })]),
+    ...kidsOf('mcbAccess', (lsm, x) => [el('mcbAccess', { lsm, access: sc(x) })]),
+    ...kidsOf('mcbExtra', (lsm, x) => (Array.isArray(x) ? x : []).map((y) => el('mcbExtra', { lsm, size: sc(y?.size), data: octetsText(y?.data), access: sc(y?.access), crcCtl: sc(y?.crcCtl), at: sc(y?.at) }))),
+  ])];
+}
+function switchesRaw(e) {
+  const t = kid(e, 'switches');
+  if (!t) return undefined;
+  const o = {};
+  for (const k of ['heapBase', 'mcbCtlValid', 'mcbCrcInvalid']) put(o, k, t.attrs[k] !== undefined ? int(t.attrs[k]) : undefined);
+  if (t.attrs.mcbWrite !== undefined) o.mcbWrite = t.attrs.mcbWrite === 'true' ? true : t.attrs.mcbWrite === 'false' ? false : t.attrs.mcbWrite;
+  const map = (name, make) => { const list = kids(t, name); if (list.length) { o[name] = {}; for (const x of list) make(o[name], x.attrs.lsm ?? '', x); } };
+  map('mcbRegion', (m, lsm, x) => { m[lsm] = {}; put(m[lsm], 'size', x.attrs.size !== undefined ? int(x.attrs.size) : undefined); put(m[lsm], 'tail', octetsRaw(x.attrs.tail)); });
+  map('allocBase', (m, lsm, x) => { m[lsm] = x.attrs.address !== undefined ? int(x.attrs.address) : undefined; });
+  map('mcbAccess', (m, lsm, x) => { m[lsm] = x.attrs.access !== undefined ? int(x.attrs.access) : undefined; });
+  map('mcbExtra', (m, lsm, x) => {
+    const y = {};
+    put(y, 'size', x.attrs.size !== undefined ? int(x.attrs.size) : undefined); put(y, 'data', octetsRaw(x.attrs.data));
+    for (const k of ['access', 'crcCtl', 'at']) put(y, k, x.attrs[k] !== undefined ? int(x.attrs[k]) : undefined);
+    (m[lsm] ??= []).push(y);
+  });
+  return o;
+}
 function rfTranslationEls(v) {
   if (!isObj(v)) return [];
   const entries = Array.isArray(v.entries) ? v.entries.map((x) => (isObj(x) ? el('entry', { serial: sc(x.serial), bank: sc(x.bank), index: sc(x.index) }, commentEl(x)) : el('entry'))) : [];
@@ -162,7 +192,7 @@ export function plantXml({ raw, records = new Map() }) {
     const t = tunnelsOf(d.tunnels);
     const cl = cellParts(d.cell);
     return el('device', { id: sc(d.id), line: sc(d.line), segment: sc(d.segment), mask: sc(maskText(d.mask)), product: p.attr, serial: sc(d.serial), fdsk: sc(d.fdsk), ia: sc(d.ia), projectIa: sc(d.projectIa), tunnels: t.attr, preload: sc(d.preload), maxApdu: sc(d.maxApdu), unidirectional: sc(d.unidirectional), functionTest: sc(d.functionTest), retransmitter: sc(d.retransmitter), cell: cl.attr, groupAddressing: sc(d.groupAddressing) },
-      [...commentEl(d), ...p.children, ...endpointEls(d.endpoint), ...t.children, ...cl.children, ...serialTableEls(d.serialTable), ...stateOf(d)]);
+      [...commentEl(d), ...p.children, ...endpointEls(d.endpoint), ...t.children, ...cl.children, ...serialTableEls(d.serialTable), ...switchesEls(d.switches), ...stateOf(d)]);
   })));
   if (Array.isArray(raw.interfaces) && raw.interfaces.length) {
     root.children.push(el('interfaces', {}, raw.interfaces.map((x) => {
@@ -325,6 +355,7 @@ export function parsePlantXml(text) {
     if (d.attrs.retransmitter !== undefined) o.retransmitter = d.attrs.retransmitter === 'true' ? true : d.attrs.retransmitter === 'false' ? false : d.attrs.retransmitter;
     put(o, 'cell', cellRaw(d));
     put(o, 'serialTable', serialTableRaw(d));
+    put(o, 'switches', switchesRaw(d));
     put(o, 'groupAddressing', d.attrs.groupAddressing);
     put(o, 'comment', textOf(d, 'comment'));
     state(d.attrs.serial, d.attrs.id, kid(d, 'state'));

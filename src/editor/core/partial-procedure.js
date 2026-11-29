@@ -36,8 +36,8 @@ export function dropAp2Steps(steps, mask) {
   return out;
 }
 
-export function resolvePartial(model, master, { sub, values, hasAp2 = null, ap2 = null } = {}) {
-  const r = resolveProcedure(model, master, { type: 'Load', sub, values, ap2 });
+export function resolvePartial(model, master, { sub, values, hasAp2 = null, ap2 = null, product = null } = {}) {
+  const r = resolveProcedure(model, master, { type: 'Load', sub, values, ap2, product });
   if (!r.ok || !PARTIAL.has(sub)) return r;
   const mask = maskOf(model);
   const family = familyOfMask(mask);

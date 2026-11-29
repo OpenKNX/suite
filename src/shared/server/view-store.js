@@ -7,6 +7,8 @@ export const VIEW_FORMAT = 1;
 export const VIEW_FILE = 'view.json';
 export const VIEW_LIMITS = Object.freeze({ keys: 2000, keyLength: 300, bytes: 2 * 1024 * 1024 });
 export const VIEW_PREFIX = 'openknx.';
+export const RETIRED_MAX = 500;
+const RETIRED_PER_PATCH = 20;
 
 export { notAdopted };
 
@@ -180,11 +182,24 @@ export function createViewStore(file, { log: outerLog = () => {}, rename = fs.re
     return { entries, adopted: true, changed: true, added };
   }
 
-  function patch({ set = {}, remove = [] } = {}) {
+  const retired = new Set();
+  const retire = (ids) => {
+    if (!Array.isArray(ids)) return;
+    for (const id of ids.slice(0, RETIRED_PER_PATCH)) {
+      if (typeof id !== 'string' || !id || id.length > 100) continue;
+      retired.delete(id);
+      retired.add(id);
+    }
+    while (retired.size > RETIRED_MAX) retired.delete(retired.values().next().value);
+  };
+
+  function patch({ set = {}, remove = [], from, supersedes } = {}) {
     if (!Array.isArray(remove) || remove.some((k) => typeof k !== 'string')) throw new ViewError(400, N_('„remove“ muss eine Liste von Schlüsseln sein'));
     ensureLoaded();
     const add = incoming(set);
     incomingKeys(remove);
+    retire(supersedes);
+    if (typeof from === 'string' && retired.has(from)) return false;
     const next = { ...entries };
     for (const k of remove) delete next[k];
     Object.assign(next, add);

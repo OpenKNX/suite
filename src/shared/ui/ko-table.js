@@ -10,6 +10,7 @@ import { createContextMenu } from './context-menu.js';
 import { setRefDrag } from './object-ref-drag.js';
 import { COM_DRAG_TYPE, GA_DRAG_TYPE, isGaDrag, isComDrag, isAssocDrag, gaDragIds } from './topology-tree.js';
 import { linkText } from './link-drag.js';
+import { linkSizeReason } from './link-next.js';
 import { comLabel } from '../core/link-rules.js';
 import { objectSizeBits } from '../core/dpt.js';
 import { $, el, onDoubleClick } from './dom.js';
@@ -61,9 +62,9 @@ export function linkedGas(pl, key) {
   return (pl?.links?.[key] ?? []).map((id) => ({ id, text: pl.gaText(id), name: pl.gaName(id) ?? '' })).filter((g) => g.text);
 }
 
-export function linkMenu(linked, ko) {
+export function linkMenu(linked, ko, { linkOff = '' } = {}) {
   const items = [
-    { action: 'link', icon: 'link-variant', label: t('Verbinden mit…') },
+    { action: 'link', icon: 'link-variant', label: t('Verbinden mit…'), disabled: !!linkOff, title: linkOff || undefined },
     { action: 'unlink', icon: 'link-variant-off', label: t('Trennen'), shortcut: 'delete', disabled: !linked },
   ];
   if (!ko) return items;
@@ -154,7 +155,7 @@ export function createKoTable(ctx) {
       const linked = coms.reduce((n, c) => n + c.gas, 0);
       const own = info(o);
       const ko = pl.koClip ? { copyOff: own.gas ? '' : t('Kommunikationsobjekt {nr} hat keine Gruppenadressen.', { nr: own.number }), pasteOff: pl.koClip() } : undefined;
-      menu.open(linkMenu(linked, ko), e.clientX, e.clientY, (action) => {
+      menu.open(linkMenu(linked, ko, { linkOff: linkSizeReason(coms) }), e.clientX, e.clientY, (action) => {
         if (action === 'link') pl.openLinkDialog(coms);
         else if (action === 'unlink') pl.unlinkAll(coms.filter((c) => c.gas));
         else if (action === 'copy-ko') pl.copyKo(own);

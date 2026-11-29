@@ -3,7 +3,8 @@ import { t } from './i18n.js';
 import { createDialogFrame } from './dialog-frame.js';
 import { uiSelect } from './ui-select.js';
 import { deviceIconEl } from './device-icon.js';
-import { proposeLinks } from '../core/function-channels.js';
+import { proposeLinks, sizeFits } from '../core/function-channels.js';
+import { dptSizeBits } from '../core/dpt-spec.js';
 import { createSearchBox } from './search-box.js';
 import { guardDialogEsc } from './dialog-search.js';
 import { N_ } from '../core/i18n.js';
@@ -14,6 +15,7 @@ const CHANNEL_FIELDS = [
   { key: 'name', kind: 'text', label: N_('Name') },
 ];
 const devGet = (dev, k) => (k === 'pa' ? dev.address || undefined : (dev.name ?? dev.label) || undefined);
+const gaBits = (g) => dptSizeBits(String(g.dpt ?? '').trim().split(/\s+/)[0]);
 const chanGet = (c, k) => (k === 'name' ? String(c.title ?? '') || undefined : undefined);
 
 export function createFunctionChannelDialog(host, initial = {}) {
@@ -114,7 +116,7 @@ export function createFunctionChannelDialog(host, initial = {}) {
       const have = props.linked(device) ?? {};
       const linked = new Map();
       for (const [com, gas] of Object.entries(have)) for (const g of gas ?? []) (linked.get(g) ?? linked.set(g, new Set()).get(g)).add(com);
-      mapping = proposeLinks(props.gas.map((g) => ({ ga: g.ga, dpt: g.dpt })), c.coms.map((x) => ({ com: x.com, dpt: x.dpt })), linked);
+      mapping = proposeLinks(props.gas.map((g) => ({ ga: g.ga, dpt: g.dpt, bits: gaBits(g) })), c.coms.map((x) => ({ com: x.com, dpt: x.dpt, bits: x.bits })), linked);
     } else mapping = [];
     renderList();
     renderMap();
@@ -135,7 +137,7 @@ export function createFunctionChannelDialog(host, initial = {}) {
     for (const g of props.gas) {
       const cur = mapping.find((m) => m.ga === g.ga)?.com ?? '';
       const select = uiSelect('fn-channel-select', { 'aria-label': g.text, 'data-ga': g.ga },
-        [{ value: '', label: t('(nicht verknüpfen)') }, ...c.coms.map((x) => ({ value: x.com, label: x.label }))]);
+        [{ value: '', label: t('(nicht verknüpfen)') }, ...c.coms.map((x) => ({ value: x.com, label: x.label, disabled: !sizeFits({ bits: gaBits(g) }, x) }))]);
       select.value = cur;
       select.addEventListener('change', () => { mapping = mapping.map((m) => (m.ga === g.ga ? { ga: g.ga, com: select.value || null } : m)); });
       body.append(el('tr', '', {}, el('td', 'fn-channel-ga', {}, el('span', 'mdi mdi-view-grid-outline is-ga'), el('span', '', { text: ` ${g.text}` })), el('td', '', {}, select)));

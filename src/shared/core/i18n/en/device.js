@@ -247,6 +247,8 @@ export default {
     '{device} was changed elsewhere in the meantime. The change was not saved; the current state is being loaded.',
   'Speichern wird wiederholt (Versuch {n} von {m}) …':
     'Retrying save (attempt {n} of {m}) …',
+  'Die letzte Änderung an {device} vor dem Neuladen ist möglicherweise nicht gespeichert.':
+    'The last change to {device} before reloading may not have been saved.',
   'Die Hilfe konnte nicht geladen werden':
     'The help could not be loaded',
   'Die Werte von {device} wurden an anderer Stelle geändert und neu geladen.':

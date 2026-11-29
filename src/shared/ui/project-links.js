@@ -3,10 +3,10 @@ import { restoreValues } from '../core/logic.js';
 import { deviceLabel } from '../core/device-label.js';
 import { COM_DRAG_TYPE, gaDragIds } from './topology-tree.js';
 import { createLinkGuard } from './link-guard.js';
-import { openLinkDialog, linkMessage } from './link-dialog.js';
+import { openLinkDialog, linkMessage, linkAsking } from './link-dialog.js';
 import { gaLabel as gaLabelOf } from '../core/link-rules.js';
 import { findPageOfRef } from '../core/model.js';
-import { comKey, gaStyleOf, dptText } from '../core/group-addresses.js';
+import { comKey, gaStyleOf, dptText, gaNumber } from '../core/group-addresses.js';
 import { channelRef } from '../core/function-channels.js';
 import { t, tn } from './i18n.js';
 import { N_ } from '../core/i18n.js';
@@ -20,6 +20,7 @@ const UNDO_LINK_MANY_COS = N_('{n} KOs mit {ga} verknüpft');
 const UNDO_LINK_MANY_GAS = N_('KO {num} mit {n} Gruppenadressen verknüpft');
 const UNDO_SEND = N_('Sendende Gruppenadresse geändert');
 const UNDO_MOVE = N_('Verknüpfung von KO {num} nach {ga} verschoben');
+const UNDO_MOVE_MANY = N_('Verknüpfungen von {n} KOs nach {ga} verschoben');
 const UNDO_UNLINK = N_('KO {num} „{name}“ von {ga} getrennt');
 const UNDO_UNLINK_NONAME = N_('KO {num} von {ga} getrennt');
 const UNDO_UNLINK_ALL = N_('Verknüpfungen von KO {num} getrennt');
@@ -73,7 +74,7 @@ export function createProjectLinks(sh) {
         const ref = comRef(dv.appId, o.id);
         return ref ? saveComSettings(d, dv, ref, { dpt: dpt === '' || dpt === (base.dpt ?? '') ? null : dpt }) : false;
       },
-      link: (o) => linkCom(d, dv.id, { ...o, onDone: () => showLinkedCom(d, dv.id, (o.coms?.[0] ?? o).com, area) }),
+      link: (o) => linkCom(d, dv.id, { ...o, remember: true, onDone: () => showLinkedCom(d, dv.id, (o.coms?.[0] ?? o).com, area) }),
       unlink: (o) => unlinkCom(d, dv.id, o),
       unlinkAll: (coms) => unlinkAll(d, dv.id, coms),
       dropCom: (dt, target) => copyFromDrag(d, dt, dv.id, target, () => showLinkedCom(d, dv.id, target.com, area)),
@@ -308,24 +309,18 @@ export function createProjectLinks(sh) {
   }
 
   async function linkRequest(d, found, coms, call) {
-    let adoptDpt = false;
-    for (;;) {
-      try { await call(adoptDpt); return true; } catch (e) {
-        if (!adoptDpt && e.status === 409 && e.data?.code === 'divergentSize') {
-          if (await linkMessage({ kind: 'question', title: t('Mit Gruppenadresse verbinden'), sub: (e.data.gaTexts ?? []).join(', '), text: e.message })) { adoptDpt = true; continue; }
-          setStatus(t('Die Verknüpfung wird nicht durchgeführt.'));
-          return false;
-        }
-        if (e.status === 409 && e.data?.code === 'objectSize') {
-          const what = coms.map((c) => (c.name ? (c.fn ? `${c.name} (${c.fn})` : c.name) : c.label ?? String(c.number ?? c.com))).join(', ');
-          await linkMessage({ kind: 'error', title: t('Validierung fehlgeschlagen'), sub: t('Gruppenadresse „{ga}“ mit „{coms}“ verbunden.', { ga: found.map((g) => gaLabelOf(g.text, g.node.name)).join(', '), coms: what }), text: e.message });
-          setStatus(t('Nicht verknüpft: {error}', { error: e.message }));
-          return false;
-        }
-        setStatus(t('Nicht verknüpft: {error}', { error: e.message }), e);
-        return false;
-      }
+    const r = await linkAsking(call);
+    if (r.ok) return true;
+    if (r.cancelled) { setStatus(t('Die Verknüpfung wird nicht durchgeführt.')); return false; }
+    const e = r.error;
+    if (e.status === 409 && e.data?.code === 'objectSize') {
+      const what = coms.map((c) => (c.name ? (c.fn ? `${c.name} (${c.fn})` : c.name) : c.label ?? String(c.number ?? c.com))).join(', ');
+      await linkMessage({ kind: 'error', title: t('Validierung fehlgeschlagen'), sub: t('Gruppenadresse „{ga}“ mit „{coms}“ verbunden.', { ga: found.map((g) => gaLabelOf(g.text, g.node.name)).join(', '), coms: what }), text: e.message });
+      setStatus(t('Nicht verknüpft: {error}', { error: e.message }));
+      return false;
     }
+    setStatus(t('Nicht verknüpft: {error}', { error: e.message }), e);
+    return false;
   }
 
   async function linkCom(d, devId, o) {
@@ -346,10 +341,15 @@ export function createProjectLinks(sh) {
     }
     const body = { ...(coms.length > 1 ? { coms: coms.map((c) => c.com) } : { com: coms[0].com }), ...(ids.length > 1 ? { gas: ids } : { ga: ids[0] }), ...(send && { send: true }) };
     let res = null;
-    const call = async (adoptDpt) => { res = await api.projects.devices.link(d.id, devId, { ...body, ...(adoptDpt && { adoptDpt: true }) }); };
+    const call = async (adoptDpt, mixedDpt) => { res = await api.projects.devices.link(d.id, devId, { ...body, ...(adoptDpt && { adoptDpt: true }), ...(mixedDpt && { mixedDpt: true }) }); };
     const done = o.inStep ? await linkRequest(d, found, coms, call)
-      : await undoWrap(d, devId, { label: linkLabel(coms, ids, f.text, send), parts: ['links', 'gaDpts'], gas: ids, jump: (o.assoc && assocJump(d, ids[0], devId, coms[0].com)) || { kind: 'com', com: coms[0].com } }, () => linkRequest(d, found, coms, call));
+      : await undoWrap(d, devId, { label: linkLabel(coms, ids, f.text, send), parts: ['links', 'gaDpts'], gas: ids, jump: (o.assoc && assocJump(d, ids[0], devId, coms[0].com)) || comJump(d, devId, ids[0], coms[0].com) }, () => linkRequest(d, found, coms, call));
     if (!done) return false;
+    if (o.remember && !send) {
+      const num = (x) => (x.main ? gaNumber(x.main, x.middle, x.node) : Number(x.node.address));
+      const top = found.reduce((a, b) => (num(b) > num(a) ? b : a));
+      rootOf(d).lastLinkGa = top.node.id;
+    }
     await afterLinkChange(d, devId, res, ids, { reload: true });
     o.onDone?.();
     if (send) setStatus(t('{ga} ist jetzt die sendende Gruppenadresse von Kommunikationsobjekt {nr}.', { ga: f.text, nr }));
@@ -359,7 +359,21 @@ export function createProjectLinks(sh) {
     return true;
   }
 
-  async function moveLinkCom(d, devId, c, from, to, onDone) {
+  function comJump(d, devId, ga, com) {
+    const root = rootOf(d);
+    const shown = [root, root.lowerOpen ? root.lower : null].some((p) => p && devShown(p, { dev: devId }));
+    return (!sh.hasDeviceTree(root) && !shown && assocJump(root, ga, devId, com)) || { kind: 'com', com };
+  }
+  function doneAfterDrop(d, devId, com, ga) {
+    return () => {
+      const root = rootOf(d);
+      const shown = [root, root.lowerOpen ? root.lower : null].some((p) => p && devShown(p, { dev: devId }));
+      if (!sh.hasDeviceTree(d) && !shown) { nav(d, { kind: 'ga', ga }); return; }
+      showLinkedCom(d, devId, com);
+    };
+  }
+
+  async function moveLinkCom(d, devId, c, from, to, onDone = doneAfterDrop(d, devId, c.com, to)) {
     if (sh.refuseBusy(d, devId)) return false;
     const f = G.find(d, to);
     if (f?.level !== 'ga') { setStatus(t('Nur Gruppenadressen können mit Kommunikationsobjekten verknüpft werden.'), 'hint'); return false; }
@@ -369,11 +383,70 @@ export function createProjectLinks(sh) {
     if ((links[c.com] ?? []).includes(to)) { setStatus(t('Kommunikationsobjekt {nr} ist bereits mit {ga} verknüpft.', { ga: f.text, nr })); return false; }
     let res = null;
     const moved = await undoWrap(d, devId, { label: undoLabel(UNDO_MOVE, { num: nr, ga: f.text }), parts: ['links', 'gaDpts'], gas: [from, to], jump: assocJump(d, from, devId, c.com) ?? { kind: 'com', com: c.com } },
-      () => linkRequest(d, [f], [c], async (adoptDpt) => { res = await api.projects.devices.moveLink(d.id, devId, c.com, from, { to, adoptDpt }); }));
+      () => linkRequest(d, [f], [c], async (adoptDpt, mixedDpt) => { res = await api.projects.devices.moveLink(d.id, devId, c.com, from, { to, adoptDpt, mixedDpt }); }));
     if (!moved) return false;
     await afterLinkChange(d, devId, res, [from, to], { reload: true });
     onDone?.();
     setStatus(t('Verknüpfung von Kommunikationsobjekt {nr} mit {from} nach {ga} verschoben.', { nr, from: G.find(d, from)?.text ?? from, ga: f.text }));
+    return true;
+  }
+
+  async function moveLinksCom(d, entries, from, to) {
+    const f = G.find(d, to);
+    if (f?.level !== 'ga') { setStatus(t('Nur Gruppenadressen können mit Kommunikationsobjekten verknüpft werden.'), 'hint'); return false; }
+    if (to === from) return false;
+    if (entries.some((e) => sh.refuseBusy(d, e.dev))) return false;
+    const linksOf = (dev) => d.project.devices.find((x) => x.id === dev)?.links ?? {};
+    const rest = entries.filter((e) => !(linksOf(e.dev)[e.com] ?? []).includes(to));
+    if (!rest.length) { setStatus(t('Bereits verknüpft.')); return false; }
+    const ops = rest.map((e) => ({ op: 'move', device: e.dev, com: e.com, from, to }));
+    const coms = rest.map((e) => ({ com: e.com, number: e.number, label: e.label, name: e.label }));
+    const devId = rest[0].dev;
+    let res = null;
+    const moved = await undoWrap(d, devId, { label: undoLabel(UNDO_MOVE_MANY, { n: rest.length, ga: f.text }), parts: ['links', 'gaDpts'], gas: [from, to], jump: assocJump(d, from, devId, rest[0].com) ?? { kind: 'com', com: rest[0].com } },
+      () => linkRequest(d, [f], coms, async (adoptDpt, mixedDpt) => { res = await api.projects.devices.batchLinks(d.id, ops, { adoptDpt, mixedDpt }); }));
+    if (!moved) return false;
+    const results = res?.results ?? [];
+    const keyed = { keyedAdd: res?.keyedAdd, keyedDrop: res?.keyedDrop, projectModified: res?.projectModified };
+    for (const dev of new Set(rest.map((e) => e.dev))) {
+      const mine = results.filter((r) => r.device === dev);
+      const last = mine.at(-1);
+      await afterLinkChange(d, dev, last && { ...last, dpts: Object.assign({}, ...mine.map((r) => r.dpts ?? {})) }, [from, to], { reload: dev === devId, keyed });
+    }
+    doneAfterDrop(d, devId, rest[0].com, to)();
+    if (rest.length < entries.length) setStatus(t('Nach {ga} verschoben: {n} von {total} Verknüpfungen, die übrigen bestanden dort schon.', { ga: f.text, n: rest.length, total: entries.length }));
+    else setStatus(tn(rest.length, 'Verknüpfung von Kommunikationsobjekt {nr} mit {from} nach {ga} verschoben.', '{n} Verknüpfungen nach {ga} verschoben.', { nr: rest[0].number ?? rest[0].com, from: G.find(d, from)?.text ?? from, ga: f.text }));
+    return true;
+  }
+
+  async function linkLinksCom(d, entries, to) {
+    const f = G.find(d, to);
+    if (f?.level !== 'ga') { setStatus(t('Nur Gruppenadressen können mit Kommunikationsobjekten verknüpft werden.'), 'hint'); return false; }
+    if (entries.some((e) => sh.refuseBusy(d, e.dev))) return false;
+    const linksOf = (dev) => d.project.devices.find((x) => x.id === dev)?.links ?? {};
+    const rest = entries.filter((e) => !(linksOf(e.dev)[e.com] ?? []).includes(to));
+    if (!rest.length) { setStatus(entries.length === 1 ? t('Kommunikationsobjekt {nr} ist bereits mit {ga} verknüpft.', { nr: entries[0].number ?? entries[0].com, ga: f.text }) : t('Bereits verknüpft.')); return false; }
+    if (entries.length === 1) {
+      const [e] = rest;
+      return linkCom(d, e.dev, { com: e.com, number: e.number, label: e.label, name: e.label, ga: to, onDone: doneAfterDrop(d, e.dev, e.com, to) });
+    }
+    const ops = rest.map((e) => ({ op: 'link', device: e.dev, com: e.com, ga: to }));
+    const coms = rest.map((e) => ({ com: e.com, number: e.number, label: e.label, name: e.label }));
+    const devId = rest[0].dev;
+    let res = null;
+    const done = await undoWrap(d, devId, { label: undoLabel(UNDO_LINK_MANY_COS, { n: rest.length, ga: f.text }), parts: ['links', 'gaDpts'], gas: [to], jump: comJump(d, rest[0].dev, to, rest[0].com) },
+      () => linkRequest(d, [f], coms, async (adoptDpt, mixedDpt) => { res = await api.projects.devices.batchLinks(d.id, ops, { adoptDpt, mixedDpt }); }));
+    if (!done) return false;
+    const results = res?.results ?? [];
+    const keyed = { keyedAdd: res?.keyedAdd, keyedDrop: res?.keyedDrop, projectModified: res?.projectModified };
+    for (const dev of new Set(rest.map((e) => e.dev))) {
+      const mine = results.filter((r) => r.device === dev);
+      const last = mine.at(-1);
+      await afterLinkChange(d, dev, last && { ...last, dpts: Object.assign({}, ...mine.map((r) => r.dpts ?? {})) }, [to], { reload: dev === devId, keyed });
+    }
+    doneAfterDrop(d, devId, rest[0].com, to)();
+    if (rest.length < entries.length) setStatus(t('Mit {ga} verknüpft: {n} von {total} Verknüpfungen, die übrigen bestanden dort schon.', { ga: f.text, n: rest.length, total: entries.length }));
+    else setStatus(t('{n} Kommunikationsobjekte mit {ga} verknüpft.', { n: rest.length, ga: f.text }));
     return true;
   }
 
@@ -474,10 +547,27 @@ export function createProjectLinks(sh) {
     const isFreeView = G.isFree(d);
     const fromSel = [d, d.lower].map((x) => (x?.panel === 'groups' && x.sel?.kind === 'ga' ? G.holderOf(d, x.sel.ga) : null)).find(Boolean);
     const holder = isFreeView ? null : fromSel ?? G.holderOf(d, (dv.links?.[coms[0]?.com] ?? [])[0]) ?? G.firstHolder(d);
-    const layout = G.linkLayout(d, holder);
+    const accept = (g) => { const b = g.dpt ? bits.get(g.dpt) ?? null : null; return !(size !== null && b !== null && b !== size); };
+    const next = G.nextLinkStart(d, rootOf(d).lastLinkGa, accept, new Set(dv.links?.[coms[0]?.com] ?? []));
+    const layout = G.linkLayout(d, next?.holder ?? holder);
+    if (next?.first) layout.first = next.first;
     const r = await openLinkDialog({ device: deviceLabel(dv), coms, gas, layout, twoLevel: G.twoLevel(d), gaStyle: gaStyleOf(d.project.groupAddresses), placeholder: coms.length === 1 ? coms[0].fn || coms[0].name || '' : '' });
     if (!r) return false;
-    if (!r.create) return linkCom(d, dv.id, { coms, gas: [r.ga] });
+    if (!r.create && !r.name) return linkCom(d, dv.id, { coms, gas: [r.ga], remember: true });
+    if (!r.create) {
+      const label = () => linkLabel(coms, [r.ga], G.find(d, r.ga)?.text ?? '', false);
+      return undoWrap(d, dv.id, { label, parts: ['links', 'gaDpts'], gas: [r.ga], jump: { kind: 'com', com: coms[0].com } }, async (h) => {
+        try { await api.projects.groupAddresses.update(d.id, r.ga, { name: r.name }); } catch (e) {
+          try { await refresh(d); } catch { }
+          setStatus(t('Nicht verknüpft: {error}', { error: e.message }), e);
+          return false;
+        }
+        try { await refresh(d); } catch { }
+        const ok = await linkCom(d, dv.id, { coms, gas: [r.ga], inStep: true, remember: true });
+        if (!ok) h.cancel();
+        return ok;
+      });
+    }
     let ga = null;
     const label = () => linkLabel(coms, [ga], (ga ? G.find(d, ga)?.text : null) ?? plannedGaText(d, r.create), false);
     return undoWrap(d, dv.id, { label, parts: ['links', 'gaDpts', 'nodes'], jump: { kind: 'com', com: coms[0].com } }, async (h) => {
@@ -487,7 +577,7 @@ export function createProjectLinks(sh) {
         return false;
       }
       try { await refresh(d); } catch { }
-      const ok = await linkCom(d, dv.id, { coms, gas: [ga], inStep: true });
+      const ok = await linkCom(d, dv.id, { coms, gas: [ga], inStep: true, remember: true });
       if (!ok) h.cancel();
       return ok;
     });
@@ -515,7 +605,7 @@ export function createProjectLinks(sh) {
     const gas = gaDragIds(dt);
     const c = n.dragCom;
     if (!gas.length || !c?.dev) return null;
-    return linkCom(d, c.dev, { coms: c.coms, gas, onDone: () => selectCom(x, n) });
+    return linkCom(d, c.dev, { coms: c.coms, gas, remember: true, onDone: () => selectCom(x, n) });
   }
   const paneOf = (d, devId, area, fallback = d) => (area === 'split' && d.lowerOpen ? d.lower : area === 'main' ? d
     : [d, d.lowerOpen ? d.lower : null].find((p) => p && devShown(p, { dev: devId })) ?? fallback);
@@ -655,18 +745,9 @@ export function createProjectLinks(sh) {
     try { c = JSON.parse(dt.getData(COM_DRAG_TYPE) || 'null'); } catch { c = null; }
     const gas = (Array.isArray(ga) ? ga : [ga]).filter(Boolean);
     if (!gas.length || !c?.dev || !c.com || (c.prj && c.prj !== d.id)) return null;
-    const onDone = () => {
-      const root = rootOf(d);
-      const shown = [root, root.lowerOpen ? root.lower : null].some((p) => p && devShown(p, { dev: c.dev }));
-      if (!sh.hasDeviceTree(d) && !shown) { nav(d, { kind: 'ga', ga: gas[0] }); return; }
-      showLinkedCom(d, c.dev, c.com);
-    };
-    if (c.fromGa) {
-      if (gas.length !== 1) { setStatus(t('Eine Verknüpfung lässt sich nur auf eine Gruppenadresse verschieben.'), 'hint'); return null; }
-      return moveLinkCom(d, c.dev, Array.isArray(c.coms) && c.coms[0] ? c.coms[0] : { com: c.com, number: c.number }, c.fromGa, gas[0], onDone);
-    }
-    return linkCom(d, c.dev, { coms: Array.isArray(c.coms) && c.coms.length ? c.coms : [{ com: c.com, number: c.number }], gas, onDone });
+    const onDone = doneAfterDrop(d, c.dev, c.com, gas[0]);
+    return linkCom(d, c.dev, { coms: Array.isArray(c.coms) && c.coms.length ? c.coms : [{ com: c.com, number: c.number }], gas, remember: true, onDone });
   }
 
-  return { projectChannelFunctions, projectLinks, undoWrap, undoLabel, jumpServer, afterServerUndo, adoptLoaded, adoptServerValues, afterLinks, linkGuard, redrawDevice, redrawDeviceOf, linkCom, unlinkCom, unlinkAll, linkDialog, deleteComNode, dropGaOnCom, selectCom, openAssocDevice, dropComOnGa, dropComOnCom, copyKo, copyKoGa, pasteKo, koClipReason, koNodeOf, sendKoGa, unlinkKoGa };
+  return { projectChannelFunctions, projectLinks, undoWrap, undoLabel, jumpServer, afterServerUndo, adoptLoaded, adoptServerValues, afterLinks, linkGuard, redrawDevice, redrawDeviceOf, linkCom, unlinkCom, unlinkAll, linkDialog, deleteComNode, dropGaOnCom, selectCom, openAssocDevice, dropComOnGa, moveLinkCom, moveLinksCom, linkLinksCom, dropComOnCom, copyKo, copyKoGa, pasteKo, koClipReason, koNodeOf, sendKoGa, unlinkKoGa };
 }

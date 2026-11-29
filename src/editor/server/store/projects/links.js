@@ -128,7 +128,7 @@ export function createLinks(ctx) {
     return { label: comLabel({ number: c.number, text, fn: f.fn?.get(com) ?? c.fn }), bits: objectSizeBits(c.size), dpt: c.dpt || null };
   }
 
-  function planLinks(prj, p, d, comList, found, adoptDpt, modelOf = deviceModels(prj)) {
+  function planLinks(prj, p, d, comList, found, adoptDpt, modelOf = deviceModels(prj), mixedDpt = false) {
     const dptBits = new Map(listDpts(prj).map((x) => [x.id, x.bits]));
     const checks = [];
     for (const f of found) {
@@ -150,6 +150,9 @@ export function createLinks(ctx) {
     if (plan.error) throw new StoreError(409, plan.error.text, { code: plan.error.code }, plan.error.params);
     if (plan.confirm && adoptDpt !== true) {
       throw new StoreError(409, plan.confirm.text, { code: 'divergentSize', gas: plan.confirm.ids, gaTexts: plan.confirm.ids.map((id) => gaLabel(gaOf(p.groupAddresses, id).text, gaOf(p.groupAddresses, id).node.name)) });
+    }
+    if (plan.mixed && mixedDpt !== true) {
+      throw new StoreError(409, plan.mixed.text, { code: 'divergentMainType', gas: plan.mixed.ids, gaTexts: plan.mixed.ids.map((id) => gaLabel(gaOf(p.groupAddresses, id).text, gaOf(p.groupAddresses, id).node.name)) });
     }
     return plan;
   }
@@ -218,7 +221,7 @@ export function createLinks(ctx) {
     saveProject(p);
     return withStamp(prj, dev, { ...stateOf(r.d), dpts: r.dpts, ...keysOf(keys) });
   }
-  function linkIn(prj, p, dev, { com, coms, ga, gas, send, adoptDpt, fastAck } = {}, modelOf = undefined) {
+  function linkIn(prj, p, dev, { com, coms, ga, gas, send, adoptDpt, mixedDpt, fastAck } = {}, modelOf = undefined) {
     const d = findDevice(p, dev);
     const list = (v, one) => (v === undefined ? [one] : Array.isArray(v) && v.length && v.length <= 500 ? v : null);
     const comList = list(coms, com);
@@ -228,6 +231,7 @@ export function createLinks(ctx) {
     comList.forEach(checkComKey);
     if (send !== undefined && typeof send !== 'boolean') throw new StoreError(400, 'send muss ja oder nein sein.');
     if (adoptDpt !== undefined && typeof adoptDpt !== 'boolean') throw new StoreError(400, 'adoptDpt muss ja oder nein sein.');
+    if (mixedDpt !== undefined && typeof mixedDpt !== 'boolean') throw new StoreError(400, 'mixedDpt muss ja oder nein sein.');
     const found = gaList.map((id) => {
       const f = findGaOr404(p, id);
       if (f.level !== 'ga') throw new StoreError(400, 'Nur Gruppenadressen (nicht Haupt- oder Mittelgruppen) können verknüpft werden.');
@@ -240,7 +244,7 @@ export function createLinks(ctx) {
       const ok = known ? !!known.com.get(c) : app && Object.values(app.coms ?? {}).some((x) => x.oid === `${d.appId}_${c}`);
       if (!ok) throw new StoreError(404, 'Kommunikationsobjekt nicht gefunden.');
     }
-    const plan = planLinks(prj, p, d, comList, found, adoptDpt, modelOf);
+    const plan = planLinks(prj, p, d, comList, found, adoptDpt, modelOf, mixedDpt);
     const before = JSON.stringify(d.links ?? {});
     for (const f of found) for (const c of comList) addLink(d, c, f.node.id, { send: send === true });
     if (JSON.stringify(d.links ?? {}) !== before) resetLoaded(d, 'groups');
@@ -278,18 +282,19 @@ export function createLinks(ctx) {
     saveProject(p);
     return withStamp(prj, dev, { ...stateOf(r.d), dpts: r.dpts, ...keysOf(keys) });
   }
-  function moveIn(prj, p, dev, com, from, { to, adoptDpt } = {}, modelOf = undefined) {
+  function moveIn(prj, p, dev, com, from, { to, adoptDpt, mixedDpt } = {}, modelOf = undefined) {
     const d = findDevice(p, dev);
     checkComKey(com);
     if (!isId(from) || !isId(to)) throw new StoreError(400, 'Ungültige Kennung der Gruppenadresse.');
     if (adoptDpt !== undefined && typeof adoptDpt !== 'boolean') throw new StoreError(400, 'adoptDpt muss ja oder nein sein.');
+    if (mixedDpt !== undefined && typeof mixedDpt !== 'boolean') throw new StoreError(400, 'mixedDpt muss ja oder nein sein.');
     const list = d.links?.[com];
     if (!Array.isArray(list) || !list.includes(from)) throw new StoreError(404, 'Verknüpfung nicht gefunden.');
     const f = findGaOr404(p, to);
     if (f.level !== 'ga') throw new StoreError(400, 'Nur Gruppenadressen (nicht Haupt- oder Mittelgruppen) können verknüpft werden.');
     if (to === from) return { d, dpts: {}, ids: [] };
     if (list.includes(to)) throw new StoreError(409, 'Das Kommunikationsobjekt ist schon mit dieser Gruppenadresse verknüpft.', { code: 'exists' });
-    const plan = planLinks(prj, p, d, [com], [f], adoptDpt, modelOf);
+    const plan = planLinks(prj, p, d, [com], [f], adoptDpt, modelOf, mixedDpt);
     d.links = { ...d.links, [com]: list.map((g) => (g === from ? to : g)) };
     resetLoaded(d, 'groups');
     fastAckSlots(prj, p, modelOf ?? deviceModels(prj, p), [{ device: d.id, ga: from }, { device: d.id, ga: to, add: true }]);
@@ -302,9 +307,10 @@ export function createLinks(ctx) {
   }
 
   const BATCH_MAX = 500;
-  function batchLinks(prj, { ops, adoptDpt } = {}) {
+  function batchLinks(prj, { ops, adoptDpt, mixedDpt } = {}) {
     if (!Array.isArray(ops) || !ops.length || ops.length > BATCH_MAX) throw new StoreError(400, 'Ungültige Liste der Schritte.');
     if (adoptDpt !== undefined && typeof adoptDpt !== 'boolean') throw new StoreError(400, 'adoptDpt muss ja oder nein sein.');
+    if (mixedDpt !== undefined && typeof mixedDpt !== 'boolean') throw new StoreError(400, 'mixedDpt muss ja oder nein sein.');
     const p = readProject(prj);
     const modelOf = deviceModels(prj, p);
     const ids = new Set();
@@ -314,17 +320,18 @@ export function createLinks(ctx) {
       try {
         if (!o || typeof o !== 'object') throw new StoreError(400, 'Ungültiger Schritt.');
         const adopt = o.adoptDpt ?? adoptDpt;
+        const mixed = o.mixedDpt ?? mixedDpt;
         let r;
         if (o.op === 'unlink') {
           r = unlinkIn(p, o.device, o.com, o.ga, prj, modelOf);
           r.removed.forEach((g) => ids.add(g));
           step('unlink', o.device, r.d, { removed: r.removed });
         } else if (o.op === 'link') {
-          r = linkIn(prj, p, o.device, { com: o.com, coms: o.coms, ga: o.ga, gas: o.gas, send: o.send, adoptDpt: adopt, fastAck: o.fastAck }, modelOf);
+          r = linkIn(prj, p, o.device, { com: o.com, coms: o.coms, ga: o.ga, gas: o.gas, send: o.send, adoptDpt: adopt, mixedDpt: mixed, fastAck: o.fastAck }, modelOf);
           r.ids.forEach((g) => ids.add(g));
           step('link', o.device, r.d, { dpts: r.dpts });
         } else if (o.op === 'move') {
-          r = moveIn(prj, p, o.device, o.com, o.from, { to: o.to, adoptDpt: adopt }, modelOf);
+          r = moveIn(prj, p, o.device, o.com, o.from, { to: o.to, adoptDpt: adopt, mixedDpt: mixed }, modelOf);
           r.ids.forEach((g) => ids.add(g));
           step('move', o.device, r.d, { dpts: r.dpts });
         } else throw new StoreError(400, 'Unbekannter Schritt.');

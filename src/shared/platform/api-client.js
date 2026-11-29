@@ -89,7 +89,7 @@ export function workerTransport({ worker, base = globalThis.document?.baseURI ??
       if (stopped) throw transportError(Error, N_('Daten gelöscht'));
       const req = new Request(new URL(path, apiBase), { method, headers, body });
       const url = new URL(req.url);
-      const buf = await req.arrayBuffer();
+      const buf = typeof body === 'string' ? new TextEncoder().encode(body).buffer : body == null ? new ArrayBuffer(0) : await req.arrayBuffer();
       return new Promise((resolve, reject) => {
         const id = ++seq;
         pending.set(id, { resolve, reject });
@@ -368,12 +368,15 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
     for (const k of [...recent.keys()]) if (k === prjPath(prj) || k.startsWith(prjPath(prj) + '/')) recent.delete(k);
     releaseBlobs(prjPath(prj) + '/');
   };
-  const putHeaders = (base) => ({ 'Content-Type': 'application/json', ...(base !== undefined && { 'X-OpenKNX-Base': String(base) }) });
+  const putHeaders = (base, from, supersedes) => ({ 'Content-Type': 'application/json', ...(base !== undefined && { 'X-OpenKNX-Base': String(base) }),
+    ...(from && { 'X-OpenKNX-From': String(from) }), ...(supersedes?.length && { 'X-OpenKNX-Supersedes': supersedes.join(',') }) });
   const putError = async (r) => {
     let data = null;
     try { data = await r.json(); } catch { }
     return new ApiError(r.status, data?.error ?? t('Server-Antwort {status}', { status: r.status }), data);
   };
+  let freshN = 0;
+  const freshSeq = () => `${Date.now().toString(36)}${(freshN++).toString(36)}`;
   const stateOf = async (r) => {
     if (r.ok) return r.json();
     if (r.status === 404) return undefined;
@@ -395,11 +398,11 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
         },
       },
       state: {
-        async get() {
-          return stateOf(await req('GET', statePath));
+        async get(_pid, _appId, { fresh = false } = {}) {
+          return stateOf(await req('GET', fresh ? `${statePath}?fresh=${freshSeq()}` : statePath, fresh ? { cache: 'no-store' } : {}));
         },
-        async put(pid, appId, body, { keepalive = false, base, unlink, op } = {}) {
-          const r = await req('PUT', `${statePath}?appId=${enc(appId)}`, { headers: putHeaders(base), body: unlink ? JSON.stringify({ ...JSON.parse(body), unlink }) : body, keepalive, background: keepalive, ...(op && { op }) });
+        async put(pid, appId, body, { keepalive = false, base, unlink, op, from, supersedes } = {}) {
+          const r = await req('PUT', `${statePath}?appId=${enc(appId)}`, { headers: putHeaders(base, from, supersedes), body: unlink ? JSON.stringify({ ...JSON.parse(body), unlink }) : body, keepalive, background: keepalive, ...(op && { op }) });
           if (!r.ok) throw await putError(r);
           return r.json();
         },
@@ -609,11 +612,11 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
       },
     },
     state: {
-      async get(pid, appId) {
-        return stateOf(await req('GET', appPath('state', pid, appId)));
+      async get(pid, appId, { fresh = false } = {}) {
+        return stateOf(await req('GET', fresh ? `${appPath('state', pid, appId)}?fresh=${freshSeq()}` : appPath('state', pid, appId), fresh ? { cache: 'no-store' } : {}));
       },
-      async put(pid, appId, body, { keepalive = false, base } = {}) {
-        const r = await req('PUT', appPath('state', pid, appId), { headers: putHeaders(base), body, keepalive, background: keepalive });
+      async put(pid, appId, body, { keepalive = false, base, from, supersedes } = {}) {
+        const r = await req('PUT', appPath('state', pid, appId), { headers: putHeaders(base, from, supersedes), body, keepalive, background: keepalive });
         if (!r.ok) throw await putError(r);
         return r.json();
       },
@@ -985,11 +988,11 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
         reconstruct: (prj, dev, { image, parts, charset, params }) => call('POST', prjPath(prj, `/devices/${enc(dev)}/reconstruct`), { image, ...(parts && { parts }), ...(charset && { charset }), ...(typeof params === 'boolean' && { params }) }),
         duplicate: async (prj, dev, data = {}) => shownDevices(prj, await call('POST', prjPath(prj, `/devices/${enc(dev)}/duplicate`), data)),
         channels: (prj, dev) => call('GET', prjPath(prj, `/devices/${enc(dev)}/channels`)),
-        link: (prj, dev, { com, coms, ga, gas, send, adoptDpt }) => call('POST', prjPath(prj, `/devices/${enc(dev)}/links`), {
-          ...(coms ? { coms } : { com }), ...(gas ? { gas } : { ga }), ...(send !== undefined && { send }), ...(adoptDpt !== undefined && { adoptDpt }),
+        link: (prj, dev, { com, coms, ga, gas, send, adoptDpt, mixedDpt }) => call('POST', prjPath(prj, `/devices/${enc(dev)}/links`), {
+          ...(coms ? { coms } : { com }), ...(gas ? { gas } : { ga }), ...(send !== undefined && { send }), ...(adoptDpt !== undefined && { adoptDpt }), ...(mixedDpt !== undefined && { mixedDpt }),
         }),
-        moveLink: (prj, dev, com, ga, { to, adoptDpt }) => call('PATCH', prjPath(prj, `/devices/${enc(dev)}/links/${enc(com)}/${enc(ga)}`), { to, ...(adoptDpt && { adoptDpt: true }) }),
-        batchLinks: (prj, ops, { adoptDpt } = {}) => call('POST', prjPath(prj, '/links/batch'), { ops, ...(adoptDpt && { adoptDpt: true }) }),
+        moveLink: (prj, dev, com, ga, { to, adoptDpt, mixedDpt }) => call('PATCH', prjPath(prj, `/devices/${enc(dev)}/links/${enc(com)}/${enc(ga)}`), { to, ...(adoptDpt && { adoptDpt: true }), ...(mixedDpt && { mixedDpt: true }) }),
+        batchLinks: (prj, ops, { adoptDpt, mixedDpt } = {}) => call('POST', prjPath(prj, '/links/batch'), { ops, ...(adoptDpt && { adoptDpt: true }), ...(mixedDpt && { mixedDpt: true }) }),
         unlink: (prj, dev, com, ga) => call('DELETE', prjPath(prj, `/devices/${enc(dev)}/links/${enc(com)}${ga === undefined ? '' : `/${enc(ga)}`}`)),
         updateCom: (prj, dev, ref, data) => call('PATCH', prjPath(prj, `/devices/${enc(dev)}/coms/${enc(ref)}`), data),
         undoState: (prj, dev, parts, options) => {

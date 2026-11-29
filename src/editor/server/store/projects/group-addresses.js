@@ -1,8 +1,10 @@
 
 import { removeFunctionRefsTo } from '../../../../shared/core/functions.js';
-import { allGaIds, associationRows, convertGaStyle, DPT_RE, GA_LEVELS, GA_STYLES, gaLengths, gaNumber, gaOf, gaSecurity, gaStyleOf, gaSubMax, gaSubtreeIds, gaText, nextFree, removeLinksTo, SECURITY, walkGa } from '../../../../shared/core/group-addresses.js';
+import { allGaIds, associationRows, convertGaStyle, DPT_RE, GA_LEVELS, GA_STYLES, gaLengths, gaLinkedBits, gaLinkedDpts, gaNumber, gaOf, gaSecurity, gaStyleOf, gaSubMax, gaSubtreeIds, gaText, nextFree, removeLinksTo, SECURITY, walkGa } from '../../../../shared/core/group-addresses.js';
 import { FREE_NAMES, FreeError, freeFind, freeRoots, insertGa, insertRange, moveNode, removeNode, renumberGa, resizeRange, validAddress, validRangeNumbers } from '../../../../shared/core/group-free.js';
 import { N_ } from '../../../../shared/core/i18n.js';
+import { gaLabel, LINK_TEXTS, mainTypeDiffers } from '../../../../shared/core/link-rules.js';
+import { dptFitsBits } from '../../../../shared/core/dpt-spec.js';
 import { tunnelsOf } from '../../../../shared/core/tunnels.js';
 import { cleanParsed, gaAddressText, GA_IMPORT_TEXTS, planGaImport } from '../../../core/ga-import.js';
 import { isId, NAME_MAX, newId, StoreError } from './base.js';
@@ -30,6 +32,21 @@ export function createGroupAddresses(ctx) {
       ga: N_('Ungültige Adresse der Gruppenadresse (0–{max}).') }[level];
     if (!Number.isInteger(n) || n < 0 || n > max) throw new StoreError(400, text, {}, { max });
     return n;
+  }
+  const BAD_DPT_SIZE = N_('Der Datentyp „{dpt}“ passt nicht zur Objektgröße der verknüpften Kommunikationsobjekte ({bits} Bit).');
+  function requireDptFits(prj, p, id, dpt, current) {
+    if (!dpt || dpt === current) return;
+    const bits = gaLinkedBits(p, id, associationModels(prj));
+    if (bits == null) return;
+    const dptBits = new Map(listDpts(prj).map((x) => [x.id, x.bits]));
+    if (!dptFitsBits(dpt, bits, dptBits)) throw new StoreError(409, BAD_DPT_SIZE, { code: 'dptSize' }, { dpt, bits });
+  }
+  function requireMainConfirm(prj, p, id, dpt, current, mixedDpt) {
+    if (mixedDpt !== undefined && typeof mixedDpt !== 'boolean') throw new StoreError(400, 'mixedDpt muss ja oder nein sein.');
+    if (!dpt || dpt === current || mixedDpt === true) return;
+    if (!mainTypeDiffers(dpt, gaLinkedDpts(p, id, associationModels(prj)))) return;
+    const f = gaOf(p.groupAddresses, id);
+    throw new StoreError(409, LINK_TEXTS.mixedMainTypes, { code: 'divergentMainType', gas: [id], gaTexts: [gaLabel(f.text, f.node.name)] });
   }
   function gaFields(level, { dpt, central, security }, p = null, current = undefined) {
     const f = {};
@@ -193,7 +210,7 @@ export function createGroupAddresses(ctx) {
     return node;
   }
 
-  function updateFreeNode(p, id, { name, description, address, dpt, central, security, comment, unfiltered, start, end, parent } = {}) {
+  function updateFreeNode(prj, p, id, { name, description, address, dpt, central, security, comment, unfiltered, start, end, parent, mixedDpt } = {}) {
     const tree = p.groupAddresses;
     requireFreeMapped(tree);
     findGaOr404(p, id);
@@ -204,6 +221,7 @@ export function createGroupAddresses(ctx) {
     else if (start !== undefined || end !== undefined) throw new StoreError(400, 'Start und Ende gibt es nur an Gruppenbereichen.');
     if (!isGa && address !== undefined) throw new StoreError(400, 'Die Adresse gibt es nur an Gruppenadressen – ein Gruppenbereich hat Start und Ende.');
     const f = { name: checkName(name, false), description: checkText(description), ...(isGa ? gaFields('ga', { dpt, central, security }, p, found.node.security) : {}), comment: checkComment(comment), unfiltered };
+    if (isGa) { requireDptFits(prj, p, id, f.dpt, found.node.dpt); requireMainConfirm(prj, p, id, f.dpt, found.node.dpt, mixedDpt); }
     const [a, b] = checkFreeNumbers(start, end);
     const to = freeNumber(address, validAddress, BAD_FREE_ADDRESS);
     let target;
@@ -239,14 +257,15 @@ export function createGroupAddresses(ctx) {
   }
 
   function updateGroupAddress(prj, id, input = {}) {
-    const { name, description, address, dpt, central, security, comment, unfiltered } = input;
+    const { name, description, address, dpt, central, security, comment, unfiltered, mixedDpt } = input;
     const p = readProject(prj);
-    if (gaStyleOf(p.groupAddresses) === 'Free') return updateFreeNode(p, id, input);
+    if (gaStyleOf(p.groupAddresses) === 'Free') return updateFreeNode(prj, p, id, input);
     if (input.parent !== undefined || input.start !== undefined || input.end !== undefined) throw new StoreError(400, 'Verschieben und Bereichsgrenzen gibt es nur in der freien Gruppenadressansicht.');
     const { level, node, main, middle } = findGaOr404(p, id);
     const two = gaStyleOf(p.groupAddresses) === 'TwoLevel';
     if (unfiltered !== undefined && typeof unfiltered !== 'boolean') throw new StoreError(400, 'Weiterleiten (Veraltet) muss ja oder nein sein.');
     const f = { name: checkName(name, false), description: checkText(description), ...gaFields(level, { dpt, central, security }, p, node.security), comment: checkComment(comment), unfiltered };
+    if (level === 'ga') { requireDptFits(prj, p, id, f.dpt, node.dpt); requireMainConfirm(prj, p, id, f.dpt, node.dpt, mixedDpt); }
     const to = checkGaAddress(address, level, p.groupAddresses);
     let moved = false;
     const list = level === 'main' ? p.groupAddresses.mains : level === 'middle' ? main.middles : (middle ?? main).addresses;

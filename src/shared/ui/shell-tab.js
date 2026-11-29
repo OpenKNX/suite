@@ -24,10 +24,10 @@ export function createShellTab({ key, icon, title, tip, active = false, cls = ''
   if (onClick) b.addEventListener('click', (e) => onClick(e));
   if (onClose) {
     const x = el('button', 'shell-tab-close', { type: 'button', title: t('Schließen') });
-    x.addEventListener('click', (e) => { e.stopPropagation(); onClose(); });
+    x.addEventListener('click', (e) => { e.stopPropagation(); onClose(x); });
     b.append(x);
     b.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });
-    b.addEventListener('auxclick', (e) => { if (e.button !== 1) return; e.preventDefault(); e.stopPropagation(); onClose(); });
+    b.addEventListener('auxclick', (e) => { if (e.button !== 1) return; e.preventDefault(); e.stopPropagation(); onClose(x); });
   }
   return b;
 }

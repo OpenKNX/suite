@@ -337,12 +337,24 @@ export function associationRows(project, gaId, modelOf, links = associations(pro
   return out.map(({ address: _a, ...rest }) => rest);
 }
 
+export function gaLinkedBits(project, gaId, modelOf) {
+  const links = associations(project, gaId);
+  if (!links.length) return null;
+  return associationRows(project, gaId, modelOf, links).map((r) => objectSizeBits(r.size)).find((b) => Number.isFinite(b) && b > 0) ?? null;
+}
+
+export function gaLinkedDpts(project, gaId, modelOf) {
+  const links = associations(project, gaId);
+  if (!links.length) return [];
+  return associationRows(project, gaId, modelOf, links).map((r) => r.dpt).filter(Boolean);
+}
+
 export function gaLengths(project, modelOf) {
   const index = associationIndex(project);
   const out = {};
   if (!index.size) return out;
   walkGa(project?.groupAddresses, (n, level) => {
-    if (level !== 'ga' || n.dpt || !index.has(n.id)) return;
+    if (level !== 'ga' || !index.has(n.id)) return;
     const bits = associationRows(project, n.id, modelOf, index.get(n.id)).map((r) => objectSizeBits(r.size)).find((b) => Number.isFinite(b) && b > 0);
     if (bits) out[n.id] = bits;
   });

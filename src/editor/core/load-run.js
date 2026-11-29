@@ -813,10 +813,11 @@ export async function runProcedure(steps, session, options = {}) {
   const c = {
     session, T, wait, signal, plan, tables, beforeConnect: typeof beforeConnect === 'function' ? beforeConnect : null, assocFormat: null, assocAsked: false, values, m112ControlLength, lsmVia, verifyAuto: verifyMode !== false, memExt: expect.memoryExt === true, part, readDiff: readDiff === true, loadedImage, prefer, planArgs, preferState: null, work: null, workBase: 0, workRatio: 0, inner: 0, family: null, mask: null, way: null,
     vars: { EnableSegmentWrite: plan.autoSegmentWrite },
-    located: new Map(), objCache: newObjectCache(), preLocated: false, extDesc: new Map(), pdtCache: new Map(), propTypes: propertyTypes, propExt: expect.propertyExt === true, errorMap: [], diffObjects: new Set(), saved: new Map(), mcbBefore: new Map(), mcbPre: new Map(), baseSame: new Map(), fillObjects: new Set(), written: new Map(), touched: new Set(),
+    located: new Map(), objCache: newObjectCache(), preLocated: false, extDesc: new Map(), pdtCache: new Map(), propTypes: propertyTypes, propExt: expect.propertyExt === true, errorMap: [], diffObjects: new Set(), saved: new Map(), mcbBefore: new Map(), mcbPre: new Map(), mcbStamp: new Map(), koBase: new Map(), koRewritten: new Set(), koObjects: openKnxKoObjects(steps), baseSame: new Map(), fillObjects: new Set(), written: new Map(), touched: new Set(),
     sec, apduRetryPossible: options.apduRetryPossible !== false, deviceApdu: options.deviceApdu ?? null, apduDevice: null, apduAssumed: null, images: [], ignored: [], issues: [...plan.issues], bytes: 0, wrote: false, unloaded: false, lsmSeen: new Map(), completedLsm: new Set(), restarted: false, executed: 0, skipped: 0, current: null,
   };
   const emit = (e) => { try { progress({ ...e, count: plan.entries.length, bytes: { done: c.bytes, total: plan.plannedBytes }, work: workState(c) }); } catch { } };
+  c.handlerOpts = { expect, expectMask, wayApdu, differential, verifyMode, authorize, m112ControlLength, emit };
   try {
     if (expectMask !== null) familyChecks(c, expectMask, expect);
     if (expect.securityCheck === true && !sec && !plan.entries.every((x) => x.skip)) await verifySecurityMode(c);
@@ -1594,10 +1595,16 @@ async function loadImagePropAll(c, e) {
     if (!mcb) { c.issues.push({ code: 'noMcb', index: e.index, object }); return; }
     const w = c.written.get(object);
     const rec1 = { object, pid: s.PropId, mcb, bytes: Uint8Array.from(mcb.flatMap((x) => [...u32(x.size), x.ctl, x.access, ...u16(x.crc)])) };
-    if (w && w.offset === 0) {
+    const wider = w && mcb.length === 1 && mcb[0].size > Math.max(c.allocSize?.get(object) ?? 0, w.data.length);
+    if (w && w.offset === 0 && !wider && !c.partialOnly?.has(object)) {
       rec1.crcExpected = crc16Mcb(w.data);
       rec1.crcOk = mcb.length === 1 && mcb[0].size === w.data.length && mcb[0].crc === rec1.crcExpected;
       if (!rec1.crcOk && mcb.length > 1) rec1.crcOk = true;
+      if (!rec1.crcOk && c.diffObjects.has(object) && c.koObjects.has(object) && !c.koRewritten.has(object)) {
+        c.issues.push({ code: 'openknxKoRewrite', index: e.index, object, expected: rec1.crcExpected, found: mcb[0]?.crc ?? null });
+        await rewriteKoTable(c, object);
+        return loadImagePropAll(c, e);
+      }
       if (!rec1.crcOk) c.issues.push({ code: 'crcMismatch', index: e.index, object, expected: rec1.crcExpected, found: mcb[0]?.crc ?? null });
       if (!rec1.crcOk && c.diffObjects.has(object)) { c.unloaded = true; fail('crcMismatch', { object, expected: rec1.crcExpected, found: mcb[0]?.crc ?? null }); }
     }
@@ -1894,6 +1901,7 @@ const HANDLERS = {
     c.wrote = true;
     await lsmEvent(c, lsm, rec(EV.alc, 0x0b, ...u32(e.size), s.Mode ?? 0, s.Fill ?? 0), [LSM.loading]);
     for (const k of fillKeys(c, e)) { if ((s.Mode ?? 0) === 1) c.fillObjects.add(k); else c.fillObjects.delete(k); }
+    (c.allocSize ??= new Map()).set(lsm, e.size);
   },
   async TaskSegment(c, e, o) {
     const lsm = lsmKey(c, e);
@@ -1962,13 +1970,29 @@ const HANDLERS = {
       if (objectKnownWhole(c, e, filled)) c.diffObjects.add(object);
       return;
     }
-    const known = !filled && c.part && offset === 0 && before && before.state === LSM.loaded && mayDifferential(o, c, s, object) ? knownDiff(c, object, before, e.data) : null;
+    let known = !filled && c.part && offset === 0 && before && before.state === LSM.loaded && mayDifferential(o, c, s, object) ? knownDiff(c, object, before, e) : null;
+    let koTable = false;
+    if (!known && !filled && c.part && offset === 0 && s.placeholder?.kind === 'tableData' && c.koObjects.has(object) && c.mcbStamp.has(object) && !c.koRewritten.has(object)) {
+      const was = c.koBase.get(object);
+      if (!Number.isInteger(was) || was === 0 || was !== base) c.issues.push({ code: 'openknxKoMoved', object, before: Number.isInteger(was) ? was : null, after: base });
+      else {
+        const why = {};
+        known = knownDiff(c, object, c.mcbStamp.get(object), e, why);
+        koTable = !!known;
+        if (known) c.issues.push({ code: 'openknxKoDiff', object });
+        else c.issues.push({ code: 'openknxKoFull', object, reason: why.reason ?? 'stampMismatch' });
+      }
+    } else if (!known && !filled && c.part && offset === 0 && s.placeholder?.kind === 'tableData' && c.koObjects.has(object) && !c.mcbStamp.has(object) && !c.koRewritten.has(object)) {
+      c.issues.push({ code: 'openknxKoFull', object, reason: 'noMcb' });
+    }
     if (known) {
       c.unloaded = true;
-      const d = await writeKnownDiff(c, e, base, known, o);
+      const d = await writeKnownDiff(c, e, base, known.spans, o);
       c.written.set(object, { offset, data: e.data });
       c.issues.push({ code: 'loadedImageDiff', index: e.index, object, size: e.data.length, written: d });
-      c.diffObjects.add(object);
+      const size = c.allocSize?.get(object) ?? e.data.length;
+      if (known.exact && (koTable || (size === e.data.length && before.entries.length === 1 && before.entries[0].size === e.data.length))) c.diffObjects.add(object);
+      if (!known.exact) (c.partialOnly ??= new Set()).add(object); else c.partialOnly?.delete(object);
       return;
     }
     if (!filled && mayDifferential(o, c, s, object) && before && before.state === LSM.loaded && before.entries.length === 1 && offset === 0
@@ -2390,6 +2414,12 @@ async function partialImageStamp(c) {
     try {
       const mcb = await readMcbStep(c, s, object);
       if (mcb) c.mcbPre.set(object, { entries: mcb, start: s.StartElement ?? 1 });
+      if (mcb && c.koObjects.has(object) && (s.StartElement ?? 1) === 1) {
+        c.mcbStamp.set(object, { entries: mcb, state: LSM.loaded });
+        let b = null;
+        try { b = await c.session.readProp(PID.base, object); } catch (err) { if (c.session.isClosed() || !(err instanceof ProgModeError && err.code === 'noReply')) throw err; }
+        c.koBase.set(object, b && b.length >= 2 ? b.reduce((n, x) => n * 256 + x, 0) : null);
+      }
     } catch (err) { if (c.session.isClosed() || !(err instanceof ProgModeError && err.code === 'noReply')) throw err; }
   }
 }
@@ -2495,27 +2525,70 @@ function objectKnownWhole(c, e, filled) {
   return s.placeholder?.kind === 'tableData';
 }
 
-function knownDiff(c, object, before, data) {
-  const block = c.loadedImage?.blocks?.find((b) => b.obj === object);
-  if (!block || block.complete === false || (block.offset ?? 0) !== 0 || block.data.length !== data.length || before.entries.length !== 1) return null;
-  const crc = crc16Mcb(block.data);
-  const sum = c.loadedImage?.checkSums?.find((x) => x.obj === object)?.entries?.[0]?.crc;
-  if (before.entries[0].size !== block.data.length || before.entries[0].crc !== crc || (sum !== undefined && sum !== crc)) return null;
+function knownDiff(c, object, before, e, why = null) {
+  const data = e.data;
+  const blocks = (c.loadedImage?.blocks ?? []).filter((b) => b && b.obj === object && b.space !== 'mem' && b.data?.length > 0);
+  if (!blocks.length) { if (why) why.reason = c.loadedImage ? 'noObject' : 'noStand'; return null; }
+  const val = new Int16Array(data.length).fill(-1);
+  for (const b of blocks) {
+    const at0 = b.offset ?? 0;
+    for (let j = 0; j < b.data.length; j++) {
+      const i = at0 + j;
+      if (i >= 0 && i < data.length && (b.mask ? b.mask[j] === 0xff : b.complete !== false)) val[i] = b.data[j];
+    }
+  }
+  const whole = val.every((x) => x >= 0);
+  const entries = Array.isArray(before?.entries) ? before.entries : [];
+  const one = entries.length === 1 ? entries[0] : null;
+  const crcOfKnown = () => crc16Mcb(Uint8Array.from(val));
+  const sums = c.loadedImage?.checkSums?.find((x) => x.obj === object)?.entries ?? null;
+  const bad = (reason) => { if (why) why.reason = reason; return null; };
+  if (sums?.length) {
+    if (entries.length !== sums.length || !entries.every((x, i) => x.crc === sums[i]?.crc)) return bad('stampMismatch');
+    if (whole && one && one.size === data.length && one.crc !== crcOfKnown()) return bad('stampMismatch');
+  } else if (!whole || !one || one.size !== data.length || one.crc !== crcOfKnown()) return bad('noObject');
+  const segments = Array.isArray(c.planArgs?.image) ? c.planArgs.image : c.planArgs?.image?.segments ?? [];
+  const seg = segments.find((x) => x.kind === 'RelativeSegment' && x.lsm === object && x.bytes && (x.offset ?? 0) === 0);
+  const param = seg?.paramOctets && seg.paramOctets.length >= data.length ? seg.paramOctets : null;
+  const same = (i) => val[i] === data[i];
   const chunk = Math.max(1, c.session.limits().write.memx > c.session.limits().write.mem ? c.session.limits().write.memx : c.session.limits().write.mem);
   const spans = [];
-  for (let at = 0; at < data.length; at += chunk) {
-    const n = Math.min(chunk, data.length - at);
-    let first = -1;
-    let last = -1;
-    for (let i = 0; i < n; i++) if (block.data[at + i] !== data[at + i]) { if (first < 0) first = i; last = i; }
-    if (first >= 0) spans.push([at + first, at + last + 1]);
+  for (const [from, to] of e.runs ?? [[0, data.length]]) {
+    for (let at = Math.floor(from / chunk) * chunk; at < to; at += chunk) {
+      const a = Math.max(from, at);
+      const b = Math.min(to, at + chunk);
+      let first = -1;
+      let last = -1;
+      for (let i = a; i < b; i++) {
+        if (same(i)) continue;
+        if (!param || param[i]) { if (first < 0) first = i; last = i; } else if (first >= 0) { spans.push([first, last + 1]); first = -1; }
+      }
+      if (first >= 0) spans.push([first, last + 1]);
+    }
   }
-  return spans;
+  const written = new Uint8Array(data.length);
+  for (const [a, b] of spans) written.fill(1, a, b);
+  const exact = data.every((x, i) => written[i] === 1 || same(i));
+  return { spans, exact };
 }
 async function writeKnownDiff(c, e, base, spans, o) {
   if (!spans.length) { c.skipped++; return 0; }
   await writeData(c, { ...e, runs: spans }, base, e.data, { verify: verifyOf(c, e.step), space: null, emit: o.emit, noDiff: true });
   return runBytes(spans, e.data.length);
+}
+
+async function rewriteKoTable(c, object) {
+  c.koRewritten.add(object);
+  c.partialOnly?.delete(object);
+  const mine = (x) => { const t = x.step.object ?? x.step.target; return t && (t.index ?? t.lsm) === object; };
+  const list = c.plan.entries.filter((x) => !x.skip && ['Unload', 'Load', 'RelSegment', 'WriteRelMem', 'LoadCompleted'].includes(x.op) && mine(x));
+  for (const x of list) await HANDLERS[x.op](c, x, c.handlerOpts);
+}
+
+function openKnxKoObjects(steps) {
+  const out = new Set();
+  for (const s of steps ?? []) if (s?.inserted === 'openknxKoImage' && s.op === 'LoadImageProp' && Number.isInteger(s.object?.index ?? s.ObjIdx)) out.add(s.object?.index ?? s.ObjIdx);
+  return out;
 }
 
 function mayDifferential(o, c, step, object) {

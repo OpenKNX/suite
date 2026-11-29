@@ -24,7 +24,7 @@ const PRODUCTS_KEYS = ['manifest', 'comment'];
 const INTERFACE_KEYS = ['host', 'port', 'line', 'ia', 'tunnels', 'maxApdu', 'name', 'comment'];
 const LINE_KEYS = ['id', 'segments', 'medium', 'media', 'domain', 'comment'];
 const COUPLER_KEYS = ['id', 'kind', 'mask', 'product', 'ia', 'serial', 'fdsk', 'tunnels', 'endpoint', 'preload', 'gas', 'segments', 'line', 'style', 'couplerType', 'maxApdu', 'cell', 'rfTranslation', 'comment'];
-const DEVICE_KEYS = ['id', 'line', 'segment', 'mask', 'product', 'serial', 'fdsk', 'ia', 'projectIa', 'preload', 'tunnels', 'endpoint', 'maxApdu', 'unidirectional', 'functionTest', 'retransmitter', 'cell', 'serialTable', 'groupAddressing', 'comment'];
+const DEVICE_KEYS = ['id', 'line', 'segment', 'mask', 'product', 'serial', 'fdsk', 'ia', 'projectIa', 'preload', 'tunnels', 'endpoint', 'maxApdu', 'unidirectional', 'functionTest', 'retransmitter', 'cell', 'serialTable', 'groupAddressing', 'switches', 'comment'];
 const RF_TRANSLATION_KEYS = ['number', 'entries', 'comment'];
 const RF_ENTRY_KEYS = ['serial', 'bank', 'index', 'comment'];
 export const GROUP_ADDRESSING = ['domain', 'serial'];
@@ -116,6 +116,65 @@ function serialTableField(obj, base, e) {
     if (hex === null || !serialUsable(hex)) { e(`${path}[${k}]`, N_('Die Seriennummer „{value}“ muss aus 12 Hexziffern bestehen (nicht nur 0 bzw. F)'), { value: String(x) }); ok = false; return; }
     if (out.includes(hex)) { e(`${path}[${k}]`, N_('Die Seriennummer {serial} steht doppelt in der Seriennummertabelle'), { serial: hex }); ok = false; return; }
     out.push(hex);
+  });
+  return ok ? out : undefined;
+}
+
+const SWITCH_KEYS = ['heapBase', 'mcbCtlValid', 'mcbCrcInvalid', 'mcbWrite', 'mcbRegion', 'allocBase', 'mcbAccess', 'mcbExtra'];
+const SWITCH_ADDR_MAX = 0xffffff;
+const SWITCH_REGION_MAX = 0x1000000;
+const isOctets = (v) => Array.isArray(v) && v.every((b) => isInt(b, 0, 255));
+
+function switchesField(obj, base, e) {
+  const v = obj.switches;
+  if (v === undefined || v === null) return null;
+  const path = `${base}.switches`;
+  if (!isObject(v)) { e(path, N_('Muss ein Objekt sein')); return undefined; }
+  unknownKeys(v, SWITCH_KEYS, path, e);
+  const out = {};
+  let ok = true;
+  const bad = (p, text, params) => { e(p, text, params); ok = false; };
+  const scalar = (key, min, max) => {
+    if (v[key] === undefined || v[key] === null) return;
+    if (isInt(v[key], min, max)) out[key] = v[key]; else bad(`${path}.${key}`, N_('Muss eine ganze Zahl von {min} bis {max} sein'), { min, max });
+  };
+  scalar('heapBase', 0, SWITCH_ADDR_MAX); scalar('mcbCtlValid', 0, 255); scalar('mcbCrcInvalid', 0, 0xffff);
+  if (v.mcbWrite !== undefined && v.mcbWrite !== null) { if (typeof v.mcbWrite === 'boolean') out.mcbWrite = v.mcbWrite; else bad(`${path}.mcbWrite`, N_('Muss true oder false sein')); }
+  const perLsm = (key, each) => {
+    const m = v[key];
+    if (m === undefined || m === null) return;
+    const p = `${path}.${key}`;
+    if (!isObject(m)) { bad(p, N_('Muss ein Objekt sein')); return; }
+    const res = {};
+    for (const [k, x] of Object.entries(m)) {
+      if (!/^\d+$/.test(k) || !isInt(Number(k), 1, 255)) { bad(`${p}.${k}`, N_('Die LSM-Kennung muss eine ganze Zahl von {min} bis {max} sein'), { min: 1, max: 255 }); continue; }
+      const r = each(x, `${p}.${k}`);
+      if (r !== undefined) res[k] = r;
+    }
+    out[key] = res;
+  };
+  perLsm('allocBase', (x, p) => (isInt(x, 0, SWITCH_ADDR_MAX) ? x : void bad(p, N_('Muss eine ganze Zahl von {min} bis {max} sein'), { min: 0, max: SWITCH_ADDR_MAX })));
+  perLsm('mcbAccess', (x, p) => (isInt(x, 0, 255) ? x : void bad(p, N_('Muss eine ganze Zahl von {min} bis {max} sein'), { min: 0, max: 255 })));
+  perLsm('mcbRegion', (x, p) => {
+    if (!isObject(x)) return void bad(p, N_('Muss ein Objekt sein'));
+    unknownKeys(x, ['size', 'tail'], p, e);
+    if (!isInt(x.size, 1, SWITCH_REGION_MAX)) return void bad(`${p}.size`, N_('Muss eine ganze Zahl von {min} bis {max} sein'), { min: 1, max: SWITCH_REGION_MAX });
+    if (x.tail !== undefined && x.tail !== null && !isOctets(x.tail)) return void bad(`${p}.tail`, N_('Muss eine Liste von Oktetten (0 bis 255) sein'));
+    return { size: x.size, ...(x.tail ? { tail: x.tail } : {}) };
+  });
+  perLsm('mcbExtra', (x, p) => {
+    if (!Array.isArray(x)) return void bad(p, N_('Muss eine Liste sein'));
+    const list = [];
+    x.forEach((y, i) => {
+      const q = `${p}[${i}]`;
+      if (!isObject(y)) return void bad(q, N_('Muss ein Objekt sein'));
+      unknownKeys(y, ['size', 'data', 'access', 'crcCtl', 'at'], q, e);
+      if (!isInt(y.size, 1, SWITCH_REGION_MAX)) return void bad(`${q}.size`, N_('Muss eine ganze Zahl von {min} bis {max} sein'), { min: 1, max: SWITCH_REGION_MAX });
+      if (y.data !== undefined && y.data !== null && !isOctets(y.data)) return void bad(`${q}.data`, N_('Muss eine Liste von Oktetten (0 bis 255) sein'));
+      for (const [key, max] of [['access', 255], ['crcCtl', 255], ['at', 255]]) if (y[key] !== undefined && y[key] !== null && !isInt(y[key], 0, max)) return void bad(`${q}.${key}`, N_('Muss eine ganze Zahl von {min} bis {max} sein'), { min: 0, max });
+      list.push(Object.fromEntries(Object.entries(y).filter(([, w]) => w !== null && w !== undefined)));
+    });
+    return list;
   });
   return ok ? out : undefined;
 }
@@ -377,10 +436,11 @@ function parseDevices(raw, e) {
     let retransmitter = null;
     if (d.retransmitter !== undefined && d.retransmitter !== null) { if (typeof d.retransmitter === 'boolean') retransmitter = d.retransmitter; else e(`${base}.retransmitter`, N_('Muss true oder false sein')); }
     const serialTable = serialTableField(d, base, e);
+    const switches = switchesField(d, base, e);
     const groupAddressing = enumField(d, 'groupAddressing', GROUP_ADDRESSING, base, e, null);
     return {
       unidirectional, ...(retransmitter !== null ? { retransmitter } : {}), ...optCells(d, base, e), ...(functionTest ? { functionTest } : {}),
-      ...(serialTable ? { serialTable } : {}), ...(groupAddressing ? { groupAddressing } : {}),
+      ...(serialTable ? { serialTable } : {}), ...(switches ? { switches } : {}), ...(groupAddressing ? { groupAddressing } : {}),
       id: idField(d, base, e, null), line: lineField(d, 'line', base, e, { required: true }), segment, mask, product, serial: serialField(d, base, e), fdsk: fdskField(d, base, e),
       maxApdu: legacyEndpointApdu(apduField(d, base, e), d.endpoint), ia: iaField(d, 'ia', base, e, { allowNull: true }), projectIa: iaField(d, 'projectIa', base, e, { allowNull: true }), preload: enumField(d, 'preload', PRELOADS, base, e, 'factory'),
       endpoint: parseEndpoint(d.endpoint, base, e), tunnelsGiven: d.tunnels !== undefined && d.tunnels !== null,

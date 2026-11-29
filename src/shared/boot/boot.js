@@ -28,11 +28,12 @@ import { deviceCharset } from '../ui/settings-view.js';
 import { createTabFit } from '../ui/tab-fit.js';
 import { createSplitter } from '../ui/splitter.js';
 import { installRegionMark } from '../ui/region-mark.js';
+import { installOverlayScrollbars } from '../ui/overlay-scrollbar.js';
 import { createSplitPane, loadSplitOn, saveSplitOn, loadSplitDir, saveSplitDir } from '../ui/split-view.js';
 import { createSplitButton } from '../ui/split-button.js';
 import { createAppConfig, appSettings, appView } from '../platform/app-config.js';
 import { useSettings, currentSettings } from '../platform/settings.js';
-import { viewStorage } from '../platform/view-storage.js';
+import { viewStorage, handoverKeyOf, HANDOVER_PREFIX } from '../platform/view-storage.js';
 import { createTree } from '../ui/tree.js';
 import { setUiLang, translatePage, t, tn, locale } from '../ui/i18n.js';
 import { N_, uiLangForLang, uiLangOf } from '../core/i18n.js';
@@ -168,6 +169,9 @@ async function start(spec, settings, preloaded = null) {
   serverBoot(ctx).then((sb) => linkSuiteHome({ suite: sb.suite })).catch(() => {});
 
   ctx.S = newState();
+  try { ctx.session = window.sessionStorage ?? null; } catch { ctx.session = null; }
+  ctx.sessionScope = handoverKeyOf(window).slice(HANDOVER_PREFIX.length);
+  if (window.__OPENKNX_TEST__ && Number.isFinite(window.__OPENKNX_VALUES_WAIT_MS)) ctx.valuesWaitMs = window.__OPENKNX_VALUES_WAIT_MS;
 
   Object.assign(ctx,
     createDeviceState(ctx),
@@ -195,14 +199,14 @@ async function start(spec, settings, preloaded = null) {
       onManage: () => { ctx.settingsArea = 'connections'; if (location.hash === '#/settings/connections') ctx.route(); else location.hash = '#/settings/connections'; },
     });
   }
-  const { loadApp, render, renderHelpPane, renderProps, route, saveState, setStatus } = ctx;
+  const { loadApp, render, renderHelpPane, renderProps, route, setStatus } = ctx;
   viewStorage().setReporter?.((text) => setStatus(t(text), true));
 
   ctx.appMenu = createAppContextMenu({ onStatus: (msg, err) => setStatus(msg, err), linkFor: (target) => ctx.pageLinkFor?.(target) ?? null });
   ctx.touchMenu = createTouchMenu();
 
-  addEventListener('pagehide', () => { for (const st of ctx.pendingStates?.() ?? []) saveState(st, true); });
-  addEventListener('pageshow', (e) => { if (e.persisted) ctx.rescheduleDirtySaves?.(); });
+  addEventListener('pagehide', () => { ctx.leavePage(); });
+  addEventListener('pageshow', (e) => { if (e.persisted) { ctx.pageResumed?.(); ctx.rescheduleDirtySaves?.(); } });
   addEventListener('beforeunload', (e) => {
     if (!ctx.hasPendingSaves?.() && !ctx.onlineRuns?.size) return;
     e.preventDefault();
@@ -211,6 +215,7 @@ async function start(spec, settings, preloaded = null) {
 
   $('#app-select').addEventListener('change', (e) => { location.hash = `#/p/${ctx.S.pid}/${encodeURIComponent(e.target.value)}`; });
   installRegionMark();
+  installOverlayScrollbars();
   addEventListener('hashchange', route);
   $('#nav-back')?.addEventListener('click', () => ctx.goBack());
   $('#nav-forward')?.addEventListener('click', () => ctx.goForward());
@@ -368,6 +373,8 @@ async function start(spec, settings, preloaded = null) {
     draggable: config.features.projects,
     lock: (entry, opts) => ctx.catalogLock?.(entry, opts) ?? null,
     onStatus: setStatus,
+    contextItems: () => ctx.catalogContextItems?.() ?? [],
+    onContextPick: (action) => ctx.catalogContextPick?.(action),
     onSelect: () => { ctx.onCatalogSelect?.(); if (ctx.view === 'catalog' || ctx.catalogInProject?.()) renderProps(); },
     onNode: () => { ctx.renderCatalogContext?.(); ctx.renderCatalogBar?.(); },
     onBeforeOverwrite: () => ctx.flushSaves(),

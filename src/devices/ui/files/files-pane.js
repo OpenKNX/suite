@@ -30,7 +30,7 @@ export function createPane({ side, title, columns = { size: true, date: false },
 
   const nameBtn = el('button', 'files-pane-name', { type: 'button', text: title, title });
   nameBtn.addEventListener('click', () => { const root = view.crumbs[0]?.path; if (root !== undefined) on.crumb?.(root); }, { signal });
-  const path = el('span', 'files-crumbs-path');
+  const path = el('span', 'files-crumbs-path', { 'data-no-overlay-scrollbar': '' });
   const crumbsEnd = el('span', 'files-crumbs-end');
   const crumbs = el('nav', 'files-crumbs', { 'aria-label': t('Pfad') }, nameBtn, path, crumbsEnd);
   const bar = el('div', 'files-pane-bar', { role: 'toolbar', 'aria-label': t('Dateibefehle') });

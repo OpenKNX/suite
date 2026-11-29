@@ -84,6 +84,8 @@ export function assocMenu(row) {
   return [
     { action: 'unlink', icon: 'link-variant-off', label: t('Trennen'), shortcut: 'delete' },
     { action: 'send', icon: 'send-outline', label: t('Sendend setzen'), disabled: row.send === 'S' },
+    { action: 'copy', icon: 'content-copy', label: t('Kopieren'), shortcut: 'mod+c' },
+    { action: 'cut', icon: 'content-cut', label: t('Ausschneiden'), shortcut: 'mod+x' },
   ];
 }
 const gaKey = (a) => String(a ?? '').split('/').map((x) => x.padStart(5, '0')).join('/');
@@ -269,6 +271,7 @@ export function createProjectPane(host, props) {
   const advList = el('div', 'view-nav-list', { role: 'tablist', tabindex: '0', 'aria-orientation': 'vertical', 'aria-label': t('Erweitert') });
   advMenu.append(advList);
   const advSlot = el('div', 'project-pane-advanced', { hidden: true });
+  const advBar = el('div', 'project-devices-bar project-adv-tabbar', { hidden: true });
   const advPick = (id) => { if (alive && id !== p.advPage) p.onAdvPage?.(id); };
   advList.addEventListener('keydown', (e) => {
     const items = p.advItems ?? [];
@@ -457,6 +460,8 @@ export function createProjectPane(host, props) {
       assocMenuCtl.open(assocMenu(d), e.clientX, e.clientY, (action) => {
         if (action === 'unlink') p.onAssocUnlink?.(d);
         else if (action === 'send') p.onAssocSend?.(d);
+        else if (action === 'copy') p.onAssocCopy?.(d);
+        else if (action === 'cut') p.onAssocCut?.(d);
       });
     },
     keyHandlers: {
@@ -480,7 +485,7 @@ export function createProjectPane(host, props) {
   const devicesView = el('div', 'project-devices', {}, bar, catalogTools, list, lineList, segList, spaceList, funcList, tradeList, gaList, assocList, busifList, entryList);
   const deviceSlot = el('div', 'project-device-slot');
   const catalogSlot = el('div', 'project-pane-catalog');
-  const center = el('div', 'project-center', {}, devicesView, deviceSlot, catalogSlot, advSlot);
+  const center = el('div', 'project-center', {}, devicesView, deviceSlot, catalogSlot, advBar, advSlot);
   const root = el('div', 'project-pane', {}, panel, center);
   root.addEventListener('pointerdown', () => { if (alive) p.onFocus?.(); }, { capture: true });
   root.addEventListener('focusin', () => { if (alive) p.onFocus?.(); }, { capture: true });
@@ -877,6 +882,7 @@ export function createProjectPane(host, props) {
     catalogSlot.hidden = !products;
     advMenu.hidden = !advanced;
     advSlot.hidden = !advanced;
+    advBar.hidden = !advanced;
     devicesView.hidden = products || advanced || p.mode !== 'table';
     deviceSlot.hidden = products || advanced || p.mode !== 'device';
     catalogTools.hidden = p.panel !== 'catalog';

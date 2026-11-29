@@ -3,6 +3,7 @@ import { couplerOf } from '../core/filter-table.js';
 import { ask, YES_NO_SAFE } from './dialog.js';
 import { askForm } from './form-dialog.js';
 import { linkMenu } from './ko-table.js';
+import { linkSizeReason } from './link-next.js';
 import { isFolderKey } from './project-search-folders.js';
 import { devicesInArea, deviceLine } from '../core/topology.js';
 import { etsCaps } from '../core/schema-caps.js';
@@ -167,7 +168,7 @@ export function createProjectMenu(sh) {
     if (kind === 'dev') return devicesMenu(d, programTargets(d, a), { node: n });
     if (kind === 'co' && n.dragCom) {
       const gas = n.dragCom.coms[0].gas;
-      return linkMenu(gas, { copyOff: gas ? '' : t('Kommunikationsobjekt {nr} hat keine Gruppenadressen.', { nr: n.dragCom.number }), pasteOff: koClipReason(d) });
+      return linkMenu(gas, { copyOff: gas ? '' : t('Kommunikationsobjekt {nr} hat keine Gruppenadressen.', { nr: n.dragCom.number }), pasteOff: koClipReason(d) }, { linkOff: linkSizeReason(n.dragCom.coms) });
     }
     if (kind === 'coga' && n.comGa) {
       return [{ action: 'send', icon: 'send-outline', label: t('Sendend setzen'), disabled: n.comGa.first },

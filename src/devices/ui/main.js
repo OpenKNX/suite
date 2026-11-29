@@ -1,6 +1,7 @@
 import { setUiLang, t } from '../../shared/ui/i18n.js';
 import { uiLangForLang } from '../../shared/core/i18n.js';
 import { el } from '../../shared/ui/dom.js';
+import { installOverlayScrollbars } from '../../shared/ui/overlay-scrollbar.js';
 import { linkSuiteHome } from '../../shared/ui/suite-home-link.js';
 import { createCrumbBar } from './crumb-bar.js';
 import { ask } from '../../shared/ui/dialog.js';
@@ -34,6 +35,7 @@ setUiLang(lang, { dicts: { en } });
 document.title = t('OpenKNX Gerätemanager');
 for (const logo of document.querySelectorAll('.shell-logo-line2')) logo.textContent = t('Gerätemanager');
 
+installOverlayScrollbars();
 const api = createApi();
 api.auth.restore();
 

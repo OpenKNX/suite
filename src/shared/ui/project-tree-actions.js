@@ -134,7 +134,7 @@ export function createProjectTreeActions(sh) {
     const id = sel.kind === 'ga' ? sel.ga : null;
     if (action.startsWith('add:ga-')) {
       const level = action.slice('add:ga-'.length);
-      const n = await G.add(d, level, level === 'main' ? null : id);
+      const n = await G.addAsk(d, level, level === 'main' ? null : id);
       if (n) nav(d, { kind: 'ga', ga: n.id }); else renderWindow(d);
       return;
     }

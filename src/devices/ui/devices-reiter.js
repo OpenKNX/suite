@@ -27,7 +27,7 @@ export function createDevicesReiter({ store, showNote = () => {}, askPassword = 
   const known = new Map();
   const ac = new AbortController();
   const bar = el('div', 'device-tabs devices-list-tabs');
-  const nav = el('nav', 'tab-list', { role: 'tablist', 'aria-label': t('Geräte') });
+  const nav = el('nav', 'tab-list', { role: 'tablist', 'aria-label': t('Geräte'), 'data-no-overlay-scrollbar': '' });
   const spacer = el('span', 'spacer');
   const searchBox = el('div', 'search-box', { 'data-history': 'devices' },
     el('input', '', { id: 'devices-search', type: 'text', placeholder: t('Suchen'), 'aria-label': t('Suchen'), autocomplete: 'off', spellcheck: 'false' }));

@@ -8,6 +8,7 @@ import { deviceIconEl } from './device-icon.js';
 import { createGaInput } from './ga-input.js';
 import { createSearchBox } from './search-box.js';
 import { guardDialogEsc } from './dialog-search.js';
+import { revealRowCentered, revealGapCentered } from './reveal-row.js';
 import { N_ } from '../core/i18n.js';
 import { compileQuery } from '../core/search-query.js';
 
@@ -31,6 +32,8 @@ const LINK_COLUMNS = [
   { key: 'name', title: N_('Name') },
   { key: 'description', title: N_('Beschreibung') },
 ];
+const T_MIXED_DPT = N_('Datenpunktsubtypen');
+const T_LINK_GA = N_('Mit Gruppenadresse verbinden');
 const styleOf = (p) => p.gaStyle ?? (p.twoLevel ? 'TwoLevel' : 'ThreeLevel');
 
 export function linkMessage({ kind = 'question', title = '', sub = '', text = '' } = {}) {
@@ -45,6 +48,34 @@ export function linkMessage({ kind = 'question', title = '', sub = '', text = ''
   const dlg = createDialog(document.body, { text: '', content, title, kind: kind === 'error' ? 'error' : 'question', buttons });
   dlg.element.classList.add('link-msg', `is-${kind}`);
   return dlg.result;
+}
+
+export async function linkAsking(call) {
+  let adoptDpt = false;
+  let mixedDpt = false;
+  for (;;) {
+    try { await call(adoptDpt, mixedDpt); return { ok: true }; } catch (e) {
+      const rueckfrage = (title) => linkMessage({ kind: 'question', title: t(title), sub: (e.data?.gaTexts ?? []).join(', '), text: e.message });
+      if (!mixedDpt && e.status === 409 && e.data?.code === 'divergentMainType') {
+        if (await rueckfrage(T_MIXED_DPT)) { mixedDpt = true; continue; }
+        return { ok: false, cancelled: true };
+      }
+      if (!adoptDpt && e.status === 409 && e.data?.code === 'divergentSize') {
+        if (await rueckfrage(T_LINK_GA)) { adoptDpt = true; continue; }
+        return { ok: false, cancelled: true };
+      }
+      return { ok: false, error: e };
+    }
+  }
+}
+
+export async function dptChangeAsking(call) {
+  try { await call(false); return { ok: true }; } catch (e) {
+    if (!(e.status === 409 && e.data?.code === 'divergentMainType')) throw e;
+    if (!await linkMessage({ kind: 'question', title: t(T_MIXED_DPT), sub: (e.data?.gaTexts ?? []).join(', '), text: e.message })) return { ok: false, cancelled: true };
+  }
+  await call(true);
+  return { ok: true };
 }
 
 export function mediumRefusal(e) {
@@ -77,6 +108,12 @@ export function createLinkDialog(host, initial = {}) {
   const cancel = el('button', 'msg-btn is-cancel', { type: 'button', text: t('Abbrechen') });
   const addrIcon = el('span', 'mdi mdi-view-grid-outline is-ga');
   const addrLabel = el('label', 'link-dialog-addr', {}, addrIcon, prefixEl, addrSpin.element);
+  addrLabel.addEventListener('mousedown', (e) => {
+    if (!ga || ga.element.contains(e.target)) return;
+    e.preventDefault();
+    ga.focusEdge();
+  });
+  addrLabel.addEventListener('click', (e) => { if (ga && !(e.target instanceof HTMLInputElement)) e.preventDefault(); });
   let ga = null;
   let gaKey = '';
   let columns = null;
@@ -94,17 +131,48 @@ export function createLinkDialog(host, initial = {}) {
   let typed = null;
   let prevTyped = null;
   let typedName = '';
+  let nameEdit = null;
+  let gapKey = '';
   const normAddr = (a) => { const p = String(a).trim().split('/'); return p.every((x) => /^\d{1,5}$/.test(x)) ? p.map(Number).join('/') : null; };
+  const gaIdOf = (v) => {
+    const n = normAddr(v);
+    return n === null ? null : (props.gas.find((g) => normAddr(g.address) === n)?.id ?? null);
+  };
+  const fullKey = (a) => {
+    const n = normAddr(a);
+    if (n === null) return null;
+    const k = n.split('/').map(Number);
+    return k.length === ({ ThreeLevel: 3, TwoLevel: 2, Free: 1 }[props.layout?.style] ?? 3) ? k : null;
+  };
+  const cmpKey = (a, b) => { for (let i = 0; i < Math.max(a.length, b.length); i++) { if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) - (b[i] ?? 0); } return 0; };
+  function revealInsertion(v) {
+    const key = fullKey(v);
+    if (!key) { gapKey = ''; return; }
+    const id = key.join('/');
+    if (id === gapKey) return;
+    gapKey = id;
+    let before = null;
+    let after = null;
+    let bk = null;
+    let ak = null;
+    for (const tr of list.querySelectorAll('tbody tr[data-ga]')) {
+      const k = fullKey(gaById(tr.dataset.ga)?.address);
+      if (!k) continue;
+      const c = cmpKey(k, key);
+      if (c < 0 && (!bk || cmpKey(k, bk) > 0)) { before = tr; bk = k; }
+      if (c > 0 && (!ak || cmpKey(k, ak) < 0)) { after = tr; ak = k; }
+    }
+    revealGapCentered(before, after);
+  }
   function onGaInput(v) {
     typed = v;
-    const n = normAddr(v);
-    const hit = n === null ? null : props.gas.find((g) => normAddr(g.address) === n);
-    const id = hit ? hit.id : null;
+    const id = gaIdOf(v);
     if (id !== chosen) {
       chosen = id;
       renderList();
-      list.querySelector('tr.selected')?.scrollIntoView?.({ block: 'nearest' });
+      revealRowCentered(list.querySelector('tr.selected'));
     }
+    if (id === null) revealInsertion(v); else gapKey = '';
     renderFields();
   }
   const label = el('div', 'link-dialog-label', { text: t('Gruppenadresse') });
@@ -201,14 +269,16 @@ export function createLinkDialog(host, initial = {}) {
       if (g) {
         addrLabel.classList.remove('is-invalid');
         ga.setInvalid(false);
-        name.value = g.name ?? '';
+        if (nameEdit && nameEdit.id !== g.id) nameEdit = null;
+        name.value = nameEdit ? nameEdit.value : g.name ?? '';
         name.placeholder = '';
-        name.readOnly = true;
+        name.readOnly = false;
         ok.textContent = t('Verbinden');
         ok.disabled = false;
         error.textContent = '';
         return;
       }
+      nameEdit = null;
       name.value = typedName;
       name.placeholder = props.placeholder ?? '';
       name.readOnly = false;
@@ -298,7 +368,11 @@ export function createLinkDialog(host, initial = {}) {
     return !msg;
   }
   function submit() {
-    if (chosen) { done({ ga: chosen }); return; }
+    if (chosen) {
+      const nv = props.layout && nameEdit?.id === chosen ? name.value.trim() : '';
+      done(nv && nv !== (gaById(chosen)?.name ?? '') ? { ga: chosen, name: nv } : { ga: chosen });
+      return;
+    }
     if (!check()) return;
     if (props.layout) { done({ create: { parent: resolved.parent, address: resolved.address, name: name.value.trim() || props.placeholder || '', groups: resolved.groups } }); return; }
     done({ create: { parent: props.target.parent, address: parseNumber(addr.value, true), name: name.value.trim() || props.placeholder || '' } });
@@ -307,17 +381,22 @@ export function createLinkDialog(host, initial = {}) {
   const searchBox = createSearchBox(search, { history: false, fields: LINK_FIELDS, gaStyle: styleOf(props),
     onChange: (v, q) => { text = v; query = q ?? compileQuery(v, LINK_FIELDS, { gaStyle: styleOf(props) }); renderList(); renderFields(); } });
   addr.addEventListener('input', () => { if (props.layout) typed = addr.value; check(); });
-  name.addEventListener('input', () => { if (props.layout && !name.readOnly) typedName = name.value; });
+  name.addEventListener('input', () => {
+    if (!props.layout || name.readOnly) return;
+    if (chosen) nameEdit = { id: chosen, value: name.value }; else typedName = name.value;
+  });
   for (const inp of [addr, name, searchInput, addrLabel]) inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && inp !== searchInput) { e.preventDefault(); submit(); } });
   ok.addEventListener('click', submit);
   cancel.addEventListener('click', () => done(null));
   guardDialogEsc(dlg, search, () => done(null));
 
   renderHead();
+  if (props.layout && props.layout.first != null && !chosen) { typed = props.layout.first; chosen = gaIdOf(typed); }
   renderList();
   renderFields();
   frame.open(host);
-  if (ga) ga.focus();
+  if (chosen) revealRowCentered(list.querySelector('tr.selected'));
+  if (ga) ga.focusEdge();
   else {
     (props.target || props.layout ? addr : searchInput).focus();
     if (props.target || props.layout) addr.select?.();

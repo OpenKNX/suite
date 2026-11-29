@@ -84,11 +84,7 @@ export function mergeDpts(lists) {
   return [...byId.values()].sort(compareDpt);
 }
 
-export function objectSizeBits(size) {
-  const m = /^\s*(\d+)\s*(Bits?|Bytes?)\s*$/i.exec(String(size ?? ''));
-  if (!m) return null;
-  return /^bit/i.test(m[2]) ? Number(m[1]) : Number(m[1]) * 8;
-}
+export { objectSizeBits } from './dpt-spec.js';
 
 export function dptTree(dpts, { bits = null, keep = [] } = {}) {
   const byId = new Map((dpts ?? []).map((d) => [d.id, d]));

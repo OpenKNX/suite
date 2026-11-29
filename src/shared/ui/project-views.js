@@ -18,6 +18,7 @@ export function createProjectViews(sh) {
   let applySeq = 0;
   let inflight = null;
   let scrolling = null;
+  let point = null;
 
   const takenIds = () => new Set([...store.values()].flatMap((e) => e.list.map((v) => v.id)));
   function newId(taken = takenIds()) {
@@ -285,6 +286,7 @@ export function createProjectViews(sh) {
     if (!d?.project) return null;
     const e = entryOf(d);
     if (e.list.length >= VIEWS_MAX) return null;
+    dropPoint();
     if (id === e.current) capture(d);
     const src = e.list.find((x) => x.id === id);
     if (!src) return null;
@@ -307,10 +309,11 @@ export function createProjectViews(sh) {
     return true;
   }
 
-  function remove(d, id) {
+  function remove(d, id, { keep = null } = {}) {
     const e = entryOf(d);
     const i = e.list.findIndex((x) => x.id === id);
     if (i < 0 || e.list.length < 2) return false;
+    dropPoint();
     if (id === e.current) {
       const next = e.list[i + 1] ?? e.list[i - 1];
       if (sh.routeId(location.hash) === d.id) select(d, next.id);
@@ -319,10 +322,13 @@ export function createProjectViews(sh) {
         if (next.snap) { e.stale = true; d.lastHash = next.snap.hash ?? d.lastHash; }
       }
     }
-    e.list.splice(e.list.findIndex((x) => x.id === id), 1);
+    const numbers = new Map(e.list.map((v) => [v.id, v.n]));
+    const at = e.list.findIndex((x) => x.id === id);
+    const [gone] = e.list.splice(at, 1);
     normalizeViewNumbers(e.list);
     e.next = Math.max(...e.list.map((v) => v.n)) + 1;
-    ctx.nav?.dropView?.(`#/prj/${d.id}`, id);
+    if (keep) point = { prj: d.id, v: gone, index: at, numbers, extra: keep };
+    else ctx.nav?.dropView?.(`#/prj/${d.id}`, id);
     ctx.updateNavButtons?.();
     save(d);
     return true;
@@ -339,11 +345,11 @@ export function createProjectViews(sh) {
     const w = wanted.get(d.id);
     wanted.delete(d.id);
     let mem = store.get(d.id);
-    if (mem && !keep) { forget(d.id); mem = null; }
+    if (mem && !keep) { clear(d.id); mem = null; }
     if (!mem?.reopen) {
       const got = raw === undefined || raw === null ? null : cleanViews(raw);
       if (!got) return null;
-      if (mem) forget(d.id);
+      if (mem) clear(d.id);
       adopt(got);
       store.set(d.id, { list: got.list, current: got.current, next: got.next, reopen: false });
     }
@@ -373,20 +379,59 @@ export function createProjectViews(sh) {
     return true;
   }
   function want(prjId, id) { if (typeof id === 'string') wanted.set(prjId, id); else wanted.delete(prjId); }
-  function dropUnloaded(prjId, id) {
+  function dropUnloaded(prjId, id, { keep = null } = {}) {
     const e = store.get(prjId);
     const i = e ? e.list.findIndex((x) => x.id === id) : -1;
     if (i < 0 || e.list.length < 2) return null;
+    dropPoint();
+    const numbers = new Map(e.list.map((v) => [v.id, v.n]));
     if (e.current === id) e.current = (e.list[i + 1] ?? e.list[i - 1]).id;
-    e.list.splice(i, 1);
+    const [gone] = e.list.splice(i, 1);
     normalizeViewNumbers(e.list);
     e.next = Math.max(...e.list.map((v) => v.n)) + 1;
     if (wanted.get(prjId) === id) wanted.delete(prjId);
-    ctx.nav?.dropView?.(`#/prj/${prjId}`, id);
-    return { current: e.current, next: e.next, list: e.list.map((v) => ({ id: v.id, n: v.n, name: v.name ?? '', snap: v.snap ? encodeSnap(v.snap) : null })) };
+    if (keep) point = { prj: prjId, v: gone, index: i, numbers, extra: keep };
+    else ctx.nav?.dropView?.(`#/prj/${prjId}`, id);
+    return stored(e);
+  }
+  const stored = (e) => ({ current: e.current, next: e.next, list: e.list.map((v) => ({ id: v.id, n: v.n, name: v.name ?? '', snap: v.snap ? encodeSnap(v.snap) : null })) });
+
+  function dropPoint(prjId = null) {
+    if (!point || (prjId !== null && point.prj !== prjId)) return;
+    ctx.nav?.dropView?.(`#/prj/${point.prj}`, point.v.id);
+    point = null;
+  }
+  function restorable() {
+    if (!point || !store.has(point.prj)) return null;
+    return { prj: point.prj, id: point.v.id, n: point.v.n, extra: point.extra };
+  }
+  function restorePoint() {
+    const p = point;
+    const e = p && store.get(p.prj);
+    if (!e) return null;
+    point = null;
+    if (e.list.length >= VIEWS_MAX) { ctx.nav?.dropView?.(`#/prj/${p.prj}`, p.v.id); return null; }
+    const v = p.v;
+    if (takenIds().has(v.id)) { ctx.nav?.dropView?.(`#/prj/${p.prj}`, v.id); v.id = newId(); }
+    e.list.splice(Math.min(p.index, e.list.length), 0, v);
+    for (const x of e.list) if (p.numbers.has(x.id)) x.n = p.numbers.get(x.id);
+    normalizeViewNumbers(e.list);
+    e.next = Math.max(...e.list.map((x) => x.n)) + 1;
+    const d = P.data.get(p.prj);
+    if (d?.project) {
+      select(d, v.id);
+      return { prj: p.prj, id: v.id, views: null };
+    }
+    want(p.prj, v.id);
+    e.current = v.id;
+    return { prj: p.prj, id: v.id, views: stored(e) };
   }
 
   function forget(prjId) {
+    dropPoint();
+    clear(prjId);
+  }
+  function clear(prjId) {
     wanted.delete(prjId);
     stopScroll(prjId);
     store.delete(prjId);
@@ -395,6 +440,7 @@ export function createProjectViews(sh) {
   }
 
   function closing(d) {
+    dropPoint();
     if (!d?.project) return;
     capture(d);
     stopScroll(d.id);
@@ -488,5 +534,5 @@ export function createProjectViews(sh) {
     });
   }
 
-  return { list, known, isStale, upperPanelOf, describe, current, viewId: current, has, canAdd, capture, fillSize, add, duplicate, reorder, select, remove, forget, preload, want, dropUnloaded, dump, restore, closing, closed, opened, reopen, applyPending, take, routed, applying, whenApplied, scrollHosts };
+  return { list, known, isStale, upperPanelOf, describe, current, viewId: current, has, canAdd, capture, fillSize, add, duplicate, reorder, select, remove, forget, preload, want, dropUnloaded, restorable, restorePoint, dropPoint, dump, restore, closing, closed, opened, reopen, applyPending, take, routed, applying, whenApplied, scrollHosts };
 }

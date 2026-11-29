@@ -311,6 +311,7 @@ export function createProjectFunctions(deps) {
       let ga = r.ga;
       await projectOp(api, { label: L(STEP_FUNC_GA_LINKED, { name: fname(hit.func) }), object: { kind: 'function', id: fnId, text: fname(hit.func) } }, async () => {
         if (r.create) ga = await gaChain(d, r.create);
+        else if (r.name) await api.projects.groupAddresses.update(d.id, ga, { name: r.name });
         await api.projects.functions.addGroupAddress(d.id, fnId, { ga });
       });
       const late = await reload(d);
@@ -340,7 +341,7 @@ export function createProjectFunctions(deps) {
     const connected = await projectOp(api, { label: L(STEP_FUNC_CHANNEL, { name: fname(f) }), object: { kind: 'function', id: fnId, text: fname(f) } }, async () => {
       try { await api.projects.functions.addChannel(d.id, fnId, { device: r.device, channel: r.channel }); } catch (e) { setStatus(t('Nicht verbunden: {error}', { error: e.message }), e); return false; }
       for (const l of r.links ?? []) {
-        try { await api.projects.devices.link(d.id, r.device, { com: l.com, ga: l.ga }); n++; } catch (e) { errors.push(e.message); }
+        try { await api.projects.devices.link(d.id, r.device, { com: l.com, ga: l.ga, mixedDpt: true }); n++; } catch (e) { errors.push(e.message); }
       }
       return true;
     });

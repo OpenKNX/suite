@@ -1,4 +1,4 @@
-import { el, t, locale, createViewFrame, uiSelect, labelSelect, languageOptions, ask, createStatusNotify, createMasterSection } from './bridge/editor-ui.mjs';
+import { el, t, createViewFrame, uiSelect, labelSelect, languageOptions, ask, createStatusNotify, createMasterSection, renderAboutSection } from './bridge/editor-ui.mjs';
 import { errorText } from './labels.js';
 import { couplingStatus } from './coupling-status.js';
 
@@ -59,10 +59,7 @@ export function createSettingsView({ host, api, store, langOverride = null, onSe
   }
 
   function aboutCard() {
-    const row = (label, value) => el('div', 'settings-about-row', {}, el('span', 'settings-about-label', { text: label }), el('span', 'settings-about-value', { text: value }));
-    const rows = [row(t('Version'), about?.version ?? t('Entwicklungsstand'))];
-    if (about?.buildTime) rows.push(row(t('Build'), new Date(about.buildTime).toLocaleString(locale())));
-    return el('section', 'settings-section', { 'data-section': 'about' }, head('information-outline', t('Über OpenKNX Virtual')), ...rows);
+    return renderAboutSection({ config: { api: { about: () => Promise.resolve(about) } } }, { sectionHead: head, versionOnly: false });
   }
 
   function masterCard() {

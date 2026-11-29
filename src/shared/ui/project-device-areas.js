@@ -41,6 +41,7 @@ export function createProjectDeviceAreas(sh) {
     P.takeBtn?.remove();
     P.addBtn?.remove();
     if (catalog && catalog.parentNode !== main) { main.prepend(catalog); catalog.hidden = ctx.view !== 'catalog'; }
+    sh.placeTabButton?.();
   }
 
   function placeCatalog(d) {

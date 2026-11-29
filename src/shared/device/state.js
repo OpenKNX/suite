@@ -7,6 +7,7 @@ import { appTitle } from './app-title.js';
 import { N_, format, langOfSettings } from '../core/i18n.js';
 import { sourceOf } from './source.js';
 import { createInstanceCache } from '../core/instances.js';
+import { dropHandover, handoverKey, newPageId, predecessorsOf, purgeHandovers, readHandover, valuesInFlight, writeHandover } from './state-handover.js';
 
 export const newState = (pid, appId, meta, extra = {}) => ({
   ...extra,
@@ -95,6 +96,13 @@ export async function fetchState(api, pid, appId) {
 
 export function restoreState(st, saved, { initial = false } = {}) {
   st.values = settleValues(st, saved.values, (m) => restoreValues(m, saved.values, { base: restoreBase(st, m, initial) }));
+  restoreView(st, saved);
+  st.savedAt = saved.savedAt;
+  st.changedAt = saved.changedAt;
+  st.lastSaved = JSON.stringify(snapshot(st));
+}
+
+export function restoreView(st, saved) {
   if (['params', 'coms', 'channels', 'memory'].includes(saved.tab)) st.tab = saved.tab;
   if (saved.page) st.selected.params = saved.page;
   if (Array.isArray(saved.expanded)) {
@@ -113,9 +121,6 @@ export function restoreState(st, saved, { initial = false } = {}) {
     }
     st.split.used = true;
   }
-  st.savedAt = saved.savedAt;
-  st.changedAt = saved.changedAt;
-  st.lastSaved = JSON.stringify(snapshot(st));
 }
 
 const SETTLE_PASSES = 4;
@@ -236,6 +241,7 @@ export const SAVE_FAILED_MSG = N_('Die Änderungen an {device} konnten nicht ges
 export const SAVE_STALE_MSG = N_('{device} wurde inzwischen an anderer Stelle geändert. Die Änderung wurde nicht gespeichert; der aktuelle Stand wird geladen.');
 export const SAVE_VALUES_RELOADED_MSG = N_('Die Werte von {device} wurden an anderer Stelle geändert und neu geladen.');
 export const SAVE_RETRY_LABEL = N_('Speichern wird wiederholt (Versuch {n} von {m}) …');
+export const SAVE_RELOAD_LOST_MSG = N_('Die letzte Änderung an {device} vor dem Neuladen ist möglicherweise nicht gespeichert.');
 
 export const SAVE_RETRY_DELAYS = [1000, 2000, 4000];
 
@@ -307,10 +313,13 @@ async function putOnce(api, st, keepalive, hooks = {}) {
   const op = st.histOp?.dirty ? st.histOp : undefined;
   if (op) op.dirty = false;
   try {
-    const res = await api.state.put(st.pid, st.appId, body, { keepalive, base: baseOf(st), ...(unlink && { unlink }), ...(op && { op }) });
+    const from = hooks.pageId?.();
+    const supersedes = st.supersedes?.length ? st.supersedes : undefined;
+    const res = await api.state.put(st.pid, st.appId, body, { keepalive, base: baseOf(st), ...(unlink && { unlink }), ...(op && { op }), ...(from && { from }), ...(supersedes && { supersedes }) });
     st.lastSaved = body;
     st.savedAt = res.savedAt;
     if (res.changedAt) st.changedAt = res.changedAt;
+    if (!keepalive) { try { hooks.confirmed?.(); } catch { } }
     if (res.loaded) { try { hooks.onSaved?.(res); } catch { } }
     return { ok: true };
   } catch (error) {
@@ -320,6 +329,8 @@ async function putOnce(api, st, keepalive, hooks = {}) {
 }
 
 const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+export const VALUES_WAIT_MS = 3000;
+const VALUES_POLL_MS = 100;
 
 async function claimSent(st, hooks, sent) {
   if (!sent.length || !hooks.fetchStored) return false;
@@ -352,6 +363,7 @@ async function attempts(api, st, hooks) {
   let pause = null;
   let throttled = 0;
   let busyWaits = 0;
+  let renewed = 0;
   for (;;) {
     const end = pause ? hooks.busy?.begin?.(hooks.retryLabel?.(pause.n, delays.length + 1)) : null;
     let r;
@@ -365,6 +377,7 @@ async function attempts(api, st, hooks) {
     if (r.status === 429 && r.code === 'throttle' && throttled++ < 20) { pause = { ms: Math.max(1, Number(r.error?.data?.retryAfter) || 1) * 1000, n: tries + 1 }; continue; }
     if (r.status === 409 && BUSY_CODES.has(r.code) && busyWaits++ < 120) { pause = { ms: BUSY_WAIT_MS, n: tries + 1 }; continue; }
     if (r.status === 409 && r.code === 'editLocked') return { ok: false, kind: 'locked', error: r.error };
+    if (r.status === 409 && r.code === 'superseded' && hooks.renewPageId && renewed++ < 2) { hooks.renewPageId(); continue; }
     if (r.status === 409 && r.code !== 'stale') return { ok: false, kind: 'conflict', error: r.error };
     const lost = r.status === undefined || r.status >= 500;
     if (lost) sent.push(r.body);
@@ -394,6 +407,12 @@ export function createDeviceState(ctx) {
   const open = (s) => s.saveRun || (s.saveTimer && valuesDirty(s));
   const pendingStates = () => [...new Set([...ctx.tabs.map((tb) => tb.state).filter(open), ...live().filter(open)])];
   let quiet = 0;
+  let pageId = newPageId();
+  const written = new Set();
+  const consumed = new Set();
+  const session = () => ctx.session ?? null;
+  const keyOf = (st, appId) => handoverKey(ctx.sessionScope, st, appId);
+  purgeHandovers(session());
   const repaint = (st) => {
     const a = st.prj ? ctx.deviceAreas?.(st) : null;
     const upper = st.prj ? ctx.view === 'device' && !!a?.main : ctx.S === st && ctx.view === 'device';
@@ -465,6 +484,9 @@ export function createDeviceState(ctx) {
       onSaved: (res) => ctx.adoptLoaded?.(st, res.loaded),
       holdOffline: () => ctx.serverOffline?.whenReachable?.() ?? null,
       onFail: (f) => onFail(st, f),
+      pageId: () => pageId,
+      renewPageId: () => { pageId = newPageId(); },
+      confirmed: () => { const h = st.handoverPending; if (h) { st.handoverPending = null; dropHandover(session(), h.key, h.from); } },
     });
     if (!keepalive) { pending.add(st); run.then(live, live); }
     return run;
@@ -475,11 +497,27 @@ export function createDeviceState(ctx) {
     const app = st.meta.apps.find((a) => a.id === appId) ?? st.meta.apps[0];
     ctx.setStatus(t('Lade Applikation …'));
     let saved = null;
+    let handover = null;
     if (!st.model) {
-      const res = await fetchState(sourceOf(ctx.config.api, st), st.pid, app.id);
+      const src = sourceOf(ctx.config.api, st);
+      let res = await fetchState(src, st.pid, app.id);
       if (res === undefined) {
         st.saveBlocked = true;
-      } else if (Object.keys(res).length) saved = res;
+      } else {
+        const key = keyOf(st, app.id);
+        const entry = st.readonly || st.busy || st.memoryOnly || consumed.has(key) ? null : readHandover(session(), key);
+        if (entry && entry.appId === app.id) {
+          handover = { entry, key };
+          const net = ctx.config.api.transport === 'http';
+          const waitMs = ctx.valuesWaitMs ?? VALUES_WAIT_MS;
+          for (let waited = 0; net && valuesInFlight(entry, res) && waited < waitMs; waited += VALUES_POLL_MS) {
+            await wait(VALUES_POLL_MS);
+            try { const again = await src.state.get(st.pid, app.id, { fresh: true }); if (again && typeof again === 'object') res = again; } catch { }
+          }
+          handover.late = net && valuesInFlight(entry, res);
+        }
+        if (Object.keys(res).length) saved = res;
+      }
     }
     const langs = [app.defaultLanguage, ...app.languages];
     const useLang = lang ?? (saved?.lang && langs.includes(saved.lang) ? saved.lang : pickLang(app, ctx.config?.settings?.get()));
@@ -507,6 +545,12 @@ export function createDeviceState(ctx) {
     if (!keep) {
       useTemplate(st, model, saved);
       if (saved) restoreState(st, saved);
+      if (handover) {
+        restoreView(st, handover.entry.view);
+        st.supersedes = handover.late ? [] : predecessorsOf(handover.entry, pageId);
+        consumed.add(handover.key);
+        st.handoverPending = { key: handover.key, from: handover.entry.from };
+      }
       st.loadedSnap = JSON.stringify(snapshot(st));
       ctx.beforeShowLoaded?.(st);
     } else if (model.template) {
@@ -516,12 +560,16 @@ export function createDeviceState(ctx) {
     } else { st.template = null; st.model = model; st.helpSet = new Set(model.helpContexts); }
     if (ctx.S === st && (ctx.view === 'device' || (st.prj && ctx.view === 'project'))) ctx.showDevice();
     if (saved?.restoredFromBackup && ctx.S === st) ctx.setStatus?.(t(STATE_RESTORED_MSG, { device: deviceTitle(st, t) }), 'note');
+    if (handover && !keep) {
+      if (handover.late) ctx.setStatus?.(t(SAVE_RELOAD_LOST_MSG, { device: deviceTitle(st, t) }), 'note');
+      save(st);
+    }
   }
 
   function scheduleSave(st = ctx.S) {
     if (!st?.model || st.saveBlocked || st.readonly || st.busy || quiet) return;
     clearTimeout(st.saveTimer);
-    st.saveTimer = setTimeout(() => save(st), 800);
+    st.saveTimer = setTimeout(() => save(st), ctx.config.api.transport === 'worker' ? 0 : 800);
     pending.add(st);
   }
 
@@ -532,11 +580,34 @@ export function createDeviceState(ctx) {
 
   const hasPendingSaves = () => pendingStates().length > 0;
 
+  function leavePage() {
+    const todo = [];
+    for (const st of new Set([...ctx.tabs.map((tb) => tb.state), ...pending])) {
+      if (!st?.model || st.saveBlocked || st.readonly || st.busy) continue;
+      if (!st.saveTimer && !st.saveRun) continue;
+      const body = JSON.stringify(snapshot(st));
+      if (body === st.lastSaved && !st.saveRun && !st.pendingUnlink?.length) continue;
+      todo.push({ st, body, values: valuesDirty(st) || !!st.pendingUnlink?.length });
+    }
+    todo.sort((a, b) => Number(b.values) - Number(a.values));
+    for (const { st, body } of todo) {
+      const key = keyOf(st);
+      if (writeHandover(session(), key, { from: pageId, supersedes: st.supersedes ?? [], at: Date.now(), appId: st.appId, base: baseOf(st), valuesPending: valuesDirty(st), view: JSON.parse(body) })) written.add(key);
+      save(st, true);
+    }
+  }
+
+  function pageResumed() {
+    for (const key of written) dropHandover(session(), key, pageId);
+    written.clear();
+    pageId = newPageId();
+  }
+
   function rescheduleDirtySaves() {
     for (const st of new Set([...ctx.tabs.map((tb) => tb.state), ...pending])) {
       if (st.model && !st.saveBlocked && !st.saveTimer && !st.saveRun && valuesDirty(st)) scheduleSave(st);
     }
   }
 
-  return { syncModel, newAllocatorErrors, deviceName: (st) => deviceTitle(st, t), loadApp, scheduleSave, saveState: save, flushSaves, hasPendingSaves, pendingStates, rescheduleDirtySaves };
+  return { syncModel, newAllocatorErrors, deviceName: (st) => deviceTitle(st, t), loadApp, scheduleSave, saveState: save, flushSaves, hasPendingSaves, pendingStates, rescheduleDirtySaves, leavePage, pageResumed };
 }

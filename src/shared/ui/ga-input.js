@@ -70,10 +70,11 @@ export function createGaInput({ style = 'ThreeLevel', value = '', max, onInput }
       emit();
     });
   });
+  const focusEdge = () => goto((inputs.findIndex((x) => x.value === '') + inputs.length) % inputs.length, false);
   root.addEventListener('mousedown', (e) => {
     if (e.target instanceof HTMLInputElement) return;
     e.preventDefault();
-    goto((inputs.findIndex((x) => x.value === '') + inputs.length) % inputs.length, true);
+    focusEdge();
   });
 
   function setValue(v) {
@@ -90,6 +91,7 @@ export function createGaInput({ style = 'ThreeLevel', value = '', max, onInput }
     setValue,
     focus() { goto(0, false); },
     select() { goto(0, false); },
+    focusEdge,
     setReadOnly(on) { for (const inp of inputs) inp.readOnly = !!on; root.classList.toggle('is-readonly', !!on); },
     setInvalid(on) { root.classList.toggle('is-invalid', !!on); },
     destroy() { root.remove(); },

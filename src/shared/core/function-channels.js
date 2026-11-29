@@ -28,12 +28,16 @@ export function dptMain(dpt) {
   return dptParse(String(dpt ?? '').trim().split(/\s+/)[0])?.[0] ?? null;
 }
 
+export function sizeFits(ga, com) {
+  return !Number.isFinite(ga?.bits) || !Number.isFinite(com?.bits) || ga.bits === com.bits;
+}
+
 export function proposeLinks(gas, coms, linked = new Map()) {
   const used = new Set();
   const free = (c) => !used.has(c.com);
   const pick = (ga) => {
     const have = linked.get(ga.ga) ?? new Set();
-    const ok = (c) => free(c) && !have.has(c.com);
+    const ok = (c) => free(c) && !have.has(c.com) && sizeFits(ga, c);
     const same = coms.find((c) => ok(c) && ga.dpt && c.dpt && c.dpt === ga.dpt);
     const main = same ?? coms.find((c) => ok(c) && dptMain(ga.dpt) !== null && dptMain(c.dpt) === dptMain(ga.dpt));
     return main ?? null;

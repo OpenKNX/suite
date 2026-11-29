@@ -156,14 +156,6 @@
 .project-list-row { box-sizing: border-box; height: var(--size-list-row-h); padding-left: 0; line-height: var(--line-height); white-space: pre; overflow: hidden; }
 .project-list-row.is-level-1 { padding-left: var(--size-list-indent); }
 .project-list-row.is-selected { background: var(--color-list-selected-bg); color: var(--color-list-selected-text); }
-.project-list::-webkit-scrollbar { width: var(--size-scrollbar); }
-.project-list::-webkit-scrollbar-track { background: var(--color-scrollbar-track); border: solid var(--color-scrollbar-border); border-width: 0 1px; }
-.project-list::-webkit-scrollbar-thumb { background: var(--color-scrollbar-thumb); border: solid var(--color-scrollbar-border); border-width: 0 1px; }
-.project-list::-webkit-scrollbar-button:single-button { display: block; height: 16px; border: solid var(--color-scrollbar-border); border-width: 1px 1px 0; background-color: var(--color-scrollbar-track);
-  background-repeat: no-repeat; background-position: 3px 4px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='5'%3E%3Cpath d='M0.5 4 3 1 5.5 4' fill='none' stroke='%23333' stroke-width='1.3'/%3E%3C/svg%3E"); }
-.project-list::-webkit-scrollbar-button:single-button:vertical:increment { border-width: 0 1px 1px; background-position: 3px 6px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='5'%3E%3Cpath d='M0.5 1 3 4 5.5 1' fill='none' stroke='%23333' stroke-width='1.3'/%3E%3C/svg%3E"); }
 .project-action { align-self: flex-start; box-sizing: border-box; height: var(--size-text-h); padding: 0 var(--size-form-action-pad-x);
   border: 1px solid var(--color-prop-border); background: var(--color-surface); color: var(--color-form-action-text); font: inherit; white-space: nowrap; cursor: pointer; }
 .project-action.has-icon { display: inline-flex; align-items: center; gap: var(--space-action-icon); }

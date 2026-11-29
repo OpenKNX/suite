@@ -4,7 +4,7 @@ import { subtreeIds, canHoldDevices, canContain } from '../core/buildings.js';
 import { canHoldFunctions } from '../core/functions.js';
 import { findLine, deviceLine } from '../core/topology.js';
 import { tunnelsOf } from '../core/tunnels.js';
-import { t } from './i18n.js';
+import { t, tn } from './i18n.js';
 import { isDevSel, rootOf, topoLabel } from './project-kit.js';
 import { projectOp, beginOp, stepLabel as L, stepSel, created } from './project-step.js';
 import { N_ } from '../core/i18n.js';
@@ -79,6 +79,7 @@ export function createProjectClipboard(sh) {
       func: () => !!F.funcOf(root, id),
       trade: () => !!F.tradeOf(root, id),
       ga: () => !!G.find(root, id),
+      link: () => G.find(root, id)?.level === 'ga' && clip.items?.length > 0 && clip.items.every((it) => root.project.devices.some((v) => v.id === it.dev)),
     })[clip.kind]());
     return { clip, items };
   }
@@ -87,6 +88,14 @@ export function createProjectClipboard(sh) {
     if (!items.length) return t('Die Zwischenablage ist leer.');
     const root = rootOf(d);
     const here = nodeInfo.node;
+    if (clip.kind === 'link') {
+      if (here !== 'ga' || G.find(root, nodeInfo.id)?.level !== 'ga') return t('Eine Verknüpfung lässt sich nur an einer Gruppenadresse einfügen.');
+      if (!clip.cut) {
+        const linked = (it) => (root.project.devices.find((v) => v.id === it.dev)?.links?.[it.com] ?? []).includes(nodeInfo.id);
+        return clip.items.every(linked) ? t('Die Kommunikationsobjekte sind mit dieser Gruppenadresse schon verknüpft.') : '';
+      }
+      return nodeInfo.id === items[0] ? t('Das Kommunikationsobjekt ist mit dieser Gruppenadresse schon verknüpft.') : '';
+    }
     if ((clip.kind === 'ga') !== (here === 'ga' || here === 'groot')) return t('Hier kann nichts eingefügt werden.');
     if (clip.kind === 'ga') {
       if (G.isFree(root)) return GA_FREE_HINT();
@@ -136,7 +145,7 @@ export function createProjectClipboard(sh) {
       const noLinks = clipOf(d)?.kind === 'trade' && !clipOf(d).cut ? t('Ein Gewerk wird nur als Struktur kopiert, es gibt nichts zu verknüpfen.')
         : '';
       extra.push({ action: 'paste-clip', icon: 'content-paste', label: t('Einfügen'), shortcut: 'mod+v', disabled: !!off, title: off });
-      if (clipOf(d)?.kind !== 'ga') extra.push({ action: 'paste-clip-links', icon: 'content-paste', label: t('Einfügen mit Verknüpfungen'), shortcut: 'mod+shift+v', disabled: !!(off || noLinks), title: off || noLinks });
+      if (!['ga', 'link'].includes(clipOf(d)?.kind)) extra.push({ action: 'paste-clip-links', icon: 'content-paste', label: t('Einfügen mit Verknüpfungen'), shortcut: 'mod+shift+v', disabled: !!(off || noLinks), title: off || noLinks });
     }
     const at = items.findIndex((it) => it.action === 'rename');
     return at < 0 ? [...items, ...extra] : [...items.slice(0, at), ...extra, ...items.slice(at)];
@@ -229,6 +238,28 @@ export function createProjectClipboard(sh) {
     if (tm && (!id || tm.includes(id))) { const pos = new Map(G.allRows(rootOf(x)).map((r, i) => [r.id, i])); return [...tm].sort((a, b) => (pos.get(a) ?? -1) - (pos.get(b) ?? -1)); }
     const ids = [...(P.winHost?.querySelectorAll(`.project-pane.is-${x.isLower ? 'lower' : 'upper'} tr.selected[data-ga]`) ?? [])].map((r) => r.dataset.ga);
     return id ? (ids.includes(id) ? ids : [id]) : ids;
+  }
+  function takeAssoc(x, row, cut) {
+    const d = rootOf(x);
+    if (!row || row.bus || !row.com || !G.find(d, row.ga)) { setStatus(t('Nichts ausgewählt.'), 'hint'); return false; }
+    const marks = x.assocMarks ?? [];
+    const rows = marks.length > 1 && marks.includes(row.key) ? sh.assocRows(x).filter((r) => marks.includes(r.key) && !r.bus && r.com && r.ga === row.ga) : [row];
+    P.clip.set(d.id, { kind: 'link', ids: [row.ga], cut, items: rows.map((r) => ({ dev: r.dev, com: r.com, number: r.number, label: r.object })) });
+    const nr = row.number ?? row.com;
+    setStatus(cut ? tn(rows.length, 'Verknüpfung von Kommunikationsobjekt {nr} ausgeschnitten.', '{n} Verknüpfungen ausgeschnitten.', { nr })
+      : tn(rows.length, 'Verknüpfung von Kommunikationsobjekt {nr} kopiert.', '{n} Verknüpfungen kopiert.', { nr }));
+    return true;
+  }
+  const cutAssoc = (x, row) => takeAssoc(x, row, true);
+  const copyAssoc = (x, row) => takeAssoc(x, row, false);
+  async function pasteLink(x, nodeInfo, clip) {
+    const d = rootOf(x);
+    const from = clip.ids[0];
+    if (!clip.cut) { await sh.linkLinksCom(d, clip.items, nodeInfo.id); return; }
+    const [one] = clip.items;
+    const ok = clip.items.length > 1 ? await sh.moveLinksCom(d, clip.items, from, nodeInfo.id)
+      : await sh.moveLinkCom(d, one.dev, { com: one.com, number: one.number, label: one.label, name: one.label }, from, nodeInfo.id);
+    if (ok && P.clip.get(d.id) === clip) P.clip.delete(d.id);
   }
   function copyGas(x, ids, cut) {
     const d = rootOf(x);
@@ -443,6 +474,7 @@ export function createProjectClipboard(sh) {
     if (off) { setStatus(off, 'hint'); return; }
     const { clip, items } = clipItemsOf(x);
     if (clip.kind === 'ga') links = false;
+    if (clip.kind === 'link') { await pasteLink(x, pn, clip); return; }
     if (clip.kind !== 'device') { await pasteObject(x, pn, links, clip, items[0]); return; }
     await pasteDevices(x, pn.node === 'trade' ? { trade: pn.id } : pn.node === 'line' ? { line: pn.id } : { space: pn.node === 'space' ? pn.id : null }, links);
   }
@@ -507,6 +539,13 @@ export function createProjectClipboard(sh) {
       else copyObject(x, row.kind, row.id, k === 'x');
       return;
     }
+    const assocTr = row?.kind === 'other' ? e.target.closest?.('tr[data-assoc]') : null;
+    if (assocTr) {
+      e.preventDefault();
+      const ar = sh.assocRows(x).find((r) => r.key === assocTr.dataset.assoc);
+      if (k === 'x') cutAssoc(x, ar); else copyAssoc(x, ar);
+      return;
+    }
     if (row) return;
     const inTree = !!e.target.closest?.('.topology-tree');
     const tk = treeMarkKey(e);
@@ -538,5 +577,5 @@ export function createProjectClipboard(sh) {
     copyObject(x, obj.kind, obj.id, k === 'x');
   }
 
-  return { copyableOf, clipItems, gaClipItems, withPaste, treeMarkedIds, treeMarkedTunnels, markTunnels, treeMarkedGaTree, markGaTree, markDevices, markedDeviceIds, copyDevices, copyObject, markedGaIds, copyGas, pasteClip, onClipKey };
+  return { copyableOf, clipItems, gaClipItems, withPaste, treeMarkedIds, treeMarkedTunnels, markTunnels, treeMarkedGaTree, markGaTree, markDevices, markedDeviceIds, copyDevices, copyObject, markedGaIds, copyGas, cutAssoc, copyAssoc, pasteClip, onClipKey };
 }

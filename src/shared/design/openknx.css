@@ -1,6 +1,7 @@
 @import url("tokens.css");
 @import url("components/fonts.css");
 @import url("components/base.css");
+@import url("components/overlay-scrollbar.css");
 @import url("components/shell.css");
 @import url("components/toolbar.css");
 @import url("components/buttons.css");

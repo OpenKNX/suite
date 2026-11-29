@@ -167,6 +167,7 @@ export function createShell(ctx) {
     $('#device-title').textContent = '';
     $('#content').replaceChildren(el('p', 'empty', {}, el('span', 'mdi mdi-loading mdi-spin'), document.createTextNode(' ' + t('Lade Applikation …'))));
     if (only !== 'main') ctx.renderSplit?.();
+    ctx.renderHelpPane?.();
     renderTabs();
     const saving = closing.get(ctx.tabs.find((x) => x.state === st)?.key);
     st.loading ??= (saving ? saving.then(() => ctx.loadApp(st.appId)) : ctx.loadApp(st.appId)).finally(() => { st.loading = null; });

@@ -59,7 +59,8 @@ export function createDummy(profile, opts = {}) {
   const T = resolveTiming(opts, profile);
   const sw = resolveSwitches(profile, opts);
   const feat = profile.features;
-  const mem = new Uint8Array(profile.memory.size);
+  const memEnd = Math.max(profile.memory.size, ...Object.entries(sw.allocBase).map(([id, a]) => a + (sw.mcbRegion[id]?.size ?? 0x100000)));
+  const mem = new Uint8Array(memEnd);
   const nLevels = profile.authorize.levels || 4;
   let maxApdu = opts.maxApdu ?? profile.maxApdu;
   let apduGiven = opts.maxApdu !== undefined;

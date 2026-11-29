@@ -94,6 +94,7 @@ export function makeDummy(entry, { clock, coupler = false, dummy: extra = {} }) 
     ...(entry.serialTableStart?.length ? { serialTable: entry.serialTableStart } : {}), ...(entry.groupAddressing ? { groupAddressing: entry.groupAddressing } : {}),
     ...(coupler && entry.rfTranslation ? { rfTranslation: entry.rfTranslation } : {}),
     ...(info?.hasIndividualAddress === false ? { passive: true } : {}),
+    ...(entry.switches ?? {}),
     ...(entry.functionTest ? { functionTest: true } : {}),
   };
   if (entry.preload !== 'loaded') return createDummy(profile, opts);

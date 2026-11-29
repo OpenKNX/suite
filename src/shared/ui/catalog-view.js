@@ -727,10 +727,13 @@ export function createCatalogView(host, props) {
     const extra = [...host.querySelectorAll('.cat-toolbar .tool-btn[data-action]')].filter((b) => !b.hidden);
     if (extra.length) items.push({ separator: true }, ...extra.map((b) => ({ action: `x:${b.dataset.action}`, icon: [...b.querySelector('.mdi')?.classList ?? []].find((c) => c.startsWith('mdi-'))?.slice(4) ?? 'circle-small',
       label: b.textContent.trim(), disabled: b.disabled, title: b.title })));
+    const more = props.contextItems?.() ?? [];
+    if (more.length) items.push(...more);
     menu.open(items, e.clientX, e.clientY, (action) => {
       if (action === 'open') { const s = selectedRow(); if (s) open(s); }
       else if (action === 'export') exportSelected();
       else if (action === 'remove') removeSelected();
+      else if (!action.startsWith('x:')) props.onContextPick?.(action);
       else extra.find((b) => `x:${b.dataset.action}` === action)?.click();
     }, { target: e.target });
   }

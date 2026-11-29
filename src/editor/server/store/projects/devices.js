@@ -660,10 +660,11 @@ export function createDevices(ctx) {
     const co = app?.coms?.[comId];
     if (!co) throw new StoreError(404, 'Kommunikationsobjekt nicht gefunden.');
     const key = comRef(d.appId, comId);
-    const dpts = typeof body?.dpt === 'string' ? new Set(listDpts(prj).map((x) => x.id)) : null;
-    const { patch, error, params } = checkComPatch(body, { dpts, com: co });
-    if (error) throw new StoreError(400, error, {}, params ?? null);
+    const dptList = typeof body?.dpt === 'string' ? listDpts(prj) : null;
+    const dpts = dptList ? new Set(dptList.map((x) => x.id)) : null;
     const cur = ownComs(prj, p, d);
+    const { patch, error, params, code } = checkComPatch(body, { dpts, com: co, dptBits: dptList && new Map(dptList.map((x) => [x.id, x.bits])), own: cur[key]?.dpt });
+    if (error) throw new StoreError(code === 'dptSize' ? 409 : 400, error, code ? { code } : {}, params ?? null);
     const next = { ...cur };
     const s = applyComPatch(cur[key], patch, co);
     if (s) next[key] = s;

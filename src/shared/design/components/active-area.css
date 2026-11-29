@@ -32,7 +32,6 @@
 :is(.device-main, .split-content) > .splitter.splitter--top:not(.project-window > .splitter) { margin: -2px 0 -3px; }
 :is(.device-main, .split-content) > .splitter.splitter--top:not(.project-window > .splitter)::before { top: 2px; height: 3px; background: var(--color-line); }
 
-.sidebar .tree { scrollbar-width: auto; scrollbar-color: auto; }
 .sidebar .tree { margin-right: 0; }
 .sidebar :is(.tree-node--top, .tree-node--top > .tree-children, .tree-item) { box-shadow: none; }
 .sidebar { position: relative; anchor-scope: --page-sel; }

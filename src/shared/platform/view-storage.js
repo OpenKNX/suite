@@ -7,6 +7,16 @@ export const VIEW_LOAD_FAIL_TEXT = N_('Die Ansicht konnte nicht vom Server gelad
 const RETRY_SEND_MS = [1000, 2000, 5000, 15000, 30000];
 const RETRY_LOAD_MS = [5000, 15000, 45000, 120000];
 export const KEEPALIVE_MAX_BYTES = 60000;
+export const HANDOVER_PREFIX = 'openknx.viewHandover:';
+export const HANDOVER_MAX_AGE_MS = 120000;
+const HANDOVER_CHAIN = 10;
+const sessionOf = (win) => { try { return win?.sessionStorage ?? null; } catch { return null; } };
+export function handoverKeyOf(win = globalThis) {
+  try {
+    const base = win?.document?.baseURI ?? win?.location?.href;
+    return HANDOVER_PREFIX + (base ? new URL(base).pathname.replace(/[^/]*$/, '') : '/');
+  } catch { return `${HANDOVER_PREFIX}/`; }
+}
 const bytesOf = (text) => (typeof TextEncoder === 'function' ? new TextEncoder().encode(text).length : text.length * 3);
 
 const browserStorage = () => { try { return globalThis.localStorage ?? null; } catch { return null; } };
@@ -28,7 +38,7 @@ export function isRootOrigin(win = globalThis) {
 }
 
 export function createViewStorage({ api, entries = {}, loaded: loadedAtStart = true, debounceMs = 400, win = globalThis, setTimer = (f, ms) => setTimeout(f, ms), clearTimer = (h) => clearTimeout(h), onFail = null, startError = null,
-  sourceId = newId(), reload = null, retrySendMs = RETRY_SEND_MS, reloadMs = RETRY_LOAD_MS } = {}) {
+  sourceId = newId(), reload = null, retrySendMs = RETRY_SEND_MS, reloadMs = RETRY_LOAD_MS, session = sessionOf(win), handoverKey = handoverKeyOf(win), now = () => Date.now() } = {}) {
   const map = new Map(Object.entries(entries).filter(([k, v]) => typeof v === 'string' && k.startsWith(VIEW_PREFIX)));
   const pending = { set: new Map(), remove: new Set() };
   const sending = new Set();
@@ -73,7 +83,38 @@ export function createViewStorage({ api, entries = {}, loaded: loadedAtStart = t
     for (const k of b.remove) { delete set[k]; remove.add(k); }
     return { set, remove: [...remove] };
   };
-  const body = (s) => ({ ...(Object.keys(s.set).length && { set: s.set }), ...(s.remove.length && { remove: s.remove }), from: sourceId });
+  const body = (s) => ({ ...(Object.keys(s.set).length && { set: s.set }), ...(s.remove.length && { remove: s.remove }), from: sourceId, ...(predecessors.length && { supersedes: predecessors }) });
+
+  let predecessors = [];
+  const strings = (a) => (Array.isArray(a) ? a.filter((x) => typeof x === 'string') : []);
+  function takeHandover() {
+    let h = null;
+    try {
+      const raw = session?.getItem?.(handoverKey);
+      if (raw == null) return null;
+      session.removeItem(handoverKey);
+      h = JSON.parse(raw);
+    } catch { return null; }
+    const age = now() - h?.at;
+    if (!h || typeof h !== 'object' || typeof h.from !== 'string' || !(age >= 0 && age <= HANDOVER_MAX_AGE_MS)) return null;
+    predecessors = [h.from, ...strings(h.supersedes)].filter((id) => id !== sourceId).slice(0, HANDOVER_CHAIN);
+    const set = Object.fromEntries(Object.entries(h.set && typeof h.set === 'object' ? h.set : {}).filter(([k, v]) => k.startsWith(VIEW_PREFIX) && typeof v === 'string'));
+    const remove = strings(h.remove).filter((k) => k.startsWith(VIEW_PREFIX) && !Object.hasOwn(set, k));
+    return { set, remove };
+  }
+  let handover = takeHandover();
+  function applyHandover() {
+    if (!handover) return;
+    for (const [k, v] of Object.entries(handover.set)) { map.set(k, v); pending.remove.delete(k); pending.set.set(k, v); }
+    for (const k of handover.remove) { map.delete(k); pending.set.delete(k); pending.remove.add(k); }
+    handover = null;
+  }
+  function writeHandover(s) {
+    try {
+      if (!s || empty(s)) session?.removeItem?.(handoverKey);
+      else session?.setItem?.(handoverKey, JSON.stringify({ from: sourceId, supersedes: predecessors, at: now(), set: s.set, remove: s.remove }));
+    } catch { }
+  }
   const busy = (k) => pending.set.has(k) || pending.remove.has(k) || [...sending].some((s) => Object.hasOwn(s.set, k) || s.remove.includes(k));
 
   function retryLater(authFailure) {
@@ -102,9 +143,14 @@ export function createViewStorage({ api, entries = {}, loaded: loadedAtStart = t
 
   function flush({ keepalive = false } = {}) {
     if (timer !== null) { clearTimer(timer); timer = null; }
-    if (!loaded) { pending.set.clear(); pending.remove.clear(); return Promise.resolve(); }
+    if (!loaded) {
+      pending.set.clear(); pending.remove.clear();
+      if (keepalive) writeHandover(handover);
+      return Promise.resolve();
+    }
     const own = snapshot();
     const s = keepalive ? [...sending, own].reduce((a, b) => combine(a, b)) : own;
+    if (keepalive) writeHandover(s);
     if (empty(s)) return chain;
     if (keepalive) {
       for (const old of sending) old.superseded = true;
@@ -131,6 +177,7 @@ export function createViewStorage({ api, entries = {}, loaded: loadedAtStart = t
       loaded = true;
       for (const [k, v] of own) if (!known.has(k) && v !== null) pending.set.set(k, v);
       touched.clear();
+      applyHandover();
       reported.load = false;
       schedule();
       return true;
@@ -172,7 +219,8 @@ export function createViewStorage({ api, entries = {}, loaded: loadedAtStart = t
   }
 
   const onHide = () => { flush({ keepalive: true }); };
-  try { win?.addEventListener?.('pagehide', onHide); } catch { }
+  const onShow = (e) => { if (e?.persisted) { try { session?.removeItem?.(handoverKey); } catch { } } };
+  try { win?.addEventListener?.('pagehide', onHide); win?.addEventListener?.('pageshow', onShow); } catch { }
 
   const store = {
     kind: 'server',
@@ -232,9 +280,10 @@ export function createViewStorage({ api, entries = {}, loaded: loadedAtStart = t
       alive = false;
       for (const h of [timer, retryTimer, reloadTimer]) if (h !== null && h !== 'wait') clearTimer(h);
       timer = retryTimer = reloadTimer = null;
-      try { win?.removeEventListener?.('pagehide', onHide); } catch { }
+      try { win?.removeEventListener?.('pagehide', onHide); win?.removeEventListener?.('pageshow', onShow); } catch { }
     },
   };
+  if (loaded && handover) { applyHandover(); flush(); }
   nextReload();
   return store;
 }

@@ -1,4 +1,4 @@
-import { setUiLang, uiLang, t, createLogin, uiLangForLang, installRegionMark, linkSuiteHome } from './bridge/editor-ui.mjs';
+import { setUiLang, uiLang, t, createLogin, uiLangForLang, installRegionMark, installOverlayScrollbars, linkSuiteHome } from './bridge/editor-ui.mjs';
 import en from '../i18n/en/virtual.js';
 import { createApi } from './api.js';
 import { createPlantStore } from './plant-store.js';
@@ -12,6 +12,7 @@ const pickLang = (chosen) => override ?? uiLangForLang(typeof chosen === 'string
 const api = createApi();
 api.auth.restore();
 installRegionMark();
+installOverlayScrollbars();
 setUiLang(pickLang(null), { dicts: { en } });
 document.title = t('OpenKNX Virtual');
 

@@ -395,7 +395,7 @@ export function createProjectTreeData(sh) {
 
   const G = createProjectGroups({
     renderSettings: sh.renderSettings,
-    api, setStatus, ask, askForm, YES_NO_SAFE: YES_NO_SAFE(), readonly: RO,
+    api, setStatus, ask, askForm, askAdd, YES_NO_SAFE: YES_NO_SAFE(), readonly: RO,
     lastValue: (d, ga, dpt) => ctx.diagnostics?.lastValues?.text(d.id, ga, dpt, d.dpts) ?? '',
     writePress: (d, ids, raw) => sh.writeGaPress(d, ids, raw), writeRelease: (d, ids, raw) => sh.writeGaRelease(d, ids, raw),
     codable: (dpt) => !!ctx.diagnostics?.dptCodable?.(dpt),
@@ -405,6 +405,7 @@ export function createProjectTreeData(sh) {
     hashOf: (id, sel) => hashOf(id, sel),
     refuseBusy: (d, ids) => sh.refuseBusyGroup?.(d, ids),
     refresh: (d) => refresh(d),
+    ensureGaLengths: (d) => sh.loadGaLengths(d, [{ count: '1' }]),
     render: (d) => { renderWindow(d); redrawDevice(d); if (!sh.editingProps()) ctx.renderProps(); },
   });
   const inGroups = (d) => d.panel === 'groups' && (d.sel.kind === 'root' || GROUP_SELS.includes(d.sel.kind));

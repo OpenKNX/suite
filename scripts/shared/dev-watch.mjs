@@ -7,6 +7,7 @@ import { isMain } from '../../src/shared/repo/main.mjs';
 const IGNORIERT = new Set(['node_modules', '.git']);
 const BUENDELN_MS = 200;
 const STOPP_FRIST_MS = 5000;
+const UNSICHER_MS = 2000;
 export const STOPP_NACHRICHT = { type: 'dev-watch:stop' };
 
 const mitIpc = (stdio) => (typeof stdio === 'string' ? [stdio, stdio, stdio, 'ipc'] : [...stdio, 'ipc']);
@@ -31,10 +32,12 @@ export function scanne(cwd, pfad, alt = new Map()) {
       for (const n of namen) if (!IGNORIERT.has(n)) gehe(`${rel}/${n}`);
     } else if (st.isFile()) {
       const vorher = alt.get(rel);
-      if (vorher && vorher.size === st.size && vorher.mtimeMs === st.mtimeMs) { stand.set(rel, vorher); return; }
+      const sicher = vorher && vorher.gelesenMs - vorher.mtimeMs > UNSICHER_MS;
+      if (sicher && vorher.size === st.size && vorher.mtimeMs === st.mtimeMs) { stand.set(rel, vorher); return; }
+      const gelesenMs = Date.now();
       let hash;
       try { hash = crypto.createHash('sha1').update(fs.readFileSync(path.join(cwd, rel))).digest('hex'); } catch { return; }
-      stand.set(rel, { size: st.size, mtimeMs: st.mtimeMs, hash });
+      stand.set(rel, { size: st.size, mtimeMs: st.mtimeMs, hash, gelesenMs });
     }
   };
   gehe(norm(pfad).replace(/\/+$/, ''));

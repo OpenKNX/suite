@@ -100,3 +100,22 @@ export function dptFacts(dpt) {
     resolution: i.resolution ? { value: i.resolution, unit: i.unit } : null,
   };
 }
+
+export function objectSizeBits(size) {
+  const m = /^\s*(\d+)\s*(Bits?|Bytes?)\s*$/i.exec(String(size ?? ''));
+  if (!m) return null;
+  return /^bit/i.test(m[2]) ? Number(m[1]) : Number(m[1]) * 8;
+}
+
+export function gaBitsOf(dpt, bitsById = new Map()) {
+  if (!dpt) return null;
+  const main = dptParse(dpt)?.[0];
+  return bitsById.get(dpt) ?? (main === undefined ? null : bitsById.get(`DPT-${main}`)) ?? dptSizeBits(dpt) ?? null;
+}
+
+export function dptFitsBits(dpt, bits, bitsById = new Map()) {
+  const known = (b) => Number.isFinite(b) && b > 0;
+  if (!dpt || !known(bits)) return true;
+  const own = gaBitsOf(dpt, bitsById);
+  return !known(own) || own === bits;
+}

@@ -4,6 +4,7 @@ import { testMatches, initialValues } from '../../shared/core/logic.js';
 import { walkSteps, applyBaseAttrs } from '../../shared/core/load-steps.js';
 import { activeWhenIds, moduleOrder, cmpModuleOrder } from '../../shared/core/knxproj-write-helpers.js';
 import { TABLE_OF_INDEX, appliesSet, placeholderOf } from '../../shared/core/load-placeholders.js';
+import { openKnxMaker } from '../../shared/core/meta.js';
 
 export const PROCEDURE_SUBS = Object.freeze(['all', 'par', 'grp', 'par,grp', 'cfg', 'ap1']);
 const KINDS = Object.freeze({ all: ['full'], ap1: ['full'], par: ['par'], grp: ['grp'], 'par,grp': ['par', 'grp'], cfg: [] });
@@ -16,7 +17,7 @@ export { TABLE_OF_INDEX };
 
 const fail = (error, extra = {}) => ({ ok: false, error, ...extra });
 
-export function resolveProcedure(model, master, { type = 'Load', sub = 'all', access = 'remote', values, legacy, kinds = null, ap2 = null } = {}) {
+export function resolveProcedure(model, master, { type = 'Load', sub = 'all', access = 'remote', values, legacy, kinds = null, ap2 = null, product = null } = {}) {
   if (type !== 'Load' && type !== 'Unload') return fail('badRequest', { reason: 'type' });
   if (!PROCEDURE_SUBS.includes(sub) || (type === 'Unload' && sub !== 'all')) return fail('badRequest', { reason: 'sub' });
   const issues = [];
@@ -28,8 +29,10 @@ export function resolveProcedure(model, master, { type = 'Load', sub = 'all', ac
   let style = model.loadStyle;
   if (!style) { style = 'DefaultProcedure'; issues.push({ code: 'styleMissing' }); }
   const base = { mask: mask.id, maskHex: mask.hex, model: mask.model, style, type, sub };
-  const all = model.loadProc ?? [];
   const merged = style === 'MergedProcedure';
+  const ko = merged ? withOpenKnxKoImage(model, product) : null;
+  const all = ko ? ko.frags : model.loadProc ?? [];
+  if (ko) issues.push({ code: 'openknxKoImage', inserted: ko.inserted });
   if (style === 'DefaultProcedure' && all.length) issues.push({ code: 'loadProceduresIgnored' });
   const messages = new Map((model.messages ?? []).map((m) => [m.id, m.text]));
   const ctx = { issues, merged: [], used: new Set(), conditions: [], unknown: [], messages, values, model, K: [], frags: merged ? all : [] };
@@ -88,6 +91,40 @@ export function resolveProcedure(model, master, { type = 'Load', sub = 'all', ac
     source: { master: masterProc ? { type: masterProc.type, sub: masterProc.sub, access: masterProc.access } : null, app: style === 'ProductProcedure' && type === 'Load' },
     steps: out, merges: ctx.merged, mergeUnused, conditions: ctx.conditions, unknown: ctx.unknown, issues,
   };
+}
+
+const OPENKNX_MARK = /openknx/i;
+export function isOpenKnxApplication(model, product = null) {
+  const m = /^(M-[0-9A-F]{4})_A-([0-9A-F]{4})/i.exec(String(model?.id ?? ''));
+  if (!m) return false;
+  const n = Number.isInteger(Number(model?.number)) && String(model?.number ?? '').trim() !== '' ? Number(model.number) : Number.parseInt(m[2], 16);
+  if (openKnxMaker(m[1], n) === null) return false;
+  return OPENKNX_MARK.test(String(model?.name ?? '')) || OPENKNX_MARK.test(String(product ?? ''));
+}
+const isMcbStep = (s, obj) => s.op === 'LoadImageProp' && s.PropId === 27 && s.ObjIdx === obj;
+
+export function withOpenKnxKoImage(model, product = null) {
+  if (!isOpenKnxApplication(model, product)) return null;
+  const frags = model.loadProc ?? [];
+  const seven = frags.filter((f) => f.merge === 7);
+  let has4 = false;
+  let has3 = false;
+  for (const f of seven) walkSteps(f.steps, (s) => { if (isMcbStep(s, 4)) has4 = true; if (isMcbStep(s, 3)) has3 = true; });
+  if (!has4 || has3) return null;
+  let inserted = 0;
+  const copy = (steps) => {
+    const out = [];
+    for (const s of steps ?? []) {
+      if (s.op === 'choose') { out.push({ ...s, whens: s.whens.map((w) => ({ ...w, steps: copy(w.steps) })) }); continue; }
+      if (isMcbStep(s, 4)) {
+        out.push({ op: 'LoadImageProp', ObjIdx: 3, PropId: 27, ...(s.AppliesTo !== undefined ? { AppliesTo: s.AppliesTo } : {}), inserted: 'openknxKoImage' });
+        inserted++;
+      }
+      out.push(s);
+    }
+    return out;
+  };
+  return { frags: frags.map((f) => (f.merge === 7 ? { ...f, steps: copy(f.steps) } : f)), inserted };
 }
 
 function defaultValues(ctx, program = 1) {

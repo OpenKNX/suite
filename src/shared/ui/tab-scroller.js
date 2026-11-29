@@ -12,7 +12,7 @@ const GAP_PX = 6;
 export function createTabScroller(host, { onMove = null } = {}) {
   const ac = new AbortController();
   const { signal } = ac;
-  const strip = el('div', 'shell-tabs-strip');
+  const strip = el('div', 'shell-tabs-strip', { 'data-no-overlay-scrollbar': '' });
   const prev = el('button', 'shell-tabs-scroll-btn is-prev', { type: 'button' }, el('span', 'mdi mdi-chevron-left', { 'aria-hidden': 'true' }));
   const next = el('button', 'shell-tabs-scroll-btn is-next', { type: 'button' }, el('span', 'mdi mdi-chevron-right', { 'aria-hidden': 'true' }));
   const box = el('div', 'shell-tabs-scroll', { hidden: true }, prev, next);

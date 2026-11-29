@@ -386,7 +386,7 @@ export function createProgramming(ctx) {
             if ((d.links?.[e.com] ?? []).includes(g)) { result.links.existing++; continue; }
             const found = gaOf(tree, g);
             let ok = null;
-            try { ok = planLinks(prj, p, d, [e.com], [found], false, modelOf); } catch (err) { if (!(err instanceof StoreError && err.status === 409)) throw err; }
+            try { ok = planLinks(prj, p, d, [e.com], [found], false, modelOf, true); } catch (err) { if (!(err instanceof StoreError && err.status === 409)) throw err; }
             addLink(d, e.com, g, { send: g === e.send });
             fastPairs.push({ device: d.id, ga: g, add: true });
             if (ok) {

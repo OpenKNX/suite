@@ -79,7 +79,7 @@ export function createProjectGaData(sh) {
 
   function loadGaLengths(x, rows) {
     const d = rootOf(x);
-    if (d.gaLenDone || d.gaLenBusy || !rows.some((r) => !r.dptId && Number(r.count) > 0)) return rows;
+    if (d.gaLenDone || d.gaLenBusy || !rows.some((r) => Number(r.count) > 0)) return rows;
     d.gaLenBusy = true;
     const gen = d.gaLenGen ?? 0;
     Promise.resolve().then(() => api.projects.groupAddresses.lengths(d.id)).then((res) => new Map(Object.entries(res ?? {})), () => new Map()).then((lengths) => {
@@ -87,7 +87,10 @@ export function createProjectGaData(sh) {
       d.gaLen = lengths;
       d.gaLenDone = true;
       d.gaLenBusy = false;
-      if (isActive(d.id)) renderPanes(d, (p) => p.panel === 'groups');
+      if (isActive(d.id)) {
+        renderPanes(d, (p) => p.panel === 'groups');
+        if (!editingProps()) ctx.renderProps?.();
+      }
     });
     return rows;
   }

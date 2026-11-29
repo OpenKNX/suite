@@ -19,7 +19,7 @@ export function createViewRoutes({ view = null, json, readJson, onChange = () =>
         if (path === '/api/view' && req.method === 'PATCH') {
           const body = await readJson(req);
           if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ManagedError(400, 'invalid', N_('Die Anfrage muss ein JSON-Objekt sein'));
-          const delta = view.patch({ set: body.set ?? {}, remove: body.remove ?? [] });
+          const delta = view.patch({ set: body.set ?? {}, remove: body.remove ?? [], from: body.from, supersedes: body.supersedes });
           if (delta) notify(viewChangeOf(body, delta));
           return json(res, 200, { ok: true });
         }

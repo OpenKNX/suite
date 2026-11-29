@@ -19,6 +19,7 @@ export { createTableState, LOAD_DELAY_MS } from '../../../shared/ui/loading-box.
 export { ask, messageBox } from '../../../shared/ui/dialog.js';
 export { createStatusNotify } from '../../../shared/ui/status-notify.js';
 export { createMasterSection } from '../../../shared/ui/master-section.js';
+export { renderAboutSection } from '../../../shared/ui/about-section.js';
 export { uiSelect, labelSelect } from '../../../shared/ui/ui-select.js';
 export { createSplitter } from '../../../shared/ui/splitter.js';
 export { createTabFit } from '../../../shared/ui/tab-fit.js';
@@ -33,5 +34,6 @@ export { createReadonlyParams } from '../../../shared/ui/readonly-params.js';
 export { createSearchBox } from '../../../shared/ui/search-box.js';
 export { GROUP_FIELDS, BUS_FIELDS } from '../../../shared/ui/monitor-search-fields.js';
 export { installRegionMark } from '../../../shared/ui/region-mark.js';
+export { installOverlayScrollbars } from '../../../shared/ui/overlay-scrollbar.js';
 export { createNavHistory } from '../../../shared/ui/nav-history.js';
 export { bindNavKeys } from '../../../shared/ui/nav-keys.js';
