@@ -1,4 +1,5 @@
 import { el } from '../shared/ui/dom.js';
+import { tipNode } from '../shared/ui/tooltip.js';
 import { numberSpinner } from '../shared/ui/number-spinner.js';
 import { addressField } from '../shared/ui/address-field.js';
 import { createHexInput } from '../shared/ui/hex-input.js';
@@ -1296,6 +1297,30 @@ export const SECTIONS = [
         sample('Ring außen (.is-undo-flash)', frame('', bg, ring(input('10 s')))),
         sample('Tastaturfokus zum Vergleich: nur der Rand, kein weißer Abstand', frame('', bg, force(input('10 s'), 'focus-visible'))),
         sample('Ring innen in einer Grid-Zelle (.is-undo-flash-in)', frame('', bg, cell(ring(input('10 s'), true))))));
+    } },
+
+  { name: 'tooltip', group: 'Bereiche', title: 'Tooltip', css: 'src/shared/design/components/tooltip.css', api: 'tooltip.js: createTooltips({ doc, delay }) → { destroy() } (einmal je Werkzeug, fängt jedes title ab) · setTip(el, contentFn, { label, at }) – reicher Inhalt ohne title (at: element oder mouse; Attribut data-tooltip-at) · tipNode(content) · tipContentOf(el)',
+    intro: 'Eigener Tooltip statt des nativen title (alle Werkzeuge): Fläche, 1 px Rand, Schatten, höchstens 360 px breit, Pfeil zum Element. Einfacher Text zeilenweise; reicher Inhalt mit Kopf (Symbol, Titel, Kürzel-Chip) und Key-Value-Tabelle (Schlüssel grau, Wert, Statuspunkt). Zwei Verankerungen: am Element mit Pfeil (Standard) oder am Mauszeiger ohne Pfeil (data-tooltip-at="mouse" für große Flächen). Die Beispiele sind feste Abbilder (das Programm positioniert den Tooltip unter dem Element, am Rand gespiegelt oder darüber).',
+    build(body) {
+      const still = (content, place = 'bottom') => {
+        const n = tipNode(content);
+        n.dataset.place = place;
+        n.style.position = 'relative';
+        n.style.display = 'inline-block';
+        return n;
+      };
+      const bg = 'padding:16px 24px;background:var(--color-surface-panel)';
+      body.append(row(
+        sample('einfacher Text (title), mehrzeilig bei Zeilenumbruch', frame('', bg, still('Zurück\nAlt+Pfeil links'))),
+        sample('Ansichts-Reiter: Symbol, Titel, Tabelle', frame('', bg, still({ title: 'Eigenheim [1]', icon: 'mdi-file-tree-outline', rows: [['Oben', 'Topologie – Linie 1.1'], ['Unten', 'Gruppenadressen – 1/2/3'], ['Teilung', 'übereinander']] }))),
+        sample('Kennzeichen ETS6', frame('', bg, still({ title: 'ETS6', icon: 'mdi-file-document-outline', rows: [['Schema', '23'], ['ETS-Version', 'ab 6.2']] }))),
+        sample('mit Kürzel-Chip und Statuspunkt, Pfeil unten (Tooltip über dem Element)', frame('', bg, still({ title: 'Kopieren', icon: 'mdi-content-copy', key: 'Strg+C', rows: [['Status', { text: 'programmiert', dot: 'ok' }], ['Zustand', { text: 'nicht geladen', dot: 'none' }]] }, 'top'))),
+        sample('Aktionsliste (Trenner): links die Aktion, rechts die Bedienung als Chips – Taste als Kürzel-Chip, Geste mit Maus-Symbol', frame('', bg, still({ title: 'Trenner', icon: 'mdi-arrow-left-right', actions: [{ text: 'Verschieben', gesture: 'drag' }, { text: 'Verschieben (gemeinsam)', keys: 'shift', gesture: 'drag' }, { text: 'Standardgröße', gesture: 'dblclick' }] }))),
+        sample('Verankerung „mouse“ (data-tooltip-at="mouse"): ohne Pfeil, 12 px rechts und 18 px unter dem Zeiger, folgt der Maus; hier lebendig – Fläche überfahren', frame('', bg, (() => {
+          const area = el('div', '', { style: 'width:240px;height:80px;border:1px dashed var(--color-border);display:flex;align-items:center;justify-content:center', 'data-tooltip-at': 'mouse', title: '0x0042 = 0x1F (31)\nKanal A Helligkeit', text: 'große Fläche (Speicheransicht, Tabelle)' });
+          return area;
+        })())),
+        sample('Verankerung „mouse“, Abbild (data-place=mouse: kein Pfeil)', frame('', bg, still({ title: '0x0042 = 0x1F (31)', rows: [['Parameter', 'Kanal A Helligkeit']] }, 'mouse')))));
     } },
 
   { name: 'help-pane', group: 'Bereiche', title: 'Kontexthilfe', css: 'src/shared/design/components/help-pane.css', api: 'help-pane.js: renderHelpPane(), helpContent() · core/markdown.js',
@@ -2746,11 +2771,11 @@ export const SECTIONS = [
           { key: 'reset', kind: 'button', text: 'Alles auf Standard', disabled: !own, onClick() {} },
         ], () => {});
       };
-      const tunnelForm = (value, { disabled = false, blocked = '', taken = false, force: st } = {}) => {
+      const tunnelForm = (value, { disabled = false, taken = false, force: st } = {}) => {
         const form = renderSettings([
           { key: 'name', label: 'Name', kind: 'text', value: 'Tunnel 1' },
           { key: 'address', label: 'Physikalische Adresse', kind: 'address', lineLocked: true, tnLocked: disabled, tnMin: 1, fill: true, park: true, onAuto() {},
-            parkBlocked: blocked, lines: [{ value: '1.1', label: '1.1 Außenlinie' }], value, validateEmpty: true,
+            lines: [{ value: '1.1', label: '1.1 Außenlinie' }], value,
             validate: () => !taken, invalidTitle: () => 'Die physikalische Adresse 1.1.17 ist bereits vergeben.' },
           { key: 'description', label: 'Beschreibung', kind: 'textarea', value: '' },
         ], () => {});
@@ -2821,8 +2846,7 @@ export const SECTIONS = [
         sample('Platz leer (geparkt): Teilnehmer leer mit Platzhalter „–“, Knopf wird „Automatisch vergeben“ (mdi-auto-fix, kleinste freie Nummer ab 1)', frame('sg-pad', 'width:340px', tunnelForm('1.1.'))),
         sample('Nummer belegt: Teilnehmerfeld samt Spinner rot (.is-invalid, aria-invalid), Grund im Tooltip', frame('sg-pad', 'width:340px', tunnelForm('1.1.17', { taken: true })))),
       row(
-        sample('Gerät ohne Adresse oder Viewer: Teilnehmer, Pfeile und Knopf gesperrt (graue Fläche, blasse Pfeile)', frame('sg-pad', 'width:340px', tunnelForm('1.1.', { disabled: true }))),
-        sample('ETS5-Projekt (Schema 20) mit Nummer: „Parken“ gesperrt (parkBlocked), Nummer nur änderbar', frame('sg-pad', 'width:340px', tunnelForm('1.1.5', { blocked: 'Im Schema 20 braucht jeder Tunnel eine Nummer – sie lässt sich nur ändern, nicht leeren.' })))),
+        sample('Gerät ohne Adresse oder Viewer: Teilnehmer, Pfeile und Knopf gesperrt (graue Fläche, blasse Pfeile)', frame('sg-pad', 'width:340px', tunnelForm('1.1.', { disabled: true })))),
       row(
         sample('Textfeld mit Knopf (action; RF-Linie „Domänenadresse“): Feld füllt die Breite, 6 px Lücke, Knopf „Neue erzeugen“ rechts, oben bündig, gleiche Höhe 24 px', frame('sg-pad', 'width:340px', actionForm())),
         sample('Knopf unter der Maus (Hover) und gesperrt (disabled)', frame('sg-pad', 'width:340px', el('div', '', {}, actionForm({ state: 'hover' }), actionForm({ disabled: true })))),

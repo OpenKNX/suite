@@ -452,7 +452,7 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
   app.locals.toolBus = toolBus;
   app.locals.toolsPool = toolsPool;
   const routerEts = createRouterEts({ routerApdu: { get: (prj, address) => projects.routerApduOf(prj, address), remember: (prj, address, value) => projects.rememberRouterApdu(prj, address, value) } });
-  const lineScan = createLineScan({ bus: toolsBus, routerEts, lineKnown: (prj, line) => projects.hasLine(prj, line), segmentCouplers: (prj) => projects.segmentCouplers(prj), busmonitor, timing: timing?.scan, interfaceLink: (link, signal) => device.linkWithInterface(link, signal),
+  const lineScan = createLineScan({ bus: toolsBus, routerEts, lineKnown: (prj, line) => projects.hasLine(prj, line), deviceAt: (prj, address) => projects.hasDeviceAt(prj, address), segmentCouplers: (prj) => projects.segmentCouplers(prj), busmonitor, timing: timing?.scan, interfaceLink: (link, signal) => device.linkWithInterface(link, signal),
     rememberApdus: (prj, list) => projects.rememberDeviceApdus(prj, list), reserved: reservedOf, fixedOf, multicastOf, telegramLog, maxWay, rfScanOf: (prj, line, local) => rfLineScanOf({ projects, project: prj, line, local }) });
   app.locals.lineScan = lineScan;
   const secureOf = (prj, address) => {
@@ -464,11 +464,11 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
       return k.loaded || k.toolKey ? { id: d.id, access } : null;
     } catch { return null; }
   };
-  const device = createDeviceService({ bus: toolsBus, fixedOf, multicastOf, busmonitor, timing: timing?.device, interfaceProbe: (endpoint, o) => interfaceProbe(endpoint, { ...o, onEvent: sharedEventLog(log, 'Schnittstellenabfrage', 'Device Management') }), interfaceSecure: createInterfaceSecure({ access: secureAccess.resolve, timing: timing?.bus?.secure }), reserved: reservedOf, telegramLog, secureOf, maxWay, lineKnown: (prj, line) => projects.hasLine(prj, line), segmentCouplers: (prj) => projects.segmentCouplers(prj), routerEts, rfOf: (prj, address, local) => rfOnlineContextOf({ projects, project: prj, address, local }), proxiesOf: (prj) => projects.blockingProxies(prj) });
+  const device = createDeviceService({ bus: toolsBus, fixedOf, multicastOf, busmonitor, timing: timing?.device, interfaceProbe: (endpoint, o) => interfaceProbe(endpoint, { ...o, onEvent: sharedEventLog(log, 'Schnittstellenabfrage', 'Device Management') }), interfaceSecure: createInterfaceSecure({ access: secureAccess.resolve, timing: timing?.bus?.secure }), reserved: reservedOf, telegramLog, secureOf, maxWay, lineKnown: (prj, line) => projects.hasLine(prj, line), deviceAt: (prj, address) => projects.hasDeviceAt(prj, address), segmentCouplers: (prj) => projects.segmentCouplers(prj), routerEts, rfOf: (prj, address, local) => rfOnlineContextOf({ projects, project: prj, address, local }), proxiesOf: (prj) => projects.blockingProxies(prj) });
   device.exclude(lineScan);
   lineScan.exclude(device);
   app.locals.device = device;
-  const program = createProgramService({ bus: toolsBus, fixedOf, multicastOf, busmonitor, timing: timing?.program, reserved: reservedOf, telegramLog, interfaceLink: (link, signal) => device.linkWithInterface(link, signal), lineKnown: (prj, line) => projects.hasLine(prj, line), segmentCouplers: (prj) => projects.segmentCouplers(prj), maxWay,
+  const program = createProgramService({ bus: toolsBus, fixedOf, multicastOf, busmonitor, timing: timing?.program, reserved: reservedOf, telegramLog, interfaceLink: (link, signal) => device.linkWithInterface(link, signal), lineKnown: (prj, line) => projects.hasLine(prj, line), deviceAt: (prj, address) => projects.hasDeviceAt(prj, address), segmentCouplers: (prj) => projects.segmentCouplers(prj), maxWay,
     chosenKey: () => { const a = connections.getActive(); return a === CONNECTION_AUTO ? null : a; },
     routerEts, proxiesOf: (prj) => projects.blockingProxies(prj) });
   for (const peer of [device, lineScan]) { peer.exclude(program); program.exclude(peer); }
@@ -478,7 +478,7 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
   for (const peer of [device, lineScan, program]) { peer.exclude(groupSend); groupSend.exclude(peer); }
   app.locals.groupSend = groupSend;
   const online = createOnlineService({ bus: toolsBus, fixedOf, multicastOf, busmonitor, timing: { ...(timing?.program ?? {}), ...(timing?.online ?? {}) }, ttlMs: timing?.online?.ttlMs, watchMs: timing?.online?.watchMs, limits: timing?.online?.limits, reserved: reservedOf, telegramLog, secureOf, rfOf: (prj, address, local) => rfOnlineContextOf({ projects, project: prj, address, local }), interfaceLink: async (link, signal) => device.linkWithInterface(link, signal),
-    lineKnown: (prj, line) => projects.hasLine(prj, line), segmentCouplers: (prj) => projects.segmentCouplers(prj), rememberApdu: (prj, address, apdu) => projects.rememberDeviceApdu(prj, address, apdu), maxWay,
+    lineKnown: (prj, line) => projects.hasLine(prj, line), deviceAt: (prj, address) => projects.hasDeviceAt(prj, address), segmentCouplers: (prj) => projects.segmentCouplers(prj), rememberApdu: (prj, address, apdu) => projects.rememberDeviceApdu(prj, address, apdu), maxWay,
     routerEts, proxiesOf: (prj) => projects.blockingProxies(prj) });
   for (const peer of [device, lineScan, program, groupSend]) { peer.exclude(online); online.exclude(peer); }
   app.locals.online = online;

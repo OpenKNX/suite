@@ -2,8 +2,8 @@ import crypto from 'node:crypto';
 import { createImportJobs } from '../../../shared/core/import-jobs.js';
 import { scanLine, parseLine, parseAddress, SCAN_TIMING } from '../../../shared/core/line-scan.js';
 import { SCAN_TRANSPORT_TIMING } from '../../../shared/core/scan-transport-timing.js';
-import { createApduWay } from '../../core/apdu-discover.js';
-import { sourceSegmentKnown } from './router-ets.js';
+import { createApduWay } from '../../../shared/core/apdu-discover.js';
+import { sourceSegmentKnown, projectCouplersOf } from './router-ets.js';
 import { segmentCouplersOf } from './segment-couplers.js';
 import { createApduCache } from '../../../shared/core/apdu.js';
 import { BusError, sameLink } from './bus.js';
@@ -15,7 +15,7 @@ export class LineScanError extends Error {
   constructor(status, code) { super(code); this.status = status; this.code = code; }
 }
 
-export function createLineScan({ bus, busmonitor = null, timing = {}, newId = () => crypto.randomBytes(12).toString('base64url'), interfaceLink = null, rememberApdus = null, routerEts = null, lineKnown = null, segmentCouplers = null, reserved = null, now = () => Date.now(), telegramLog = null, maxWay = null, fixedOf = null, multicastOf = null, rfScanOf = null } = {}) {
+export function createLineScan({ bus, busmonitor = null, timing = {}, newId = () => crypto.randomBytes(12).toString('base64url'), interfaceLink = null, rememberApdus = null, routerEts = null, lineKnown = null, deviceAt = null, segmentCouplers = null, reserved = null, now = () => Date.now(), telegramLog = null, maxWay = null, fixedOf = null, multicastOf = null, rfScanOf = null } = {}) {
   const segmentsFor = (project) => segmentCouplersOf(segmentCouplers, project);
   const logged = (meta, fn) => (telegramLog ? telegramLog.run(meta, fn) : fn(null));
   const busOf = typeof bus === 'function' ? bus : () => bus;
@@ -48,7 +48,7 @@ export function createLineScan({ bus, busmonitor = null, timing = {}, newId = ()
           guard = guardLink(link);
         try {
           if (interfaceLink) { try { link = await interfaceLink(link, guard.signal); } catch (e) { if (guard.signal.aborted) throw e; } }
-          const way = createApduWay({ link, cache: createApduCache({ now }), timing, signal: guard.signal, now, maxWay, ets: routerEts?.forRead(prj) ?? null, sourceKnown: sourceSegmentKnown(link, prj, lineKnown), segmentCouplers: segmentsFor(prj) });
+          const way = createApduWay({ link, cache: createApduCache({ now }), timing, signal: guard.signal, now, maxWay, ets: routerEts?.forRead(prj) ?? null, sourceKnown: sourceSegmentKnown(link, prj, lineKnown), segmentCouplers: segmentsFor(prj), projectCouplers: projectCouplersOf(deviceAt, prj, link) });
           const r = await scanLine({ line: '0.0', targets: [ia], link, details: true, application: true, status: true, apdu: true, apduWay: way, progModeSearch: false, timing: { ackMs: SCAN_TRANSPORT_TIMING.ackMs, ...timing }, signal: guard.signal });
           if (guard.failure()) throw guard.failure();
           const d = r.found[0];
@@ -94,7 +94,7 @@ export function createLineScan({ bus, busmonitor = null, timing = {}, newId = ()
         meta.source = opened.source;
         guard = guardLink(link, signal);
         if (apdu && interfaceLink) { try { link = await interfaceLink(link, signal); } catch (e) { if (signal.aborted) throw e; } }
-        const way = apdu ? createApduWay({ link, cache: createApduCache({ now }), timing, signal: guard.signal, now, maxWay, ets: routerEts?.forRead(prj) ?? null, sourceKnown: sourceSegmentKnown(link, prj, lineKnown), segmentCouplers: segmentsFor(prj) }) : null;
+        const way = apdu ? createApduWay({ link, cache: createApduCache({ now }), timing, signal: guard.signal, now, maxWay, ets: routerEts?.forRead(prj) ?? null, sourceKnown: sourceSegmentKnown(link, prj, lineKnown), segmentCouplers: segmentsFor(prj), projectCouplers: projectCouplersOf(deviceAt, prj, link) }) : null;
         let rfScan = null;
         try { rfScan = typeof rfScanOf === 'function' ? rfScanOf(prj || null, meta.line, localOfLink(link)) : null; } catch { rfScan = null; }
         const scanArgs = { line: meta.line, link, details: !!details, application: !!application, status: !!status, apdu: !!apdu, apduWay: way, progModeSearch: !!status, expect: expected, timing, signal: guard.signal };

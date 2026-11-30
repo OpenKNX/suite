@@ -9,7 +9,7 @@ import { deviceOrigin, mainSegmentOf, walkGroupAddresses, walkSpaces } from './k
 import { deviceLabel } from './device-label.js';
 import { comSettingsOf, COM_SETTING_ATTRS } from './com-settings.js';
 import { storedComment } from './rtf.js';
-import { tunnelsOfAttrs, linkBusInterfaces, busInterfacesOfRefs } from './tunnels.js';
+import { tunnelsOfAttrs, linkBusInterfaces, busInterfacesOfRefs, fillTunnelSlots, realSlotCount } from './tunnels.js';
 import { ipConfigOf, isIPv4 } from './ip-config.js';
 import { backboneSecurityFromEts } from './backbone-security.js';
 import { latencyMsFromEts, syncFractionFromEts } from './backbone-latency.js';
@@ -468,11 +468,12 @@ function devicePure(D, app, created, normalize) {
   if (D.serialHex) before.serialNumber = D.serialHex;
   const extra = extraAddresses(D.additionalAddresses);
   if (extra.length) before.additionalAddresses = extra;
-  if (D.additionalAddresses.length) before.additionalAddressCount = D.additionalAddresses.length;
   const appIfs = app.busInterfaces?.length ? app.busInterfaces : app.reason === 'appMissing' ? busInterfacesOfRefs(D.busInterfaces) : [];
-  if (D.additionalAddresses.length || appIfs.some((b) => b.addressIndex === 0)) {
-    before.tunnels = tunnelsOfAttrs(D.additionalAddresses);
+  const slotCount = Number.isInteger(app.tunnelSlots) ? app.tunnelSlots : 0;
+  if (D.additionalAddresses.length || slotCount > 0 || appIfs.some((b) => b.addressIndex === 0)) {
+    before.tunnels = fillTunnelSlots(tunnelsOfAttrs(D.additionalAddresses), slotCount);
     if (appIfs.length) linkBusInterfaces(before.tunnels, D.busInterfaces, appIfs);
+    if (realSlotCount(before.tunnels)) before.additionalAddressCount = realSlotCount(before.tunnels);
   }
   const after = {};
   const ip = ipConfigOf(D.ipConfig);

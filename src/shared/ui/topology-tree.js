@@ -8,6 +8,7 @@ import { isDeleteKey, isRenameKey, isOpenKey, inField, programKey } from './keys
 import { scrollRowIntoView } from './table-keys.js';
 import { centerRow, revealRowCentered } from './reveal-row.js';
 import { foldMenu, foldChanges, isFoldAction } from './fold-menu.js';
+import { nextTreeSelection } from '../core/multi-page.js';
 
 export const DRAG_TYPE = 'application/x-openknx-products';
 export const DEVICE_DRAG_TYPE = 'application/x-openknx-device';
@@ -64,14 +65,15 @@ export function createTopologyTree(host, props) {
   let pend = null;
   let held = null;
   let fired = null;
-  let anchor = null;
+  let selAnchor = null;
+  let selBase = [];
   let hint = null;
   let marks = { nodes: new Set(), first: null, direct: false, explicit: false };
   let rowNo = 0;
   const rowOf = new Map();
   let hover = null;
   const stopHover = () => { if (hover) clearTimeout(hover.timer); hover = null; };
-  const root = el('div', 'topology-tree', { role: 'tree', tabindex: '0' });
+  const root = el('div', 'topology-tree', { role: 'tree', tabindex: '0', 'data-tooltip-at': 'mouse' });
   host.append(root);
 
   const stopPend = () => { if (pend) clearTimeout(pend.timer); pend = null; };
@@ -94,6 +96,7 @@ export function createTopologyTree(host, props) {
     if (path) for (let i = 0; i < path.length - 1; i++) if (!isOpen(path[i], i)) return { nodes: new Set([path[i]]), first: path[i], direct: false, explicit: false };
     return none;
   }
+  const isGaKey = (k) => String(k).startsWith('ga:');
   const occOf = (n) => visible().filter((v) => v.n.key === n.key).findIndex((v) => v.n === n);
 
   function closeMenu() { menu.close(); }
@@ -176,13 +179,12 @@ export function createTopologyTree(host, props) {
     toggle?.addEventListener('click', (e) => { e.stopPropagation(); if (alive) p.onToggle?.(n); });
     r.addEventListener('click', (e) => {
       if (p.onMark && p.multiKey?.(n) && (e.ctrlKey || e.metaKey || e.shiftKey)) {
-        const keys = nextMarks(n, e.shiftKey && !(e.ctrlKey || e.metaKey));
+        const keys = nextMarks(n, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey });
         e.preventDefault();
         if (!(keys.length === 1 && keys[0] === n.key && !(p.marked?.size > 1) && n.key !== p.selected)) {
-          anchor = keys[0] ?? anchor;
           stopPend(); held = null; fired = null; hint = null; paintMark(); if (alive) p.onMark(keys, n); return; }
       }
-      if (p.multiKey?.(n)) anchor = n.key;
+      if (p.multiKey?.(n)) { selAnchor = n.key; selBase = []; }
       stopPend(); held = null; fired = null; hint = { key: n.key, occ: occOf(n) }; held = { ...hint, base: p.selected }; if (n.key === p.selected) hint = null; paintMark(); if (alive && p.onSelect?.(n) === false) { held = null; hint = null; paintMark(); } });
     if (p.multiKey?.(n)) r.addEventListener('mousedown', (e) => { if (e.shiftKey) e.preventDefault(); });
     r.addEventListener('dblclick', () => { if (toggle && alive && !n.collapsible) p.onToggle?.(n); });
@@ -416,37 +418,32 @@ export function createTopologyTree(host, props) {
     const all = p.marked?.size > 1 && p.marked.has(n.key) ? [...p.marked].map((k) => find(p.nodes, k)?.dragGa).filter(Boolean) : [];
     return all.length > 1 ? all : [n.dragGa];
   }
-  function nextMarks(n, range) {
+  function nextMarks(n, mods) {
     const tunnel = (k) => String(k).startsWith('tunnel:');
-    const ga = (k) => String(k).startsWith('ga:');
-    const same = (k) => tunnel(k) === tunnel(n.key) && ga(k) === ga(n.key);
-    let cur = p.marked?.size > 1 ? [...p.marked] : [];
-    if (cur.length && !same(cur[0])) cur = [];
-    if (!cur.length) {
+    const same = (k) => tunnel(k) === tunnel(n.key) && isGaKey(k) === isGaKey(n.key);
+    const all = visible();
+    const top = all.find((v) => v.n === n)?.top;
+    const rows = [...new Set(all.filter((v) => p.multiKey?.(v.n) && same(v.n.key) && (!isGaKey(n.key) || top === undefined || v.top === top)).map((v) => v.n.key))];
+    let ids = p.marked?.size > 1 ? [...p.marked] : [];
+    if (ids.length && !same(ids[0])) ids = [];
+    if (!ids.length) {
       const sel = (held && find(p.nodes, held.key)) || find(p.nodes, p.selected);
-      if (sel && p.multiKey?.(sel) && same(sel.key)) cur.push(sel.key);
-      else if (!tunnel(n.key) && !ga(n.key)) {
+      if (sel && p.multiKey?.(sel) && same(sel.key)) ids.push(sel.key);
+      else if (!tunnel(n.key) && !isGaKey(n.key)) {
         const lead = p.leadKey?.() ?? (sel ? parentOf(p.nodes, sel)?.key : null);
         const node = lead ? find(p.nodes, lead) : null;
-        if (node && p.multiKey?.(node) && same(node.key)) cur.push(node.key);
+        if (node && p.multiKey?.(node) && same(node.key)) ids.push(node.key);
       }
-      const from = anchor && same(anchor) ? anchor : p.anchorKey?.();
-      const fromNode = from && same(from) ? find(p.nodes, from) : null;
-      if (!cur.length && range && fromNode && p.multiKey?.(fromNode)) cur.push(from);
     }
-    if (!cur.length) return [n.key];
-    if (range) {
-      const all = visible();
-      const top = all.find((v) => v.n === n)?.top;
-      const rows = all.filter((v) => p.multiKey?.(v.n) && same(v.n.key) && (!ga(n.key) || top === undefined || v.top === top));
-      const a = rows.findIndex((v) => v.n.key === cur[0]);
-      const b = rows.findIndex((v) => v.n === n);
-      if (b < 0) return [n.key];
-      if (a < 0) return [n.key];
-      const [lo, hi] = a <= b ? [a, b] : [b, a];
-      return [...new Set([cur[0], ...rows.slice(lo, hi + 1).map((v) => v.n.key)])];
-    }
-    return cur.includes(n.key) ? cur.filter((k) => k !== n.key) : [...cur, n.key];
+    let from = selAnchor && rows.includes(selAnchor) ? selAnchor : undefined;
+    if (!from) { const k = p.anchorKey?.(); if (k && same(k) && rows.includes(k)) from = k; }
+    if (!ids.length && mods.shift && from) ids = [from];
+    if (!ids.length) { selAnchor = n.key; selBase = []; return [n.key]; }
+    const have = new Set(ids);
+    const r = nextTreeSelection({ ids, anchor: from, base: from ? selBase.filter((k) => have.has(k)) : [] }, n.key, mods, rows, { lead: !isGaKey(n.key) });
+    selAnchor = r.anchor;
+    selBase = r.base;
+    return r.ids;
   }
 
   let built = null;
@@ -598,6 +595,7 @@ export function createTopologyTree(host, props) {
       if (held && held.base !== p.selected) held = p.selected === held.key ? { ...held, base: p.selected } : null;
       if (hint && changed) { if (p.selected === hint.key) held = { ...hint, base: p.selected }; hint = null; }
       if (held && !find(p.nodes, held.key)) held = null;
+      if (changed && selAnchor && p.selected !== selAnchor && !(p.marked?.size > 1) && (isGaKey(selAnchor) || (() => { const sn = find(p.nodes, p.selected); return !!sn && !!p.multiKey?.(sn); })())) { selAnchor = null; selBase = []; }
       if (changed && p.selected === fired) fired = null;
       else if (changed && pend && p.selected !== pend.key) { stopPend(); fired = null; }
       if (pend && !find(p.nodes, pend.key)) stopPend();

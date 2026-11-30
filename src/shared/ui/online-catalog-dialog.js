@@ -13,6 +13,8 @@ import { t, tn, locale } from './i18n.js';
 import { OPENKNX_COLS_KEY, OPENKNX_COLUMNS, versionText, cellText, filterItems } from './online-openknx.js';
 import { PRODUCT_SEARCH_COLS_KEY, PRODUCT_SEARCH_COLS_LEGACY_KEY, PRODUCT_SEARCH_COLUMNS, PRODUCT_SEARCH_FIELD, PRODUCT_SEARCH_MIN, PRODUCT_SEARCH_PAGE, PRODUCT_SEARCH_DEBOUNCE_MS, cellText as productSearchCell, cellTitle as productSearchTitle } from './online-product-search.js';
 import { formatShortcut } from './keys.js';
+import { multiSelectTip } from './key-chips.js';
+import { setTip } from './tooltip.js';
 import { createTableSelection } from './table-select.js';
 import { N_ } from '../core/i18n.js';
 import { guardDialogEsc } from './dialog-search.js';
@@ -226,9 +228,11 @@ export function createOnlineCatalogDialog(host, props = {}) {
   function syncButtons() {
     const n = sel.count();
     loadBtn.disabled = !!O.busy || !n;
-    loadBtn.title = O.busy ? t('Bitte warten, bis der laufende Vorgang beendet ist.')
+    const loadText = O.busy ? t('Bitte warten, bis der laufende Vorgang beendet ist.')
       : !n ? t('Produkte in der Liste markieren (Mehrfachauswahl mit {mod}/{shift})', { mod: formatShortcut('mod'), shift: formatShortcut('shift') })
         : tn(n, '1 markiertes Produkt in den Katalog laden', '{n} markierte Produkte in den Katalog laden');
+    loadBtn.title = loadText;
+    setTip(loadBtn, () => (!O.busy && !n ? multiSelectTip(t('Produkte in der Liste markieren')) : loadText), { label: loadText });
     refreshBtn.disabled = !!O.busy || O.switching;
     if (sourceSelect) sourceSelect.disabled = !!O.busy || O.switching;
     select.disabled = !O.markets.length || !!O.busy || O.switching;

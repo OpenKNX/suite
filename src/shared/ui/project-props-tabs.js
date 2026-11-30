@@ -296,6 +296,15 @@ export function createProjectPropsTabs(sh) {
     if (inGroups(d) && centerOf(d) === 'gas' && d.gaSel) return false;
     return d.panel;
   }
+  function gaMultiIds(d) {
+    if (!inGroups(d)) return null;
+    if (centerOf(d) === 'gas' && d.gaSel) {
+      const m = Object.hasOwn(d, 'gaMarks') && Array.isArray(d.gaMarks) ? d.gaMarks.filter((id) => G.find(d, id)) : [];
+      return m.length > 1 && m.includes(d.gaSel) ? m : null;
+    }
+    const tm = d.sel.kind === 'ga' ? sh.treeMarkedGaTree?.(d) : null;
+    return tm?.length > 1 ? tm : null;
+  }
   function attachmentPane() {
     const cur = P.data.get(P.active);
     if (!cur?.project || ctx.view !== 'project') return null;
@@ -536,7 +545,7 @@ export function createProjectPropsTabs(sh) {
     const line = selectedLine(d);
     if (line) return lineProps(d, line, tab);
     if (isFolderSel(d.sel) && !(inGroups(d) && centerOf(d) === 'gas' && d.gaSel)) return SF.props(d);
-    if (inGroups(d)) return assocProps(d, tab) ?? G.props(d, tab, (id, body) => G.patch(d, id, body), centerOf(d) === 'gas' && d.gaSel ? d.gaSel : null);
+    if (inGroups(d)) return assocProps(d, tab) ?? G.props(d, tab, (id, body) => (Array.isArray(id) ? G.patchMany(d, id, body) : G.patch(d, id, body)), gaMultiIds(d) ?? (centerOf(d) === 'gas' && d.gaSel ? d.gaSel : null));
     const ft = functionTarget2(d);
     if (ft?.kind === 'group') return (d.sel.kind === 'fga' && assocProps(d, tab)) || G.props(d, tab, (id, body) => G.patch(d, id, body), ft.id);
     if (ft?.kind === 'function') return F.funcProps(d, ft.id, tab, async (id, body) => { await F.patchFunction(rootOf(d), id, body); renderWindow(d); if (!sh.editingProps()) ctx.renderProps(); });

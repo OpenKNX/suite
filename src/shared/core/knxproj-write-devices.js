@@ -10,12 +10,11 @@ import { setOrdered, STATUS, SETTABLE_LOADED } from './knxproj-write-maps.js';
 import { writeAllValues, writeAllModules, mergeValues, mergeModules, writeGroupObjectTree } from './knxproj-write-values.js';
 import { DEVICE_COMMENT_ATTRS, LOADED_FLAGS, loadedAttrOn } from './project-info.js';
 import { lineOf, deviceSegment } from './topology.js';
-import { tunnelHasBus } from './tunnels.js';
 import { el } from './xml-write.js';
 import { child, kids } from './xml.js';
 
 export function writeDevices(ctx, { topoEl, holderOf, inLine }) {
-  const { project, states, changedAt, B, productRefs, now, warn, caps, ets5, schemaLabel, parent, newId, newPuid, existing, insertChild, detach, ensureChild, setReq, used, removed, sweepRemoved, gaElId, devEls, lineEls, segEls, segDrops, deletedDevIds, counts, fileModelOf } = ctx;
+  const { project, states, changedAt, B, productRefs, now, warn, caps, ets5, parent, newId, newPuid, existing, insertChild, detach, ensureChild, setReq, used, removed, sweepRemoved, gaElId, devEls, lineEls, segEls, segDrops, deletedDevIds, counts, fileModelOf } = ctx;
   writeBackbone(ctx);
   let prevDevEl = null;
   for (const dev of project.devices ?? []) {
@@ -110,15 +109,11 @@ export function writeDevices(ctx, { topoEl, holderOf, inLine }) {
     const extraAddr = created ? (dev.additionalAddresses ?? []).filter((n) => Number.isInteger(n) && n >= 1 && n <= 255) : [];
     const slots = created && Array.isArray(dev.tunnels) ? dev.tunnels.filter((x) => x?.host !== true) : [];
     if (created && slots.length) {
-      const els = slots.map((x) => el('Address', tunnelAttrs(x))).filter((e, i) => {
-        if (caps.tunnelAddressOptional || e.attrs.Address !== undefined) return true;
-        warn('tunnelSchema', tunnelHasBus(slots[i]) ? N_('Tunnel {n} von Gerät „{device}“: Im Schema {schema} braucht jeder Tunnel eine Nummer – Platz ohne Nummer entfällt.') : N_('Zusätzliche physikalische Adresse (Platz {n}) von Gerät „{device}“: Im Schema {schema} braucht jede Zusatzadresse eine Nummer – Platz ohne Nummer entfällt.'), { n: i + 1, device: dEl.attrs.Name ?? '', schema: schemaLabel });
-        return false;
-      });
+      const els = slots.map((x) => el('Address', tunnelAttrs(x))).filter((e) => caps.tunnelAddressOptional || e.attrs.Address !== undefined);
       if (els.length) insertChild(dEl, el('AdditionalAddresses', {}, els));
     } else if (extraAddr.length) insertChild(dEl, el('AdditionalAddresses', {}, extraAddr.map((n) => el('Address', { Address: String(n) }))));
     if (created && Array.isArray(dev.tunnels) && dev.tunnels.some((x) => x?.host === true) && writeTunnels(ctx, dEl, dev.tunnels.filter((x) => x?.host === true))) changed = true;
-    else if (!created && Array.isArray(dev.tunnels) && writeTunnels(ctx, dEl, dev.tunnels, project.tunnelPasswords?.[dev.id])) changed = true;
+    else if (!created && Array.isArray(dev.tunnels) && writeTunnels(ctx, dEl, dev.tunnels, project.tunnelPasswords?.[dev.id], { appChanged })) changed = true;
 
     const stored = states.get(dev.id) ?? {};
     let treeDirty = created || appChanged;

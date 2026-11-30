@@ -61,6 +61,7 @@ export const PROGRAM_KEYS = {
   'prog-app': 'mod+shift+alt+d',
   'unload-all': 'mod+u',
   restart: 'mod+r',
+  devinfo: 'mod+i',
 };
 export const programShortcut = (action) => (action === 'restart' && isMac() ? undefined : PROGRAM_KEYS[action]);
 const letterOf = (e) => (/^Key[A-Z]$/.test(e.code ?? '') ? e.code.slice(3).toLowerCase() : key(e));
@@ -82,7 +83,7 @@ const NAMES = {
 };
 const MAC_MODS = [['alt', '⌥'], ['shift', '⇧'], ['mod', '⌘']];
 const MAC_KEYS = { delete: '⌫', up: '↑', down: '↓' };
-const WIN_KEYS = { up: '↑', down: '↓', enter: 'Enter', f2: 'F2' };
+const WIN_KEYS = { up: '↑', down: '↓', enter: 'Enter', esc: 'Esc', f2: 'F2' };
 const ALIASES = { rename: ['f2', 'mod+r'], open: ['enter', 'enter'], undo: ['mod+z', 'mod+z'], redo: ['mod+y', 'shift+mod+z'] };
 
 const ARIA_NAMES = { delete: 'Delete', backspace: 'Backspace', enter: 'Enter', up: 'ArrowUp', down: 'ArrowDown', home: 'Home', end: 'End' };
@@ -116,4 +117,16 @@ export function formatShortcut(spec) {
   if (mac) return MAC_MODS.filter(([m]) => mods.has(m)).map(([, s]) => s).join('') + keys.map(keyText).join('');
   const modText = ['mod', 'shift', 'alt'].filter((m) => mods.has(m)).map((m) => (m === 'alt' ? 'Alt' : t(NAMES[m])));
   return [...modText, ...keys.map(keyText)].join('+');
+}
+
+const GESTURES = { click: N_('Klick'), dblclick: N_('Doppelklick'), middleclick: N_('Mittelklick'), drag: N_('Ziehen') };
+const GESTURE_ICONS = {
+  click: 'mdi-mouse-left-click-outline', dblclick: 'mdi-cursor-default-click', middleclick: 'mdi-mouse-scroll-wheel', drag: 'mdi-cursor-move',
+};
+export const gestureIcon = (spec) => GESTURE_ICONS[String(spec).toLowerCase().split('+').filter(Boolean).at(-1)];
+export function formatGesture(spec) {
+  const parts = String(spec).toLowerCase().split('+').filter(Boolean);
+  const name = parts.at(-1);
+  const text = GESTURES[name] ? t(GESTURES[name]) : name;
+  return [...(parts.includes('mod') ? [isMac() ? '⌘' : t('Strg')] : []), text].join('+');
 }

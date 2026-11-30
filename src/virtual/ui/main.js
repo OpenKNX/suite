@@ -1,4 +1,4 @@
-import { setUiLang, uiLang, t, createLogin, uiLangForLang, installRegionMark, installOverlayScrollbars, linkSuiteHome } from './bridge/editor-ui.mjs';
+import { setUiLang, uiLang, t, createLogin, uiLangForLang, installRegionMark, installOverlayScrollbars, createTooltips, linkSuiteHome, createAppContextMenu, createStatusNotify, ask } from './bridge/editor-ui.mjs';
 import en from '../i18n/en/virtual.js';
 import { createApi } from './api.js';
 import { createPlantStore } from './plant-store.js';
@@ -13,6 +13,7 @@ const api = createApi();
 api.auth.restore();
 installRegionMark();
 installOverlayScrollbars();
+createTooltips();
 setUiLang(pickLang(null), { dicts: { en } });
 document.title = t('OpenKNX Virtual');
 
@@ -24,6 +25,9 @@ const first = await api.settings().catch(() => null);
 setUiLang(pickLang(first?.settings?.lang), { dicts: { en } });
 api.about().then((about) => linkSuiteHome(about)).catch(() => {});
 document.title = t('OpenKNX Virtual');
+
+const notify = createStatusNotify({ statusEl: null, ask });
+createAppContextMenu({ onStatus: (msg, err) => notify.setStatus(msg, err) });
 
 const store = createPlantStore(api);
 let shell = null;

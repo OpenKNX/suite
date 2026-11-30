@@ -164,6 +164,7 @@ export function renderSettings(fields, onCommit, { frozen = false, focus: radioF
     if (f.kind === 'check') {
       const cb = el('input', 'project-check', { id, type: 'checkbox', ...NO_AUTOFILL });
       cb.checked = !!f.value;
+      cb.indeterminate = !!f.mixed;
       cb.disabled = !!f.disabled;
       cb.addEventListener('change', () => onCommit(f.key, cb.checked));
       if (f.readonly) { cb.setAttribute('aria-readonly', 'true'); cb.addEventListener('click', (e) => e.preventDefault()); }
@@ -181,11 +182,11 @@ export function renderSettings(fields, onCommit, { frozen = false, focus: radioF
       continue;
     }
     if (f.kind === 'select') {
-      const sel = uiSelect('project-input project-select', { id }, f.options ?? [], { search: f.search });
-      sel.value = f.value ?? '';
+      const sel = uiSelect('project-input project-select', { id }, f.options ?? [], { search: f.search, ...(f.mixed && { placeholder: f.placeholder ?? '' }) });
+      sel.value = f.mixed ? '\u0000mixed' : f.value ?? '';
       sel.disabled = !!f.readonly || !!f.disabled;
       if (f.title) sel.title = f.title;
-      sel.addEventListener('change', () => { if (sel.value !== (f.value ?? '')) onCommit(f.key, sel.value); });
+      sel.addEventListener('change', () => { if (f.mixed ? sel.value !== '\u0000mixed' : sel.value !== (f.value ?? '')) onCommit(f.key, sel.value); });
       const clear = clearButton(f);
       if (clear) sel.classList.add('has-clear');
       const icon = f.icon ? el('span', `project-select-icon${f.iconCls ? ` ${f.iconCls}` : ''} mdi mdi-${f.icon}`, { 'aria-hidden': 'true' }) : null;
@@ -221,11 +222,11 @@ export function renderSettings(fields, onCommit, { frozen = false, focus: radioF
         if (park) {
           const empty = tn.value.trim() === '';
           const noLine = empty && !!f.autoNeedsLine && !bl.value;
-          park.disabled = locked || busy || noLine || (!empty && !!f.parkBlocked);
+          park.disabled = locked || busy || noLine;
           park.classList.toggle('is-auto', empty);
           park.firstChild.className = `mdi ${empty ? 'mdi-auto-fix' : 'mdi-close-circle-outline'}`;
           const label = empty ? t('Automatisch vergeben') : t('Parken');
-          park.title = !empty && f.parkBlocked ? f.parkBlocked : noLine ? t('Zum automatischen Vergeben zuerst eine Linie wählen.') : label;
+          park.title = noLine ? t('Zum automatischen Vergeben zuerst eine Linie wählen.') : label;
           park.setAttribute('aria-label', `${f.label}: ${label}`);
         }
         spin.classList.toggle('is-busy', busy);

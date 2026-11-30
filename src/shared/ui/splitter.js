@@ -1,5 +1,6 @@
 import { t } from './i18n.js';
-import { isDragFollow, formatShortcut } from './keys.js';
+import { isDragFollow } from './keys.js';
+import { setTip } from './tooltip.js';
 import { viewStorage } from '../platform/view-storage.js';
 
 export const SPLITTER_PLACE = 3;
@@ -36,13 +37,16 @@ export function createSplitter(pane, { key, edge, min = 120, max = () => Infinit
 
   const grip = document.createElement('div');
   grip.className = `splitter splitter--${edge}`;
+  const tipActions = () => [
+    { text: t('Verschieben'), gesture: 'drag' },
+    ...(props.followHint?.() ? [{ text: t('Verschieben (gemeinsam)'), keys: 'shift', gesture: 'drag' }] : []),
+    { text: t('Standardgröße'), gesture: 'dblclick' },
+  ];
   const setTitle = () => {
-    grip.title = props.followHint?.()
-      ? t('Ziehen: Größe ändern · {shift}+Ziehen: beide Trenner gemeinsam verschieben · Doppelklick: Standardgröße', { shift: formatShortcut('shift') })
-      : t('Ziehen: Größe ändern · Doppelklick: Standardgröße');
+    setTip(grip, () => ({ title: t('Trenner'), icon: vertical ? 'mdi-arrow-up-down' : 'mdi-arrow-left-right', actions: tipActions() }),
+      { label: t('Trenner: Ziehen ändert die Größe, Doppelklick setzt die Standardgröße zurück') });
   };
   setTitle();
-  grip.addEventListener('pointerenter', setTitle, { signal: ac.signal });
   if (edge === 'right') pane.after(grip); else pane.before(grip);
 
   let endDrag = null;

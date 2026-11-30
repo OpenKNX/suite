@@ -722,7 +722,7 @@ export function createFilesView({ host, toolsHost = null, store, target, ask: as
     menu.open(items, x, y, (action) => {
       if (action === 'open') { if (entry) openDir(side, entry); return; }
       run(action);
-    }, { extras: false });
+    });
   }
 
   function emitState() {

@@ -1,12 +1,28 @@
 import { el } from './dom.js';
-import { formatShortcut, ariaShortcut } from './keys.js';
+import { ariaShortcut } from './keys.js';
+import { appendOperation } from './key-chips.js';
 
 export const MENU_EXTRAS_EVENT = 'openknx:menu-extras';
 
 export const TOUCH_MENU_ATTR = 'data-menu-touch';
 export const fromTouchMenu = () => !!globalThis.document?.documentElement?.hasAttribute(TOUCH_MENU_ATTR);
 
-const noKey = (it) => (it.items ? { ...it, items: it.items.map(noKey) } : it.shortcut ? { ...it, shortcut: undefined } : it);
+const noKey = (it) => (it.items ? { ...it, items: it.items.map(noKey) } : it.shortcut || it.gesture ? { ...it, shortcut: undefined, gesture: undefined } : it);
+
+export function dedupeExtraKeys(own, extras) {
+  const used = new Set();
+  const walk = (list) => { for (const it of list) { if (it.items) walk(it.items); else if (it.shortcut) used.add(String(it.shortcut).toLowerCase()); } };
+  walk(own);
+  return extras.map((it) => (it.shortcut && used.has(String(it.shortcut).toLowerCase()) ? { ...it, shortcut: undefined } : it));
+}
+
+export function placeExtras(own, extras) {
+  if (!extras.length) return [...own];
+  let at = -1;
+  own.forEach((it, i) => { if (!it.separator && !it.items && it.icon === 'content-copy') at = i; });
+  if (at >= 0) return [...own.slice(0, at + 1), ...extras, ...own.slice(at + 1)];
+  return [...own, ...(own.length ? [{ separator: true }] : []), ...extras];
+}
 
 export function createContextMenu() {
   let alive = true;
@@ -20,8 +36,9 @@ export function createContextMenu() {
     const ext = { target, items: [], run: null };
     if (extras) document.dispatchEvent(new CustomEvent(MENU_EXTRAS_EVENT, { detail: ext }));
     const own = fromTouchMenu() ? (items ?? []).map(noKey) : (items ?? []);
-    const extra = new Set(ext.items);
-    const list = [...own, ...(own.length && ext.items.length ? [{ separator: true }] : []), ...ext.items];
+    const extraItems = dedupeExtraKeys(own, fromTouchMenu() ? ext.items.map(noKey) : ext.items);
+    const extra = new Set(extraItems);
+    const list = placeExtras(own, extraItems);
     if (!list.some((it) => !it.separator)) return null;
     const ac = new AbortController();
     const host = ext.target?.closest?.('dialog[open]') ?? document.body;
@@ -62,7 +79,7 @@ export function createContextMenu() {
         const row = el('div', 'topology-menu-item' + (it.disabled ? ' is-disabled' : '') + (it.items ? ' has-sub' : ''),
           { role: 'menuitem', ...(it.action && { 'data-action': it.action }), title: it.title ?? '', 'aria-disabled': String(!!it.disabled), ...(it.items && { 'aria-haspopup': 'menu' }), ...(it.shortcut && { 'aria-keyshortcuts': ariaShortcut(it.shortcut) }) },
           el('span', `topology-menu-icon mdi mdi-${it.icon} ${it.iconCls ?? ''}`.trim()), el('span', 'topology-menu-label', { text: it.label }),
-          ...(it.shortcut ? [el('span', 'topology-menu-key', { text: formatShortcut(it.shortcut) })] : []),
+          ...(it.shortcut || it.gesture ? [appendOperation(document, el('span', 'topology-menu-key'), { keys: it.shortcut, gesture: it.gesture, sep: ' · ' })] : []),
           ...(it.items ? [el('span', 'topology-menu-arrow mdi mdi-chevron-right')] : it.badge ? [el('span', `topology-menu-badge mdi mdi-${it.badge}`)] : []));
         const entry = { row, it };
         row.addEventListener('click', () => { if (it.hold) return; (it.items ? openSub(depth, entry, false) : pick(it)); });

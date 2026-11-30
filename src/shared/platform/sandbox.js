@@ -1,7 +1,9 @@
 import { N_, format, uiLangOf } from '../core/i18n.js';
 import { SANDBOX_WORKER_SOURCE } from './sandbox-worker.js';
-import { MAX_VALUE_LENGTH, acceptValue, scriptValue, inlineJob, jobKey, parseOutputs, outputError, sameOutput, compileInline } from '../core/calc/inline.js';
-import { planCalcs, derivePlan, calcSnapshot, changedSince, hasRunnableCalcs } from '../core/calc/plan.js';
+import { MAX_VALUE_LENGTH, acceptValue, scriptValue, inlineJob, jobKey, parseOutputs, outputError, sameOutput, compileInline, outputRangeProblem } from '../core/calc/inline.js';
+import { planCalcs, calcSnapshot, changedSince, hasRunnableCalcs } from '../core/calc/plan.js';
+import { prepareRecalc, planRecalc } from '../core/upgrade.js';
+import { initialValues } from '../core/logic.js';
 import * as VBS from '../core/calc/vbs.js';
 
 export { MAX_VALUE_LENGTH, acceptValue };
@@ -75,7 +77,7 @@ export function createRunner(script, opts = {}) {
   };
   worker.onerror = (ev) => fail(new Error(String(ev?.message || 'Worker').slice(0, MAX_ERROR_LENGTH)));
   runner.dispose = () => fail(timeoutError());
-  startTimer = setTimeout(() => { if (!started) fail(timeoutError()); }, sandboxOptions.startTimeout);
+  startTimer = setTimeout(() => { if (!started) fail(Object.assign(timeoutError(), { start: true })); }, sandboxOptions.startTimeout);
   const post = (msg, { timeout = sandboxOptions.timeout, expect } = {}) => new Promise((resolve, reject) => {
     if (runner.disposed) { reject(runner.failed ?? timeoutError()); return; }
     const id = ++seq;
@@ -130,8 +132,8 @@ async function funcRunnerFor(script) {
 }
 async function execInline(job, lang, retried = false, script = '') {
   const c = compiledOf(job, job.lang === 'vbs' ? calcOptions.vbs : null, lang);
-  if (c.error) throw new Error(c.error);
-  if (job.func && !script) throw new Error('Skript der Applikation fehlt');
+  if (c.error) throw Object.assign(new Error(c.error), { tool: true });
+  if (job.func && !script) throw Object.assign(new Error('Skript der Applikation fehlt'), { tool: true });
   const runner = job.func ? await funcRunnerFor(script) : runnerFor('');
   await runner.ready;
   if (runner.error) throw runner.error;
@@ -140,10 +142,10 @@ async function execInline(job, lang, retried = false, script = '') {
   if (err) {
     if (err.poisoned) runner.dispose();
     if (err.poisoned && err.text.startsWith('~') && !retried) return execInline(job, lang, true, script);
-    throw new Error(err.text);
+    throw Object.assign(new Error(err.text), { script: true });
   }
   const list = parseOutputs(res.output, job.outs.length);
-  if (!list) throw new Error('ungültige Antwort');
+  if (!list) throw Object.assign(new Error('ungültige Antwort'), { script: true });
   return list;
 }
 
@@ -155,14 +157,7 @@ export class CalcRejected extends Error {
     this.dir = dir;
   }
 }
-function rangeProblem(model, ref, nv) {
-  const t = model.types[model.params[ref]?.type];
-  if (t?.kind !== 'number' || nv === '') return '';
-  const n = Number(nv);
-  if (!Number.isFinite(n)) return '';
-  if ((Number.isFinite(t.min) && n < t.min) || (Number.isFinite(t.max) && n > t.max)) return `Wert ${nv} liegt außerhalb des Bereichs ${t.min}…${t.max}`;
-  return '';
-}
+const rangeProblem = outputRangeProblem;
 
 async function runOne(model, values, calc, dir, setRef, lang, strict = false) {
   const fail = (reason) => { if (strict) { const e = new CalcRejected(calc, dir, reason); console.warn(e.message); throw e; } };
@@ -232,13 +227,24 @@ export async function runCalculations(model, values, changedRefs, setRef, opts =
   return [...new Set(changed)];
 }
 
-export async function recalcAll(model, values, setRef, opts = {}) {
-  if (!model.calcs?.length) return [];
-  const { order, cyclic } = derivePlan(model);
-  if (cyclic.length) console.warn('Berechnungen im Zyklus nicht ausgeführt:', cyclic.map((c) => c.name).join(', '));
-  const changed = [];
-  for (const { calc, dir } of order) changed.push(...await runOne(model, values, calc, dir, setRef, calcLang(opts.lang)));
-  return [...new Set(changed)];
+const RECALC_ROUNDS = 8;
+export async function planRecalcValues(model, values, opts = {}) {
+  if (!model.calcs?.length) return { changes: [], failed: [], skipped: [] };
+  const prep = prepareRecalc(model, values, { defaults: opts.defaults ?? initialValues(model) });
+  const results = {};
+  const state = { spent: 0, stopped: false };
+  for (let round = 0; ; round++) {
+    const missing = new Map();
+    const exec = (job) => {
+      const k = jobKey(job);
+      if (Object.hasOwn(results, k)) { const r = results[k]; return Array.isArray(r) ? r : r === null ? null : undefined; }
+      missing.set(k, job);
+      return undefined;
+    };
+    const plan = planRecalc(model, values, { prep, calc: exec });
+    if (!missing.size || round >= RECALC_ROUNDS) return plan;
+    Object.assign(results, await runCalcJobs([...missing].map(([key, job]) => ({ key, job })), { script: model.script ?? '', lang: opts.lang, state }));
+  }
 }
 
 export async function withCalcs(model, run, { rounds = 8, lang: wantLang } = {}) {
@@ -258,6 +264,24 @@ export async function withCalcs(model, run, { rounds = 8, lang: wantLang } = {})
     if (i >= rounds) { console.warn(`Berechnungen: nach ${rounds} Wiederholungen noch ${missing.size} Läufe offen – sie bleiben ohne Ergebnis`); return res; }
     for (const [k, job] of missing) cache.set(k, await execInline(job, lang, false, model.script).catch((e) => { console.warn(`Berechnung ${job.id} (${job.dir.toUpperCase()}):`, e?.message ?? e); return null; }));
   }
+}
+
+export async function runCalcJobs(list, { script = '', lang: wantLang, state = { spent: 0, stopped: false }, budget = 10000 } = {}) {
+  const lang = calcLang(wantLang);
+  const out = {};
+  if (typeof Worker !== 'function') state.stopped = true;
+  for (const { key, job } of list) {
+    if (state.stopped || state.spent >= budget) { out[key] = false; continue; }
+    const t0 = Date.now();
+    try { out[key] = await execInline(job, lang, false, script); }
+    catch (e) {
+      console.warn(`Berechnung ${job.id} (${job.dir.toUpperCase()}):`, e?.message ?? e);
+      if (e?.script || (e?.timeout && !e.start)) out[key] = null;
+      else { out[key] = false; if (!e?.tool) state.stopped = true; }
+    }
+    state.spent += Date.now() - t0;
+  }
+  return out;
 }
 
 export const moduleInstanceOf = (id) => /^(.*_M-\d+(?:_MI-\d+)?)_B-/.exec(id ?? '')?.[1] ?? null;

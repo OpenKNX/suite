@@ -1,8 +1,8 @@
-import { createDeviceSession, ProgModeError } from '../../shared/core/prog-mode.js';
-import { NO_PROPERTIES } from '../../shared/core/line-scan.js';
-import { ALL_COUPLER_MASKS } from '../../shared/core/line-scan-masks.js';
-import { apduOfBytes, normalizeApdu, couplersOnPath, effectiveApdu, apduRecord, etsInterfaceApdu, ETS_MAX_COMMUNICATION_APDU, wayCap, APDU_STD, APDU_MAX } from '../../shared/core/apdu.js';
-import { iaText } from '../../shared/core/knxip.js';
+import { createDeviceSession, ProgModeError } from './prog-mode.js';
+import { NO_PROPERTIES } from './line-scan.js';
+import { ALL_COUPLER_MASKS } from './line-scan-masks.js';
+import { apduOfBytes, normalizeApdu, couplersOnPath, effectiveApdu, apduRecord, etsInterfaceApdu, ETS_MAX_COMMUNICATION_APDU, wayCap, APDU_STD, APDU_MAX } from './apdu.js';
+import { iaText } from './knxip.js';
 
 const PID_OBJECT_TYPE = 1;
 const PID_MAX_APDU_LENGTH = 56;
@@ -110,7 +110,7 @@ export async function learnCouplerApdu({ link, ia, mask, cache = null, timing = 
   return r;
 }
 
-export async function discoverPath({ link, ia, cache = null, timing = {}, signal = null, ets = null, sourceKnown = null, segmentCouplers = null }) {
+export async function discoverPath({ link, ia, cache = null, timing = {}, signal = null, ets = null, sourceKnown = null, segmentCouplers = null, projectCouplers = null }) {
   let iface = normalizeApdu(link.maxApdu);
   const routers = Array.isArray(link.routers) ? link.routers.filter(Number.isInteger) : [];
   let noSegment = false;
@@ -119,6 +119,7 @@ export async function discoverPath({ link, ia, cache = null, timing = {}, signal
   if (iface === null && (link.routing === true || link.confirms === false)) { iface = APDU_MAX; interfaceVia = 'ip'; }
   const interfaceAddress = Number.isInteger(link.interfaceIa) ? iaText(link.interfaceIa) : null;
   if (list === null) return { interface: iface, interfaceVia, interfaceAddress, couplers: [], pathKnown: false };
+  if (typeof projectCouplers === 'function') for (let k = list.length - 1; k >= 0; k--) if ((list[k] & 0xff) === 0 && list[k] !== link.interfaceIa && projectCouplers(list[k]) === false) list.splice(k, 1);
   if (sourceKnown === false && Number.isInteger(link.ia)) {
     const a = link.ia >> 12; const l = (link.ia >> 8) & 15; const A = ia >> 12;
     const sourceSide = new Set([...(l !== 0 ? [(a << 12) | (l << 8)] : []), ...(a !== A ? [a << 12] : [])]);
@@ -174,14 +175,14 @@ function waySourceOf(path, lim) {
 }
 
 export const NO_ETS = Object.freeze({ stored: () => null, remember: () => {}, last: () => null });
-export function discoverWayPath({ link, ia, cache = null, timing = {}, signal = null, ets = null, sourceKnown = null, segmentCouplers = null }) {
-  return discoverPath({ link, ia, cache, timing, signal, ets: ets ?? NO_ETS, sourceKnown, segmentCouplers });
+export function discoverWayPath({ link, ia, cache = null, timing = {}, signal = null, ets = null, sourceKnown = null, segmentCouplers = null, projectCouplers = null }) {
+  return discoverPath({ link, ia, cache, timing, signal, ets: ets ?? NO_ETS, sourceKnown, segmentCouplers, projectCouplers });
 }
 
-export function createApduWay({ link, cache = null, timing = {}, signal = null, now = () => Date.now(), maxWay = ETS_MAX_COMMUNICATION_APDU, ets = null, sourceKnown = null, segmentCouplers = null }) {
+export function createApduWay({ link, cache = null, timing = {}, signal = null, now = () => Date.now(), maxWay = ETS_MAX_COMMUNICATION_APDU, ets = null, sourceKnown = null, segmentCouplers = null, projectCouplers = null }) {
   return async (dev) => {
     const cap = wayCap(typeof maxWay === 'function' ? maxWay() : maxWay);
-    const path = await discoverWayPath({ link, ia: dev.ia, cache, timing, signal, ets, sourceKnown, segmentCouplers });
+    const path = await discoverWayPath({ link, ia: dev.ia, cache, timing, signal, ets, sourceKnown, segmentCouplers, projectCouplers });
     let device = dev.apduDevice;
     let deviceVia = null;
     if (normalizeApdu(device) === null && !dev.apduFixed && COUPLER_MASKS.has(dev.mask) && Number.isInteger(dev.ia)) {
@@ -199,5 +200,17 @@ export function createApduWay({ link, cache = null, timing = {}, signal = null, 
     if (!rec) return null;
     const lim = wayLimiterOf(path, cap);
     return { ...rec, ...(deviceVia && { deviceVia }), wayLimiter: lim ? { kind: lim.kind, ...(lim.address && { address: lim.address }) } : null, waySource: waySourceOf(path, lim), pathKnown: path.pathKnown, deviceFixed: !!dev.apduFixed };
+  };
+}
+
+export function projectCouplersOf(deviceAt, project, link) {
+  if (typeof deviceAt !== 'function' || !project || link?.routing === true) return null;
+  let probe;
+  try { probe = deviceAt(project, '0.0.0'); } catch { return null; }
+  if (typeof probe !== 'boolean') return null;
+  const memo = new Map();
+  return (ia) => {
+    if (!memo.has(ia)) { let r; try { r = deviceAt(project, iaText(ia)); } catch { r = null; } memo.set(ia, r !== false); }
+    return memo.get(ia);
   };
 }

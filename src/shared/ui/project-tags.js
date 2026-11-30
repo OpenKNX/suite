@@ -4,6 +4,8 @@ import { collatorFor } from './collator.js';
 import { createColorPicker, luminance } from './color-picker.js';
 import { suggestFilter, SUGGEST_TEXT_FIELDS } from './dialog-search.js';
 import { ETS5_SCHEMA } from '../core/schema-caps.js';
+import { etsVersionText } from '../core/schema-ets-version.js';
+import { setTip } from './tooltip.js';
 
 export const TAG_TEXT_MAX = 20;
 export const TAG_DEFAULT_COLOR = '#00A3B1';
@@ -32,7 +34,24 @@ export function etsOfNamespace(ns) {
   return n > ETS5_SCHEMA ? 'ETS6' : n >= 1 ? 'ETS5' : '';
 }
 export const schemaText = (ns) => (etsOfNamespace(ns) ? `${etsOfNamespace(ns)} (${ns})` : '');
-export const schemaBadge = (ets, ns) => el('span', 'tile-schema', { text: ets, title: ns ? t('Schema: {ns}', { ns }) : t('Schema des Projekts') });
+export function schemaBadge(ets, schema) {
+  const badge = el('span', 'tile-schema', { text: ets });
+  const version = Number.isInteger(schema) ? etsVersionText(schema, t) : null;
+  setTip(badge, () => ({
+    title: ets,
+    icon: 'mdi-file-document-outline',
+    ...(Number.isInteger(schema) && { rows: [[t('Schema'), String(schema)], ...(version ? [[t('ETS-Version'), version]] : [])] }),
+  }), { label: schemaLabel(schema, version) });
+  return badge;
+}
+function schemaLabel(schema, version) {
+  if (!Number.isInteger(schema)) return t('Schema des Projekts');
+  return version ? t('Schema: {n} (ETS {version})', { n: schema, version }) : t('Schema: {n}', { n: schema });
+}
+export function schemaOfNamespace(ns) {
+  const n = Number(/\/project\/(\d+)\s*$/.exec(String(ns ?? ''))?.[1]);
+  return Number.isInteger(n) && n >= 1 ? n : null;
+}
 
 const dotOf = (color, cls) => {
   const d = el('span', `${cls}${isVeryLight(color) ? ' is-light' : ''}`, { 'aria-hidden': 'true' });

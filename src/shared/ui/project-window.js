@@ -21,7 +21,7 @@ export function createProjectWindow(host, props) {
   let alive = true;
   const root = el('div', 'project-window');
   host.append(root);
-  const upper = createProjectPane(root, { searchId: 'prjdevices-search', tableScope: '.project-pane.is-upper', ...first.pane, onFocus: () => { if (alive) w.onFocus?.('upper'); } });
+  const upper = createProjectPane(root, { searchId: 'prjdevices-search', tableScope: '.project-pane.is-upper', ...first.pane, onFocus: (inDevice) => { if (alive) w.onFocus?.('upper', inDevice); } });
   upper.element.classList.add('is-upper');
   let lower = null;
   let lowerGrip = null;
@@ -70,7 +70,7 @@ export function createProjectWindow(host, props) {
   }
 
   function syncLower(lowerChanged = true) {
-    const lp = w.lower ? { ...w.lower, tableScope: '.project-pane.is-lower', onFocus: () => { if (alive) w.onFocus?.('lower'); } } : null;
+    const lp = w.lower ? { ...w.lower, tableScope: '.project-pane.is-lower', onFocus: (inDevice) => { if (alive) w.onFocus?.('lower', inDevice); } } : null;
     const dir = splitDirOf(w.lowerDir);
     if (lp && !lower) {
       lower = createProjectPane(root, lp);

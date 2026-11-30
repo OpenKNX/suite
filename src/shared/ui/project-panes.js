@@ -247,7 +247,7 @@ export function createProjectPanes(sh) {
   const koOf = (x) => (Object.hasOwn(x, 'treeKo') ? x.treeKo : null);
 
   function applySel(x, sel, { keepMarks = false } = {}) {
-    if (!keepMarks && selKey(sel) !== selKey(x.sel)) { if (Object.hasOwn(x, 'assocSel')) x.assocSel = null; if (Object.hasOwn(x, 'assocMarks')) x.assocMarks = null; x.lineSel = null; x.spaceSel = null; x.funcSel = null; x.tradeSel = null; x.gaSel = null; x.center = x.pendingTableSel ? 'devices' : null; x.tableSel = x.pendingTableSel ?? null; }
+    if (!keepMarks && selKey(sel) !== selKey(x.sel)) { if (Object.hasOwn(x, 'assocSel')) x.assocSel = null; if (Object.hasOwn(x, 'assocMarks')) x.assocMarks = null; x.lineSel = null; x.spaceSel = null; x.funcSel = null; x.tradeSel = null; x.gaSel = null; x.gaMarks = null; x.center = x.pendingTableSel ? 'devices' : null; x.tableSel = x.pendingTableSel ?? null; }
     if (selKey(sel) !== selKey(x.sel)) {
       if (x.multiKeepFor !== selKey(sel)) { x.treeMulti = null; x.tunnelMulti = null; x.gaTreeMulti = null; }
       x.multiKeepFor = null;

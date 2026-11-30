@@ -2,6 +2,7 @@ import { setUiLang, t } from '../../shared/ui/i18n.js';
 import { uiLangForLang } from '../../shared/core/i18n.js';
 import { el } from '../../shared/ui/dom.js';
 import { installOverlayScrollbars } from '../../shared/ui/overlay-scrollbar.js';
+import { createTooltips } from '../../shared/ui/tooltip.js';
 import { linkSuiteHome } from '../../shared/ui/suite-home-link.js';
 import { createCrumbBar } from './crumb-bar.js';
 import { ask } from '../../shared/ui/dialog.js';
@@ -36,6 +37,7 @@ document.title = t('OpenKNX Gerätemanager');
 for (const logo of document.querySelectorAll('.shell-logo-line2')) logo.textContent = t('Gerätemanager');
 
 installOverlayScrollbars();
+createTooltips();
 const api = createApi();
 api.auth.restore();
 
@@ -107,7 +109,7 @@ function recordCatalog(info) {
 
 const tabs = createDevicesTabs({ host: document.getElementById('shell-tabs'), onOpen: showTab, onClose: (key) => { nav.removeTab(key); devs.close(key); } });
 devs = createDeviceManager({ host: views, toolsHost: viewTools, store, tabs, showTab, resolve: (tabKey) => view?.nodeForTab(tabKey) ?? null, onChange: () => view?.refresh(), setStatus: notify.setStatus });
-const appMenu = createAppContextMenu();
+const appMenu = createAppContextMenu({ onStatus: (msg, err) => notify.setStatus(msg, err) });
 let restoring = false;
 let lastList = null;
 const onList = (key) => {

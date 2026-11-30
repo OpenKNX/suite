@@ -255,7 +255,7 @@ export async function openProjectSession(bytes, { password, fileName = 'projekt.
     return copy;
   }
 
-  function planChange(dev, { pid, appId, charset, migrate } = {}, { external = null, t, known = [], lang } = {}) {
+  function planChange(dev, { pid, appId, charset, migrate } = {}, { external = null, t, known = [], lang, calc = null } = {}) {
     const d = deviceOf(dev);
     if (d.pid === pid && d.appId === appId) throw new SessionError(400, N_('Das Gerät verwendet diese Applikation bereits.'));
     if (!external && !byPid.has(pid) && !adopted.has(pid)) throw new SessionError(404, N_('Produkt oder Applikation nicht im Projekt.'));
@@ -267,11 +267,11 @@ export async function openProjectSession(bytes, { password, fileName = 'projekt.
     const cs = effectiveCharset(newTemplate, { project: { charset: s.charset }, setting: isCharset(charset) ? charset : undefined }).charset;
     const fileVersions = entries.flatMap((e) => e.apps.map((a) => ({ id: a.id, number: a.number, version: a.version, replaces: a.replaces ?? [] })));
     return { d, ...planApplicationChange({ oldTemplate, newTemplate, inst: instanceModel, oldAppId: d.appId, saved, linked: linkedComIds(d), links: d.links ?? null, comSettings: d.coms ?? {}, charset: cs,
-      ...(t ? { t } : {}), migrate: migrate !== false, known: [...fileVersions, ...known] }) };
+      ...(t ? { t } : {}), migrate: migrate !== false, known: [...fileVersions, ...known], calc }) };
   }
 
-  function changeApplication(dev, body, { external = null, t, known = [], lang } = {}) {
-    const plan = planChange(dev, body, { external, t, known, lang });
+  function changeApplication(dev, body, { external = null, t, known = [], lang, calc = null, planned = null } = {}) {
+    const plan = planned ?? planChange(dev, body, { external, t, known, lang, calc });
     const { d, next, nextComs } = plan;
     const block = linkedBlock(plan.coms, d.appId);
     if (block && body?.unlinkDropped !== true) throw new SessionError(409, block.text, block.params);

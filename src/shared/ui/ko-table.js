@@ -22,7 +22,7 @@ import { uiSelect } from './ui-select.js';
 import { N_ } from '../core/i18n.js';
 import { koSecure } from '../core/group-security.js';
 import { assocSecureCell } from './secure-shield.js';
-import { bindLinkItemClick } from './link-item-click.js';
+import { bindLinkItemClick, linkOpenItems, runLinkOpen } from './link-item-click.js';
 import { revealRow } from './reveal-row.js';
 import { createTableSelection } from './table-select.js';
 import { foldMenuItems, FOLD_TOGGLE, FOLD_EXPAND_ALL, FOLD_COLLAPSE_OTHERS } from './fold-menu.js';
@@ -155,12 +155,23 @@ export function createKoTable(ctx) {
       const linked = coms.reduce((n, c) => n + c.gas, 0);
       const own = info(o);
       const ko = pl.koClip ? { copyOff: own.gas ? '' : t('Kommunikationsobjekt {nr} hat keine Gruppenadressen.', { nr: own.number }), pasteOff: pl.koClip() } : undefined;
-      menu.open(linkMenu(linked, ko, { linkOff: linkSizeReason(coms) }), e.clientX, e.clientY, (action) => {
+      const lk = e.target.closest?.('.ko-link-item')?.linkOpen;
+      menu.open([...(lk ? linkOpenItems(t('Öffnen')) : []), ...linkMenu(linked, ko, { linkOff: linkSizeReason(coms) })], e.clientX, e.clientY, (action) => {
+        if (lk && runLinkOpen(action, lk)) return;
         if (action === 'link') pl.openLinkDialog(coms);
         else if (action === 'unlink') pl.unlinkAll(coms.filter((c) => c.gas));
         else if (action === 'copy-ko') pl.copyKo(own);
         else if (action === 'paste-ko') pl.pasteKo(own);
       }, { target: e.target });
+    });
+  }
+
+  function readonlyOpenMenu(sp, open, label, slot) {
+    sp.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      menuSlot = slot;
+      menu.open(linkOpenItems(label).filter((x) => !x.separator), e.clientX, e.clientY, (action) => { runLinkOpen(action, open); }, { target: e.target });
     });
   }
 
@@ -405,8 +416,11 @@ export function createKoTable(ctx) {
           const name = singleLine(firstLinkedName(list));
           if (!name) return '';
           const sp = el('span', `ko-link-item ${live ? 'is-live' : 'is-open'}`, { text: name });
-          bindLinkItemClick(sp, (opt) => (opt ? pl.openGa?.(list[0].id, opt) : pl.openGa?.(list[0].id)), () => select({}, { keep: true }));
+          const openFirst = (opt) => (opt ? pl.openGa?.(list[0].id, opt) : pl.openGa?.(list[0].id));
+          bindLinkItemClick(sp, openFirst, () => select({}, { keep: true }));
+          if (!live) readonlyOpenMenu(sp, openFirst, t('Öffnen'), slot);
           if (live) {
+            sp.linkOpen = openFirst;
             sp.draggable = true;
             sp.addEventListener('dragstart', (e) => {
               e.stopPropagation();
@@ -424,7 +438,9 @@ export function createKoTable(ctx) {
           list.forEach((g, i) => {
             if (i) wrap.append(', ');
             const sp = el('span', `ko-link-item ${live ? 'is-live' : 'is-open'}`, { text: g.text, 'data-ga': g.id });
-            bindLinkItemClick(sp, (opt) => (opt ? pl.openGa?.(g.id, opt) : pl.openGa?.(g.id)), () => select({}, { keep: true }));
+            const openGa = (opt) => (opt ? pl.openGa?.(g.id, opt) : pl.openGa?.(g.id));
+            bindLinkItemClick(sp, openGa, () => select({}, { keep: true }));
+            if (!live) readonlyOpenMenu(sp, openGa, t('Öffnen'), slot);
             if (live) {
               sp.draggable = true;
               sp.addEventListener('dragstart', (e) => {
@@ -439,10 +455,12 @@ export function createKoTable(ctx) {
                 menuSlot = slot;
                 const own = infoOf(x);
                 menu.open([
+                  ...linkOpenItems(t('Öffnen')),
                   { action: 'send', icon: 'send-outline', label: t('Sendend setzen'), disabled: i === 0 },
                   { action: 'unlink', icon: 'link-variant-off', label: t('Trennen') },
                   { action: 'copy-ga', icon: 'content-copy', label: t('Kopieren') },
                 ], e.clientX, e.clientY, (action) => {
+                  if (runLinkOpen(action, openGa)) return;
                   if (action === 'send') pl.sendGa(own, g.id);
                   else if (action === 'unlink') pl.unlinkGa(own, g.id);
                   else if (action === 'copy-ga') pl.copyGa(own, g.id);

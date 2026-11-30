@@ -367,6 +367,15 @@ export function createEditorProjects({ projectsDir: projectsRoot = null, setting
     return { id: chosen.id, name, encrypted: Boolean(chosen.cipher), devices, total: p.devices.length, ipMulticast: p.ipMulticast ?? null };
   }
 
+  function deviceAt(address) {
+    if (!chosen || typeof address !== 'string') return null;
+    try {
+      const p = readProject(chosen.id, chosen.cipher);
+      p.addresses ??= new Set(p.devices.map((D) => (D && typeof D === 'object' ? text(D.individualAddress, 16) : null)).filter(Boolean));
+      return p.addresses.has(address);
+    } catch { return null; }
+  }
+
   function secureOf() {
     if (!chosen) return null;
     try {
@@ -385,5 +394,5 @@ export function createEditorProjects({ projectsDir: projectsRoot = null, setting
     try { select(rememberedId); return { id: rememberedId, encrypted: false }; } catch { return null; }
   }
 
-  return { location, list, select, selectChecked, selection, interfaceAccess: (serial, opts) => secureOf()?.access(serial, opts) ?? null, backbone: () => secureOf()?.backbone ?? null, restore, remembered: () => rememberedId, close: () => { chosen = null; parsed.clear(); } };
+  return { location, list, select, selectChecked, selection, deviceAt, interfaceAccess: (serial, opts) => secureOf()?.access(serial, opts) ?? null, backbone: () => secureOf()?.backbone ?? null, restore, remembered: () => rememberedId, close: () => { chosen = null; parsed.clear(); } };
 }

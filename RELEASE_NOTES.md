@@ -1,51 +1,57 @@
 ## What's new
 
 **Editor**
-- Group addresses: associations work like in ETS6 – drag an association row onto another group address to link it there as well; cut/paste (Ctrl+X/Ctrl+V) moves associations, copy/paste (Ctrl+C/Ctrl+V) adds them, also for multiple selected rows, each as one undo step.
-- Linking follows ETS6: prompts for differing main data types ("Datapoint subtypes"), the data type selection only offers types of matching size, mismatching sizes are rejected.
-- "Link with…": suggests the next matching group address after the last one linked, focuses the sub group, lets you rename an existing group address while linking, and scrolls the address into view.
-- "Add …" for main/middle groups and group addresses opens the same add dialog as paste (rows with count and name, address generation).
-- Undo after linking in the group address view jumps to the group address instead of opening the device.
-- Catalog tab: button "To project ▾" and context menu "Add to project ›" for the open projects; jumps to the new device afterwards.
-- View tabs: × opens a menu "Close project" · "Remove view"; context menu with "Duplicate view".
-- Programming: partial download writes only the changed bytes even when the device reports a larger memory area than needed (much faster on e.g. Zennio devices). OpenKNX devices load the group object table differentially.
-- Module parameters with a base value (BaseValue) get the correct default per module instance.
-- Context help of the previous device is hidden when another application loads.
+- Tooltips: the tools now use their own tooltips instead of the browser's, styled like ETS6. Large areas (tables, memory view) show them at the mouse pointer. Project tiles, view tabs and the ETS badge show details. The badge now shows e.g. "Schema: 23 (ETS from 6.2)". Context menus and tooltips show keys and mouse gestures as small chips.
+- Properties panel follows the focus: a tree or table shows its own selection (device). A parameter is shown only while you are editing it. Several selected group addresses can be edited together, like in ETS6.
+- Device tabs (channels, group objects, parameters, memory, associations) keep their scroll position and group object selection per panel, also when switching tabs and on back/forward.
+- Selection in tables and trees: Ctrl+click sets the anchor, Shift+click adds the range to the existing selection.
+- Context menus also list the implicit actions ("Open", "Open in second panel"). There is one "Copy text" entry everywhere.
+- "Fit column widths to content" never makes a table narrower than its area. The extra space goes to the text columns, and the rightmost column keeps room for the scrollbar.
+- Search history is shared by all search fields and is saved while you type (20 entries).
+- Ctrl+I (⌘I on Mac) starts device info without group addresses.
+- Tunnel slots always come from the application, also in ETS5 format and for parked devices. Addresses are assigned automatically when inserting a device or changing its application. Parking is allowed in every schema.
+- Application change with value transfer calculates parameters like ETS6 (order of the old application, calculations cascade). "Recalculate" uses the same rule.
+- Programming:
+  - A partial download only writes the parameter bytes, never the whole segment.
+  - Separate changed areas are written separately instead of as one large block.
+  - The group object table is compared with the device before a partial download and loaded as a difference if needed, for all manufacturers.
+  - When a parameter change activates or deactivates group objects, "Grp" is reset along with "Par", like in ETS6.
+- Routing: only couplers that exist as devices in the project are queried for the maximum telegram length (like ETS6).
 
 **Device Manager**
-- Settings: "About" card with version and build time.
+- File transfer determines the maximum telegram length along the route like the Editor. It uses the couplers of the selected Editor project if there is one.
 
-**Virtual**
-- "About" card like in the Editor.
-
-**Editor and Device Manager**
-- Reloading the page no longer loses view state or unsaved device changes still in transit.
+**Viewer**
+- Context menus only offer "Open" and "Open in second panel", with no editing entries. The same applies to read-only projects in the Editor.
 
 **All tools**
-- Scrollbars appear as a thin line over the content (like Firefox), widen under the mouse and fade out after a few seconds.
+- Scrollbars no longer overlap open drop-down lists. They keep a small gap from the edge, so splitters stay easy to grab.
 
 ## Neu in dieser Version
 
 **Editor**
-- Gruppenadressen: Assoziationen wie in der ETS6 – Zeile auf eine andere Gruppenadresse ziehen verknüpft dort zusätzlich; Ausschneiden/Einfügen (Strg+X/Strg+V) verschiebt, Kopieren/Einfügen (Strg+C/Strg+V) verknüpft zusätzlich, auch mit Mehrfachauswahl, jeweils ein Rückgängig-Schritt.
-- Verknüpfen wie die ETS6: Rückfrage bei anderem Hauptdatentyp („Datenpunktsubtypen“), die Datentyp-Auswahl bietet nur Typen passender Größe, unpassende Größen werden abgelehnt.
-- „Verbinden mit…“: schlägt die nächste passende Gruppenadresse hinter der zuletzt verbundenen vor, Fokus auf der Untergruppe, Name einer vorhandenen Gruppenadresse beim Verbinden änderbar, Adresse wird mittig eingeblendet.
-- „… hinzufügen“ für Haupt-/Mittelgruppen und Gruppenadressen öffnet denselben Hinzufügen-Dialog wie das Einfügen (Reihen mit Anzahl und Name, Adressen erzeugen).
-- Rückgängig nach dem Verknüpfen springt in der GA-Ansicht zur Gruppenadresse, statt das Gerät zu öffnen.
-- Katalog-Reiter: Knopf „Zum Projekt ▾“ und Kontextmenü „Zum Projekt hinzufügen ›“ für die geöffneten Projekte, danach Sprung zum neuen Gerät.
-- Ansichts-Reiter: × öffnet ein Menü „Projekt schließen“ · „Ansicht entfernen“, Kontextmenü mit „Ansicht duplizieren“.
-- Programmieren: Teilladen schreibt nur die geänderten Bytes, auch wenn das Gerät einen größeren Speicherbereich meldet (deutlich schneller, z. B. bei Zennio-Geräten). OpenKNX-Geräte laden die KO-Tabelle differenziell.
-- Modul-Parameter mit Basiswert (BaseValue) erhalten je Modulinstanz den richtigen Standardwert.
-- Beim Laden einer anderen Applikation wird die Kontexthilfe des vorigen Geräts ausgeblendet.
+- Tooltips: eigene Tooltips im Stil der ETS6 statt der Browser-Tooltips. Große Flächen (Tabellen, Speicheransicht) zeigen sie am Mauszeiger. Projektkacheln, Ansichts-Reiter und das ETS-Kennzeichen zeigen Details. Das Kennzeichen zeigt jetzt z. B. „Schema: 23 (ETS ab 6.2)“. Kontextmenüs und Tooltips zeigen Tasten und Mausgesten als kleine Chips.
+- Das Eigenschaften-Panel folgt dem Fokus: Baum oder Tabelle zeigt die eigene Auswahl (Gerät). Ein Parameter steht nur dort, solange man ihn bearbeitet. Mehrere markierte Gruppenadressen lassen sich gemeinsam bearbeiten, wie in der ETS6.
+- Geräte-Reiter (Kanäle, KO, Parameter, Speicher, Assoziationen) behalten je Panel ihre Bildlaufstelle und die KO-Auswahl, auch beim Reiterwechsel und bei Zurück/Vor.
+- Auswahl in Tabellen und Bäumen: Strg+Klick setzt den Anker, Umschalt+Klick fügt den Bereich zur bisherigen Auswahl hinzu.
+- Kontextmenüs enthalten auch die impliziten Aktionen („Öffnen“, „Im zweiten Panel öffnen“). Es gibt überall ein einheitliches „Text kopieren“.
+- „Spaltenbreiten an Inhalt anpassen“ macht Tabellen nie schmaler als ihren Bereich. Der Rest geht an die Textspalten, und die rechte Spalte behält Platz für den Scrollbalken.
+- Der Suchverlauf gilt für alle Suchfelder gemeinsam und wird schon beim Tippen gespeichert (20 Einträge).
+- Strg+I (Mac ⌘I) startet die Geräteinfo ohne Gruppenadressen.
+- Tunnel-Plätze kommen immer aus der Applikation, auch im ETS5-Format und bei geparkten Geräten. Beim Einfügen und beim Applikationswechsel werden die Adressen automatisch vergeben. Parken ist in jedem Schema erlaubt.
+- Ein Applikationswechsel mit Übernahme der Werte rechnet die Parameter wie die ETS6 (Reihenfolge der alten Applikation, Berechnungen als Kaskade). „Neu berechnen“ folgt derselben Regel.
+- Programmieren:
+  - Teilladen schreibt nur die Parameter-Oktette, nie das ganze Segment.
+  - Getrennte geänderte Bereiche werden einzeln geschrieben statt als ein großer Block.
+  - Die KO-Tabelle wird vor dem Teilladen mit dem Gerät verglichen und bei Bedarf als Differenz mitgeladen, für alle Hersteller.
+  - Schaltet eine Parameteränderung KOs ein oder aus, wird „Grp“ wie in der ETS6 zusammen mit „Par“ zurückgesetzt.
+- Weg: nach der maximalen Telegrammlänge werden nur Koppler gefragt, die als Gerät im Projekt stehen (wie die ETS6).
 
 **Gerätemanager**
-- Einstellungen: Karte „Über“ mit Version und Build-Zeit.
+- Der Dateitransfer ermittelt die maximale Telegrammlänge des Wegs wie der Editor. Er nutzt die Koppler des gewählten Editor-Projekts, wenn eines gewählt ist.
 
-**Virtual**
-- Karte „Über“ wie im Editor.
-
-**Editor und Gerätemanager**
-- Neuladen der Seite verliert keinen Ansichtszustand und keine Geräteänderungen mehr, die gerade noch gespeichert werden.
+**Viewer**
+- Kontextmenüs bieten nur „Öffnen“ und „Im zweiten Panel öffnen“, keine bearbeitenden Einträge. Dasselbe gilt im Editor für schreibgeschützte Projekte.
 
 **Alle Werkzeuge**
-- Scrollbalken erscheinen als dünne Linie über dem Inhalt (wie in Firefox), werden unter der Maus breiter und blenden nach einigen Sekunden aus.
+- Scrollbalken laufen nicht mehr über offene Klapplisten. Sie halten etwas Abstand zum Rand, damit Trenner gut greifbar bleiben.

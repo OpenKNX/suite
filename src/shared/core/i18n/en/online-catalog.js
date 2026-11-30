@@ -29,6 +29,7 @@ export default {
   'Schema der Produktdaten unbekannt – Index aktualisieren': 'Schema of the product data unknown – refresh the index',
   'Bitte warten, bis der laufende Vorgang beendet ist.': 'Please wait until the current operation has finished.',
   'Produkte in der Liste markieren (Mehrfachauswahl mit {mod}/{shift})': 'Select products in the list (multiple selection with {mod}/{shift})',
+  'Produkte in der Liste markieren': 'Select products in the list',
   '1 markiertes Produkt in den Katalog laden': 'Load 1 selected product into the catalog',
   '{n} markierte Produkte in den Katalog laden': 'Load {n} selected products into the catalog',
   'Märkte werden geladen …': 'Loading markets …',

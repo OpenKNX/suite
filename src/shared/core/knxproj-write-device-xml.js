@@ -2,7 +2,6 @@ import { ETS5_SCHEMA } from '../knx-convert/src/schema.js';
 import { backboneSecurityToEts } from './backbone-security.js';
 import { latencyMsFromEts, syncFractionFromEts } from './backbone-latency.js';
 import { SECURITY_PASSWORD_ATTRS, IP_SECURITY_KEYS, IP_SECURITY_ATTRS, ipSecureHash } from './device-security.js';
-import { N_ } from './i18n.js';
 import { ipConfigAttrs, isIPv4, IP_MULTICAST_DEFAULT } from './ip-config.js';
 import { secureCommissioningOf } from './knxproj-read.js';
 import { blockingToEts } from './knxproj-rules.js';
@@ -145,15 +144,38 @@ export function writePasswords(ctx, dEl, dev) {
   if (cur && !Object.keys(cur.attrs).length && !cur.children.length) detach(cur);
   return any;
 }
-export function writeTunnels(ctx, dEl, tunnels, secrets = {}) {
-  const { B, passwordHash, warn, caps, schemaLabel, full, insertChild, detach, ensureChild, skipSecure, gaElId } = ctx;
-  const box = child(dEl, 'AdditionalAddresses');
-  if (!box && !tunnels.some((x) => x?.host === true)) return false;
+export function writeTunnels(ctx, dEl, tunnels, secrets = {}, { appChanged = false } = {}) {
+  const { B, passwordHash, caps, full, insertChild, detach, ensureChild, skipSecure, gaElId } = ctx;
+  let box = child(dEl, 'AdditionalAddresses');
+  const real = tunnels.filter((x) => x?.host !== true);
   const els = (box?.children ?? []).filter((c) => c.name === 'Address');
-  const biEls = new Map(kids(child(dEl, 'BusInterfaces'), 'BusInterface').map((e) => [e.attrs.RefId, e]));
+  const elOf = new Map();
   let any = false;
+  const addBox = () => (box ??= insertChild(dEl, el('AdditionalAddresses', {})));
+  if (!caps.tunnelAddressOptional) {
+    const want = real.map((x, i) => (Number.isInteger(x?.address) ? i : -1)).filter((i) => i >= 0);
+    const fileHas = (i) => i < els.length && tunnelsOfAttrs([els[i].attrs])[0].address !== undefined;
+    if (els.length <= real.length && real.every((x, i) => Number.isInteger(x?.address) === fileHas(i))) els.forEach((e, i) => elOf.set(i, e));
+    else {
+      const next = want.map((i) => els[i] ?? el('Address', {}));
+      for (const e of els) detach(e);
+      if (next.length) { addBox(); for (const e of next) insertChild(box, e); } else if (box) detach(box);
+      want.forEach((i, j) => elOf.set(i, next[j]));
+      any = true;
+    }
+  } else {
+    if (appChanged && els.length > real.length) {
+      for (const e of els.splice(real.length)) detach(e);
+      if (!els.length && !box.children.length) detach(box);
+      any = true;
+    }
+    const carries = real.some((x, i) => i >= els.length && Object.keys(tunnelAttrs(x)).length > 0);
+    if (carries) { addBox(); while (els.length < real.length) els.push(insertChild(box, el('Address', {}))); any = true; }
+    real.forEach((x, i) => { if (els[i]) elOf.set(i, els[i]); });
+  }
+  const biEls = new Map(kids(child(dEl, 'BusInterfaces'), 'BusInterface').map((e) => [e.attrs.RefId, e]));
   const busOf = (x) => (caps.busInterfaces ? x.bus : undefined);
-  const baseOf = (x, e) => (busOf(x) !== undefined ? tunnelOfBus(e?.attrs, biEls.get(x.bus)?.attrs, { id: x.bus, accessType: x.busType }) : tunnelsOfAttrs([e.attrs])[0]);
+  const baseOf = (x, e) => (busOf(x) !== undefined ? tunnelOfBus(e?.attrs, biEls.get(x.bus)?.attrs, { id: x.bus, accessType: x.busType }) : tunnelsOfAttrs([e?.attrs ?? {}])[0]);
   const busEl = (ref) => {
     let bi = biEls.get(ref);
     if (!bi) { bi = el('BusInterface', { RefId: ref }); insertChild(ensureChild(dEl, 'BusInterfaces'), bi); biEls.set(ref, bi); }
@@ -179,17 +201,13 @@ export function writeTunnels(ctx, dEl, tunnels, secrets = {}) {
   tunnels.forEach((x, i) => {
     if (syncConnectors(x)) any = true;
     const host = x.host === true;
-    const e = host ? undefined : els[i];
-    if (host ? busOf(x) === undefined : !e) return;
+    const e = host ? undefined : elOf.get(i);
+    if (host ? busOf(x) === undefined : !e && busOf(x) === undefined) return;
     if (same(x, baseOf(x, e)) && newPassword(x) === undefined) return;
     const hasBus = busOf(x) !== undefined;
     const want = tunnelAttrs(x);
-    for (const k of host ? [] : hasBus ? ['Address'] : ['Address', 'Name', 'Description']) {
+    for (const k of host || !e ? [] : hasBus ? ['Address'] : ['Address', 'Name', 'Description']) {
       if ((want[k] ?? '') === (e.attrs[k] ?? '')) continue;
-      if (k === 'Address' && !caps.tunnelAddressOptional && want[k] === undefined) {
-        warn('tunnelSchema', hasBus ? N_('Tunnel {n} von Gerät „{device}“: Im Schema {schema} braucht jeder Tunnel eine Nummer – Nummer unverändert gelassen.') : N_('Zusätzliche physikalische Adresse (Platz {n}) von Gerät „{device}“: Im Schema {schema} braucht jede Zusatzadresse eine Nummer – Nummer unverändert gelassen.'), { n: i + 1, device: dEl.attrs.Name ?? '', schema: schemaLabel });
-        continue;
-      }
       setOrdered(e, k, want[k]);
       any = true;
     }

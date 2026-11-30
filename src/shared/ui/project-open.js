@@ -14,7 +14,7 @@ import { prepareProject } from './project-prepare.js';
 import { createContextMenu } from './context-menu.js';
 import { VIEWS_MAX, viewLabels } from '../core/project-views-format.js';
 import { PANELS } from './project-window.js';
-import { viewTooltipText } from './view-tooltip.js';
+import { viewTooltipContent } from './view-tooltip.js';
 import { isDevSel } from './project-kit.js';
 import { viewStorage } from '../platform/view-storage.js';
 import { setShellTabState } from './shell-tab.js';
@@ -301,7 +301,7 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
       const suffix = label !== name && label.startsWith(name) ? label.slice(name.length) : '';
       return tab({ key: `prj:${tabKeyOf(prj, view)}`, icon: tabIconOf(prj, view), title: label, active, onClick: () => activateView(prj, view), onClose: (x) => openCloseMenu(prj, view, x),
         closeWith: (action) => (action === 'project' ? closeProject(prj) : closeView(prj, view)), removable: canRemoveView(prj, view),
-        drag: { group: 'prj', id: tabKeyOf(prj, view) }, onMenu: (e) => openTabMenu(e, prj, view), suffix, tooltip: () => tooltipOf(prj, view, label) });
+        drag: { group: 'prj', id: tabKeyOf(prj, view) }, onMenu: (e) => openTabMenu(e, prj, view), suffix, tooltip: () => tooltipOf(prj, view, label, tabIconOf(prj, view)) });
     });
   }
 
@@ -334,11 +334,11 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
     } catch { }
     return out;
   }
-  function tooltipOf(prj, view, title) {
+  function tooltipOf(prj, view, title, icon) {
     const d = P.data.get(prj) ?? { id: prj };
     const info = view ? sh.views?.describe?.(d, view) : null;
-    if (!info) return title;
-    return viewTooltipText({ title, upper: paneTip(d, info.upper), lower: info.lower ? paneTip(d, info.lower) : null, dir: info.dir }, t);
+    if (!info) return { title, icon: `mdi-${icon}` };
+    return viewTooltipContent({ title, icon: `mdi-${icon}`, upper: paneTip(d, info.upper), lower: info.lower ? paneTip(d, info.lower) : null, dir: info.dir }, t);
   }
 
   function syncTabIcons(prj) {
@@ -422,7 +422,7 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
     tabMenu.open(items, Math.round(r?.left ?? 0), Math.round(r?.bottom ?? 0), (action) => {
       if (action === 'close') closeView(prj, view);
       else if (action === 'close-project') closeProject(prj);
-    }, { target: anchor ?? null, extras: false });
+    }, { target: (anchor ?? anchor0)?.closest?.('.shell-tab') ?? null });
   }
   function openTabMenu(e, prj, view) {
     tabMenu ??= createContextMenu();
@@ -439,7 +439,7 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
       if (action === 'duplicate') duplicateView(prj, view);
       else if (action === 'close') closeView(prj, view);
       else if (action === 'close-project') closeProject(prj);
-    }, { target: e.currentTarget ?? null, extras: false });
+    }, { target: e.currentTarget ?? null });
   }
 
   function moveProjectTab(fromId, toId, before) {

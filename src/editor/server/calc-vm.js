@@ -6,6 +6,7 @@ import { INLINE_RUNNER_SOURCE, MAX_OUTPUT_LENGTH, compileInline, jobKey, parseOu
 export const MAX_BUNDLE = 200;
 const MAX_BUNDLE_BYTES = 400000;
 const MAX_BUNDLE_REPLY = 1000000;
+const NOT_RUN = Symbol('nichtGerechnet');
 
 const BATCH_SOURCE = `(function (G, run, key) {
   'use strict';
@@ -172,13 +173,14 @@ export function createServerCalc({ timeout = 1000, budget = 10000, memoryMb = 64
     if (!compiled.has(key)) { if (compiled.size >= 4000) compiled.clear(); compiled.set(key, compileInline(job, vbs, { lang })); }
     return compiled.get(key);
   };
-  function session({ lang = 'de', script = '' } = {}) {
+  function session({ lang = 'de', script = '', change = false } = {}) {
+    const what = change ? 'des Applikationswechsels' : 'dieser Rekonstruktion';
     const cache = new Map();
     const missing = new Map();
     let child = null, ready = null, seq = 0, spent = 0, idle = null, slot = false, closed = false;
     const waiting = new Map();
     const s = { stopped: starter ? null : 'kein Kindprozess (Desktop-Programm)', get pending() { return missing.size; } };
-    if (!starter) console.warn('Berechnungen der Rekonstruktion: kein Kindprozess verfügbar – ohne Berechnungen');
+    if (!starter) console.warn(`Berechnungen ${what}: kein Kindprozess verfügbar – ohne Berechnungen`);
     const kill = () => {
       if (!child) return;
       const c = child;
@@ -189,7 +191,7 @@ export function createServerCalc({ timeout = 1000, budget = 10000, memoryMb = 64
       waiting.clear();
     };
     s.stop = (why, job) => {
-      if (!s.stopped) console.warn(`Berechnungen dieser Rekonstruktion abgeschaltet: ${why}${job ? ` (bei ${job.id} ${job.dir.toUpperCase()})` : ''}`);
+      if (!s.stopped) console.warn(`Berechnungen ${what} abgeschaltet: ${why}${job ? ` (bei ${job.id} ${job.dir.toUpperCase()})` : ''}`);
       s.stopped = why;
       missing.clear();
       kill();
@@ -224,6 +226,13 @@ export function createServerCalc({ timeout = 1000, budget = 10000, memoryMb = 64
       if (!s.stopped) missing.set(key, job);
       return null;
     };
+    s.execChange = (job) => {
+      const key = jobKey(job);
+      if (cache.has(key)) { const r = cache.get(key); return r === NOT_RUN ? undefined : r; }
+      if (!s.stopped) missing.set(key, job);
+      return undefined;
+    };
+    const noResult = change ? NOT_RUN : null;
     s.fill = async () => {
       clearTimeout(idle);
       const list = [...missing];
@@ -236,9 +245,9 @@ export function createServerCalc({ timeout = 1000, budget = 10000, memoryMb = 64
         let bytes = 0;
         while (i < list.length && bundle.length < MAX_BUNDLE && bytes < MAX_BUNDLE_BYTES) {
           const [key, job] = list[i++];
-          if (job.func && !script) { cache.set(key, null); continue; }
+          if (job.func && !script) { cache.set(key, noResult); continue; }
           const c = compiledOf(job, lang);
-          if (c.error) { console.warn(`Berechnung ${job.id} (${job.dir.toUpperCase()}):`, c.error); cache.set(key, null); continue; }
+          if (c.error) { console.warn(`Berechnung ${job.id} (${job.dir.toUpperCase()}):`, c.error); cache.set(key, noResult); continue; }
           const msg = { code: c.code, names: c.names, vals: job.vals, outs: c.outs, func: !!job.func };
           bytes += c.code.length + JSON.stringify(job.vals).length + 100;
           bundle.push({ key, job, msg });
@@ -252,18 +261,34 @@ export function createServerCalc({ timeout = 1000, budget = 10000, memoryMb = 64
         }
         if (!(await ready)) { s.stop('Kindprozess startet nicht', bundle[0].job); break; }
         const reply = await ask({ jobs: bundle.map((b) => b.msg), budget: budget - spent }, budget - spent + timeout + 1500);
-        if (!reply) { for (const b of bundle) cache.set(b.key, null); s.stop('keine Antwort (Zeit- oder Speichergrenze, Absturz)', bundle[0].job); break; }
+        if (!reply) {
+          if (!change) { for (const b of bundle) cache.set(b.key, null); s.stop('keine Antwort (Zeit- oder Speichergrenze, Absturz)', bundle[0].job); break; }
+          console.warn(`Berechnungen ${what}: keine Antwort (Zeit- oder Speichergrenze, Absturz) bei ${bundle.length} Läufen`);
+          for (const b of bundle) cache.set(b.key, bundle.length === 1 ? null : NOT_RUN);
+          spent += timeout;
+          kill();
+          continue;
+        }
         spent += Number.isFinite(reply.spent) ? Math.max(0, reply.spent) : timeout;
+        let requeued = false;
         for (let k = 0; k < reply.outs.length && k < bundle.length; k++) {
           const { key, job } = bundle[k];
           const out = reply.outs[k];
+          if (out === null && change) {
+            console.warn(`Berechnung ${job.id} (${job.dir.toUpperCase()}): Zeitüberschreitung`);
+            cache.set(key, null);
+            list.splice(i, 0, ...bundle.slice(k + 1).map((b) => [b.key, b.job]));
+            requeued = true;
+            kill();
+            break;
+          }
           if (out === null) { cache.set(key, null); s.stop('Zeitüberschreitung', job); break; }
           if (typeof out !== 'string') { cache.set(key, null); continue; }
           const err = outputError(out);
           if (err) { console.warn(`Berechnung ${job.id} (${job.dir.toUpperCase()}):`, err.text); if (!(err.poisoned && err.text.startsWith('~'))) cache.set(key, null); continue; }
           cache.set(key, parseOutputs(out, job.outs.length));
         }
-        if (!s.stopped && reply.outs.length < bundle.length) list.splice(i, 0, ...bundle.slice(reply.outs.length).map((b) => [b.key, b.job]));
+        if (!s.stopped && !requeued && reply.outs.length < bundle.length) list.splice(i, 0, ...bundle.slice(reply.outs.length).map((b) => [b.key, b.job]));
       }
       if (child) idle = setTimeout(kill, idleMs).unref();
     };

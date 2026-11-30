@@ -1,7 +1,7 @@
 import { ProgModeError } from '../../../shared/core/prog-mode.js';
 import { createSecureSession } from '../../../shared/server/knx-secure/session.js';
 import { APDU_STD, etsInterfaceApdu, normalizeApdu, wayCap } from '../../../shared/core/apdu.js';
-import { readDeviceApdu } from '../../core/apdu-discover.js';
+import { readDeviceApdu } from '../../../shared/core/apdu-discover.js';
 import { attachSecure, attachSecureCl, secureGap } from '../../core/load-secure.js';
 import { linkFrames, APCI_DD_RESPONSE, APCI_PROP_RESPONSE } from '../../../shared/core/scan-frames.js';
 

@@ -48,7 +48,7 @@ export { ID_RE, StoreError, newId, isId } from './projects/base.js';
 export { rawPath, coverType } from './projects/io.js';
 export { PROJECT_SCHEMA } from './projects/checks.js';
 
-export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linkedComIds(d), backup = () => ({}), masterFetch = null, kdf = KDF, now = Date.now, historyLimits = null, xmlWriteMode = process.env.OPENKNX_XML_WRITE_MODE || 'held', journalMs = journalIdleMs(), spliceStats = null, facts = {}, calcSpawn, modelDiskOpts = {} } = {}) {
+export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linkedComIds(d), backup = () => ({}), masterFetch = null, kdf = KDF, now = Date.now, historyLimits = null, xmlWriteMode = process.env.OPENKNX_XML_WRITE_MODE || 'held', journalMs = journalIdleMs(), spliceStats = null, koStats = null, facts = {}, calcSpawn, modelDiskOpts = {} } = {}) {
   if (!dataDir) throw new Error('createProjects: dataDir fehlt');
   const masterSource = createMasterSource({ fetch: masterFetch, ...masterSourceOptions(dataDir) });
   const ROOT = dataLayout(dataDir).editor.projects;
@@ -89,6 +89,7 @@ export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linked
   const exporting = new Map();
   const copying = new Set();
   const editLocks = new Map();
+  const koTable = { keys: new Map(), init: new WeakMap(), deps: new WeakMap(), model: new WeakMap(), warned: false };
   const histories = new Map();
   const reservedNames = new Set();
   const zipHealed = new Map();
@@ -100,8 +101,9 @@ export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linked
     cache, modelDisk, dptCache, masterCache, rawCache, infoCache, openProjects, writtenProjects,
     i18nCache, replacesCache, appNamesCache, reconstructableCache, schemaCache, ipConfigCache, segmentCouplerCache, securityProxyCache, rfCache, downloadPluginCache,
     xmlFiles, xmlMeta, xmlEnds, keys, factsChecked, rekeying, restoring, upgrading, exporting, copying,
-    reservedNames, zipHealed, prepareChecked, prepareFailed, upgradeRun, editLocks, editNow: now, histories, historyLimits,
+    reservedNames, zipHealed, prepareChecked, prepareFailed, upgradeRun, editLocks, editNow: now, histories, koTable, historyLimits,
     journalMs,
+    koStats,
     spliceStats,
     calcSpawn,
     factsOpts: facts,
@@ -149,8 +151,8 @@ export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linked
     newEtsProjectId, exportPaths, lockState, unlockProject, lockProject, setPassword, zipPassword, getCover, setCover, coverTag, listCatalog,
     getCatalogEntry, catalogHardware, addToCatalog, removeFromCatalog, cleanupCatalog, catalogToGlobal, getProduct, localizedTemplate, listDevices, getDevice, addDevice,
     updateDevice, certificateList, importKeyring, addDeviceCertificate, addProjectCertificate, removeDeviceCertificate, secureImpact, secureAccess, blockingProxies, secureCouplerAccess, proxyFacts, interfaceAccessOfAsync, warmInterfaceAccess, monitorKeys, groupSendTargets, getDevicePasswords, backboneKeyOf, backboneSecureOf, backboneModeOf, duplicateDevice, getDeviceState, putDeviceState, previewApplication, updateDeviceCom, updateDeviceTunnel, updateTunnelGroups, getTunnelPassword, tunnelUserOfSlot, listEtsApps, listAttachments, attachmentFile, addAttachment, removeAttachment, setAttachmentComment, etsAppIcon,
-    memoryTarget, infoTarget, programInputs, getImage, setLoaded, routerApduOf, segmentCouplers, rememberRouterApdu, hasLine, backboneAddresses, backboneConnection, backboneMulticast,
-    rememberDeviceApdu, rememberDeviceApdus, reconstructDevice, reconstructDeviceCalc, removeDevice, changeApplication, raiseSchema, raiseCheck, upgradeEts6, beginExport,
+    memoryTarget, infoTarget, programInputs, getImage, setLoaded, routerApduOf, hasDeviceAt, segmentCouplers, rememberRouterApdu, hasLine, backboneAddresses, backboneConnection, backboneMulticast,
+    rememberDeviceApdu, rememberDeviceApdus, reconstructDevice, reconstructDeviceCalc, removeDevice, changeApplication, changeApplicationCalc, previewApplicationCalc, raiseSchema, raiseCheck, upgradeEts6, beginExport,
     listSnapshots, createBackup, backupFile, removeBackup, removeCheckpoint, restoreSnapshot, runScheduled, settlePrune, checkpoint, noteClosed, closedFor, closedError, acquireEdit, heartbeatEdit, releaseEdit, guardEdit, isHolderOrFree, editHolder, touchActivity, idleSweep, activityNow,
     historyScope, historyExit, historyList, historyUndo, historyRedo, historyGoto, historyClear, historyIdle, historyStats, historyState, historyRecordXml, getProjectView, putProjectView,
     preparePlan, runPrepare,
@@ -172,8 +174,9 @@ export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linked
     cleanupCatalog: guarded('removeCatalogEntry', cleanupCatalog), catalogToGlobal, getProduct, localizedTemplate,
     listDevices, getDevice, addDevice, updateDevice, certificateList, importKeyring, addDeviceCertificate, addProjectCertificate, removeDeviceCertificate, secureImpact, secureAccess, blockingProxies, secureCouplerAccess, proxyFacts, interfaceAccessOfAsync, warmInterfaceAccess, monitorKeys, groupSendTargets, getDevicePasswords, backboneKeyOf, backboneSecureOf, backboneModeOf, duplicateDevice, getDeviceState, putDeviceState, previewApplication,
     updateDeviceCom, updateDeviceTunnel, updateTunnelGroups, getTunnelPassword, tunnelUserOfSlot, listEtsApps, listAttachments, attachmentFile, addAttachment, setAttachmentComment,
-    removeAttachment: guarded('removeAttachment', removeAttachment), etsAppIcon, memoryTarget, infoTarget, programInputs, getImage, setLoaded, routerApduOf, segmentCouplers, rememberRouterApdu, hasLine, backboneAddresses, backboneConnection, backboneMulticast, rememberDeviceApdu, rememberDeviceApdus, reconstructDevice, reconstructDeviceCalc,
+    removeAttachment: guarded('removeAttachment', removeAttachment), etsAppIcon, memoryTarget, infoTarget, programInputs, getImage, setLoaded, routerApduOf, hasDeviceAt, segmentCouplers, rememberRouterApdu, hasLine, backboneAddresses, backboneConnection, backboneMulticast, rememberDeviceApdu, rememberDeviceApdus, reconstructDevice, reconstructDeviceCalc,
     removeDevice: guardedBatch('removeDevice', removeDevice), changeApplication: guarded('changeApplication', changeApplication),
+    changeApplicationCalc: (prj, dev, body, opts, change = guarded('changeApplication', changeApplication)) => changeApplicationCalc(prj, dev, body, opts, change), previewApplicationCalc,
     upgradeSchema: raiseSchema, upgradeCheck: raiseCheck, upgradeEts6, beginExport, listSnapshots, createBackup, backupFile, removeBackup, removeCheckpoint, restoreSnapshot,
     runScheduled, settlePrune, checkpoint, noteClosed, closedFor, closedError, acquireEdit, heartbeatEdit, releaseEdit, guardEdit, isHolderOrFree, editHolder, touchActivity, idleSweep, activityNow,
     historyScope, historyExit, historyList, historyUndo, historyRedo, historyGoto, historyClear, historyIdle, historyStats, historyState, historyRecordXml, getProjectView, putProjectView,

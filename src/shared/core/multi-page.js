@@ -119,36 +119,28 @@ export function setAll(model, values, refs, value) {
   return true;
 }
 
-export function nextSelection(cur, id, { ctrl = false, shift = false } = {}, rowIds = []) {
-  if (shift) {
-    const a = rowIds.indexOf(cur.anchor);
+export function nextTreeSelection(cur, id, { ctrl = false, shift = false } = {}, rowIds = [], { lead = false } = {}) {
+  const ids = cur.ids ?? [];
+  const base = cur.base ?? [];
+  const anchor = cur.anchor ?? ids[0];
+  if (shift && anchor != null && ids.length) {
+    const a = rowIds.indexOf(anchor);
     const b = rowIds.indexOf(id);
-    if (a < 0 || b < 0) return { ids: [id], anchor: id, active: id };
-    const [from, to] = a < b ? [a, b] : [b, a];
-    return { ids: [cur.anchor, ...rowIds.slice(from, to + 1).filter((x) => x !== cur.anchor)], anchor: cur.anchor, active: id };
+    if (a < 0 || b < 0) return { ids: [id], anchor: id, base: [], active: id };
+    const have = new Set(base);
+    const range = rowIds.slice(Math.min(a, b), Math.max(a, b) + 1).filter((x) => !have.has(x));
+    let out = [...base, ...range];
+    if (lead && ids[0] !== undefined && out.includes(ids[0])) out = [ids[0], ...out.filter((x) => x !== ids[0])];
+    return { ids: out, anchor, base, active: id };
   }
   if (ctrl) {
-    if (!cur.ids.includes(id)) return { ids: [...cur.ids, id], anchor: id, active: id };
-    const rest = cur.ids.filter((x) => x !== id);
-    if (!rest.length) return { ids: [id], anchor: id, active: id };
-    return { ids: rest, anchor: id, active: rest[rest.length - 1] };
+    const next = ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id];
+    return { ids: next, anchor: id, base: next, active: next.includes(id) ? id : next.at(-1) ?? null };
   }
-  return { ids: [id], anchor: id, active: id };
+  return { ids: [id], anchor: id, base: [], active: id };
 }
 
-export function nextTableSelection(cur, id, { ctrl = false, shift = false } = {}, rowIds = []) {
-  const from = { ids: cur.ids, anchor: cur.anchor ?? cur.ids[0] };
-  if (shift && from.ids.length) {
-    const a = rowIds.indexOf(from.anchor);
-    const b = rowIds.indexOf(id);
-    const have = new Set(from.ids);
-    if (a < 0 || b < 0) return ctrl ? { ids: have.has(id) ? from.ids : [...from.ids, id], anchor: id, active: id } : { ids: [id], anchor: id, active: id };
-    const range = rowIds.slice(Math.min(a, b), Math.max(a, b) + 1);
-    return { ids: ctrl ? [...from.ids, ...range.filter((x) => !have.has(x))] : range, anchor: from.anchor, active: id };
-  }
-  if (ctrl && cur.ids.includes(id) && cur.ids.length === 1) return { ids: [], anchor: id, active: null };
-  return nextSelection(from, id, { ctrl, shift: false }, rowIds);
-}
+export const nextTableSelection = (cur, id, mods = {}, rowIds = []) => nextTreeSelection(cur, id, mods, rowIds);
 
 export function multiOf(V, flat) {
   const m = V?.multi;
@@ -168,6 +160,7 @@ export function normalizeMulti(V, flat) {
   m.ids = ids;
   if (gone) { m.active = ids[ids.length - 1]; V.selected.params = m.active; }
   if (!present.has(m.anchor)) m.anchor = ids[0];
+  m.base = (m.base ?? []).filter((id) => present.has(id));
   return multiOf(V, flat);
 }
 

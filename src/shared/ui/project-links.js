@@ -139,6 +139,7 @@ export function createProjectLinks(sh) {
     } else {
       V.highlightCo = null; V.comSel = []; V.areaFocus = null;
     }
+    st.panelFocus = false;
     ctx.setActiveArea?.(area);
     if (jump.kind === 'com' || jump.kind === 'params') ctx.notePanelTab?.(st, area);
     if (jump.kind === 'com' || jump.kind === 'params') ctx.syncDeviceHash?.(st, area);

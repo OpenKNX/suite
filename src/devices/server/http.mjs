@@ -150,7 +150,7 @@ export async function startServer({ discovery, knx = null, language = null, view
     try { for (const d of projects?.selection?.()?.devices ?? []) add(d.address); } catch { }
     return out;
   };
-  const fileTransfer = createFiles({ knx, maxApdu: knx?.connections?.wayCap ? () => knx.connections.wayCap() : null, send, helpers: { json, readJson: (req) => readBody(req) }, network, access, catalogFile: assets.catalogFile, local: localFiles, secureAccess, routingKey: backboneKey, routingOpen: backbone.open, reserved: reservedAddresses, multicast: () => projects?.selection?.()?.ipMulticast ?? null, deps: filesDeps });
+  const fileTransfer = createFiles({ knx, maxApdu: knx?.connections?.wayCap ? () => knx.connections.wayCap() : null, send, helpers: { json, readJson: (req) => readBody(req) }, network, access, catalogFile: assets.catalogFile, local: localFiles, secureAccess, routingKey: backboneKey, routingOpen: backbone.open, reserved: reservedAddresses, multicast: () => projects?.selection?.()?.ipMulticast ?? null, projectDeviceAt: projects?.deviceAt ? (address) => projects.deviceAt(address) : null, log: (text) => log?.(text), deps: filesDeps });
   const viewRoutes = createViewRoutes({ view, json, readJson: (req) => readBody(req, { limit: VIEW_BODY_LIMIT }), onChange: (c) => send('view', c) });
   const keyringRoutes = createKeyringRoutes({ keyring, secureAccess, readJson: (req) => readBody(req) });
   let idleTimer = null;

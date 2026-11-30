@@ -2,6 +2,7 @@ import { el } from './dom.js';
 import { t } from './i18n.js';
 import { singleLine, keepSpaces } from '../core/format.js';
 import { fitTabTitles } from './tab-title-fit.js';
+import { setTip } from './tooltip.js';
 
 const STATE_ICONS = { busy: 'loading', error: 'alert-outline' };
 const iconClass = (icon, state) => `shell-tab-icon mdi mdi-${STATE_ICONS[state] ?? icon}${state ? ` is-${state}` : ''}`;
@@ -10,7 +11,7 @@ const stateOf = (symbol) => (symbol.classList.contains('is-busy') ? 'busy' : sym
 export function createShellTab({ key, icon, title, tip, active = false, cls = '', onClick, onClose, drag, onMenu, suffix, tooltip, state = null }) {
   const text = singleLine(title);
   const extra = (Array.isArray(cls) ? cls : String(cls).split(/\s+/)).filter(Boolean);
-  const attrs = { role: 'tab', 'aria-selected': String(!!active), title: keepSpaces(tip ?? title) };
+  const attrs = { role: 'tab', 'aria-selected': String(!!active), ...(!tooltip && { title: keepSpaces(tip ?? title) }) };
   if (key != null) attrs['data-tab'] = String(key);
   const b = el('div', ['shell-tab', ...(active ? ['active'] : []), ...extra].join(' '), attrs,
     el('span', iconClass(icon, state)),
@@ -19,7 +20,7 @@ export function createShellTab({ key, icon, title, tip, active = false, cls = ''
   const move = drag === undefined ? (onClose && key != null ? { group: 'tab', id: String(key) } : null) : drag;
   if (move) { b.dataset.dragGroup = move.group; b.dataset.dragId = move.id; }
   if (suffix) b.dataset.titleSuffix = singleLine(suffix);
-  if (tooltip) b.addEventListener('mouseenter', () => { b.title = String(tooltip() ?? title).split('\n').map(keepSpaces).join('\n'); });
+  if (tooltip) setTip(b, () => { const c = tooltip() ?? title; return typeof c === 'string' ? c.split('\n').map(keepSpaces).join('\n') : c; });
   if (onMenu) b.addEventListener('contextmenu', (e) => { e.preventDefault(); onMenu(e, b); });
   if (onClick) b.addEventListener('click', (e) => onClick(e));
   if (onClose) {
@@ -44,7 +45,7 @@ export function setShellTabState(node, { icon, state, tip } = {}) {
       if (next) { if (node.dataset.icon !== own) node.dataset.icon = own; } else if ('icon' in node.dataset) delete node.dataset.icon;
     }
   }
-  if (tip !== undefined) { const v = keepSpaces(tip); if (node.title !== v) node.title = v; }
+  if (tip !== undefined && !node.tooltipContent) { const v = keepSpaces(tip); if (node.title !== v) node.title = v; }
 }
 
 export function renderShellTabs(scroller, list, fixedRight = [], { fixedLeft = [] } = {}) {

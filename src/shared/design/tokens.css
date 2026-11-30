@@ -249,6 +249,7 @@
   --size-col-head-h: 22px;
   --space-col-cell-pad-x: 5px;
   --space-col-cell-pad-r: 6px;
+  --space-col-scrollbar-reserve: 6px;
   --space-col-icon-pad: 3px;
   --space-col-icon-pad-r: 4px;
   --space-col-lead-pad: 3px;
@@ -632,9 +633,19 @@
   --size-overlay-scrollbar-hot: 6px;
   --size-overlay-scrollbar-grab: 12px;
   --space-overlay-scrollbar-edge: 2px;
+  --space-overlay-scrollbar-inset: 2px;
   --size-overlay-scrollbar-min: 24px;
   --color-overlay-scrollbar: rgba(0, 0, 0, .35);
   --color-overlay-scrollbar-hot: rgba(0, 0, 0, .6);
   --duration-overlay-scrollbar: 200ms;
+  --z-overlay-scrollbar-base: 90;
   --z-overlay-scrollbar: 9000;
+
+  --tip-max-w: 360px;
+  --tip-z: 20000;
+  --tip-key-gap: 12px;
+  --tip-row-gap: 2px;
+  --tip-note-gap: 6px;
+  --tip-dot: 8px;
+  --tip-arrow: 8px;
 }

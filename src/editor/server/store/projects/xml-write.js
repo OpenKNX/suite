@@ -124,7 +124,7 @@ function renameRefs(x, map) {
 }
 
 export const LOSSY_WARNINGS = new Set(['deviceProduct', 'deviceLine', 'functionType', 'functionGa', 'comMissing', 'comSettingMissing', 'modelMissing', 'usageSchema',
-  'projectType', 'projectName', 'tags', 'deviceCertificates', 'secureSchema', 'groupSecuritySchema', 'codePage', 'tunnelSchema']);
+  'projectType', 'projectName', 'tags', 'deviceCertificates', 'secureSchema', 'groupSecuritySchema', 'codePage']);
 
 export const REJECT_TEXTS = {
   deviceProduct: N_('Gerät „{device}“: Das Produkt gibt es nicht in den Produktdaten – nicht gespeichert.'),
@@ -142,7 +142,6 @@ export const REJECT_TEXTS = {
   secureSchema: N_('KNX Secure gibt es im Schema {schema} nicht – Angaben zu Geräten nicht gespeichert ({count}).'),
   groupSecuritySchema: N_('Die Sicherheit von Gruppenadressen gibt es im Schema {schema} nicht – nicht gespeichert ({count}).'),
   codePage: N_('Den Zeichensatz „{charset}“ gibt es in der ETS nicht – nicht gespeichert.'),
-  tunnelSchema: N_('Tunnel {n} von Gerät „{device}“: Im Schema {schema} braucht jeder Tunnel eine Nummer – nicht gespeichert.'),
 };
 
 export function createXmlWrite(ctx) {

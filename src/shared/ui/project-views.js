@@ -143,6 +143,10 @@ export function createProjectViews(sh) {
     if (!e || !(px > 0) || !(key in SIZE_FIELDS)) return;
     for (const v of e.list) if (v.id !== e.current && v.snap?.panes && !(v.snap.panes[key] > 0)) v.snap.panes[key] = Math.round(px);
   }
+  function tabsOf(x) {
+    const m = Object.hasOwn(x, 'tabScroll') ? x.tabScroll : null;
+    return m && Object.keys(m).length ? { tabs: structuredClone(m) } : {};
+  }
   function snapshot(d, prev = null) {
     holdSizes(d);
     return {
@@ -150,7 +154,7 @@ export function createProjectViews(sh) {
       hash: typeof d.lastHash === 'string' ? d.lastHash : `#/prj/${d.id}`,
       devices: { upper: deviceOf(d, d, 'upper'), lower: deviceOf(d, d.lower, 'lower') },
       place: { upper: sh.placeOf(d), lower: d.lowerOpen ? sh.placeOf(d.lower) : null },
-      scroll: shows(d) ? { upper: scrollOf(d, 'upper'), lower: d.lowerOpen ? scrollOf(d, 'lower') : {} } : structuredClone(prev?.scroll ?? null),
+      scroll: shows(d) ? { upper: { ...scrollOf(d, 'upper'), ...tabsOf(d) }, lower: d.lowerOpen ? { ...scrollOf(d, 'lower'), ...tabsOf(d.lower) } : {} } : structuredClone(prev?.scroll ?? null),
       fallback: { upper: fallbackOf(d, d), lower: fallbackOf(d, d.lower) },
     };
   }
@@ -207,6 +211,9 @@ export function createProjectViews(sh) {
       else pend.set(dv.dev, { ...pend.get(dv.dev), [pane]: dv.view });
     }
     const scroll = { upper: fell.upper ? null : s.scroll?.upper ?? null, lower: fell.lower || !d.lowerOpen ? null : s.scroll?.lower ?? null };
+    const tabsIn = (sc) => (sc?.tabs && typeof sc.tabs === 'object' && !Array.isArray(sc.tabs) ? sc.tabs : {});
+    d.tabScroll = tabsIn(scroll.upper);
+    if (d.lower) d.lower.tabScroll = tabsIn(scroll.lower);
     const keepOf = (sc) => (sc ? { tree: !!sc.tree, mid: !!sc.mid } : null);
     if (!fell.upper && s.place?.upper) sh.navPlace(s.place.upper, hash, d, { keepScroll: keepOf(scroll.upper) });
     if (!fell.lower && d.lowerOpen && s.place?.lower) sh.navPlace(s.place.lower, hash, d, { keepScroll: keepOf(scroll.lower) });

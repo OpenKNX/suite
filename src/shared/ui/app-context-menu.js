@@ -5,6 +5,7 @@ import { formatShortcut } from './keys.js';
 const MENUS = '.topology-menu, .col-menu, .tool-menu, .home-menu';
 const TEXT_TYPES = new Set(['text', 'search', 'url', 'tel', 'email', 'password', 'number']);
 const NO_COPY = 'button, [role=button], [role=menuitem]';
+const BUTTONS = 'button, [role=button], [role=tab]';
 const MAX_UP = 3;
 const MAX_TEXT = 10000;
 const NO_LEAF = 'input, textarea, .ui-sel, button, table, ul, ol, dl, [role=tree], [role=list], [role=listbox]';
@@ -30,13 +31,27 @@ export function rowTextCell(tr) {
   return null;
 }
 
+export function selText(sel) {
+  const opt = sel.selectedOptions?.[0];
+  const own = (opt?.text ?? opt?.textContent ?? '').trim();
+  if (own) return own;
+  if (sel.classList?.contains('is-placeholder')) return '';
+  return elementText(sel.querySelector?.('.ui-sel-text')).trim();
+}
+
+export function buttonText(btn) {
+  return elementText(btn) || (btn.getAttribute('aria-label') ?? '').trim() || (btn.getAttribute('title') ?? btn.dataset.tooltipTitle ?? '').trim();
+}
+
 export function targetText(target) {
   if (!target?.closest || target.closest(MENUS)) return '';
   const d = target.closest('[data-copy]');
   if (d) return d.dataset.copy.trim();
   const sel = target.closest('.ui-sel');
-  if (sel) return sel.selectedOptions?.[0]?.text?.trim() ?? '';
-  if (target.closest(NO_COPY)) return '';
+  if (sel) return selText(sel);
+  if (target.closest('[role=menuitem]')) return '';
+  const btn = target.closest(BUTTONS);
+  if (btn) return buttonText(btn);
   const cell = target.closest('td, th');
   if (cell) return elementText(cell);
   if (target.matches('tr')) { const c = rowTextCell(target); return c ? elementText(c) : ''; }
@@ -55,7 +70,17 @@ export function targetText(target) {
   return '';
 }
 
-const selectedText = () => { try { return getSelection()?.toString().trim() ?? ''; } catch { return ''; } };
+function selectedTextAt(target, pt) {
+  try {
+    const sel = getSelection();
+    const text = sel?.toString().trim() ?? '';
+    if (!text || !sel.rangeCount) return '';
+    const range = sel.getRangeAt(0);
+    const rects = pt ? [...(range.getClientRects?.() ?? [])] : [];
+    if (rects.length) return rects.some((r) => pt.x >= r.left && pt.x <= r.right && pt.y >= r.top && pt.y <= r.bottom) ? text : '';
+    return target && range.intersectsNode(target) ? text : '';
+  } catch { return ''; }
+}
 
 function fieldRange(f) {
   try { return f.selectionStart == null ? null : { start: f.selectionStart, end: f.selectionEnd }; } catch { return null; }
@@ -81,10 +106,33 @@ export async function writeClipboard(text) {
   return ok;
 }
 
+function fieldItems({ editable, secret, hasSel, hasRange, hasValue, canPaste, value }) {
+  return [
+    { action: 'undo', icon: 'undo', label: t('Rückgängig'), shortcut: 'undo', disabled: !editable },
+    { action: 'redo', icon: 'redo', label: t('Wiederholen'), shortcut: 'redo', disabled: !editable },
+    { separator: true },
+    { action: 'cut', icon: 'content-cut', label: t('Ausschneiden'), shortcut: 'mod+x', disabled: !editable || secret || !hasRange || !hasSel },
+    { action: 'copy', icon: 'content-copy', label: t('Kopieren'), shortcut: 'mod+c', disabled: secret || !hasSel },
+    { action: 'copy-text', icon: 'alphabetical-variant', label: t('Text kopieren'), disabled: secret || !hasValue,
+      ...(!secret && hasValue && { title: value.length > 200 ? `${value.slice(0, 200)}…` : value }) },
+    { action: 'paste', icon: 'content-paste', label: t('Einfügen'), shortcut: 'mod+v', disabled: !canPaste,
+      title: editable && !canPaste ? t('Der Browser erlaubt hier keinen Zugriff auf die Zwischenablage – {key} verwenden', { key: formatShortcut('mod+v') }) : '' },
+    { action: 'delete', icon: 'delete-outline', label: t('Löschen'), shortcut: 'delete', disabled: !editable || !hasRange || !hasSel },
+    { separator: true },
+    { action: 'select-all', icon: 'select-all', label: t('Alles markieren'), shortcut: 'mod+a', disabled: !hasValue },
+  ];
+}
+
+export function richField(target) {
+  return target?.closest?.('.rich-editor, [contenteditable]:not([contenteditable="false"])') ?? null;
+}
+
 export function createAppContextMenu({ onStatus, linkFor } = {}) {
   let alive = true;
   let current = null;
   let clearTimer = 0;
+  let point = null;
+  let viaKey = false;
   const ac = new AbortController();
   const menu = createContextMenu();
   const status = (msg, err) => onStatus?.(msg, err);
@@ -111,13 +159,7 @@ export function createAppContextMenu({ onStatus, linkFor } = {}) {
     const value = f.value ?? '';
     const sel = range ? value.slice(range.start, range.end) : value;
     const canPaste = editable && !!navigator.clipboard?.readText;
-    const items = [
-      { action: 'cut', icon: 'content-cut', label: t('Ausschneiden'), shortcut: 'mod+x', disabled: !editable || secret || !range || !sel },
-      { action: 'copy', icon: 'content-copy', label: t('Kopieren'), shortcut: 'mod+c', disabled: secret || !sel },
-      { action: 'paste', icon: 'content-paste', label: t('Einfügen'), shortcut: 'mod+v', disabled: !canPaste,
-        title: editable && !canPaste ? t('Der Browser erlaubt hier keinen Zugriff auf die Zwischenablage – {key} verwenden', { key: formatShortcut('mod+v') }) : '' },
-      { action: 'select-all', icon: 'select-all', label: t('Alles markieren'), shortcut: 'mod+a', disabled: !value },
-    ];
+    const items = fieldItems({ editable, secret, hasSel: !!sel, hasRange: !!range, hasValue: !!value, canPaste, value });
     const restore = () => {
       f.focus({ preventScroll: true });
       if (!range) f.select();
@@ -125,7 +167,15 @@ export function createAppContextMenu({ onStatus, linkFor } = {}) {
     };
     const run = async (action) => {
       if (action === 'copy') await copy(sel);
-      else if (action === 'cut') {
+      else if (action === 'copy-text') await copy(value);
+      else if (action === 'undo' || action === 'redo') {
+        f.focus({ preventScroll: true });
+        if (range) try { f.setSelectionRange(range.start, range.end); } catch { }
+        try { document.execCommand(action); } catch { }
+      } else if (action === 'delete') {
+        restore();
+        insert(f, '', range);
+      } else if (action === 'cut') {
         if (!(await writeClipboard(sel))) { status(t('Ausschneiden nicht möglich – der Browser verweigert den Zugriff auf die Zwischenablage.'), true); return; }
         restore();
         insert(f, '', range);
@@ -144,19 +194,62 @@ export function createAppContextMenu({ onStatus, linkFor } = {}) {
     return { items, run };
   }
 
+  function richEntries(ed) {
+    const editable = ed.getAttribute('contenteditable') !== null && ed.getAttribute('contenteditable') !== 'false';
+    const value = (ed.innerText ?? ed.textContent ?? '').trim();
+    let saved = null;
+    let sel = '';
+    try {
+      const g = getSelection();
+      if (g?.rangeCount && ed.contains(g.getRangeAt(0).commonAncestorContainer)) { saved = g.getRangeAt(0).cloneRange(); sel = g.toString(); }
+    } catch { saved = null; }
+    const canPaste = editable && !!navigator.clipboard?.readText;
+    const items = fieldItems({ editable, secret: false, hasSel: !!sel, hasRange: true, hasValue: !!value, canPaste, value });
+    const restore = () => {
+      ed.focus({ preventScroll: true });
+      if (!saved) return;
+      try { const g = getSelection(); g.removeAllRanges(); g.addRange(saved); } catch { }
+    };
+    const run = async (action) => {
+      if (action === 'copy') await copy(sel);
+      else if (action === 'copy-text') await copy(value);
+      else if (action === 'cut') {
+        if (!(await writeClipboard(sel))) { status(t('Ausschneiden nicht möglich – der Browser verweigert den Zugriff auf die Zwischenablage.'), true); return; }
+        restore();
+        document.execCommand('delete');
+        status(t('Ausgeschnitten.'));
+      } else if (action === 'delete') { restore(); document.execCommand('delete'); }
+      else if (action === 'undo' || action === 'redo') { restore(); try { document.execCommand(action); } catch { } }
+      else if (action === 'select-all') { restore(); document.execCommand('selectAll'); }
+      else if (action === 'paste') {
+        let text;
+        try { text = await navigator.clipboard.readText(); } catch {
+          status(t('Einfügen nicht möglich – der Browser erlaubt keinen Zugriff auf die Zwischenablage. Bitte {key} verwenden.', { key: formatShortcut('mod+v') }), true);
+          restore();
+          return;
+        }
+        restore();
+        const ev = new Event('paste', { bubbles: true, cancelable: true });
+        Object.defineProperty(ev, 'clipboardData', { value: { getData: (type) => (type === 'text/plain' ? text : '') } });
+        if (ed.dispatchEvent(ev)) try { document.execCommand('insertText', false, text); } catch { }
+      }
+    };
+    return { items, run };
+  }
+
   function textEntries(target) {
     const text = targetText(target);
     const items = [];
     const cell = !!target.closest?.('td, th, tr');
-    const marked = cell ? '' : selectedText();
-    if (text) items.push({ action: 'copy', icon: 'content-copy', label: cell ? t('Zellinhalt kopieren') : t('Text kopieren'), title: text.length > 200 ? `${text.slice(0, 200)}…` : text });
-    if (marked) items.push({ action: 'copy-selection', icon: 'format-text', label: t('Markierten Text kopieren') });
+    const marked = cell ? '' : selectedTextAt(target, point);
+    const what = marked || text;
+    if (what) items.push({ action: 'copy', icon: 'alphabetical-variant', label: t('Text kopieren'), title: what.length > 200 ? `${what.slice(0, 200)}…` : what, ...(marked && { shortcut: 'mod+c' }) });
     let link = null;
     if (text && linkFor) try { link = linkFor(target); } catch { link = null; }
     if (typeof link === 'string' && link) items.push({ action: 'copy-link', icon: 'link-variant', label: t('Link kopieren') });
     else if (link?.hint) items.push({ action: 'copy-link', icon: 'link-variant', label: t('Link kopieren'), disabled: true, title: link.hint });
     const run = async (action) => {
-      if (action !== 'copy-link') { await copy(action === 'copy' ? text : marked); return; }
+      if (action !== 'copy-link') { await copy(marked || text); return; }
       if (await writeClipboard(link)) status(t('Link kopiert.'));
       else status(t('Kopieren nicht möglich – der Browser verweigert den Zugriff auf die Zwischenablage.'), true);
     };
@@ -166,18 +259,21 @@ export function createAppContextMenu({ onStatus, linkFor } = {}) {
   function entries(target) {
     if (!target?.closest || target.closest(MENUS)) return { items: [], run: null };
     const f = textField(target);
-    return f ? fieldEntries(f) : textEntries(target);
+    if (f) return fieldEntries(f);
+    const rich = richField(target);
+    return rich ? richEntries(rich) : textEntries(target);
   }
 
   function open(target, x, y) {
     if (!alive) return null;
+    if (Number.isFinite(x) && Number.isFinite(y) && !viaKey) point = { x, y };
     return menu.open([], x, y, null, { target });
   }
 
   function keyTarget() {
     const a = document.activeElement;
     if (!a || a === document.body || a === document.documentElement) return null;
-    if (textField(a)) return a;
+    if (textField(a) || richField(a)) return a;
     return a.querySelector?.('.is-selected, .selected, [aria-selected="true"]') ?? a;
   }
 
@@ -191,13 +287,16 @@ export function createAppContextMenu({ onStatus, linkFor } = {}) {
     const r = target.getBoundingClientRect();
     const x = Math.round(r.left + Math.min(r.width / 2, 16));
     const y = Math.round(r.top + Math.min(r.height, 24));
+    viaKey = true;
     target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, composed: true, button: 2, buttons: 2, clientX: x, clientY: y }));
   }
   window.addEventListener('contextmenu', (e) => {
     if (e.isTrusted && e.button !== 2 && !e.ctrlKey) { fromKeyboard(e); return; }
     current = e.target;
+    point = viaKey ? null : { x: e.clientX, y: e.clientY };
+    viaKey = false;
     clearTimeout(clearTimer);
-    clearTimer = setTimeout(() => { current = null; }, 0);
+    clearTimer = setTimeout(() => { current = null; point = null; }, 0);
   }, { ...o, capture: true });
   document.addEventListener('contextmenu', (e) => {
     const target = e.target;

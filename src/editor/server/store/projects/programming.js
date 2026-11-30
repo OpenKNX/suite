@@ -33,7 +33,7 @@ import { instanceModelFor } from './derive.js';
 
 export function createProgramming(ctx) {
   const serverCalc = createServerCalc(calcOptionsFor(ctx.calcSpawn));
-  const { publicIndex, comFacts, fastAckSlots, getCatalogEntry, historyProgrammed, autoGroupKeys, boxOf, checkpoint, deviceModels, dirOf, findDevice, getProduct, loadDeviceModel, localizedTemplate, planLinks, putDeviceState, rawInfo, readProject, readState, saveProject, stateFile, withCertificates, ipSecureFacts, proxyFacts } = late(ctx, 'comFacts', 'fastAckSlots', 'getCatalogEntry', 'historyProgrammed', 'autoGroupKeys', 'boxOf', 'checkpoint', 'deviceModels', 'dirOf', 'findDevice', 'getProduct', 'loadDeviceModel', 'localizedTemplate', 'planLinks', 'putDeviceState', 'rawInfo', 'readProject', 'readState', 'saveProject', 'stateFile', 'withCertificates', 'ipSecureFacts', 'proxyFacts', 'publicIndex');
+  const { publicIndex, comFacts, fastAckSlots, getCatalogEntry, historyProgrammed, autoGroupKeys, boxOf, checkpoint, deviceModels, dirOf, findDevice, getProduct, loadDeviceModel, localizedTemplate, planLinks, putDeviceState, rawInfo, readProject, readProjectShared, readState, saveProject, stateFile, withCertificates, ipSecureFacts, proxyFacts } = late(ctx, 'comFacts', 'fastAckSlots', 'getCatalogEntry', 'historyProgrammed', 'autoGroupKeys', 'boxOf', 'checkpoint', 'deviceModels', 'dirOf', 'findDevice', 'getProduct', 'loadDeviceModel', 'localizedTemplate', 'planLinks', 'putDeviceState', 'rawInfo', 'readProject', 'readProjectShared', 'readState', 'saveProject', 'stateFile', 'withCertificates', 'ipSecureFacts', 'proxyFacts', 'publicIndex');
 
   function memoryTarget(prj, dev) {
     const p = readProject(prj);
@@ -209,6 +209,10 @@ export function createProgramming(ctx) {
     let e = memo.get(d.pid);
     if (!e) { const product = getProduct(prj, d.pid); e = { product, hw: product ? hardwareOf(product.zip) : null }; memo.set(d.pid, e); }
     return e.product ? hardwareCouplerCapabilities(e.product.zip, d.appId, e.hw) : null;
+  }
+
+  function hasDeviceAt(prj, address) {
+    try { return readProjectShared(prj).devices.some((x) => x.address === address); } catch { return null; }
   }
 
   function segmentCouplerIdsOf(prj, p) {
@@ -441,5 +445,5 @@ export function createProgramming(ctx) {
     return result;
   }
 
-  return { applyAssignedIp, backboneAddresses, backboneConnection, backboneMulticast, getImage, infoTarget, memoryTarget, programInputs, reconstructDevice, reconstructDeviceCalc, rememberDeviceApdu, rememberDeviceApdus, rememberRouterApdu, routerApduOf, segmentCouplers, segmentCouplerIdsOf, setLoaded };
+  return { applyAssignedIp, backboneAddresses, backboneConnection, backboneMulticast, getImage, infoTarget, memoryTarget, programInputs, reconstructDevice, reconstructDeviceCalc, rememberDeviceApdu, rememberDeviceApdus, rememberRouterApdu, routerApduOf, hasDeviceAt, segmentCouplers, segmentCouplerIdsOf, setLoaded };
 }

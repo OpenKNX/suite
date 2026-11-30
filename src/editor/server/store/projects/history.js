@@ -10,6 +10,7 @@ import { isMissing, readOrMissing, unreadableError } from '../read-safe.js';
 import { onDropMemory } from './derive.js';
 import { late } from './ctx.js';
 import { commitStaged, discardStaged, PLAIN, rawPath, readBytes, SECRET, stageAtomic, writeAtomic } from './io.js';
+import { resetLoaded } from './checks.js';
 import { carryRuntime, changedInstances, isInstallationFile, normText, toBytes, toText } from './history-xml.js';
 import { applyHunks, diffBytes } from './history-diff.js';
 import { hashValues, setTodoIds, todoIdsOf } from './xml-read.js';
@@ -500,10 +501,12 @@ export function createHistory(ctx) {
   }
   function idsFrom(pairs) {
     const ids = new Set();
+    const params = new Set();
     for (const { e, st } of pairs) {
       if (!isInstallationFile(e.name)) continue;
-      for (const id of changedInstances(toText(st.before) ?? '', toText(st.after) ?? '')) ids.add(id);
+      for (const id of changedInstances(toText(st.before) ?? '', toText(st.after) ?? '', params)) ids.add(id);
     }
+    ids.params = params;
     return ids;
   }
   const xmlPairs = (H, step, dir, run, cursor) => [...step.files.values()].filter((e) => e.kind === 'xml').map((e) => ({ e, st: xmlStates(H, e.key, e, dir, run, cursor) }));
@@ -520,6 +523,7 @@ export function createHistory(ctx) {
     }
     return new Set(plan.flatMap((x) => [...x.step.changedIds]));
   }
+  const paramIdsOf = (plan) => new Set(plan.flatMap((x) => [...(x.step.changedIds?.params ?? [])]));
 
   function rollBackFiles(prj, box, files, xmlWrites) {
     try {
@@ -615,7 +619,7 @@ export function createHistory(ctx) {
   }
 
   const modelIdOfEts = (p) => new Map(p.devices.filter((d) => d.ets?.id).map((d) => [d.ets.id, d]));
-  function settle(prj, etsIds, preDevices) {
+  function settle(prj, etsIds, preDevices, koPre = null, koReset = null) {
     const postDevices = modelIdOfEts(readXmlProject(prj));
     const devices = new Map();
     for (const etsId of etsIds) {
@@ -628,6 +632,8 @@ export function createHistory(ctx) {
           if (st) {
             const at = nextAt(st.savedAt, st.changedAt);
             writeView(prj, now1.id, undefined, { stamp: { at, hash: hashValues(st.values) } });
+            const pre = koPre?.get(etsId);
+            if (pre && now1.loaded?.groups && hashValues(pre.values) !== hashValues(st.values) && ctx.activeComsChanged(prj, now1, pre.values, st.values, st.lang)) koReset?.push(now1.id);
             changedAt = at;
           }
         } catch { }
@@ -661,9 +667,24 @@ export function createHistory(ctx) {
     let jump = null;
     let applied = 0;
     const etsApplied = new Set();
+    const koPre = new Map();
+    try {
+      planIds(H, plan);
+      for (const etsId of paramIdsOf(plan)) {
+        const dev = preDevices.get(etsId);
+        if (dev?.appId && dev.loaded?.groups) { const st = xmlDeviceState(prj, dev); if (st) koPre.set(etsId, { values: st.values }); }
+      }
+    } catch { }
     const result = () => {
       H.used = Date.now();
-      const devices = [...settle(prj, etsApplied, preDevices).values()];
+      const koReset = [];
+      const devices = [...settle(prj, etsApplied, preDevices, koPre, koReset).values()];
+      if (koReset.length) {
+        const p = ctx.readProject(prj);
+        let any = false;
+        for (const id of koReset) { const d = p.devices.find((x) => x.id === id); if (d?.loaded?.groups) { d.loaded = { ...d.loaded }; resetLoaded(d, 'groups'); any = true; } }
+        if (any) ctx.saveProject(p, { touch: false });
+      }
       for (const x of devices) if (x.removed) { try { ctx.dropFactsFiles?.(prj, x.id); } catch { } }
       ctx.refreshFacts?.(prj, devices.filter((x) => !x.removed).map((x) => x.id));
       return { rev: H.rev, cursor: H.cursor, jump, changed: { project: true, devices } };

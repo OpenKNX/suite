@@ -5,8 +5,8 @@ import { blinkProgMode, setProgMode as setProgModeOnce, createDeviceSession, PRO
 import { readCurrentIp } from '../../core/ip-read.js';
 import { readDeviceImage } from '../../core/device-read.js';
 import { createApduCache } from '../../../shared/core/apdu.js';
-import { createApduWay } from '../../core/apdu-discover.js';
-import { createRouterEts, sourceSegmentKnown } from './router-ets.js';
+import { createApduWay } from '../../../shared/core/apdu-discover.js';
+import { createRouterEts, sourceSegmentKnown, projectCouplersOf } from './router-ets.js';
 import { segmentCouplersOf } from './segment-couplers.js';
 import { extrasOnScanConnection, compareGroupLinks } from '../../../shared/core/device-info.js';
 import { decodeImageTables } from '../../../shared/core/reconstruct-memory.js';
@@ -35,7 +35,7 @@ export const FEATURE_BUDGET_MS = 6000;
 export const NEGATIVE_MS = 2 * 60 * 1000;
 const FEATURE_MAX_APDU = TUNNEL_FEATURE.MAX_APDU_LENGTH;
 export const BLINK_TIMING = { ...PROG_TIMING, restoreTries: 6, restoreWaitMs: 1500 };
-export function createDeviceService({ bus, busmonitor = null, timing = {}, newId = () => crypto.randomBytes(12).toString('base64url'), ttlMs = 6000, watchMs = 1000, now = () => Date.now(), interfaceProbe = null, interfaceSecure = null, reserved = null, telegramLog = null, secureOf = null, maxWay = null, routerApdu = null, routerEts: sharedRouterEts = null, lineKnown = null, segmentCouplers = null, fixedOf = null, multicastOf = null, rfOf = null, proxiesOf = null } = {}) {
+export function createDeviceService({ bus, busmonitor = null, timing = {}, newId = () => crypto.randomBytes(12).toString('base64url'), ttlMs = 6000, watchMs = 1000, now = () => Date.now(), interfaceProbe = null, interfaceSecure = null, reserved = null, telegramLog = null, secureOf = null, maxWay = null, routerApdu = null, routerEts: sharedRouterEts = null, lineKnown = null, deviceAt = null, segmentCouplers = null, fixedOf = null, multicastOf = null, rfOf = null, proxiesOf = null } = {}) {
   const segmentsFor = (project) => segmentCouplersOf(segmentCouplers, project);
   const logged = (meta, fn) => (telegramLog ? telegramLog.run(meta, fn) : fn(null));
   const busOf = typeof bus === 'function' ? bus : () => bus;
@@ -319,7 +319,7 @@ export function createDeviceService({ bus, busmonitor = null, timing = {}, newId
         sec = await secured(plain, project, address, ia, guard.signal, (on) => { meta.waitPress = on; });
         secureOn = sec.link !== plain;
         const link = sec.link;
-        const image = await readDeviceImage({ ia, link, model, timing, progress, signal: guard.signal, params: params !== false, apdu: { cache: apduCache(b.status().target?.key ?? ''), maxWay, ets: routerEts.forRead(project), sourceKnown: sourceSegmentKnown(link, project, lineKnown), segmentCouplers: segmentsFor(project) } });
+        const image = await readDeviceImage({ ia, link, model, timing, progress, signal: guard.signal, params: params !== false, apdu: { cache: apduCache(b.status().target?.key ?? ''), maxWay, ets: routerEts.forRead(project), sourceKnown: sourceSegmentKnown(link, project, lineKnown), segmentCouplers: segmentsFor(project), projectCouplers: projectCouplersOf(deviceAt, project, link) } });
         if (guard.failure()) throw guard.failure();
         return image;
       } catch (err) {
@@ -365,7 +365,7 @@ export function createDeviceService({ bus, busmonitor = null, timing = {}, newId
         sec = await secured(link, project, address, ia, gsig, (on) => { meta.waitPress = on; });
         secureOn = sec.link !== link;
         link = sec.link;
-        const way = createApduWay({ link, cache: apduCache(key), timing, signal: gsig, now, maxWay, ets: routerEts.forRead(project), sourceKnown: sourceSegmentKnown(link, project, lineKnown), segmentCouplers: segmentsFor(project) });
+        const way = createApduWay({ link, cache: apduCache(key), timing, signal: gsig, now, maxWay, ets: routerEts.forRead(project), sourceKnown: sourceSegmentKnown(link, project, lineKnown), segmentCouplers: segmentsFor(project), projectCouplers: projectCouplersOf(deviceAt, project, link) });
         const scanInfo = async () => {
           const ex = extrasOnScanConnection();
           const r = await scanLine({ line: '0.0', targets: [ia], link, status: true, application: true, details: true, apdu: true, apduWay: way, progModeSearch: true, timing, signal: gsig, inConnection: (c) => { progress({ step: 'extras', done: 0, total: 1 }); return ex.hook(c); } });
@@ -385,7 +385,7 @@ export function createDeviceService({ bus, busmonitor = null, timing = {}, newId
           info.groups = null;
           try {
             if (!model) throw new DeviceReadError('noApplication');
-            const image = await readDeviceImage({ ia, link, model, timing, progress, signal: gsig, params: false, apdu: { cache: apduCache(key), maxWay, ets: routerEts.forRead(project), sourceKnown: sourceSegmentKnown(link, project, lineKnown), segmentCouplers: segmentsFor(project) } });
+            const image = await readDeviceImage({ ia, link, model, timing, progress, signal: gsig, params: false, apdu: { cache: apduCache(key), maxWay, ets: routerEts.forRead(project), sourceKnown: sourceSegmentKnown(link, project, lineKnown), segmentCouplers: segmentsFor(project), projectCouplers: projectCouplersOf(deviceAt, project, link) } });
             if (image.apdu) info.imageApdu = image.apdu;
             const tbl = decodeImageTables(image);
             if (!tbl) throw new DeviceReadError(image.tablesSkipped ? 'noTables' : (image.errors.find((x) => x.part === 'tables')?.code ?? 'noTables'));

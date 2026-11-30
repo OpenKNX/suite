@@ -1,11 +1,11 @@
 import { createDeviceHistory, matches } from '../core/device-history.js';
-import { restoreValues, setValue } from '../core/logic.js';
-import { recalcAll } from '../platform/sandbox.js';
+import { restoreValues, setValue, assignHistory, setAssignHistory } from '../core/logic.js';
+import { planRecalcValues } from '../platform/sandbox.js';
 import { findPageOfRef } from '../core/model.js';
 import { changedValues, appTitle, solveValues, syncModel } from '../device/state.js';
 import { N_ } from '../core/i18n.js';
 import { comKey } from '../core/group-addresses.js';
-import { t } from './i18n.js';
+import { t, tn } from './i18n.js';
 import { centerIn } from './memory-view.js';
 import { mod, typing } from './keys.js';
 import { createUndoFlash } from './undo-flash.js';
@@ -28,6 +28,9 @@ const APP_MISSING = N_('Die Applikation des Schritts ist im Projekt nicht mehr v
 const NEEDS_OPEN = N_('Das Gerät muss dafür geöffnet sein.');
 const DONE_UNDO = N_('Rückgängig: „{step}“');
 const DONE_REDO = N_('Wiederholen: „{step}“');
+const RECALC_ONE = N_('Neu berechnen: ein Wert konnte nicht berechnet werden und blieb unverändert (Einzelheiten in der Konsole).');
+const RECALC_STALE = N_('Neu berechnen abgebrochen: Das Gerät wurde währenddessen geändert. Bitte erneut ausführen.');
+const RECALC_MANY = N_('Neu berechnen: {n} Werte konnten nicht berechnet werden und blieben unverändert (Einzelheiten in der Konsole).');
 const KEPT_NODES = N_('{n} angelegte Gruppenadressen bzw. Gruppen blieben bestehen, weil sie noch verwendet werden.');
 
 export function deviceKey(st) {
@@ -230,29 +233,61 @@ export function createDeviceUndo(ctx, opts = {}) {
   }
 
   async function recalcValues(st, confirm = async () => true) {
-    if (!st?.model?.calcs?.some((c) => c.rl || c.lr) || st.readonly || st.busy) return null;
-    if (held(keyFor(st))) { ctx.setStatus?.(t(RUN_ACTIVE), 'hint'); return null; }
+    const usable = () => !!st?.model?.calcs?.some((c) => c.rl || c.lr) && !st.readonly && !st.busy;
+    const blocked = () => {
+      if (!usable()) return true;
+      if (held(keyFor(st))) { ctx.setStatus?.(t(RUN_ACTIVE), 'hint'); return true; }
+      return false;
+    };
+    if (blocked()) return null;
     const label = { key: N_('Berechnungen neu ausgeführt') };
+    const { model } = st;
+    const stale = () => { ctx.setStatus?.(t(RECALC_STALE), 'hint'); return null; };
+    const same = (seen) => st.model === model && Object.keys(model.params).every((r) => seen[r] === st.values[r]);
+    let plan = null;
+    let seen = null;
+    const planned = (async () => {
+      await settleWork(deviceKey(st));
+      for (let i = 0; i < 3 && st.model === model; i++) {
+        seen = { ...st.values };
+        const p = await planRecalcValues(model, seen);
+        if (same(seen)) { plan = p; return; }
+      }
+    })();
+    track(st, planned);
+    await planned;
+    if (blocked()) return null;
+    if (!plan || !same(seen)) return stale();
+    const { changes, failed, skipped } = plan;
+    if (failed.length) console.warn('Neu berechnen: Berechnung fehlgeschlagen, Wert unverändert:', failed.join(', '));
+    if (skipped.length) console.warn('Neu berechnen: Berechnungen nicht ausgeführt für', skipped.map((x) => x.ref).join(', '));
+    const changed = new Set(changes.map(([r]) => r));
+    const kept = new Set([...failed, ...skipped.map((x) => x.ref)].filter((r) => !changed.has(r)));
+    const report = () => { if (kept.size) ctx.setStatus?.(tn(kept.size, RECALC_ONE, RECALC_MANY, { n: kept.size }), 'hint'); };
+    if (!changes.length) { report(); return 0; }
+    const apply = (vals, touch) => { for (const [r, nv] of changes) { touch?.([r]); setValue(model, vals, r, nv); } };
     const g = ctx.linkGuard;
     if (g?.has(st)) {
       const copy = { ...st.values };
-      await recalcAll(st.model, copy, (r, nv) => setValue(st.model, copy, r, nv));
+      setAssignHistory(copy, assignHistory(st.values));
+      apply(copy);
       const lost = g.hidden(st, copy);
       if (lost.length) {
         if (!(await confirm(lost))) return null;
-        let n = 0;
-        await g.commit(st, lost, { label, jump: { kind: 'params' } }, async () => {
-          n = (await recalcAll(st.model, st.values, (r, nv) => setValue(st.model, st.values, r, nv))).length;
-          repaint(st);
-        });
-        return n;
+        if (blocked()) return null;
+        if (!same(seen)) return stale();
+        await g.commit(st, lost, { label, jump: { kind: 'params' } }, async () => { apply(st.values); repaint(st); });
+        report();
+        return changes.length;
       }
     }
     const h = begin(st, { label, mergeKey: `recalc:${nowMs()}`, jump: { kind: 'params' } });
-    const job = recalcAll(st.model, st.values, (r, nv) => { h.touch([r]); setValue(st.model, st.values, r, nv); })
-      .then((changed) => { if (changed.length) { repaint(st); ctx.scheduleSave?.(st); } return changed.length; });
-    h.end(job);
-    return job;
+    apply(st.values, h.touch);
+    repaint(st);
+    ctx.scheduleSave?.(st);
+    h.end();
+    report();
+    return changes.length;
   }
 
   const stepObject = (prj, dev) => ({ kind: 'device', id: dev, text: ctx.projectDeviceTitle?.(prj, dev) ?? '' });
@@ -469,6 +504,7 @@ export function createDeviceUndo(ctx, opts = {}) {
       ctx.syncDeviceHash?.(st, area);
     } else ctx.setActiveArea?.(area);
     if (hit.visible) {
+      st.panelFocus = false;
       V.areaFocus = { kind: 'param', ref: jump.ref };
       if (ctx.syncFocus?.()) ctx.renderProps?.();
       reveal(area, jump.ref);

@@ -1,5 +1,6 @@
 import { el } from '../shared/ui/dom.js';
 import { installOverlayScrollbars } from '../shared/ui/overlay-scrollbar.js';
+import { createTooltips } from '../shared/ui/tooltip.js';
 import { createDemoCtx } from './demo.js';
 import { SECTIONS } from './sections.js';
 import { buildDptAll } from './dpt-all.js';
@@ -17,6 +18,7 @@ function memoryStorage() {
 }
 Object.defineProperty(window, 'localStorage', { value: memoryStorage(), configurable: true });
 installOverlayScrollbars();
+createTooltips();
 
 const FORCE = [
   [/:hover(?![\w-])/g, '[data-force~="hover"]'],

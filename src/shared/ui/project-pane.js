@@ -20,10 +20,12 @@ import { deviceName } from '../core/device-label.js';
 import { singleLine } from '../core/format.js';
 import { SEARCH_SPECS, rowFilter, queryFilter, searchOptions } from './project-search-fields.js';
 import { formatShortcut } from './keys.js';
+import { multiSelectTip } from './key-chips.js';
+import { setTip } from './tooltip.js';
 import { wireTableKeys } from './table-keys.js';
 import { createTableSelection } from './table-select.js';
 import { centerRow } from './reveal-row.js';
-import { bindLinkItemClick } from './link-item-click.js';
+import { bindLinkItemClick, linkOpenItems, runLinkOpen } from './link-item-click.js';
 import { BUS_CURRENT_GUESS } from '../core/bus-current.js';
 import { viewStorage } from '../platform/view-storage.js';
 import { createToolbarFit } from './toolbar-fit.js';
@@ -202,17 +204,23 @@ export function createProjectPane(host, props) {
   let entryTable = null;
   const assocMenuCtl = createContextMenu();
   const tableMenuCtl = createContextMenu();
+  const ROW_OPEN = { gas: 'onGaOpen', lines: 'onLineOpen', spaces: 'onSpaceOpen', funcs: 'onFuncOpen', trades: 'onTradeOpen' };
+  const RO_OPEN = { ...ROW_OPEN, devices: 'onDeviceOpen' };
   function openTableMenu(e, kind, id) {
-    if (!p.tableMenu || (p.readonly && kind !== 'gas')) return;
-    const items = p.tableMenu(kind, id);
-    if (p.readonly && !items?.length) return;
+    if (!p.tableMenu) return;
+    let items = p.readonly && kind !== 'gas' ? [] : (p.tableMenu(kind, id) ?? []);
+    const opener = id != null ? (p.readonly ? RO_OPEN : ROW_OPEN)[kind] : null;
+    if (p.readonly && !(opener && p[opener]) && !items.length) return;
     e.preventDefault();
     if (!alive) return;
-    tableMenuCtl.open(items, e.clientX, e.clientY, (action) => { if (alive) p.onTableMenu?.(kind, id, action); }, { target: e.target });
+    const openRow = opener && p[opener] && !(kind === 'gas' && gaSel.ids().length > 1) ? () => p[opener](id) : null;
+    if (openRow && !items.some((x) => x.action === 'open')) items = [{ action: 'open', icon: 'folder-open-outline', label: t('Öffnen'), shortcut: 'open', gesture: 'dblclick' }, ...(items.length ? [{ separator: true }] : []), ...items];
+    else items = items.map((x) => (x.action === 'open' && !x.gesture && id != null ? { ...x, gesture: 'dblclick' } : x));
+    tableMenuCtl.open(items, e.clientX, e.clientY, (action) => { if (!alive) return; if (action === 'open' && openRow) openRow(); else p.onTableMenu?.(kind, id, action); }, { target: e.target });
   }
   function wireRowMenu(tr, kind, id, select) {
     tr.addEventListener('contextmenu', (e) => {
-      if (!p.tableMenu || (p.readonly && kind !== 'gas')) return;
+      if (!p.tableMenu) return;
       if (alive && !tr.classList.contains('selected')) select();
       openTableMenu(e, kind, id);
     });
@@ -391,8 +399,17 @@ export function createProjectPane(host, props) {
   const gaInOrder = () => { const on = new Set(gaSel.ids()); return gaOrder().filter((x) => on.has(x)); };
   const inRowOrder = (inst, box, attr) => { const on = new Set(inst.ids()); return [...box.querySelectorAll(`tbody tr[${attr}]`)].map((r) => r.getAttribute(attr)).filter((x) => on.has(x)); };
   const markedIn = (inst, box, attr, id) => { const ids = inRowOrder(inst, box, attr); return ids.includes(id) ? ids : [id]; };
+  let gaMarksSent = '';
+  function reportGaMarks() {
+    if (!alive) return;
+    const ids = gaInOrder();
+    const s = ids.join('\n');
+    if (s === gaMarksSent) return;
+    gaMarksSent = s;
+    p.onGaMarks?.(ids);
+  }
   const gaSel = makeSel(gaList, {
-    attr: 'data-ga', selKey: 'gaSel', notify: 'onGaSelect', kind: 'gas', plain: p.readonly,
+    attr: 'data-ga', selKey: 'gaSel', notify: 'onGaSelect', onChanged: reportGaMarks, kind: 'gas', plain: p.readonly,
     order: gaOrder,
     onOpen: (id, e) => { if (!alive) return; if (!p.readonly && p.onGaDpt && e.target.closest?.('td.c-dpt')) { gaDptEdit = id; renderGas(); } else p.onGaOpen?.(id); },
     keyHandlers: {
@@ -455,10 +472,14 @@ export function createProjectPane(host, props) {
     onOpen: (id) => { const d = assocRowOf(id); if (alive && d) p.onAssocOpen?.(d.dev); },
     onContext: (id, e) => {
       const d = assocRowOf(id);
-      if (p.readonly || !d) return;
+      if (!d) return;
+      const canOpen = d.dev && p.onAssocOpen;
+      if (p.readonly && !canOpen) return;
       e.preventDefault();
-      assocMenuCtl.open(assocMenu(d), e.clientX, e.clientY, (action) => {
-        if (action === 'unlink') p.onAssocUnlink?.(d);
+      const open = canOpen ? [{ action: 'open', icon: 'folder-open-outline', label: t('Öffnen'), shortcut: 'open', gesture: 'dblclick' }, ...(p.readonly ? [] : [{ separator: true }])] : [];
+      assocMenuCtl.open([...open, ...(p.readonly ? [] : assocMenu(d))], e.clientX, e.clientY, (action) => {
+        if (action === 'open') p.onAssocOpen?.(d.dev);
+        else if (action === 'unlink') p.onAssocUnlink?.(d);
         else if (action === 'send') p.onAssocSend?.(d);
         else if (action === 'copy') p.onAssocCopy?.(d);
         else if (action === 'cut') p.onAssocCut?.(d);
@@ -487,8 +508,9 @@ export function createProjectPane(host, props) {
   const catalogSlot = el('div', 'project-pane-catalog');
   const center = el('div', 'project-center', {}, devicesView, deviceSlot, catalogSlot, advBar, advSlot);
   const root = el('div', 'project-pane', {}, panel, center);
-  root.addEventListener('pointerdown', () => { if (alive) p.onFocus?.(); }, { capture: true });
-  root.addEventListener('focusin', () => { if (alive) p.onFocus?.(); }, { capture: true });
+  const inDevice = (e) => deviceSlot.contains(e.target);
+  root.addEventListener('pointerdown', (e) => { if (alive) p.onFocus?.(inDevice(e)); }, { capture: true });
+  root.addEventListener('focusin', (e) => { if (alive) p.onFocus?.(inDevice(e)); }, { capture: true });
   host.append(root);
 
   const unseen = (host) => devicesView.hidden || host.hidden;
@@ -660,6 +682,7 @@ export function createProjectPane(host, props) {
       remember('gas', rows, key);
     }
     gaSel.sync();
+    reportGaMarks();
     gaEmpty.textContent = p.gas.length ? t('Keine Gruppenadresse passt zur Suche.') : p.gasAddText ? t('Keine Gruppenadressen – „{add}“ im Kontextmenü (Rechtsklick) legt welche an.', { add: p.gasAddText }) : t('Keine Gruppenadressen.');
     gaEmpty.hidden = rows.length > 0;
     gaList.append(gaEmpty);
@@ -729,7 +752,18 @@ export function createProjectPane(host, props) {
         cells.secure = d.secure ? assocSecureCell() : '';
         if (p.onAssocDevice && d.dev && !d.bus && d.device) {
           const sp = el('span', `ko-link-item ${p.readonly ? 'is-open' : 'is-live'}`, { text: d.device, 'data-dev': d.dev });
-          bindLinkItemClick(sp, (opt) => p.onAssocDevice(d, opt), () => assocSel.only(d.key));
+          const openDev = (opt) => p.onAssocDevice(d, opt);
+          bindLinkItemClick(sp, openDev, () => assocSel.only(d.key));
+          sp.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            assocSel.only(d.key);
+            assocMenuCtl.open(p.readonly ? linkOpenItems(t('Gerät öffnen')).filter((x) => !x.separator) : [...linkOpenItems(t('Gerät öffnen')), ...assocMenu(d)], e.clientX, e.clientY, (action) => {
+              if (runLinkOpen(action, openDev)) return;
+              if (action === 'unlink') p.onAssocUnlink?.(d);
+              else if (action === 'send') p.onAssocSend?.(d);
+            }, { target: e.target });
+          });
           cells.device = sp;
         }
         return { tr, cells, lead: el('span', `mdi mdi-${d.send === 'S' ? 'arrow-right-bold-box-outline' : 'swap-horizontal-bold'} is-ko`) };
@@ -833,9 +867,11 @@ export function createProjectPane(host, props) {
     const marked = selectedEntries().map((id) => p.entries.find((e) => e.id === id));
     const fresh = marked.filter((e) => !e.inGlobal);
     globalBtn.disabled = !fresh.length;
-    globalBtn.title = !marked.length ? t('Eintrag wählen (Mehrfachauswahl mit {mod}/{shift})', { mod: formatShortcut('mod'), shift: formatShortcut('shift') })
+    const globalText = !marked.length ? t('Eintrag wählen (Mehrfachauswahl mit {mod}/{shift})', { mod: formatShortcut('mod'), shift: formatShortcut('shift') })
       : !fresh.length ? (marked.length === 1 ? t('Der Eintrag liegt schon im globalen Katalog.') : t('Alle markierten Einträge liegen schon im globalen Katalog.'))
         : t('Die knxprod der markierten Einträge in den globalen Katalog übernehmen (vorhandene werden übersprungen)');
+    globalBtn.title = globalText;
+    setTip(globalBtn, () => (marked.length ? globalText : multiSelectTip(t('Eintrag wählen'))), { label: globalText });
     const allFresh = p.entries.filter((e) => !e.inGlobal).length;
     allGlobalBtn.disabled = !allFresh;
     allGlobalBtn.title = allFresh ? t('Die knxprod aller Einträge in den globalen Katalog übernehmen (vorhandene werden übersprungen)') : t('Alle Einträge liegen schon im globalen Katalog.');

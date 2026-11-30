@@ -78,6 +78,28 @@ export async function dptChangeAsking(call) {
   return { ok: true };
 }
 
+export async function dptChangeAskingMany(ids, call, undo) {
+  const done = [];
+  const pending = [];
+  const texts = [];
+  let text = '';
+  for (const id of ids) {
+    try { await call(id, false); done.push(id); } catch (e) {
+      if (!(e.status === 409 && e.data?.code === 'divergentMainType')) throw e;
+      pending.push(id);
+      texts.push(...(e.data?.gaTexts ?? []));
+      text ||= e.message;
+    }
+  }
+  if (!pending.length) return { ok: true };
+  if (!await linkMessage({ kind: 'question', title: t(T_MIXED_DPT), sub: texts.join(', '), text })) {
+    for (const id of done) await undo(id);
+    return { ok: false, cancelled: true };
+  }
+  for (const id of pending) await call(id, true);
+  return { ok: true };
+}
+
 export function mediumRefusal(e) {
   if (e?.data?.code !== 'mediumMismatch') return null;
   return linkMessage({ kind: 'error', title: t('Validierung fehlgeschlagen'), sub: [e.data.manufacturer, e.data.name].filter(Boolean).join(' > '), text: e.message });

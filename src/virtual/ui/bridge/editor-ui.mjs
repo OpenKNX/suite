@@ -11,7 +11,7 @@ export { createTopologyTree, DEVICE_DRAG_TYPE, isDeviceDrag, deviceDragIds } fro
 export { createColumnTable, VIRTUAL_MIN } from '../../../shared/ui/column-table.js';
 export { wireTableKeys } from '../../../shared/ui/table-keys.js';
 export { createContextMenu } from '../../../shared/ui/context-menu.js';
-export { writeClipboard } from '../../../shared/ui/app-context-menu.js';
+export { writeClipboard, createAppContextMenu } from '../../../shared/ui/app-context-menu.js';
 export { createFormDialog } from '../../../shared/ui/form-dialog.js';
 export { createSerialInput } from '../../../shared/ui/serial-input.js';
 export { createCatalogAddProgress, OPEN_DELAY } from '../../../shared/ui/catalog-add-progress.js';
@@ -35,5 +35,6 @@ export { createSearchBox } from '../../../shared/ui/search-box.js';
 export { GROUP_FIELDS, BUS_FIELDS } from '../../../shared/ui/monitor-search-fields.js';
 export { installRegionMark } from '../../../shared/ui/region-mark.js';
 export { installOverlayScrollbars } from '../../../shared/ui/overlay-scrollbar.js';
+export { createTooltips, setTip } from '../../../shared/ui/tooltip.js';
 export { createNavHistory } from '../../../shared/ui/nav-history.js';
 export { bindNavKeys } from '../../../shared/ui/nav-keys.js';

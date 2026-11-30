@@ -7,6 +7,7 @@ export function createTableSelection(container, props = {}) {
   let ids = [];
   let idSet = new Set();
   let anchor = null;
+  let base = [];
   let active = null;
   let keysCtl = null;
   let destroyed = false;
@@ -31,6 +32,7 @@ export function createTableSelection(container, props = {}) {
     idSet = new Set(ids);
     anchor = next.anchor;
     active = next.active;
+    base = next.base ?? [];
     paint();
     if (changed || source === 'click' || source === 'key') p.onChange?.(state(source));
   };
@@ -39,24 +41,24 @@ export function createTableSelection(container, props = {}) {
     if (destroyed) return;
     if (!can(id)) return;
     const range = multi() && !!e?.shiftKey && ids.length > 0;
-    const r = nextTableSelection({ ids, anchor }, id, multi() ? { ctrl: !!e && mod(e), shift: !!e?.shiftKey } : {}, range ? order() : []);
+    const r = nextTableSelection({ ids, anchor, base: base.filter((x) => idSet.has(x)) }, id, multi() ? { ctrl: !!e && mod(e), shift: !!e?.shiftKey } : {}, range ? order() : []);
     const list = r.ids.filter(can);
-    apply({ ids: list, anchor: r.anchor, active: r.active }, source);
+    apply({ ids: list, anchor: r.anchor, active: r.active, base: r.base.filter(can) }, source);
   }
   const moveTo = (id, { shift = false } = {}) => click(id, { shiftKey: !!shift }, 'key');
-  const only = (id, source = 'set') => { if (!destroyed) apply({ ids: [id], anchor: id, active: id }, source); };
+  const only = (id, source = 'set') => { if (!destroyed) apply({ ids: [id], anchor: id, active: id, base: [] }, source); };
   function selectAll(tr) {
     if (destroyed || !multi()) return;
     const all = order().filter(can);
     if (!all.length) return;
     const own = tr ? idOf(tr) : null;
     const act = own !== null && can(own) ? own : tr ? all[0] : active ?? all[0];
-    apply({ ids: all, anchor: anchor ?? act, active: act }, 'select-all');
+    apply({ ids: all, anchor: anchor ?? act, active: act, base: [] }, 'select-all');
   }
-  const clear = () => { if (!destroyed) apply({ ids: [], anchor: null, active: null }, 'clear'); };
+  const clear = () => { if (!destroyed) apply({ ids: [], anchor: null, active: null, base: [] }, 'clear'); };
   function contextSelect(id) {
     if (destroyed || !can(id)) return false;
-    if (idSet.has(id)) { if (active !== id) apply({ ids, anchor, active: id }, 'context'); return false; }
+    if (idSet.has(id)) { if (active !== id) apply({ ids, anchor, active: id, base }, 'context'); return false; }
     only(id, 'context');
     return true;
   }
@@ -65,9 +67,9 @@ export function createTableSelection(container, props = {}) {
     const ok = new Set(validIds);
     const keep = ids.filter((x) => ok.has(x));
     if (keep.length === ids.length && (active === null || ok.has(active))) return;
-    apply({ ids: keep, anchor: ok.has(anchor) ? anchor : keep[0] ?? null, active: active !== null && ok.has(active) ? active : keep.at(-1) ?? null }, 'prune');
+    apply({ ids: keep, anchor: ok.has(anchor) ? anchor : keep[0] ?? null, active: active !== null && ok.has(active) ? active : keep.at(-1) ?? null, base: base.filter((x) => ok.has(x)) }, 'prune');
   }
-  const set = (s = {}) => { if (!destroyed) apply({ ids: [...(s.ids ?? ids)], anchor: s.anchor === undefined ? anchor : s.anchor, active: s.active === undefined ? active : s.active }, 'set'); };
+  const set = (s = {}) => { if (!destroyed) { const nids = [...(s.ids ?? ids)]; const keep = new Set(nids); apply({ ids: nids, anchor: s.anchor === undefined ? anchor : s.anchor, active: s.active === undefined ? active : s.active, base: s.base ?? base.filter((x) => keep.has(x)) }, 'set'); } };
 
   const rowOf = (e) => { const tr = e.target?.closest?.(rowSel()); return tr && container.contains(tr) ? tr : null; };
   const focusRow = (tr) => {

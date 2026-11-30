@@ -83,10 +83,16 @@ export function createGaBusif(host, { linkDrag = null, readonly = false, lock = 
         tr.addEventListener('click', select);
         onDoubleClick(tr, () => onOpen?.(r));
         tr.addEventListener('contextmenu', (e) => {
-          if (!editable()) return;
+          if (!editable()) {
+            if (!isRO() || !onOpen) return;
+            e.preventDefault();
+            select();
+            menu.open([{ action: 'open', icon: 'folder-open-outline', label: t('Öffnen'), shortcut: 'open', gesture: 'dblclick' }], e.clientX, e.clientY, (action) => { if (action === 'open') onOpen(r); }, { target: e.target });
+            return;
+          }
           e.preventDefault();
           select();
-          menu.open([{ action: 'unlink', icon: 'link-variant-off', label: t('Trennen'), shortcut: 'delete' }], e.clientX, e.clientY, (action) => { if (action === 'unlink') onUnlink(r); });
+          menu.open([...(onOpen ? [{ action: 'open', icon: 'folder-open-outline', label: t('Öffnen'), shortcut: 'open', gesture: 'dblclick' }, { separator: true }] : []), { action: 'unlink', icon: 'link-variant-off', label: t('Trennen'), shortcut: 'delete' }], e.clientX, e.clientY, (action) => { if (action === 'open') onOpen?.(r); else if (action === 'unlink') onUnlink(r); });
         });
         return {
           tr,

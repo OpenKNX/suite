@@ -23,10 +23,10 @@ export function deviceDataRoutes({ app, json, P, projects }) {
 
   app.post(`${P}/:prj/devices/:dev/duplicate`, json, handle((req, res) => res.status(201).json(projects.duplicateDevice(req.params.prj, req.params.dev, { space: req.body?.space, links: req.body?.links === true, line: req.body?.line }))));
 
-  app.post(`${P}/:prj/devices/:dev/application/preview`, json, handle((req, res) => {
-    res.json(projects.previewApplication(req.params.prj, req.params.dev, req.body ?? {}, { t: req.t, lang: typeof req.query.lang === 'string' ? req.query.lang : undefined }));
+  app.post(`${P}/:prj/devices/:dev/application/preview`, json, handle(async (req, res) => {
+    res.json(await projects.previewApplicationCalc(req.params.prj, req.params.dev, req.body ?? {}, { t: req.t, lang: typeof req.query.lang === 'string' ? req.query.lang : undefined, calcLang: req.uiLang }));
   }));
-  app.post(`${P}/:prj/devices/:dev/application`, json, handle((req, res) => {
-    res.json(projects.changeApplication(req.params.prj, req.params.dev, req.body ?? {}, { t: req.t, lang: typeof req.query.lang === 'string' ? req.query.lang : undefined }));
+  app.post(`${P}/:prj/devices/:dev/application`, json, handle(async (req, res) => {
+    res.json(await projects.changeApplicationCalc(req.params.prj, req.params.dev, req.body ?? {}, { t: req.t, lang: typeof req.query.lang === 'string' ? req.query.lang : undefined, calcLang: req.uiLang }));
   }));
 }

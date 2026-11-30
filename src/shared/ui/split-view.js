@@ -11,6 +11,7 @@ import { splitDirOf } from './split-button.js';
 import { comBadge } from './ko-table.js';
 import { developerModeOn, fallBackFromMemory } from '../platform/developer-mode.js';
 import { viewStorage } from '../platform/view-storage.js';
+import { createTabScroll, tabScrollKey } from './view-scroll.js';
 
 export const SPLIT_TABS = [
   { key: 'channels', title: N_('Kanäle'), icon: 'view-column-outline' },
@@ -58,8 +59,8 @@ export function createTitlebarFit(bar) {
   return createToolbarFit(bar, { room: () => bar.clientWidth, after: () => !!title && title.scrollWidth > title.clientWidth });
 }
 
-export function createSplitView(host, { tab: start, renderTab, badge = () => '', memory = () => true, maxHeight = () => Infinity, maxWidth = () => Infinity, standardWidth = () => 0, onSelect = () => {}, onTool = () => {}, resizable = true, dir = 'h' }) {
-  let props = { renderTab, badge, memory, maxHeight, maxWidth, standardWidth, onSelect, onTool };
+export function createSplitView(host, { tab: start, renderTab, badge = () => '', memory = () => true, maxHeight = () => Infinity, maxWidth = () => Infinity, standardWidth = () => 0, onSelect = () => {}, onTool = () => {}, beforeRender = () => {}, resizable = true, dir = 'h' }) {
+  let props = { renderTab, badge, memory, maxHeight, maxWidth, standardWidth, onSelect, onTool, beforeRender };
   let destroyed = false;
   let tab = TAB_KEYS.includes(start) ? start : loadSplitTab();
   let hiddenTab = null;
@@ -71,7 +72,7 @@ export function createSplitView(host, { tab: start, renderTab, badge = () => '',
     return b;
   });
   const nav = el('nav', 'split-tabs', { role: 'tablist' }, ...buttons);
-  const tree = el('div', 'tree split-tree', { role: 'tree' });
+  const tree = el('div', 'tree split-tree', { role: 'tree', 'data-tooltip-at': 'mouse' });
   const sidebar = el('aside', 'sidebar split-sidebar', {}, tree);
   const body = el('div', 'split-body');
   const helpBody = el('div', 'help-pane-body');
@@ -126,6 +127,7 @@ export function createSplitView(host, { tab: start, renderTab, badge = () => '',
 
   function render(keepScroll = true) {
     if (destroyed) return;
+    props.beforeRender();
     if (tab === 'memory' && !props.memory()) { hiddenTab = 'memory'; tab = 'params'; }
     else if (hiddenTab && props.memory() && tab === 'params') tab = hiddenTab;
     if (tab !== 'params') hiddenTab = null;
@@ -198,6 +200,11 @@ export function createSplitPane(ctx) {
     let owner = null;
     let ac = null;
     let alive = true;
+    let fresh = false;
+    const tabScroll = createTabScroll({
+      memo: (st) => ctx.tabScrollMemo?.(st, 'split') ?? null,
+      hosts: () => ({ content: view?.body, pages: view?.tree, memDump: view?.body?.querySelector('.mem-dump'), memList: view?.body?.querySelector('.mem-list') }),
+    });
 
     function renderHelp() {
       if (!view || !owner) return;
@@ -230,7 +237,9 @@ export function createSplitPane(ctx) {
           });
         }
         if (!jump) scrollers().forEach((e, i) => { if (e && kept[i]) [e.scrollTop, e.scrollLeft] = kept[i]; });
-        if (key === 'coms' && vs.revealCo) { const id = vs.revealCo; vs.revealCo = null; centerRow([...body.querySelectorAll('tr[data-ref]')].find((r) => r.dataset.ref === id)); }
+        tabScroll.shown(owner, key, tabScrollKey(owner, vs), { restore: (!keepScroll || fresh) && !jump });
+        fresh = false;
+        if (key === 'coms' && vs.revealCo) { const id = vs.revealCo; vs.revealCo = null; tabScroll.cancel(); centerRow([...body.querySelectorAll('tr[data-ref]')].find((r) => r.dataset.ref === id)); }
         const path = ctx.titleOf?.(vs) ?? '';
         if (view && view.title.textContent !== path) view.title.textContent = path;
         return ctx.noteAreaContext?.('split') ?? false;
@@ -249,11 +258,13 @@ export function createSplitPane(ctx) {
       if (!vs.expanded) { vs.expanded = new Set(ctx.S.expanded); vs.expandedInit = !!ctx.S.expandedInit; }
       if (!view) {
         owner = ctx.S;
+        fresh = true;
         ac = new AbortController();
         const st = owner;
         const device = () => document.getElementById('device');
         view = createSplitView(host, {
-          tab: vs.tab, renderTab, resizable, dir: dir(), memory: () => developerModeOn(ctx),
+          tab: vs.tab, renderTab, resizable,
+          beforeRender: () => tabScroll.hold(), dir: dir(), memory: () => developerModeOn(ctx),
           badge: (k) => withOwner(st, () => (k === 'coms' ? comBadge(ctx.S.split, ctx.countComs(ctx.S.model.dynamic)) : k === 'channels' ? ctx.buildChannels().length : '')),
           maxHeight: () => (device()?.clientHeight ?? 0) - 200,
           maxWidth: () => (device()?.clientWidth ?? 0) - SPLIT_MIN_W,
@@ -265,12 +276,15 @@ export function createSplitPane(ctx) {
         host.addEventListener('pointerdown', () => { if (ctx.S === st) ctx.setActiveArea('split'); }, { signal });
         view.body.addEventListener('click', (e) => { if (ctx.S === st) ctx.contentFocus(e, 'split'); });
         view.body.addEventListener('focusin', (e) => { if (ctx.S === st) ctx.contentFocus(e, 'split'); });
+        view.body.addEventListener('focusout', (e) => { if (ctx.S === st) ctx.paramLeave(e, 'split'); });
+        host.addEventListener('scroll', () => tabScroll.note(), { capture: true, passive: true, signal });
       }
       view.setDir(dir());
       view.render(keepScroll);
     }
 
     function release() {
+      tabScroll.cancel();
       if (view) { withOwner(owner, () => ctx.releaseComs('split')); releaseMemory(view.body); }
       view?.destroy();
       ac?.abort();

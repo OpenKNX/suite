@@ -4,6 +4,7 @@ import { fmtBytes } from '../core/format.js';
 import { createCatalogView } from '../ui/catalog-view.js';
 import { createMakerIcons } from '../ui/maker-icons.js';
 import { createAppContextMenu } from '../ui/app-context-menu.js';
+import { createTooltips } from '../ui/tooltip.js';
 import { createTouchMenu } from '../ui/touch-menu.js';
 import { createChannelsTable } from '../ui/channels-table.js';
 import { createDeviceView } from '../ui/device-view.js';
@@ -203,6 +204,7 @@ async function start(spec, settings, preloaded = null) {
   viewStorage().setReporter?.((text) => setStatus(t(text), true));
 
   ctx.appMenu = createAppContextMenu({ onStatus: (msg, err) => setStatus(msg, err), linkFor: (target) => ctx.pageLinkFor?.(target) ?? null });
+  ctx.tooltips = createTooltips();
   ctx.touchMenu = createTouchMenu();
 
   addEventListener('pagehide', () => { ctx.leavePage(); });
@@ -286,12 +288,13 @@ async function start(spec, settings, preloaded = null) {
   $('#content').addEventListener('pointerdown', () => ctx.setActiveArea('main'));
   $('#content').addEventListener('click', (e) => ctx.contentFocus(e, 'main'));
   $('#content').addEventListener('focusin', (e) => ctx.contentFocus(e, 'main'));
+  $('#content').addEventListener('focusout', (e) => ctx.paramLeave(e, 'main'));
+  document.addEventListener('pointerdown', (e) => ctx.paramPointerAway(e.target), true);
   const deviceTabs = document.querySelector('.device-tabs');
   if (deviceTabs) createTabFit(deviceTabs);
   document.querySelectorAll('.device-tabs button').forEach((b) => b.addEventListener('click', () => {
     ctx.S.tab = b.dataset.tab;
     delete ctx.S.hiddenTab;
-    ctx.S.highlightCo = null;
     ctx.setActiveArea('main');
     ctx.notePanelTab?.(ctx.S, 'main');
     document.querySelectorAll('.device-tabs button').forEach((x) => x.classList.toggle('active', x === b));

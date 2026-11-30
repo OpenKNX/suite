@@ -28,6 +28,15 @@ export function acceptValue(v) {
   return null;
 }
 
+export function outputRangeProblem(model, ref, nv) {
+  const t = model.types?.[model.params?.[ref]?.type];
+  if (t?.kind !== 'number' || nv === '') return '';
+  const n = Number(nv);
+  if (!Number.isFinite(n)) return '';
+  if ((Number.isFinite(t.min) && n < t.min) || (Number.isFinite(t.max) && n > t.max)) return `Wert ${nv} liegt außerhalb des Bereichs ${t.min}…${t.max}`;
+  return '';
+}
+
 export const calcName = (model, r) => r.alias || model.params[r.ref]?.name || r.ref;
 
 export function inlineJob(model, calc, dir, values) {

@@ -6,7 +6,7 @@ import { $, el } from './dom.js';
 import { highlightOn } from './highlight-layer.js';
 import { t, locale } from './i18n.js';
 import { appTitle } from '../device/app-title.js';
-import { normalizeMulti, nextSelection } from '../core/multi-page.js';
+import { normalizeMulti, nextTreeSelection } from '../core/multi-page.js';
 
 export function findPageByName(pages, text) {
   const norm = (s) => singleLine(s).trim().toLowerCase();
@@ -108,10 +108,12 @@ export function createTree(ctx) {
             const rep = (x) => (!hasOwnContent(x) && x.children.length ? (x.children.find(hasOwnContent) ?? x.children[0]) : x);
             const byId = new Map(flat.map((x) => [x.id, x]));
             const ctrl = e.ctrlKey || e.metaKey;
-            const next = nextSelection({ ids, anchor: V.multi?.anchor ?? V.selected.params }, ctrl ? rep(p).id : p.id, { ctrl, shift: e.shiftKey && !ctrl }, rowIds);
-            const mapped = [...new Set(next.ids.map((id) => rep(byId.get(id) ?? p).id))];
+            const next = nextTreeSelection({ ids, anchor: V.multi?.anchor ?? V.selected.params, base: V.multi?.base ?? [] }, ctrl && !e.shiftKey ? rep(p).id : p.id, { ctrl, shift: e.shiftKey }, rowIds, { lead: true });
+            if (!next.ids.length) { next.ids = [rep(p).id]; next.anchor = next.active = rep(p).id; next.base = []; }
+            const mapOf = (list) => [...new Set(list.map((id) => rep(byId.get(id) ?? p).id))];
+            const mapped = mapOf(next.ids);
             const active = rep(byId.get(next.active) ?? p).id;
-            V.multi = { ids: mapped, anchor: next.anchor, active };
+            V.multi = { ids: mapped, anchor: next.anchor, active, base: mapOf(next.base) };
             V.selected.params = active;
             select(false);
             return;

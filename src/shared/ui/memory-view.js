@@ -206,7 +206,7 @@ export function renderMemory(host, model, values, state, rerender, opts = {}) {
   const conflictBytes = new Set();
   for (const e of seg.entries) if (e.conflict) for (let b = e.bit >> 3; b <= (e.bit + e.size - 1) >> 3; b++) conflictBytes.add(b);
 
-  const dump = el('div', 'mem-dump');
+  const dump = el('div', 'mem-dump', { 'data-tooltip-at': 'mouse' });
   const head = el('div', 'mem-row mem-row--head', {}, el('span', 'mem-addr', { text: 'Offset' }));
   for (let i = 0; i < 16; i++) head.append(el('span', 'mem-byte', { text: hex(i, 2) }));
   head.append(el('span', 'mem-ascii', { text: 'ASCII' }));
@@ -280,7 +280,7 @@ ${diff.changed.get(n) === null ? t('Kein bekannter Stand') : `${t('Zuletzt gesch
   table.append(el('thead', '', {}, el('tr', '', {}, ...heads)));
   const selIdx = state.sel ? rows.findIndex((e) => e.pid === state.sel) : -1;
   const start = selIdx >= ROW_LIMIT ? Math.min(selIdx - Math.floor(ROW_LIMIT / 2), rows.length - ROW_LIMIT) : 0;
-  const tb = el('tbody');
+  const tb = el('tbody', '', { 'data-tooltip-at': 'mouse' });
   for (const e of rows.slice(start, start + ROW_LIMIT)) {
     const [cls, txt] = status(e);
     const tr = el('tr', `mem-entry is-${cls}` + (changedEntries?.has(e.pid) ? ' is-changed' : '') + (e.pid === state.sel ? ' selected' : ''), { 'data-pid': e.pid },

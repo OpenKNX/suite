@@ -6,6 +6,8 @@ import { floatFormatText } from './format.js';
 import { comRef, hasComSettings, comSettingsAttrs, comName, comFunctionText } from './com-settings.js';
 import { comKey } from './group-addresses.js';
 import { resolveModelKey, unpadIds } from './id-zeros.js';
+import { calcIndex, setWithCalcs } from './calc/plan.js';
+import { sameOutput } from './calc/inline.js';
 
 const GERMAN = (text, params) => format(text, params);
 
@@ -123,13 +125,100 @@ export function migrateValues(oldModel, newModel, values, { t = GERMAN, charset,
   return out;
 }
 
+export function transferCalcs(oldModel, model, values, m, { defaults, calc, t = GERMAN, oldFull, keep = false, prep = null, seed = null, frozen = null } = {}) {
+  if (typeof calc !== 'function' || !model.calcs?.length) return m;
+  const oldParams = oldModel?.params ?? {};
+  const { entries, plain } = prep ?? transferEntries(oldModel, model, values, m, { oldFull });
+  const r = setWithCalcs(model, defaults, entries, calc, { keep, seed, frozen });
+  if (!r.written.size && !r.failed.length && !r.skipped.length && !r.blocked.size) return m;
+  const idx = calcIndex(model);
+  const out = { ...m, values: { ...m.values }, touched: [], blocked: r.blocked };
+  for (const ref of new Set([...r.written, ...r.failed.filter((e) => e.saved).map((e) => e.to)])) {
+    if (plain.has(ref) && !r.computed.has(ref) && !idx.has(ref)) continue;
+    out.touched.push(ref);
+    const v = r.wrote.has(ref) ? r.wrote.get(ref) : defaults[ref];
+    if (String(v ?? '') !== String(defaults[ref] ?? '')) out.values[ref] = String(v);
+    else delete out.values[ref];
+  }
+  if (r.skipped.length) {
+    out.warnings = [...(out.warnings ?? m.warnings)];
+    for (const { entry: e, n } of r.skipped) {
+      const old = oldParams[e.from];
+      out.warnings.push({ ref: e.from, to: e.to, text: old?.text || old?.name || '', value: e.value, display: valueText(oldModel, e.from, e.value),
+        reason: n === 1 ? t('eine Berechnung konnte nicht ausgeführt werden; die davon abhängigen Werte bleiben auf dem Standard bzw. dem vorigen Wert')
+          : t('{n} Berechnungen konnten nicht ausgeführt werden; die davon abhängigen Werte bleiben auf dem Standard bzw. dem vorigen Wert', { n }), calcSkipped: n });
+    }
+  }
+  if (keep) { out.calcFailed = r.failed; return out; }
+  const failed = r.failed.filter((e) => e.saved);
+  if (failed.length) {
+    const bad = new Set(failed.map((e) => e.from));
+    out.mapped = m.mapped.filter((x) => !bad.has(x.from));
+    out.warnings = (out.warnings ?? m.warnings).filter((x) => !bad.has(x.ref) || x.calcSkipped);
+    out.dropped = [...m.dropped];
+    for (const e of failed) {
+      const old = oldParams[e.from];
+      out.dropped.push({ ref: e.from, text: old?.text || old?.name || '', value: e.value, display: valueText(oldModel, e.from, e.value), reason: t('Berechnung beim Übernehmen fehlgeschlagen') });
+    }
+  }
+  return out;
+}
+
+export function transferEntries(oldModel, model, values, m, { oldFull, match: given } = {}) {
+  const oldParams = oldModel?.params ?? {};
+  const oldIds = Object.keys(oldParams);
+  const full = oldFull ?? (oldIds.length ? fullValues(oldModel, values) : {});
+  const savedTo = new Map(m.mapped.map((x) => [x.from, x.to]));
+  const taken = new Set(savedTo.values());
+  const match = given ?? refMatcher(oldParams, oldModel?.id ?? '', model.params ?? {}, model.id);
+  const entries = [];
+  const plain = new Set();
+  for (const from of oldIds) {
+    if (savedTo.has(from)) { entries.push({ from, to: savedTo.get(from), value: String(values[from]), saved: true }); continue; }
+    if (Object.hasOwn(values ?? {}, from) || full[from] === undefined) continue;
+    const to = match(from);
+    if (!to || taken.has(to)) continue;
+    const value = String(full[from]);
+    if (checkValue(model.types?.[model.params[to]?.type], value)) continue;
+    taken.add(to);
+    plain.add(to);
+    entries.push({ from, to, value, saved: false });
+  }
+  for (const x of m.mapped) if (!Object.hasOwn(oldParams, x.from)) entries.push({ ...x, value: String(values[x.from]), saved: true });
+  return { entries, plain };
+}
+
+export function prepareRecalc(model, values, { defaults = initialValues(model) } = {}) {
+  const saved = {};
+  for (const ref of Object.keys(model.params ?? {})) if (Object.hasOwn(values, ref) && String(values[ref]) !== String(defaults[ref] ?? '')) saved[ref] = String(values[ref]);
+  const m = migrateValues(model, model, saved, { defaults });
+  const bad = m.dropped.map((d) => d.ref);
+  const prep = transferEntries(model, model, saved, m, { oldFull: values, match: (id) => (Object.hasOwn(model.params, id) ? id : null) });
+  return { values, defaults, m, prep, seed: bad.length ? Object.fromEntries(bad.map((r) => [r, saved[r]])) : null, frozen: bad.length ? new Set(bad) : null };
+}
+export function planRecalc(model, values, { defaults, calc = null, prep: given = null } = {}) {
+  const p = given ?? prepareRecalc(model, values, defaults ? { defaults } : {});
+  const m = transferCalcs(model, model, {}, p.m, { defaults: p.defaults, calc, keep: true, prep: p.prep, seed: p.seed, frozen: p.frozen });
+  const changes = [];
+  for (const ref of m.touched ?? []) {
+    const nv = String(m.values[ref] ?? p.defaults[ref] ?? '');
+    if (!sameOutput(model, ref, p.values[ref], nv)) changes.push([ref, nv]);
+  }
+  const skipped = m.warnings.filter((w) => w.calcSkipped).map((w) => ({ ref: w.to, n: w.calcSkipped }));
+  for (const [ref, n] of m.blocked ?? []) skipped.push({ ref, n });
+  return { changes, failed: (m.calcFailed ?? []).map((e) => e.to), skipped };
+}
+
 export const TRANSFER_PASSES = 3;
 
-export function transferToTemplate(oldModel, newTemplate, values, { inst, ...opts } = {}) {
+export function transferToTemplate(oldModel, newTemplate, values, { inst, calc = null, oldFull: givenFull, ...opts } = {}) {
   if (typeof inst !== 'function') throw new Error('transferToTemplate: inst (instantiate bzw. Zwischenspeicher) fehlt');
   let model = inst(newTemplate, {});
+  let oldFull = givenFull ?? undefined;
   for (let pass = 1; ; pass++) {
-    const m = migrateValues(oldModel, model, values, { ...opts, defaults: initialValues(model) });
+    const defaults = initialValues(model);
+    if (calc && model.calcs?.length && oldModel?.params && Object.keys(oldModel.params).length) oldFull ??= fullValues(oldModel, values);
+    const m = transferCalcs(oldModel, model, values, migrateValues(oldModel, model, values, { ...opts, defaults }), { defaults, calc, t: opts.t, oldFull });
     const next = inst(newTemplate, m.values);
     const stable = next.instanceKey === model.instanceKey;
     if (stable || pass >= TRANSFER_PASSES) return { ...m, model: next, passes: pass, stable };
@@ -344,19 +433,22 @@ export function moveComSettings(src, { oldAppId, oldModel, oldValues = null, new
   return { nextComs, comSettings: [...lost.values()].sort((a, b) => (a.number ?? Infinity) - (b.number ?? Infinity)) };
 }
 
-export function planApplicationChange({ oldModel: oldGiven = null, newModel: newGiven = null, oldTemplate = null, newTemplate = null, inst, oldAppId, saved, linked = new Set(), links = null, comSettings, charset, t, migrate = true, known = [], now = new Date().toISOString() }) {
+export function planApplicationChange({ oldModel: oldGiven = null, newModel: newGiven = null, oldTemplate = null, newTemplate = null, inst, oldAppId, saved, linked = new Set(), links = null, comSettings, charset, t, migrate = true, known = [], now = new Date().toISOString(), calc = null }) {
   if ((oldTemplate || newTemplate) && typeof inst !== 'function') throw new Error('planApplicationChange: inst (instantiate bzw. Zwischenspeicher) fehlt bei Vorlagen');
   const { values: oldValues, savedAt: _savedAt, changedAt: _changedAt, ...view } = saved ?? {};
   const oldModel = oldGiven ?? (oldTemplate ? inst(oldTemplate, oldValues ?? {}) : null);
   const base = oldModel ?? { id: oldAppId, params: {}, types: {} };
+  const oldFull = oldModel ? fullValues(oldModel, oldValues) : null;
   const tt = t ? { t } : {};
   let newModel = newGiven;
   let m;
   if (newTemplate && !newGiven) {
-    if (migrate) { m = transferToTemplate(base, newTemplate, oldValues ?? {}, { ...tt, charset, inst }); newModel = m.model; }
+    if (migrate) { m = transferToTemplate(base, newTemplate, oldValues ?? {}, { ...tt, charset, inst, calc, ...(oldFull && { oldFull }) }); newModel = m.model; }
     else { newModel = inst(newTemplate, {}); m = resetValues(base, oldValues ?? {}, tt); }
-  } else m = migrate ? migrateValues(base, newModel, oldValues ?? {}, { ...tt, charset, defaults: initialValues(newModel) }) : resetValues(base, oldValues ?? {}, tt);
-  const oldFull = oldModel ? fullValues(oldModel, oldValues) : null;
+  } else if (migrate) {
+    const defaults = initialValues(newModel);
+    m = transferCalcs(base, newModel, oldValues ?? {}, migrateValues(base, newModel, oldValues ?? {}, { ...tt, charset, defaults }), { defaults, calc, ...tt, ...(oldFull && { oldFull }) });
+  } else m = resetValues(base, oldValues ?? {}, tt);
   const newFull = fullValues(newModel, m.values);
   const transfer = oldModel ? comTransfer(oldModel, oldFull, newModel, newFull) : null;
   const coms = transfer ? droppedComs(oldModel, oldFull, newModel, newFull, { linked, transfer }) : [];

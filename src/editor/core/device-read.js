@@ -1,7 +1,7 @@
 import { createDeviceSession, ProgModeError, isSecureError } from '../../shared/core/prog-mode.js';
 import { NO_PROPERTIES } from '../../shared/core/line-scan.js';
 import { createBlockSizer, effectiveApdu, wayCap, etsInterfaceApdu } from '../../shared/core/apdu.js';
-import { discoverWayPath, readDeviceApdu } from './apdu-discover.js';
+import { discoverWayPath, readDeviceApdu } from '../../shared/core/apdu-discover.js';
 import { memoryPlan, DeviceReadError, IMAGE_VERSION, OBJECT_TYPES, toHex } from '../../shared/core/reconstruct-memory.js';
 import { dynamicReadSpot } from './dynamic-tables.js';
 import { readDeviceApp, expectedApp, sameApp, appLabel } from '../../shared/core/device-app.js';
@@ -40,7 +40,7 @@ export async function readDeviceImage({ ia, link, model, timing = {}, progress =
     }
   };
   try {
-    const path = apduOption ? await discoverWayPath({ link, ia, cache, timing, signal, ets: apduOption.ets ?? null, sourceKnown: apduOption.sourceKnown ?? null, segmentCouplers: apduOption.segmentCouplers ?? null }) : null;
+    const path = apduOption ? await discoverWayPath({ link, ia, cache, timing, signal, ets: apduOption.ets ?? null, sourceKnown: apduOption.sourceKnown ?? null, segmentCouplers: apduOption.segmentCouplers ?? null, projectCouplers: apduOption.projectCouplers ?? null }) : null;
     await conn(() => session.open());
     const mask = await conn(() => session.deviceDescriptor());
     let apdu = null;

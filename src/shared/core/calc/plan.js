@@ -1,4 +1,5 @@
-import { calcJob, sameOutput, acceptValue } from './inline.js';
+import { calcJob, sameOutput, acceptValue, outputRangeProblem } from './inline.js';
+import { applyAssigns, assignHistory, setAssignHistory } from '../logic.js';
 
 const INDEX = Symbol('calcIndex');
 const DERIVE = Symbol('calcDerive');
@@ -129,4 +130,99 @@ export function runDerived(model, values, exec) {
     });
   }
   return out;
+}
+
+const WATCH = Symbol('assignCalcTargets');
+export function assignCalcTargets(model) {
+  if (!Object.hasOwn(model, WATCH)) {
+    const idx = calcIndex(model);
+    const all = new Set();
+    (function walk(list) { for (const n of list ?? []) { if (n.t === 'as' && n.target) all.add(n.target); if (n.t === 'choose') for (const w of n.whens ?? []) walk(w.children); else if (n.children) walk(n.children); } })(model.dynamic);
+    Object.defineProperty(model, WATCH, { value: { all: [...all], watch: new Set([...all].filter((r) => idx.has(r))) } });
+  }
+  return model[WATCH];
+}
+
+export function setWithCalcs(model, defaults, entries, exec, { keep = false, seed = null, frozen = null } = {}) {
+  const cur = { ...defaults, ...seed };
+  setAssignHistory(cur, assignHistory(defaults));
+  const skipped = [];
+  const written = new Set();
+  const computed = new Set();
+  const wrote = new Map();
+  const blocked = new Map();
+  const failed = [];
+  const idx = exec && model.calcs?.length ? calcIndex(model) : null;
+  const { all, watch } = idx ? assignCalcTargets(model) : { all: [], watch: new Set() };
+  for (const e of entries) {
+    if (sameOutput(model, e.to, cur[e.to], e.value)) { if (wrote.has(e.to)) wrote.set(e.to, e.value); continue; }
+    const log = [];
+    const hist = assignHistory(cur);
+    let notRun = 0;
+    const set = (ref, v, kind) => { log.push([ref, cur[ref], kind, v]); cur[ref] = v; };
+    const assigned = () => {
+      if (!watch.size) return [];
+      const before = all.map((r) => cur[r]);
+      applyAssigns(model, cur);
+      const out = [];
+      all.forEach((r, i) => { if (cur[r] !== before[i]) { log.push([r, before[i], 'assign']); if (watch.has(r)) out.push(r); } });
+      return out;
+    };
+    set(e.to, e.value, 'set');
+    let ok = true;
+    if (idx) {
+      let triggers = new Set([e.to, ...assigned()]);
+      const done = new Set();
+      for (let wave = 0; ok && wave < 32 && triggers.size; wave++) {
+        const { order } = planCalcs(model, triggers, done);
+        const next = new Set();
+        const touched = new Set(triggers);
+        for (const { calc, dir } of order) {
+          const from = (dir === 'lr' ? calc.L : calc.R) ?? [];
+          if (!from.some((p) => touched.has(p.ref))) continue;
+          done.add(calc);
+          const job = calcJob(model, calc, dir, cur);
+          if (!job) continue;
+          const res = exec(job);
+          if (res === undefined) { notRun++; continue; }
+          if (!Array.isArray(res) || res.length !== job.outRefs.length) { ok = false; break; }
+          const outs = [];
+          for (let i = 0; i < res.length; i++) {
+            const nv = acceptValue(res[i]);
+            if (nv === null || outputRangeProblem(model, job.outRefs[i], nv)) { ok = false; break; }
+            outs.push([job.outRefs[i], nv]);
+          }
+          if (!ok) break;
+          const changed = outs.filter(([ref, nv]) => {
+            if (sameOutput(model, ref, cur[ref], nv)) return false;
+            if (frozen?.has(ref)) { blocked.set(ref, (blocked.get(ref) ?? 0) + 1); return false; }
+            return true;
+          });
+          for (const [ref, nv] of changed) { set(ref, nv, 'calc'); touched.add(ref); }
+          if (changed.length) for (const r of assigned()) if (!changed.some(([ref]) => ref === r)) { touched.add(r); next.add(r); }
+        }
+        triggers = next;
+      }
+    }
+    if (!ok) {
+      for (let i = log.length - 1; i >= 0; i--) cur[log[i][0]] = log[i][1];
+      setAssignHistory(cur, hist);
+      failed.push(e);
+      if (keep) {
+        cur[e.to] = e.value;
+        if (watch.size) applyAssigns(model, cur);
+        written.add(e.to);
+        wrote.set(e.to, e.value);
+      }
+      continue;
+    }
+    for (const [r, , kind, v] of log) {
+      if (kind === 'assign') continue;
+      written.add(r);
+      wrote.set(r, v);
+      if (kind === 'calc') computed.add(r);
+    }
+    if (notRun) skipped.push({ entry: e, n: notRun });
+  }
+  return { cur, written, computed, wrote, failed, skipped, blocked };
 }

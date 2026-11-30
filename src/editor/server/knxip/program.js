@@ -9,7 +9,7 @@ import { checkDeviceForPartial } from '../../core/partial-check.js';
 import { readCurrentIp } from '../../core/ip-read.js';
 import { askUser as askUserNow, askView } from './program-ask.js';
 import { createApduCache, effectiveApdu, normalizeApdu, etsInterfaceApdu, etsFallbackApdu, wayCap, ETS_MAX_COMMUNICATION_APDU, APDU_STD } from '../../../shared/core/apdu.js';
-import { discoverWayPath, learnCouplerApdu, readDeviceApdu } from '../../core/apdu-discover.js';
+import { discoverWayPath, learnCouplerApdu, readDeviceApdu } from '../../../shared/core/apdu-discover.js';
 import { iaText } from '../../../shared/core/knxip.js';
 import { isRfMultiPath, sameRfTool } from '../../core/rf-path.js';
 import { localOfLink, isCouplerItem, couplersFirst, startOrder } from './program-target.js';
@@ -96,10 +96,10 @@ export function etsWayInfo(path, link, maxWay = ETS_MAX_COMMUNICATION_APDU) {
 }
 
 export { sourceSegmentKnown } from './router-ets.js';
-import { sourceSegmentKnown, createRouterEts } from './router-ets.js';
+import { sourceSegmentKnown, projectCouplersOf, createRouterEts } from './router-ets.js';
 import { segmentCouplersOf } from './segment-couplers.js';
 
-export function createProgramService({ fixedOf = null, multicastOf = null, bus, busmonitor = null, timing = {}, newId = () => crypto.randomBytes(12).toString('base64url'), reserved = null, now = () => Date.now(), interfaceLink = null, routerApdu = null, routerEts: sharedRouterEts = null, lineKnown = null, segmentCouplers = null, telegramLog = null, chosenKey = null, maxWay = null } = {}) {
+export function createProgramService({ fixedOf = null, multicastOf = null, bus, busmonitor = null, timing = {}, newId = () => crypto.randomBytes(12).toString('base64url'), reserved = null, now = () => Date.now(), interfaceLink = null, routerApdu = null, routerEts: sharedRouterEts = null, lineKnown = null, deviceAt = null, segmentCouplers = null, telegramLog = null, chosenKey = null, maxWay = null } = {}) {
   const segmentCache = new WeakMap();
   const segmentsOf = (meta) => {
     if (!segmentCache.has(meta)) { segmentCache.set(meta, segmentCouplersOf(segmentCouplers, meta.project, [])); }
@@ -189,7 +189,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
         if (learned?.reason === 'ok' && normalizeApdu(learned.apdu) !== null) { try { ets.remember(spec.ia, learned.apdu); } catch { } }
       }
       const sourceKnown = sourceSegmentKnown(ctx.link, meta.project, lineKnown);
-      const path = await discoverWayPath({ link: ctx.link, ia: spec.ia, cache: ctx.cache, timing: timing.session ?? {}, signal, ets, sourceKnown, segmentCouplers: segmentsOf(meta) });
+      const path = await discoverWayPath({ link: ctx.link, ia: spec.ia, cache: ctx.cache, timing: timing.session ?? {}, signal, ets, sourceKnown, segmentCouplers: segmentsOf(meta), projectCouplers: projectCouplersOf(deviceAt, meta.project, ctx.link) });
       const { way, info } = etsWayInfo(path, ctx.link, wayCapNow());
       return { way, info: { ...info, pathVia: path.pathVia ?? null, device: null, used: null, adapted: false } };
     } catch (e) {

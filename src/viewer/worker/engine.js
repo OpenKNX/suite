@@ -11,6 +11,7 @@ import { KnxprojError } from '../../shared/core/knxproj-read.js';
 import { KnxprojFileError } from '../../shared/core/knxproj-container.js';
 import { openProjectSession, SessionError } from './project-session.js';
 import { changePreview } from '../../shared/core/upgrade.js';
+import { jobKey } from '../../shared/core/calc/inline.js';
 import { createBrowserCodec } from './knxproj-codec.js';
 import { createImportJobs } from '../../shared/core/import-jobs.js';
 import { etsAppFile } from '../../shared/core/etsapp.js';
@@ -603,6 +604,7 @@ export function createEngine({ indexedDB = globalThis.indexedDB, crypto = global
   }
   const bodyOf = async (req) => { const b = await req.json(); return b && typeof b === 'object' && !Array.isArray(b) ? b : {}; };
 
+  const CALC_ROUNDS = 8;
   async function editRoute(req, session, dev, kind, t) {
     try {
       if (kind === 'duplicate') {
@@ -624,8 +626,20 @@ export function createEngine({ indexedDB = globalThis.indexedDB, crypto = global
       }
       const known = await catalogVersions(session, session.project.devices.find((d) => d.id === dev));
       const lang = new URL(req.url).searchParams.get('lang') || undefined;
-      if (kind === 'application/preview') return json(changePreview(session.planChange(dev, body, { external, t, known, lang })));
-      const r = session.changeApplication(dev, body, { external, t, known, lang });
+      const opts = { external, t, known, lang };
+      const results = body.calcResults && typeof body.calcResults === 'object' && !Array.isArray(body.calcResults) ? body.calcResults : null;
+      const round = Number.isInteger(body.calcRound) ? body.calcRound : 0;
+      const missing = new Map();
+      const exec = (job) => {
+        const k = jobKey(job);
+        if (results && Object.hasOwn(results, k)) { const r = results[k]; return Array.isArray(r) ? r : r === null ? null : undefined; }
+        missing.set(k, job);
+        return undefined;
+      };
+      const planned = session.planChange(dev, body, { ...opts, calc: exec });
+      if (missing.size && round < CALC_ROUNDS) return json({ calcJobs: [...missing].map(([key, job]) => ({ key, job })), calcScript: planned.newModel?.script ?? '' });
+      if (kind === 'application/preview') return json(changePreview(planned));
+      const r = session.changeApplication(dev, body, { ...opts, planned });
       return json({ device: r.d, mapped: r.mapped.length, dropped: r.dropped, warnings: r.warnings, coms: r.coms, comSettings: r.comSettings, unlinked: r.unlinked, compat: r.compat, migrate: r.migrate });
     } catch (e) {
       if (e instanceof SessionError) return json({ error: t(e.text, e.params ?? undefined) }, e.status);

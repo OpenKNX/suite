@@ -6,6 +6,10 @@ import { viewStorage } from '../platform/view-storage.js';
 
 export const SEARCH_DELAY_MS = 150;
 export const SEARCH_DELAY_MIN_ROWS = 250;
+export const HISTORY_IDLE_MS = 1000;
+export const SEARCH_HISTORY_KEY = 'openknx.search.history';
+const LEGACY_PREFIX = 'openknx.search.';
+export const SEARCH_HISTORY_MAX = 20;
 export const searchDelayFor = (rows) => (rows >= SEARCH_DELAY_MIN_ROWS ? SEARCH_DELAY_MS : 0);
 
 export function createSearchBox(box, { onChange = () => {}, value, history: keep = true, fields, gaStyle, builder: withBuilder = true, named = true, delay = 0 } = {}) {
@@ -14,7 +18,6 @@ export function createSearchBox(box, { onChange = () => {}, value, history: keep
   const on = (target, type, fn) => target.addEventListener(type, fn, { signal: ac.signal });
 
   const input = box.querySelector('input');
-  const key = 'openknx.search.' + (box.dataset.history || input.id);
   const menu = createToolMenu();
   const field = document.createElement('span');
   field.className = 'search-field';
@@ -30,20 +33,59 @@ export function createSearchBox(box, { onChange = () => {}, value, history: keep
   field.append(icon, input, clear);
   box.append(field, drop);
 
-  const history = () => { if (!keep) return []; try { const h = JSON.parse(viewStorage().getItem(key) || '[]'); return Array.isArray(h) ? h.filter((x) => typeof x === 'string') : []; } catch { return []; } };
+  const legacyHistory = () => {
+    const st = viewStorage();
+    const names = typeof st.keys === 'function' ? st.keys() : Array.from({ length: st.length }, (_, i) => st.key(i));
+    const lists = [];
+    for (const k of names.filter((n) => typeof n === 'string' && n.startsWith(LEGACY_PREFIX) && n !== SEARCH_HISTORY_KEY).sort()) {
+      try {
+        const h = JSON.parse(st.getItem(k) || 'null');
+        if (Array.isArray(h) && h.every((x) => typeof x === 'string')) lists.push(h.filter((x) => x.trim()));
+      } catch { }
+    }
+    const out = [];
+    for (let i = 0; out.length < SEARCH_HISTORY_MAX && lists.some((l) => i < l.length); i++) {
+      for (const l of lists) if (i < l.length && !out.includes(l[i]) && out.length < SEARCH_HISTORY_MAX) out.push(l[i]);
+    }
+    return out;
+  };
+  const history = () => {
+    if (!keep) return [];
+    try {
+      const raw = viewStorage().getItem(SEARCH_HISTORY_KEY);
+      if (raw === null || raw === undefined) {
+        const merged = legacyHistory();
+        if (merged.length) viewStorage().setItem(SEARCH_HISTORY_KEY, JSON.stringify(merged));
+        return merged;
+      }
+      const h = JSON.parse(raw);
+      return Array.isArray(h) ? h.filter((x) => typeof x === 'string') : [];
+    } catch { return []; }
+  };
   const fill = () => { drop.disabled = !history().length; };
   const hasPrivateTerm = () => {
     const priv = props.named === false ? [] : (props.fields ?? []).filter((f) => f.history === false).map((f) => f.key);
     if (!priv.length) return false;
     return compileQuery(input.value, props.fields, { gaStyle: props.gaStyle, named: true }).terms.some((x) => priv.includes(x.field));
   };
+  let own = null;
+  let idleTimer = null;
+  const cancelIdle = () => { if (idleTimer !== null) { clearTimeout(idleTimer); idleTimer = null; } };
   const remember = () => {
+    cancelIdle();
     const v = input.value.trim();
     if (!v || !keep || hasPrivateTerm()) return;
-    const h = [v, ...history().filter((x) => x !== v)].slice(0, 10);
-    try { viewStorage().setItem(key, JSON.stringify(h)); } catch { }
+    check();
+    if (regexMsg) return;
+    let h = history();
+    if (own !== null && own !== v) h = h.filter((x) => x !== own);
+    const isNew = own === v || !h.includes(v);
+    h = [v, ...h.filter((x) => x !== v)].slice(0, SEARCH_HISTORY_MAX);
+    own = isNew ? v : null;
+    try { viewStorage().setItem(SEARCH_HISTORY_KEY, JSON.stringify(h)); } catch { }
     fill();
   };
+  const commit = () => { remember(); own = null; };
   const show = () => { box.classList.toggle('is-active', !!input.value.trim()); clear.hidden = !input.value; };
   let baseTitle = null;
   let regexMsg = null;
@@ -77,8 +119,12 @@ export function createSearchBox(box, { onChange = () => {}, value, history: keep
     timer = setTimeout(() => { timer = null; changed(); }, wait);
   };
   const flush = () => { if (timer !== null) changed(); };
-  on(input, 'input', typed);
-  on(input, 'change', () => { flush(); remember(); });
+  on(input, 'input', () => {
+    typed();
+    cancelIdle();
+    if (keep) idleTimer = setTimeout(() => { idleTimer = null; remember(); }, HISTORY_IDLE_MS);
+  });
+  on(input, 'change', () => { flush(); commit(); });
   let pressed = false;
   let blurred = false;
   const UP = ['pointerup', 'pointercancel'];
@@ -95,31 +141,32 @@ export function createSearchBox(box, { onChange = () => {}, value, history: keep
     for (const ev of UP) document.addEventListener(ev, onUp, { capture: true, signal: ac.signal });
   }
   const watch = () => document.addEventListener('pointerdown', onDown, { capture: true, signal: ac.signal });
-  on(input, 'focus', watch);
+  on(input, 'focus', () => { fill(); watch(); });
   if (document.activeElement === input) watch();
   on(input, 'blur', () => {
     stopWatch();
     if (pressed) blurred = true; else flush();
   });
   const openMenu = (focus = false) => {
+    fill();
     const items = history().map((v) => ({ kind: v, label: v, icon: 'history' }));
     if (!items.length) return;
     menu.open({ items, anchor: box, owner: drop, minWidth: box.getBoundingClientRect().width, cls: 'search-menu', focus,
-      onPick: (v) => { input.value = v; changed(); remember(); input.focus(); } });
+      onPick: (v) => { input.value = v; changed(); commit(); input.focus(); } });
   };
   on(input, 'keydown', (e) => {
     if (e.defaultPrevented) return;
-    if (e.key === 'Escape') { input.value = ''; changed(); }
-    if (e.key === 'Enter') { flush(); remember(); }
+    if (e.key === 'Escape') { cancelIdle(); own = null; input.value = ''; changed(); }
+    if (e.key === 'Enter') { flush(); commit(); }
     if (e.key === 'ArrowDown' && !menu.isOpen()) { e.preventDefault(); openMenu(true); }
   });
-  on(clear, 'click', () => { input.value = ''; changed(); input.focus(); });
+  on(clear, 'click', () => { cancelIdle(); own = null; input.value = ''; changed(); input.focus(); });
   on(drop, 'click', () => { if (menu.isOpen(drop)) menu.close(); else { input.focus(); openMenu(); } });
   fill();
 
   let builder = null;
   let helpBtn = null;
-  const applyText = (text) => { input.value = text; changed(); remember(); input.focus(); };
+  const applyText = (text) => { input.value = text; changed(); commit(); input.focus(); };
   const toggleBuilder = () => {
     builder ??= createSearchBuilder();
     if (builder.isOpen()) { builder.close(); return; }
@@ -143,7 +190,7 @@ export function createSearchBox(box, { onChange = () => {}, value, history: keep
   };
   syncHelp();
 
-  const set = (v) => { cancel(); input.value = v ?? ''; show(); check(); };
+  const set = (v) => { cancel(); cancelIdle(); own = null; input.value = v ?? ''; show(); check(); };
   if (value !== undefined) set(value);
 
   return {
@@ -161,6 +208,7 @@ export function createSearchBox(box, { onChange = () => {}, value, history: keep
     destroy() {
       ac.abort();
       cancel();
+      cancelIdle();
       extMsg = null;
       menu.destroy();
       builder?.destroy();

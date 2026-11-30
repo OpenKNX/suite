@@ -73,6 +73,25 @@ export function partialSub(loaded = {}) {
   return { sub: null, fallback: null };
 }
 
+export function koTableStale({ model, device, tree, values, mask, loadedImage = null, built = null } = {}) {
+  const blocks = (loadedImage?.blocks ?? []).filter((b) => b?.obj === 3 && b.space !== 'mem' && b.data?.length > 0);
+  if (!blocks.length || !loadedImage?.checkSums?.some((x) => x.obj === 3 && x.entries?.length > 0)) return null;
+  let bytes = null;
+  let tables = null;
+  try { tables = buildTablesOfDevice({ model, device, tree, values, mask }); bytes = tables?.groupObject?.bytes ?? null; } catch { return null; }
+  if (built) built.tables = tables;
+  if (!bytes) return null;
+  const stand = new Int16Array(bytes.length).fill(-1);
+  for (const b of blocks) {
+    for (let j = 0; j < b.data.length; j++) {
+      const i = (b.offset ?? 0) + j;
+      if (b.mask && b.mask[j] !== 0xff) continue;
+      if (i < bytes.length) stand[i] = b.data[j];
+    }
+  }
+  return bytes.some((x, i) => stand[i] !== x);
+}
+
 const ipConfigured = (mask, device, model) => (mask === 0x091a || !!device) && ipToolManaged({ mask, ipEnabled: device?.ipEnabled === true, ipConfig: model?.ipConfig ?? null });
 const RF_CFG_MASKS = [0x2920, 0x2705, 0x27b0];
 
@@ -240,11 +259,14 @@ export function planDeviceProgram({ kind, model, device, tree, values, loaded = 
 
   let want = 'all';
   let fallback = null;
+  const koBuilt = {};
+  let koStale = false;
   const cfg = kind === 'partial' && configDue(model, device, loaded);
   let cfgOnly = false;
   const rfCfg = kind === 'partial' && rf?.rf === true && RF_CFG_MASKS.includes(mask) && loaded?.application === true && loaded?.config !== true;
   if (kind === 'partial') {
     const p = partialSub(loaded);
+    if (p.sub === 'par' && koTableStale({ model, device, tree, values, mask, loadedImage, built: koBuilt }) === true) { p.sub = 'par,grp'; koStale = true; }
     if (p.sub === null && !cfg && !rfCfg) return { ...base, upToDate: true, sub: null, fallback: null, steps: [], image: null, tables: null, parts: [], flags: { set: [], clear: [] } };
     if (p.sub === null) cfgOnly = true;
     else { want = p.sub; fallback = p.fallback; }
@@ -298,9 +320,13 @@ export function planDeviceProgram({ kind, model, device, tree, values, loaded = 
   const isCoupler = ['coupler1', 'router', 'coupler2'].includes(familyOfMask(mask));
   let tables = null;
   const tableIssues = [];
+  if (koStale) tableIssues.push({ code: 'koTableStale', level: 'info' });
   if (!isCoupler) {
     let failed = false;
-    try { tables = buildTablesOfDevice({ model, device, tree, values, mask, inlineCrc: hasInlineCrc(r.config?.features, r.steps) }); } catch (e) {
+    try {
+      const inlineCrc = hasInlineCrc(r.config?.features, r.steps);
+      tables = koBuilt.tables && !inlineCrc ? koBuilt.tables : buildTablesOfDevice({ model, device, tree, values, mask, inlineCrc });
+    } catch (e) {
       if (!(e?.code && e.name === 'TableBuildError')) throw e;
       failed = true;
       let linked = 0;
@@ -508,8 +534,8 @@ function writtenSourceOf(plan, obj) {
   return null;
 }
 
-export function imageOfPlan(plan, { mcb = null, diff } = {}) {
-  if (!plan || plan.kind === 'unloadApp' || plan.upToDate || !(plan.parts?.includes('params') || hasOpenKnxKoStep(plan))) return null;
+export function imageOfPlan(plan, { mcb = null, diff, params = null } = {}) {
+  if (!plan || plan.kind === 'unloadApp' || plan.upToDate || !(plan.parts?.includes('params') || hasKoImageStep(plan))) return null;
   const objects = [];
   for (const s of plan.steps ?? []) {
     if (s.op !== 'LoadImageProp' || s.PropId !== 27) continue;
@@ -518,7 +544,7 @@ export function imageOfPlan(plan, { mcb = null, diff } = {}) {
   }
   if (!objects.length) return null;
   const writtenTo = new Set((plan.steps ?? []).filter((s) => s.op === 'WriteRelMem' && s.dataFrom === 'image').map((s) => stepObjectIndex(plan.mask, s)));
-  const ko = new Set((plan.steps ?? []).filter((s) => s.op === 'LoadImageProp' && s.PropId === 27 && s.inserted === 'openknxKoImage').map((s) => stepObjectIndex(plan.mask, s)));
+  const ko = new Set((plan.steps ?? []).filter(isKoStep(plan)).map((s) => stepObjectIndex(plan.mask, s)));
   const blocks = [];
   const sums = [];
   for (const obj of objects) {
@@ -548,7 +574,7 @@ export function imageOfPlan(plan, { mcb = null, diff } = {}) {
     const reported = mcb ? (mcb.find((m) => m.object === obj)?.entries ?? null) : undefined;
     if (ko.has(obj)) {
       const none = reported === null || (Array.isArray(reported) && reported.length > 0 && reported.every((e) => e.size === 0));
-      const own = none ? null : src ? relativeStand(plan, obj, src, reported, diff, { table: true }) : keptStand(plan, obj, reported);
+      const own = none ? null : src ? relativeStand(plan, obj, src, reported, diff, { table: true, params: Array.isArray(params) && params.includes(obj) }) : keptStand(plan, obj, reported);
       if (own) { blocks.push(...own.blocks); sums.push({ obj, entries: own.entries }); }
       continue;
     }
@@ -566,7 +592,7 @@ export function imageOfPlan(plan, { mcb = null, diff } = {}) {
       continue;
     }
     if (!src) { if (mcb) return null; sums.push({ obj, entries: [{ ctl: 1, crc: 0 }] }); continue; }
-    const own = relativeStand(plan, obj, src, reported, diff);
+    const own = relativeStand(plan, obj, src, reported, diff, { params: Array.isArray(params) && params.includes(obj) });
     if (!own) return null;
     blocks.push(...own.blocks);
     sums.push({ obj, entries: own.entries });
@@ -574,7 +600,7 @@ export function imageOfPlan(plan, { mcb = null, diff } = {}) {
   return { blocks, objects: sums };
 }
 
-function relativeStand(plan, obj, src, reported, diff, { table = false } = {}) {
+function relativeStand(plan, obj, src, reported, diff, { table = false, params = false } = {}) {
   const blocks = [];
   const entries = reported ?? [{ size: src.data.length, ctl: 0, crc: crc16Mcb(src.device) }];
   if (!entries.length) return null;
@@ -585,9 +611,10 @@ function relativeStand(plan, obj, src, reported, diff, { table = false } = {}) {
     const to = at + e.size;
     if (valid && e.size > 0 && at < src.data.length) {
       const wider = !table && to > Math.max(src.allocSize ?? 0, src.data.length);
-      const diffed = !src.known && plan.part && src.param && (Array.isArray(diff) ? diff.includes(obj) : wider);
+      const onlyParams = params && src.param;
+      const diffed = onlyParams || (!src.known && plan.part && src.param && (Array.isArray(diff) ? diff.includes(obj) : wider));
       if (!src.known && !wider && !diffed && (to > src.data.length || crc16Mcb(src.device.subarray(at, to)) !== e.crc)) return null;
-      const view = diffed ? partKnownOf(plan, obj, src) : src;
+      const view = diffed ? partKnownOf(plan, obj, src, { old: !onlyParams }) : src;
       let first = -1;
       let last = -1;
       for (let i = at; i < Math.min(to, view.data.length); i++) if (!view.known || view.known[i]) { if (first < 0) first = i; last = i; }
@@ -599,8 +626,12 @@ function relativeStand(plan, obj, src, reported, diff, { table = false } = {}) {
   return { blocks, entries: list };
 }
 
-export function hasOpenKnxKoStep(plan) {
-  return (plan?.steps ?? []).some((s) => s.op === 'LoadImageProp' && s.PropId === 27 && s.inserted === 'openknxKoImage');
+const isKoStep = (plan) => {
+  const table = !!plan?.part && Object.values(plan?.tables ?? {}).some((t) => t && typeof t === 'object' && t.object === 3 && t.bytes?.length);
+  return (s) => s.op === 'LoadImageProp' && s.PropId === 27 && (s.inserted === 'openknxKoImage' || (table && stepObjectIndex(plan.mask, s) === 3));
+};
+export function hasKoImageStep(plan) {
+  return (plan?.steps ?? []).some(isKoStep(plan));
 }
 
 function keptStand(plan, obj, reported) {
@@ -611,11 +642,11 @@ function keptStand(plan, obj, reported) {
   return { blocks, entries: reported.map((e) => ({ ctl: (e.ctl & 1) === 0 ? 1 : 0, crc: e.crc })) };
 }
 
-function partKnownOf(plan, obj, src) {
+function partKnownOf(plan, obj, src, { old = true } = {}) {
   if (!src.param) return src;
   const data = Uint8Array.from(src.data);
   const known = Uint8Array.from(src.param, (x) => (x ? 1 : 0)).subarray(0, data.length);
-  for (const b of plan.loadedImage?.blocks ?? []) {
+  for (const b of old ? plan.loadedImage?.blocks ?? [] : []) {
     if (!b?.data || b.obj !== obj || b.space === 'mem') continue;
     const from = b.offset ?? 0;
     for (let j = 0; j < b.data.length; j++) {

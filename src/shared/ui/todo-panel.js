@@ -1,5 +1,6 @@
 import { el, onDoubleClick } from './dom.js';
 import { t } from './i18n.js';
+import { setTip } from './tooltip.js';
 import { mod, isDeleteKey, isRenameKey, formatShortcut } from './keys.js';
 import { createContextMenu } from './context-menu.js';
 import { wireRefTarget } from './object-ref-drag.js';
@@ -210,15 +211,18 @@ export function createTodoPanel(host, props) {
       { action: 'remove', icon: 'close', label: t('Löschen'), shortcut: 'delete' },
     ], x, y, (a) => {
       if (a === 'toggle') toggle(todo.id); else if (a === 'edit') startEdit(todo.id); else if (a === 'duplicate') duplicate(todo.id); else if (a === 'remove') remove(todo.id); else if (a === 'clearRef') clearRef(todo.id);
-    }, { target, extras: false });
+    }, { target: target?.querySelector?.('.todo-title') ?? target });
   }
 
   function editor(todo) {
     const value = drafts.get(todo.id) ?? todo.description;
     const rows = (v) => Math.min(8, Math.max(2, norm(v).split('\n').length));
     const area = el('textarea', 'ui-input ui-textarea todo-edit', {
-      rows: String(rows(value)), maxlength: String(TODO_TEXT_MAX), 'aria-label': t('Aufgabe bearbeiten'), title: t('Enter speichert, Umschalt+Enter fügt einen Zeilenumbruch ein, Esc verwirft.'),
+      rows: String(rows(value)), maxlength: String(TODO_TEXT_MAX), 'aria-label': t('Aufgabe bearbeiten'),
     });
+    setTip(area, () => ({ title: t('Aufgabe bearbeiten'), actions: [
+      { text: t('Speichern'), keys: 'enter' }, { text: t('Zeilenumbruch'), keys: 'shift+enter' }, { text: t('Verwerfen'), keys: 'esc' },
+    ] }), { label: t('Enter speichert, Umschalt+Enter fügt einen Zeilenumbruch ein, Esc verwirft.') });
     area.value = value;
     area.addEventListener('input', () => { area.rows = rows(area.value); });
     area.addEventListener('keydown', (e) => {

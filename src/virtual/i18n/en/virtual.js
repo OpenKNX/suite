@@ -439,7 +439,6 @@ export default {
   '„line“ muss die Ziellinie als Text sein (z. B. 14.2)': '"line" must be the target line as text (e.g. 14.2)',
   '„segment“ muss eine ganze Zahl sein': '"segment" must be an integer',
   'Verschieben nach …': 'Move to …',
-  'Verschieben': 'Move',
   'Die Ziellinie fehlt.': 'The target line is missing.',
   'Das Gerät ist im Werkszustand (15.15.255): ohne Adresse bleibt es dort, die ETS vergibt sie beim Programmieren.': 'The device is in factory state (15.15.255): without an address it stays there, ETS assigns it when programming.',
   'Die Adresse wird direkt am Gerät gesetzt, ohne Bus; Produkt, Seriennummer, Speicher und Ladezustand bleiben.': 'The address is set directly on the device, without the bus; product, serial number, memory and load state are kept.',

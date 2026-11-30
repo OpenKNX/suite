@@ -78,6 +78,8 @@
 .topology-menu-key + .topology-menu-arrow, .topology-menu-key + .topology-menu-badge { margin-left: 0; }
 .topology-menu-key:has(+ .topology-menu-arrow), .topology-menu-key:has(+ .topology-menu-badge) { margin-right: 0; }
 .topology-menu-item.is-disabled .topology-menu-key { color: var(--color-text-disabled); }
+.topology-menu-key .tip-keychip { margin-left: 0; padding: 0 4px; }
+.topology-menu-item.is-disabled .topology-menu-key .tip-keychip { color: var(--color-text-disabled); }
 .topology-menu-arrow { margin-right: -16px; font-size: var(--size-icon); }
 .topology-menu-badge { margin-right: -16px; font-size: var(--size-icon); color: var(--color-text-muted); }
 .topology-menu-item.is-open { background: var(--color-surface-hover); }

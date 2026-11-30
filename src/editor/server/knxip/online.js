@@ -5,14 +5,14 @@ import { isRfMultiPath } from '../../core/rf-path.js';
 import { localOfLink } from './program-target.js';
 import { createDeviceSession, PROGRAM_SESSION_TIMING, ProgModeError } from '../../../shared/core/prog-mode.js';
 import { createApduCache, effectiveApdu, etsInterfaceApdu, wayCap, APDU_STD, APDU_MAX } from '../../../shared/core/apdu.js';
-import { discoverWayPath, readDeviceApdu } from '../../core/apdu-discover.js';
+import { discoverWayPath, readDeviceApdu } from '../../../shared/core/apdu-discover.js';
 import { maskHasLongApdu } from '../../core/load-run.js';
 import { parseAddress } from '../../../shared/core/line-scan.js';
 import { BusError, sameLink } from './bus.js';
 import { openToolLink, guardLink, forTarget } from './tool-link.js';
 import { secureLink } from './secure-link.js';
 import { etsWayInfo } from './program.js';
-import { createRouterEts, sourceSegmentKnown } from './router-ets.js';
+import { createRouterEts, sourceSegmentKnown, projectCouplersOf } from './router-ets.js';
 import { segmentCouplersOf } from './segment-couplers.js';
 
 export class OnlineError extends Error {
@@ -42,7 +42,7 @@ const upTo = (p, ms) => new Promise((resolve) => { const t = setTimeout(resolve,
 const isByte = (v) => Number.isInteger(v) && v >= 0 && v <= 255;
 
 export function createOnlineService({ bus, busmonitor = null, timing = {}, newId = () => crypto.randomBytes(12).toString('base64url'), ttlMs = TTL_MS, watchMs = 1000, now = () => Date.now(), reserved = null, fixedOf = null, multicastOf = null, telegramLog = null,
-  secureOf = null, interfaceLink = null, routerApdu = null, routerEts: sharedRouterEts = null, lineKnown = null, segmentCouplers = null, rememberApdu = null, limits = {}, maxWay = null, rfOf = null, proxiesOf = null } = {}) {
+  secureOf = null, interfaceLink = null, routerApdu = null, routerEts: sharedRouterEts = null, lineKnown = null, deviceAt = null, segmentCouplers = null, rememberApdu = null, limits = {}, maxWay = null, rfOf = null, proxiesOf = null } = {}) {
   const busOf = typeof bus === 'function' ? bus : () => bus;
   const L = { ...ONLINE_LIMITS, ...limits };
   const peers = [];
@@ -138,7 +138,7 @@ export function createOnlineService({ bus, busmonitor = null, timing = {}, newId
     const link = s.link;
     try {
       const sourceKnown = sourceSegmentKnown(link, s.project, lineKnown);
-      const path = await discoverWayPath({ link, ia: s.ia, cache: apduCache(s.b.status().target?.key ?? ''), timing: timing.session ?? {}, signal: s.guard.signal, ets: routerEts(s.project), sourceKnown, segmentCouplers: segmentCouplersOf(segmentCouplers, s.project) });
+      const path = await discoverWayPath({ link, ia: s.ia, cache: apduCache(s.b.status().target?.key ?? ''), timing: timing.session ?? {}, signal: s.guard.signal, ets: routerEts(s.project), sourceKnown, segmentCouplers: segmentCouplersOf(segmentCouplers, s.project), projectCouplers: projectCouplersOf(deviceAt, s.project, link) });
       const cap = wayCap(typeof maxWay === 'function' ? maxWay() : maxWay);
       const { way, info } = etsWayInfo(path, link, cap);
       const eff = effectiveApdu({ interface: info.interface, device: null, couplers: path.couplers.filter((c) => c.ignored !== true), pathKnown: path.pathKnown, maxWay: cap });

@@ -15,6 +15,7 @@ import { modelStatusNote, idleNote, markAssignNote, syncAssignStatus } from './m
 import { ensureUiSelect } from './ui-select.js';
 import { deviceSearchSpec } from './device-search-fields.js';
 import { centerRow } from './reveal-row.js';
+import { createTabScroll, ownTabScroll, tabScrollKey } from './view-scroll.js';
 
 export function createDeviceView(ctx) {
   const setIdle = () => {
@@ -146,10 +147,12 @@ export function createDeviceView(ctx) {
   }
 
   function contentFocus(e, area = 'main') {
+    ctx.S.panelFocus = false;
     setActiveArea(area);
     const V = areaView(area);
     const prm = e.target.closest('.param[data-ref]');
     const co = e.target.closest('tr[data-ref]');
+    if (!prm && e.type === 'click' && V.areaFocus?.kind === 'param') clearParamFocus(area);
     if (prm) { V.areaFocus = { kind: 'param', ref: prm.dataset.ref }; ctx.focusParamMemory?.(prm.dataset.ref); }
     else if (co && V.tab === 'coms') V.areaFocus = { kind: 'com', id: co.dataset.ref };
     syncFocus();
@@ -163,23 +166,66 @@ export function createDeviceView(ctx) {
     ctx.renderHelpPane();
   }
 
+  function clearParamFocus(area) {
+    const V = ctx.S ? areaView(area) : null;
+    if (!V || V.areaFocus?.kind !== 'param') return;
+    V.areaFocus = null;
+    if (activeArea() === area && syncFocus()) ctx.renderProps?.();
+  }
+  const KEEP_FOCUS = '#props, .ui-sel-list, .ui-sel-pop, .color-popup, .date-calendar, [role="listbox"], [role="dialog"], [role="menu"]';
+  const POPUP_OPEN = '.ui-sel-list, .color-popup, .date-calendar';
+  const inKeep = (node, area) => {
+    if (!node?.closest) return false;
+    if (node.closest(KEEP_FOCUS)) return true;
+    const own = area === 'split' ? ctx.splitBody?.() : $('#content');
+    return !!own && own.contains(node) && !!node.closest('.param[data-ref]');
+  };
+  function paramLeave(e, area = 'main') {
+    if (!e.target?.closest?.('.param[data-ref]')) return;
+    if (e.relatedTarget && inKeep(e.relatedTarget, area)) return;
+    setTimeout(() => {
+      if (!ctx.S || areaView(area)?.areaFocus?.kind !== 'param') return;
+      if (document.querySelector(POPUP_OPEN)) return;
+      const a = document.activeElement;
+      if (a && a !== document.body && inKeep(a, area)) return;
+      clearParamFocus(area);
+    }, 0);
+  }
+  function paramPointerAway(target) {
+    if (!ctx.S) return;
+    for (const area of ['main', 'split']) {
+      if (areaView(area)?.areaFocus?.kind !== 'param' || (area === 'split' && !ctx.S.split)) continue;
+      if (target?.closest?.(KEEP_FOCUS)) continue;
+      const prm = target?.closest?.('.param[data-ref]');
+      if (prm && areaHosts().some((h) => h.contains(prm))) continue;
+      clearParamFocus(area);
+    }
+  }
+
   function syncFocus() {
     const V = ctx.S ? activeView() : null;
     if (!V || V.areaFocus === undefined) return false;
-    const f = V.areaFocus ?? null;
+    const f = ctx.S.panelFocus ? null : V.areaFocus ?? null;
     if (ctx.S.focus === f) return false;
     ctx.S.focus = f;
     return true;
   }
 
+  const comMarked = (V, id) => V.highlightCo?.split('@')[0] === id;
   function noteAreaContext(area) {
     const V = areaView(area);
     if (!V || V.areaFocus === undefined) return false;
     const key = `${V.tab}|${V.tab === 'params' ? V.selected?.params ?? '' : V.tab === 'coms' ? V.selected?.coms ?? '' : ''}`;
     if (V.focusCtx === key) return false;
+    const old = V.focusCtx;
     V.focusCtx = key;
-    if (!V.areaFocus) return false;
-    V.areaFocus = null;
+    const stash = V.focusStash ?? (V.focusStash = {});
+    if (old != null) { if (V.areaFocus && V.areaFocus.kind !== 'param') stash[old] = V.areaFocus; else delete stash[old]; }
+    const back = stash[key];
+    const ok = back && back.kind === 'com' && comMarked(V, back.id);
+    const next = ok ? back : null;
+    if (!V.areaFocus && !next) return false;
+    V.areaFocus = next;
     return syncFocus();
   }
 
@@ -256,7 +302,6 @@ export function createDeviceView(ctx) {
       nav.prepend(b);
       b.addEventListener('click', () => {
         ctx.S.tab = 'assocs';
-        ctx.S.highlightCo = null;
         ctx.setActiveArea('main');
         render();
       });
@@ -291,6 +336,25 @@ export function createDeviceView(ctx) {
     box.update({ ...deviceSearchSpec(kind, { project: !!pl }), gaStyle });
   }
 
+  function tabScrollMemo(st, area = 'main') {
+    if (!st) return null;
+    return ownTabScroll(st.prj ? ctx.tabScrollPanel?.(st, area) ?? null : area === 'split' ? st.split : st);
+  }
+  const mainScroll = createTabScroll({
+    memo: (st) => tabScrollMemo(st, 'main'),
+    hosts: () => {
+      const content = $('#content');
+      return { content, pages: $('#tree'), memDump: content?.querySelector('.mem-dump'), memList: content?.querySelector('.mem-list') };
+    },
+  });
+  let scrollWatched = null;
+  function watchMainScroll() {
+    const ws = document.querySelector('#device > .workspace') ?? $('#content')?.parentElement;
+    if (!ws || ws === scrollWatched) return;
+    scrollWatched = ws;
+    ws.addEventListener('scroll', () => mainScroll.note(), { capture: true, passive: true });
+  }
+
   function render(keepScroll, resetArea = 'main', only = null) {
     const st = ctx.S;
     renderNow(keepScroll, resetArea, only);
@@ -311,6 +375,7 @@ export function createDeviceView(ctx) {
       }
       return;
     }
+    mainScroll.hold();
     syncTunnelTabs();
     syncSearch();
     const content = $('#content');
@@ -335,12 +400,15 @@ export function createDeviceView(ctx) {
     const badge = $('#badge-assocs');
     if (badge) badge.textContent = tun ? String(tun.count) : '';
     $('#badge-coms').textContent = comBadge(ctx.S, ctx.countComs(ctx.S.model.dynamic));
-    if (keepScroll || resetArea !== 'main') { content.scrollTop = top; content.scrollLeft = left; $('#tree').scrollTop = treeTop; } else content.scrollTop = 0;
-    if (ctx.S.revealCo) { const id = ctx.S.revealCo; ctx.S.revealCo = null; centerRow([...content.querySelectorAll('tr[data-ref]')].find((r) => r.dataset.ref === id)); }
+    const reset = !keepScroll && resetArea === 'main';
+    if (!reset) { content.scrollTop = top; content.scrollLeft = left; $('#tree').scrollTop = treeTop; } else content.scrollTop = 0;
+    watchMainScroll();
+    mainScroll.shown(ctx.S, ctx.S.tab, tabScrollKey(ctx.S, ctx.S), { restore: reset });
+    if (ctx.S.revealCo) { const id = ctx.S.revealCo; ctx.S.revealCo = null; mainScroll.cancel(); centerRow([...content.querySelectorAll('tr[data-ref]')].find((r) => r.dataset.ref === id)); }
     ctx.paintHighlights(split ? null : 'main');
     markAreas();
   }
 
   const syncAssignNote = () => syncAssignStatus(ctx.S, ctx.setStatus);
-  return { syncAssignNote, showDevice, guardMemoryTab, syncTunnelTabs, syncSearch, syncDeviceTools, renderTitle, titleOf, syncToolsOf, syncParamTools, mainState, render, renderMainContent, mainShown, splitShown, areaHosts, areaView, activeArea, activeView, setActiveArea, syncFocus, noteAreaContext, contentFocus };
+  return { tabScrollMemo, syncAssignNote, showDevice, guardMemoryTab, syncTunnelTabs, syncSearch, syncDeviceTools, renderTitle, titleOf, syncToolsOf, syncParamTools, mainState, render, renderMainContent, mainShown, splitShown, areaHosts, areaView, activeArea, activeView, setActiveArea, syncFocus, noteAreaContext, contentFocus, paramLeave, paramPointerAway };
 }

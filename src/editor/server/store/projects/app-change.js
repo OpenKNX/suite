@@ -10,10 +10,13 @@ import { nextAt, now, StoreError } from './base.js';
 import { instanceModelFor } from './derive.js';
 import { resetLoaded } from './checks.js';
 import { late } from './ctx.js';
+import { createServerCalc, calcOptionsFor, reconstructWithCalcs } from '../../calc-vm.js';
 
 export function createAppChange(ctx) {
   const { catalog, linkedComs, replacesCache } = ctx;
-  const { xmlStageValues, writeView, autoGroupKeys, gasOfDevice, fastAckSlots, checkAppId, checkPid, checkProductCapabilities, checkProductSchema, chooseFassung, currentComs, entrySchema, findDevice, localizedTemplate, productFile, productZip, publicIndex, readProject, readState, saveProject, withoutImage } = late(ctx, 'xmlStageValues', 'writeView', 'autoGroupKeys', 'gasOfDevice', 'fastAckSlots', 'checkAppId', 'checkPid', 'checkProductCapabilities', 'checkProductSchema', 'chooseFassung', 'currentComs', 'entrySchema', 'findDevice', 'localizedTemplate', 'productFile', 'productZip', 'publicIndex', 'readProject', 'readState', 'saveProject', 'withoutImage');
+  let serverCalc = null;
+  const calcOf = () => (serverCalc ??= createServerCalc(calcOptionsFor(ctx.calcSpawn)));
+  const { xmlStageValues, writeView, autoGroupKeys, gasOfDevice, fastAckSlots, checkAppId, checkPid, checkProductCapabilities, checkProductSchema, chooseFassung, currentComs, entrySchema, findDevice, localizedTemplate, productFile, productZip, publicIndex, readProject, readState, saveProject, tunnelsForApp, withoutImage } = late(ctx, 'xmlStageValues', 'writeView', 'autoGroupKeys', 'gasOfDevice', 'fastAckSlots', 'checkAppId', 'checkPid', 'checkProductCapabilities', 'checkProductSchema', 'chooseFassung', 'currentComs', 'entrySchema', 'findDevice', 'localizedTemplate', 'productFile', 'productZip', 'publicIndex', 'readProject', 'readState', 'saveProject', 'tunnelsForApp', 'withoutImage');
 
   const loadTemplate = (prj, pid, appId, lang, { global = false } = {}) => (global ? catalog?.getTemplate(pid, appId, lang) ?? null : localizedTemplate(prj, pid, appId, lang));
 
@@ -24,7 +27,7 @@ export function createAppChange(ctx) {
     return tpl ? instanceModelFor(tpl, values ?? st?.values ?? {}) : null;
   }
 
-  function planChange(prj, dev, { pid, appId, global = false, charset, migrate = true } = {}, t = undefined, lang = undefined) {
+  function planChange(prj, dev, { pid, appId, global = false, charset, migrate = true } = {}, t = undefined, lang = undefined, calc = null) {
     const p = readProject(prj);
     const d = findDevice(p, dev);
     checkPid(pid);
@@ -49,7 +52,7 @@ export function createAppChange(ctx) {
     const plan = planApplicationChange({
       oldTemplate, newTemplate, inst: instanceModelFor, oldAppId: d.appId, saved: old ?? {}, linked: linkedComs(p, d), links: d.links ?? null, charset: cs, ...(t ? { t } : {}), migrate: migrate !== false, now: nextAt(old?.savedAt, old?.changedAt),
       known: oldTemplate ? knownVersions(prj, maker, oldTemplate.number) : [],
-      comSettings: (oldFull, oldModel) => currentComs(prj, d, { model: oldModel, values: oldFull }),
+      comSettings: (oldFull, oldModel) => currentComs(prj, d, { model: oldModel, values: oldFull }), calc,
     });
     return { p, d, ...plan };
   }
@@ -77,13 +80,34 @@ export function createAppChange(ctx) {
     return out;
   }
 
-  function previewApplication(prj, dev, { pid, appId, global, charset, migrate } = {}, { t, lang } = {}) {
-    const plan = planChange(prj, dev, { pid, appId, global: global === true, charset, migrate: migrate !== false }, t, lang);
+  function previewApplication(prj, dev, { pid, appId, global, charset, migrate } = {}, { t, lang, calc = null } = {}) {
+    const plan = planChange(prj, dev, { pid, appId, global: global === true, charset, migrate: migrate !== false }, t, lang, calc);
     return changePreview(plan);
   }
 
-  function changeApplication(prj, dev, { pid, appId, charset, migrate, unlinkDropped } = {}, { t, lang } = {}) {
-    const { p, d, next, mapped, dropped, warnings, coms, comSettings, nextComs, compat, migrate: mig, unlink, relink } = planChange(prj, dev, { pid, appId, charset, migrate: migrate !== false }, t, lang);
+  async function withChangeCalcs(plan, final, calcLang) {
+    let session = null;
+    let first = null;
+    let asked = false;
+    try { first = plan(() => { asked = true; return undefined; }); } catch { first = null; asked = false; }
+    if (first && !asked) return final(null, first);
+    if (first) {
+      try {
+        session = calcOf().session({ lang: calcLang, script: first.newModel?.script ?? '', change: true });
+        await reconstructWithCalcs(session, () => plan(session.execChange));
+      } catch { }
+    }
+    try { return final(session ? session.execChange : null, null); } finally { session?.close(); }
+  }
+  const previewApplicationCalc = (prj, dev, body = {}, { t, lang, calcLang } = {}) => withChangeCalcs(
+    (calc) => planChange(prj, dev, { pid: body.pid, appId: body.appId, global: body.global === true, charset: body.charset, migrate: body.migrate !== false }, t, lang, calc),
+    (calc, planned) => (planned ? changePreview(planned) : previewApplication(prj, dev, body, { t, lang, calc })), calcLang);
+  const changeApplicationCalc = (prj, dev, body = {}, { t, lang, calcLang } = {}, change = changeApplication) => withChangeCalcs(
+    (calc) => planChange(prj, dev, { pid: body.pid, appId: body.appId, charset: body.charset, migrate: body.migrate !== false }, t, lang, calc),
+    (calc, planned) => change(prj, dev, body, { t, lang, calc, planned }), calcLang);
+
+  function changeApplication(prj, dev, { pid, appId, charset, migrate, unlinkDropped } = {}, { t, lang, calc = null, planned = null } = {}) {
+    const { p, d, next, mapped, dropped, warnings, coms, comSettings, nextComs, compat, migrate: mig, unlink, relink } = planned ?? planChange(prj, dev, { pid, appId, charset, migrate: migrate !== false }, t, lang, calc);
     const block = linkedBlock(coms, d.appId);
     if (block && unlinkDropped !== true) throw new StoreError(409, block.text, {}, block.params);
     const unlinked = block ? unlink : [];
@@ -91,10 +115,12 @@ export function createAppChange(ctx) {
     const channelRefs = [];
     if (appId !== d.appId) walkFunctions(p.buildings, (f) => { for (const c of f.channels ?? []) if (c.device === dev) channelRefs.push({ func: f.id, ...c }); });
     const gasBefore = gasOfDevice(d);
+    const prevAppId = d.appId;
     const gone = new Set(unlinked.map((x) => x.com));
     const freed = [...new Set(unlinked.flatMap((x) => d.links?.[x.com] ?? []))].filter((ga) => !Object.entries(d.links ?? {}).some(([k, l]) => !gone.has(k) && Array.isArray(l) && l.includes(ga)));
     if (freed.length) fastAckSlots(prj, p, null, freed.map((ga) => ({ device: d.id, ga })), { receives: () => false });
     Object.assign(d, { pid, appId, modified: now() });
+    if (appId !== prevAppId) tunnelsForApp(prj, p, d);
     if (d.loaded && typeof d.loaded === 'object') { d.loaded = { ...d.loaded }; resetLoaded(d, 'application', 'parameters', 'groups'); }
     d.image = { checkSums: null, loadedImage: null };
     if (Object.keys(nextComs).length || d.ets?.id) d.coms = nextComs;
@@ -118,5 +144,5 @@ export function createAppChange(ctx) {
     }
   }
 
-  return { changeApplication, commitDeviceState, loadDeviceModel, loadTemplate, previewApplication };
+  return { changeApplication, changeApplicationCalc, commitDeviceState, loadDeviceModel, loadTemplate, previewApplication, previewApplicationCalc };
 }

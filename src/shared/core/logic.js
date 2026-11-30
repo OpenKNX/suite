@@ -115,6 +115,17 @@ export function restoreValues(model, saved, { base } = {}) {
   return values;
 }
 
+export function restoreOverlay(model, saved, base) {
+  annotate(model);
+  const values = Object.create(base);
+  Object.defineProperty(values, ASSIGNED, { value: undefined, writable: true, configurable: true, enumerable: false });
+  for (const [ref, v] of Object.entries(saved ?? {})) {
+    if (Object.hasOwn(model.params, ref)) values[ref] = String(v);
+  }
+  applyAssigns(model, values);
+  return values;
+}
+
 export function testMatches(test, value) {
   const v = String(value ?? '');
   const num = v.trim() === '' ? NaN : Number(v);
@@ -268,6 +279,11 @@ function collectAssigns(nodes, values) {
 }
 
 const ASSIGNED = Symbol('aktive Assign-Ziele');
+export const assignHistory = (values) => values?.[ASSIGNED];
+export function setAssignHistory(values, history) {
+  if (history === undefined) delete values[ASSIGNED];
+  else Object.defineProperty(values, ASSIGNED, { value: history, writable: true, configurable: true, enumerable: false });
+}
 
 export function applyAssigns(model, values) {
   const { ok, conflict } = runAssigns(model, values);

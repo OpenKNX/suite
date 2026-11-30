@@ -3,6 +3,7 @@ import { parseXml, child, kids, decode } from './xml.js';
 import { writeZip } from './zip-write.js';
 import { isCp437Name, recoverZipName } from './knxproj-container.js';
 import { isPeiProgramXml, primaryAppId } from './meta.js';
+import { slotCountOfText, tunnelSlotCount } from './tunnels.js';
 
 const APP_FILE_RE = /^(M-[0-9A-Fa-f]{4})\/((M-[0-9A-Fa-f]{4})_A-[^/]+)\.xml$/;
 export const BAGGAGE_REF_RE = /"(M-[0-9A-Fa-f]{4}_BG-[^"]+)"/g;
@@ -23,11 +24,14 @@ function deviceAppOf({ products, h2p, names }, D, built, busOf) {
   if (!appId) return { product: info, reason: 'noApplication' };
   const b = built.get(appId);
   if (!b) return { product: info, reason: 'appMissing' };
-  return { pid: b.pid, appId, productText: product?.text, product: info, busInterfaces: D.additionalAddresses?.length || D.busInterfaces?.length ? busOf(appId) : [] };
+  const hw = product?.hardware ?? hp?.hardware;
+  if (!(D.additionalAddresses?.length || D.busInterfaces?.length || hw?.ip)) return { pid: b.pid, appId, productText: product?.text, product: info, busInterfaces: [] };
+  const bus = busOf(appId);
+  return { pid: b.pid, appId, productText: product?.text, product: info, busInterfaces: bus.list, tunnelSlots: tunnelSlotCount(bus.count, bus.list) };
 }
 
 function leanDeviceApp(tables, bus) {
-  return (D, built) => deviceAppOf(tables, D, built, (id) => bus.get(id) ?? []);
+  return (D, built) => deviceAppOf(tables, D, built, (id) => bus.get(id) ?? { list: [], count: null });
 }
 
 export function readProductData(container) {
@@ -46,7 +50,7 @@ export function readProductData(container) {
     if (has(hwFile)) {
       for (const hw of kids(child(manufacturerOf(parseXml(container.text(hwFile))), 'Hardware'), 'Hardware')) {
         const withRef = kids(child(hw, 'Hardware2Programs'), 'Hardware2Program').some((hp) => kids(hp, 'ApplicationProgramRef').length > 0);
-        const hardware = { id: hw.attrs.Id ?? '', name: hw.attrs.Name ?? '', hasApplication: withRef, ...(isTrue(hw.attrs.HasApplicationProgram2) ? { hasAp2: true } : {}) };
+        const hardware = { id: hw.attrs.Id ?? '', name: hw.attrs.Name ?? '', hasApplication: withRef, ...(isTrue(hw.attrs.HasApplicationProgram2) ? { hasAp2: true } : {}), ...(isTrue(hw.attrs.IsIPEnabled) ? { ip: true } : {}) };
         for (const p of kids(child(hw, 'Products'), 'Product')) {
           products.set(p.attrs.Id, { id: p.attrs.Id, manufacturer: m.id, text: p.attrs.Text ?? '', orderNumber: p.attrs.OrderNumber ?? '', hardware });
         }
@@ -112,7 +116,9 @@ export function readProductData(container) {
   function busInterfacesOf(appId) {
     if (busCache.has(appId)) return busCache.get(appId);
     const app = apps.get(appId);
-    const block = app ? /<BusInterfaces>([\s\S]*?)<\/BusInterfaces>/.exec(container.text(app.file))?.[1] ?? '' : '';
+    const text = app ? container.text(app.file) : '';
+    const block = /<BusInterfaces>([\s\S]*?)<\/BusInterfaces>/.exec(text)?.[1] ?? '';
+    const count = slotCountOfText(text);
     const out = [];
     for (const m of block.matchAll(/<BusInterface\s[^>]*>/g)) {
       const at = (n) => new RegExp(`\\s${n}="([^"]*)"`).exec(m[0])?.[1];
@@ -120,7 +126,7 @@ export function readProductData(container) {
       const addressIndex = /^\d+$/.test(at('AddressIndex') ?? '') ? Number(at('AddressIndex')) : null;
       if (id && addressIndex !== null) out.push({ id, addressIndex, accessType: at('AccessType') ?? '' });
     }
-    const flat = JSON.parse(JSON.stringify(out));
+    const flat = { list: JSON.parse(JSON.stringify(out)), count };
     busCache.set(appId, flat);
     return flat;
   }

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { parseMaster, unloadedIndividualAddress } from '../../core/load-master.js';
 import { isSecureApplication } from '../../core/load-run.js';
-import { planDeviceProgram, ProgramError, loadedImageAttrsOfPlan, loadedAfter, prefersPartial, promptsFullDownload, hasOpenKnxKoStep } from '../../core/program-plan.js';
+import { planDeviceProgram, ProgramError, loadedImageAttrsOfPlan, loadedAfter, prefersPartial, promptsFullDownload, hasKoImageStep } from '../../core/program-plan.js';
 import { partialDeviceCheck } from '../../core/partial-check.js';
 import { deflateRawEts, inflateRaw } from '../knxproj/loaded-image.js';
 import { parseCheckSums, parseLoadedImage, blockIsComplete } from '../../../shared/core/knxproj-loaded-image.js';
@@ -252,7 +252,9 @@ export function afterDevice({ projects, project, keepIa = false, now = () => new
         }
         const plan = item.plan;
         const diff = (result.issues ?? []).filter((i) => i.code === 'loadedImageDiff').map((i) => i.object);
-        const image = plan.parts.includes('params') || hasOpenKnxKoStep(plan) ? loadedImageAttrsOfPlan(plan, deflateRaw, { mcb: result.mcb ?? null, diff }) : undefined;
+        const params = (result.issues ?? []).filter((i) => i.code === 'loadedImageParams').map((i) => i.object);
+        const built = plan.parts.includes('params') || hasKoImageStep(plan) ? loadedImageAttrsOfPlan(plan, deflateRaw, { mcb: result.mcb ?? null, diff, params }) : undefined;
+        const image = built === null && !plan.parts.includes('params') ? undefined : built;
         projects.setLoaded(project, item.id, { set: ['address', ...plan.flags.set], serial: result.serial ?? undefined, ip: result.ip ?? undefined, lastDownload: at, image, downloadCounter: Number.isInteger(result.downloadCounter) ? result.downloadCounter : plan.mask === 0x2920 ? null : undefined });
         break;
       }

@@ -54,18 +54,29 @@ export function installOverlayScrollbars(opts = {}) {
   }
 
   const hostOf = (el) => el.closest?.('dialog[open]') ?? doc.body;
-  function layerFor(host) {
-    let layer = layers.get(host);
+  function tierOf(el) {
+    for (let p = el; p && p !== doc.body; p = p.parentElement) if (getComputedStyle(p).position === 'fixed') return 'top';
+    return 'base';
+  }
+  function layerFor(host, tier) {
+    let pair = layers.get(host);
+    if (!pair) { pair = { base: null, top: null }; layers.set(host, pair); }
+    let layer = pair[tier];
     if (layer) return layer;
     layer = doc.createElement('div');
-    layer.className = 'os-layer';
+    layer.className = tier === 'base' ? 'os-layer os-layer--base' : 'os-layer';
     layer.setAttribute('aria-hidden', 'true');
     host.append(layer);
-    layers.set(host, layer);
+    pair[tier] = layer;
     return layer;
   }
   function dropLayerIfEmpty(layer, host) {
-    if (layer.childElementCount === 0) { layer.remove(); layers.delete(host); }
+    if (layer.childElementCount > 0) return;
+    layer.remove();
+    const pair = layers.get(host);
+    if (!pair) return;
+    for (const k of ['base', 'top']) if (pair[k] === layer) pair[k] = null;
+    if (!pair.base && !pair.top) layers.delete(host);
   }
 
   function ensure(el) {
@@ -78,7 +89,7 @@ export function installOverlayScrollbars(opts = {}) {
 
   function createField(el) {
     const host = hostOf(el);
-    const layer = layerFor(host);
+    const layer = layerFor(host, tierOf(el));
     const overlay = doc.createElement('div');
     overlay.className = 'os-field';
     const f = { el, host, layer, overlay, bars: {}, timer: 0, kill: 0, visible: false, drag: null, ro: null };
@@ -171,6 +182,7 @@ export function installOverlayScrollbars(opts = {}) {
 
   const minThumb = () => parseFloat(getComputedStyle(root).getPropertyValue('--size-overlay-scrollbar-min')) || 24;
   const grabSize = () => parseFloat(getComputedStyle(root).getPropertyValue('--size-overlay-scrollbar-grab')) || 12;
+  const insetSize = () => parseFloat(getComputedStyle(root).getPropertyValue('--space-overlay-scrollbar-inset')) || 0;
 
   function layout(f) {
     const { el, overlay } = f;
@@ -185,7 +197,7 @@ export function installOverlayScrollbars(opts = {}) {
     overlay.style.top = `${Math.round(box.top - origin.top)}px`;
     overlay.style.width = `${Math.max(w, 0)}px`;
     overlay.style.height = `${Math.max(h, 0)}px`;
-    const grab = grabSize();
+    const grab = grabSize() + insetSize();
     const min = minThumb();
     for (const a of ['v', 'h']) {
       const b = f.bars[a];

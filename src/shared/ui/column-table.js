@@ -1,6 +1,7 @@
 import { singleLine } from '../core/format.js';
 import { el } from './dom.js';
 import { t } from './i18n.js';
+import { setTip } from './tooltip.js';
 import { NATURAL } from './collator.js';
 import { viewStorage } from '../platform/view-storage.js';
 import { fitColumns, truncateText } from './column-fit.js';
@@ -53,6 +54,7 @@ function createWidthRules() {
 export const columnWidthCss = (table) => table.widthRules?.text() ?? table.querySelector('style')?.textContent ?? '';
 export const PIN_W = 23;
 const ICON_PAD = 3 + 4;
+const scrollReserve = (node) => { const v = parseFloat(getComputedStyle(node).getPropertyValue('--space-col-scrollbar-reserve')); return Number.isFinite(v) ? v : 6; };
 const SLIVER_W = 24;
 const minDragOf = (c) => Math.max(MIN_W, c?.minDrag ?? 0);
 
@@ -214,6 +216,9 @@ function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = fals
   let fitW = null;
   let drop = [];
   const pad = {};
+  let resKey = null;
+  let resW = 0;
+  const padFull = (k) => (pad[k] ?? 0) + (k === resKey ? resW : 0);
   let outside = 0;
   const fullMax = {};
   const fulls = new WeakMap();
@@ -225,8 +230,9 @@ function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = fals
   let penFont = '';
   const applyWidths = () => {
     if (fit && fitW) {
-      const cvW = Object.fromEntries(Object.entries(fitW).map(([k, w]) => [k, Math.max(0, w - (pad[k] ?? 0))]));
-      rules.set([...Object.entries({ ...cvW, ...pinW }).map(([k, w]) => `${sel} .c-${k} > .cv { width: ${w}px; }`), ...drop.map((k) => `${sel} .c-${k} { display: none; }`)].join('\n'));
+      const cvW = Object.fromEntries(Object.entries(fitW).map(([k, w]) => [k, Math.max(0, w - padFull(k))]));
+      const resRule = resKey && resW > 0 && resKey in fitW ? [`${sel} .c-${resKey} { padding-right: calc(var(--space-col-cell-pad-r) + ${resW}px); }`] : [];
+      rules.set([...Object.entries({ ...cvW, ...pinW }).map(([k, w]) => `${sel} .c-${k} > .cv { width: ${w}px; }`), ...resRule, ...drop.map((k) => `${sel} .c-${k} { display: none; }`)].join('\n'));
       return;
     }
     const auto = Object.fromEntries(Object.entries(base).map(([k, w]) => [k, w + (extra[k] ?? 0)]));
@@ -311,7 +317,7 @@ function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = fals
     if (!p || !fitW) return;
     for (const c of fitCols().filter(isShrink)) {
       if (!(c.key in fitW)) continue;
-      const room = fitW[c.key] - (pad[c.key] ?? 0);
+      const room = fitW[c.key] - padFull(c.key);
       for (const cv of shrinkCells(c)) {
         const f = fulls.get(cv);
         prep(p, cv, f);
@@ -349,13 +355,20 @@ function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = fals
     if (stale) remeasureFit();
     const avail = fitAvailOf(box);
     lastAvail = avail;
-    const cols = fitCols().map((c) => {
-      const p = pad[c.key] ?? 0;
+    const all = fitCols();
+    resW = scrollReserve(table);
+    const build = (rk) => all.map((c) => {
+      const p = (pad[c.key] ?? 0) + (c.key === rk ? resW : 0);
       if (isShrink(c)) return { key: c.key, natural: Math.max(base[c.key] ?? 0, fullMax[c.key] ?? 0) + p, min: (c.minWidth ?? 0) + p, grow: c.grow ?? 1, optional: c.optional ?? null, shrink: c.shrink };
       const w = (c.key in pinW ? pinW[c.key] : base[c.key] ?? 0) + p;
       return { key: c.key, natural: w, min: w, grow: 0, optional: c.optional ?? null, shrink: null };
     });
-    const res = fitColumns({ avail: avail - outside, cols });
+    resKey = all.at(-1)?.key ?? null;
+    let res = fitColumns({ avail: avail - outside, cols: build(resKey) });
+    if (resKey && res.drop.includes(resKey)) {
+      resKey = all.map((c) => c.key).filter((k) => !res.drop.includes(k)).at(-1) ?? null;
+      res = fitColumns({ avail: avail - outside, cols: build(resKey) });
+    }
     fitW = res.widths;
     drop = res.drop;
     applyWidths();
@@ -503,7 +516,7 @@ function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = fals
     extras: grouping && (() => [{ label: grouping, on: st.grouped, onClick: () => { st.grouped = !st.grouped; st.save(); onChange(); } }]),
   });
 
-  const tb = el('tbody');
+  const tb = el('tbody', '', { 'data-tooltip-at': 'mouse' });
   const span = visible.length + (lead ? 2 : 1);
   let all = [];
   let win = null;
@@ -712,6 +725,9 @@ function groupRow(g, span) {
   return tr;
 }
 
+const VARIABLE_KEYS = new Set(['name', 'description', 'comment', 'text', 'title']);
+const VAR_MIN = 120;
+const isVariableCol = (c) => !!c && (c.variable === true || c.shrink === 'end' || c.shrink === 'middle' || VARIABLE_KEYS.has(c.key));
 export function wireColumns(thead, st, columns, { width, setWidth, resetWidth, onChange, onSort, extras, gripless = null, dropped = null, fitContent = {} }) {
   const ac = new AbortController();
   const on = (target, type, fn) => target.addEventListener(type, fn, { signal: ac.signal });
@@ -725,7 +741,9 @@ export function wireColumns(thead, st, columns, { width, setWidth, resetWidth, o
     const c = byKey.get(th.dataset.key);
     if (c.pinned) { if (onSort) on(th, 'click', () => onSort(c)); continue; }
     th.draggable = true;
-    const grip = el('span', 'col-grip', { title: t('Breite ändern (Doppelklick: Standard)') });
+    const grip = el('span', 'col-grip');
+    setTip(grip, () => ({ title: t('Spaltenbreite'), actions: [{ text: t('Breite ändern'), gesture: 'drag' }, { text: t('Standardbreite'), gesture: 'dblclick' }] }),
+      { label: t('Breite ändern (Doppelklick: Standard)') });
     on(grip, 'pointerdown', (e) => {
       if (e.button !== 0) return;
       e.preventDefault();
@@ -803,11 +821,51 @@ export function wireColumns(thead, st, columns, { width, setWidth, resetWidth, o
     return [...thead.querySelectorAll('th[data-key]')].map((th) => byKey.get(th.dataset.key))
       .filter((c) => c && !c.pinned && !c.fixedWidth && !gripless?.(c)).map((c) => c.key);
   }
+  function fillArea(keys) {
+    const table = thead.closest('table');
+    let box = table?.parentElement;
+    for (let n = box; n && n !== document.body; n = n.parentElement) { if (/^(auto|scroll)$/.test(getComputedStyle(n).overflowX)) { box = n; break; } }
+    const avail = Math.floor(box?.clientWidth ?? 0);
+    if (!table?.isConnected || avail <= 0) return;
+    const cellOf = fitContent?.cell ?? ((th) => th);
+    let outside = 0;
+    const pad = {};
+    for (const th of thead.querySelectorAll('th')) {
+      if (th.classList.contains('fill')) continue;
+      const w = th.getBoundingClientRect().width;
+      const k = th.dataset.key;
+      if (k && keys.includes(k)) pad[k] = Math.max(0, Math.round(w - ((cellOf(th) ?? th).getBoundingClientRect().width || w)));
+      else outside += w;
+    }
+    const total = Math.ceil(outside) + keys.reduce((sum, k) => sum + st.widths[k] + (pad[k] || 0), 0);
+    const vars = keys.filter((k) => isVariableCol(byKey.get(k)));
+    if (total < avail) {
+      let targets = vars;
+      if (!targets.length) targets = [keys.reduce((best, k) => (st.widths[k] > st.widths[best] ? k : best), keys[0])];
+      const weights = targets.map((k) => (Number.isFinite(byKey.get(k).grow) && byKey.get(k).grow > 0 ? byKey.get(k).grow : 1));
+      const sum = weights.reduce((a, b) => a + b, 0);
+      const add = avail - total;
+      let given = 0;
+      targets.forEach((k, i) => { const part = i === targets.length - 1 ? add - given : Math.floor((add * weights[i]) / sum); given += part; st.widths[k] += part; });
+    } else if (total > avail && vars.length) {
+      let over = total - avail;
+      for (const k of [...vars].sort((a, b) => st.widths[b] - st.widths[a])) {
+        const room = Math.max(0, st.widths[k] - Math.max(VAR_MIN, minDragOf(byKey.get(k))));
+        const cut = Math.min(room, over);
+        st.widths[k] -= cut;
+        over -= cut;
+        if (over <= 0) break;
+      }
+    }
+  }
   function fitNow() {
     const keys = fitKeys();
     const got = keys.length ? contentWidths(thead, keys, fitContent || {}) : null;
     if (!got) return false;
     for (const k of keys) if (k in got) st.widths[k] = Math.max(minDragOf(byKey.get(k)), got[k]);
+    const last = [...thead.querySelectorAll('th[data-key]')].at(-1)?.dataset.key;
+    if (last && last in got) st.widths[last] += scrollReserve(thead);
+    fillArea(keys.filter((k) => k in got));
     st.fitted = true;
     st.save();
     for (const k of keys) if (k in got) setWidth(byKey.get(k));

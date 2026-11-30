@@ -308,6 +308,62 @@ export function groupObjectsOfDevice({ device, model, values }) {
   return out;
 }
 
+export function activeComRefsKey(model, values) {
+  const ids = [];
+  for (const { refs } of visibleComs(model, values).values()) for (const id of refs) ids.push(id);
+  return ids.sort().join('|');
+}
+
+export function comRelevantRefs(template) {
+  const dyn = template?.dynamic;
+  if (!Array.isArray(dyn)) return null;
+  const infos = [];
+  const assigns = [];
+  const counters = new Set();
+  const defs = [];
+  const collect = (map) => { for (const d of Object.values(map ?? {})) { defs.push(d); collect(d.subDefs); } };
+  collect(template.moduleDefs);
+  const walk = (list, stack) => {
+    for (const n of list ?? []) {
+      if (n.t === 'choose') {
+        const info = { ref: n.ref, parent: stack[stack.length - 1] ?? null, co: false, prefs: new Set() };
+        infos.push(info);
+        for (const w of n.whens ?? []) walk(w.children, [...stack, info]);
+        continue;
+      }
+      if (n.pref) for (const c of stack) c.prefs.add(n.pref);
+      if (n.t === 'co' || n.t === 'module') for (const c of stack) c.co = true;
+      else if (n.t === 'repeat') { for (const c of stack) c.co = true; if (n.ref) counters.add(n.ref); }
+      else if (n.t === 'p') for (const c of stack) c.prefs.add(n.ref);
+      else if (n.t === 'as') {
+        for (const c of stack) { if (n.target) c.prefs.add(n.target); if (n.source) c.prefs.add(n.source); }
+        if (n.target) assigns.push(n);
+      }
+      if (n.children) walk(n.children, stack);
+    }
+  };
+  walk(dyn, []);
+  for (const d of defs) walk(d.dynamic, []);
+  const refs = new Set(counters);
+  const marked = new Set();
+  const mark = (info) => { for (let c = info; c && !marked.has(c); c = c.parent) { marked.add(c); if (c.ref) refs.add(c.ref); } };
+  for (let changed = true; changed;) {
+    const before = refs.size + marked.size;
+    for (const info of infos) if (!marked.has(info) && (info.co || [...info.prefs].some((r) => refs.has(r)))) mark(info);
+    for (const a of assigns) if (refs.has(a.target) && a.source && !refs.has(a.source)) refs.add(a.source);
+    changed = refs.size + marked.size !== before;
+  }
+  const known = defs.length || counters.size ? new Set([...Object.keys(template.params ?? {}), ...defs.flatMap((d) => Object.keys(d.params ?? {}))]) : null;
+  return { refs, known };
+}
+
+export function comRelevantKey(index, key) {
+  if (index.refs.has(key)) return true;
+  if (!index.known || index.known.has(key)) return false;
+  const def = key.replace(/_MI?-[0-9]+(?:-[0-9]+)*(?=_)/g, '');
+  return index.refs.has(def) || !index.known.has(def);
+}
+
 export function buildDeviceTables({ mask, links, ia = null, groupObjects = null, groupObjectCount = 0, groupObjectTemplate = null, groupObjectDefinitions = null, asapCount = 0, placement = null, format = 1, layout, initFlag } = {}) {
   const style = tableStyle(mask);
   if (!style) fail('unsupportedMask', { mask: hex4(mask) });

@@ -3,7 +3,7 @@ import { N_ } from './i18n.js';
 import { deviceLabel, deviceAddressText } from './device-label.js';
 import { lineOf, addressOwner, usedAddresses, isReservedAddress } from './topology.js';
 import { checkTunnelPassword } from './tunnel-security.js';
-import { ETS5_SCHEMA, etsCaps } from './schema-caps.js';
+import { etsCaps } from './schema-caps.js';
 
 export const TUNNEL_ADDRESS_MIN = 1;
 export const TUNNEL_ADDRESS_MAX = 255;
@@ -77,10 +77,47 @@ export function busInterfacesOfText(text) {
   return out;
 }
 
-export function newTunnelSlots(appInterfaces) {
-  const count = Math.max(0, ...(appInterfaces ?? []).map((b) => b.addressIndex));
-  const slots = Array.from({ length: count }, () => ({}));
+export function slotCountOfText(text) {
+  const tag = /<ApplicationProgram\s[^>]*>/.exec(String(text ?? ''))?.[0] ?? '';
+  const v = /\sAdditionalAddressesCount\s*=\s*(["'])(\d{1,3})\1/.exec(tag)?.[2];
+  return v !== undefined && +v <= TUNNEL_ADDRESS_MAX ? +v : null;
+}
+
+export function tunnelSlotCount(count, appInterfaces) {
+  if (Number.isInteger(count) && count >= 0) return count;
+  return Math.max(0, ...(appInterfaces ?? []).map((b) => b.addressIndex));
+}
+
+export function fillTunnelSlots(tunnels, count) {
+  while (tunnels.length < (count ?? 0)) tunnels.push({});
+  return tunnels;
+}
+
+export function newTunnelSlots(appInterfaces, count = null) {
+  const slots = fillTunnelSlots([], tunnelSlotCount(count, appInterfaces));
   return linkBusInterfaces(slots, [], appInterfaces);
+}
+
+export function assignTunnelAddresses(devices, dv, schema) {
+  const line = lineOf(dv?.address);
+  const slots = tunnelsOf(dv);
+  if (!line || !slots.some((x) => !tunnelIsHost(x) && x.address === undefined)) return false;
+  const own = Number(String(dv.address).split('.')[2]);
+  const used = new Set(usedAddresses((devices ?? []).filter((x) => x.id !== dv.id), line).keys());
+  used.add(own);
+  for (const n of tunnelAddresses(slots)) used.add(n);
+  const order = [];
+  if (tunnelNumbersMandatory(schema)) {
+    for (let n = own + 1; n <= TUNNEL_ADDRESS_MAX; n++) order.push(n);
+    for (let n = TUNNEL_ADDRESS_MIN; n < own; n++) order.push(n);
+  } else for (let n = TUNNEL_ADDRESS_MAX; n >= TUNNEL_ADDRESS_MIN; n--) order.push(n);
+  const free = order.filter((n) => !used.has(n) && !isReservedAddress(`${line}.${n}`));
+  let k = 0;
+  const next = slots.map((x) => (tunnelIsHost(x) || x.address !== undefined || k >= free.length ? x : { ...x, address: free[k++] }));
+  if (!k) return false;
+  dv.tunnels = next;
+  syncTunnelFields(dv);
+  return true;
 }
 
 export function tunnelAddressText(dv, slot) {
@@ -152,12 +189,6 @@ export function moveTunnels(devices, moves, schema) {
     syncTunnelFields(s.dv);
   }
   return { changed: saved.map((s) => s.dv) };
-}
-
-export function tunnelNumberRequired(schema) {
-  return Number(schema) <= ETS5_SCHEMA
-    ? { text: N_('Im Schema {schema} braucht jeder Tunnel eine Nummer – sie lässt sich nur ändern, nicht leeren. Projekt auf ETS6 anheben, um den Platz zu leeren.'), params: { schema: ETS5_SCHEMA } }
-    : { text: N_('Im Schema {schema} braucht jeder Tunnel eine Nummer – sie lässt sich nur ändern, nicht leeren. Projekt auf Schema 22 oder höher anheben, um den Platz zu leeren.'), params: { schema: Number(schema) } };
 }
 
 export function tunnelConflict(devices, dv, index, n) {

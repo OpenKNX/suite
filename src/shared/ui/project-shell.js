@@ -117,6 +117,7 @@ export function createProjectShell(ctx) {
     navFocusPane: (focus) => { const d = projectShown(); if (d?.lowerOpen) focusPane(focus === 'lower' ? 'lower' : 'upper'); },
     navViewOf: (hash) => { const id = typeof hash === 'string' ? sh.routeId(hash) : null; const d = id ? P.data.get(id) : null; return d?.project ? sh.views.viewId(d) : undefined; },
     upperState: () => (ctx.view === 'device' ? P.upperState : null),
+    tabScrollPanel: (st, area = 'main') => { const d = P.data.get(st?.prj); return d?.lower ? (area === 'split' ? d.lower : d) : null; },
     notePanelTab: (st, area = 'main') => sh.notePanelTab(st, area),
     beforeShowLoaded: (st) => sh.beforeShowLoaded(st),
     noteProjectHash: (id, h) => { const d = P.data.get(id); if (d) { d.lastHash = h; if (d.project && !d.fresh) sh.savePanes(d); } },

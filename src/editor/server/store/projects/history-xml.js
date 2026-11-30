@@ -86,7 +86,7 @@ function groupsReset(beforeText, i, afterText, j) {
   return flagOn(getAttr(beforeText.slice(i.tagStart, i.tagEnd), 'CommunicationPartLoaded')) && !flagOn(getAttr(afterText.slice(j.tagStart, j.tagEnd), 'CommunicationPartLoaded'));
 }
 
-export function changedInstances(beforeText, afterText) {
+export function changedInstances(beforeText, afterText, paramIds = null) {
   const b = instancesOf(beforeText);
   const a = instancesOf(afterText);
   const out = new Set();
@@ -94,7 +94,10 @@ export function changedInstances(beforeText, afterText) {
   const ma = addressMap(afterText);
   for (const [id, i] of b) {
     const j = a.get(id);
-    if (!j || normInstance(beforeText, i) !== normInstance(afterText, j) || addressOf(beforeText, i, mb) !== addressOf(afterText, j, ma) || groupsReset(beforeText, i, afterText, j)) out.add(id);
+    if (!j || normInstance(beforeText, i) !== normInstance(afterText, j) || addressOf(beforeText, i, mb) !== addressOf(afterText, j, ma) || groupsReset(beforeText, i, afterText, j)) {
+      out.add(id);
+      if (paramIds && j && partsChanged(beforeText, i, afterText, j, [mb, ma]).has('parameters')) paramIds.add(id);
+    }
   }
   for (const id of a.keys()) if (!b.has(id)) out.add(id);
   return out;

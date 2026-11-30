@@ -11,7 +11,7 @@ import { nextLinkTarget } from './link-next.js';
 import { gaText, gaOf, dptById, dptText as dptTextOf, gaNumber, walkGa, gaStyleOf, gaSubMax, pasteAddresses, inheritedUnfiltered, gaSecurity, canSetSecurity, GA_LEVELS as CORE_LEVELS } from '../core/group-addresses.js';
 import { normalizeDpt, dptFitsBits } from '../core/dpt-spec.js';
 import { directValues } from './dpt-direct-values.js';
-import { dptChangeAsking } from './link-dialog.js';
+import { dptChangeAsking, dptChangeAskingMany } from './link-dialog.js';
 import { FREE_LEVELS, FREE_NAMES, FREE_MAX, freeRangeText, suggestRange, freeWalk, freeAddresses } from '../core/group-free.js';
 import { functionsOfGa, functionsByGa, functionTypeLabel } from '../core/functions.js';
 import { spaceLabel } from '../core/buildings.js';
@@ -40,6 +40,8 @@ const STEP_ADDED_MANY = N_('{n} {level} angelegt');
 const STEP_RENAMED = N_('{level} „{name}“ umbenannt');
 const STEP_DPT = N_('Datentyp von {level} „{name}“ geändert');
 const STEP_CHANGED = N_('{level} „{name}“ geändert');
+const STEP_DPT_MANY = N_('Datentyp von {n} Gruppenadressen geändert');
+const STEP_CHANGED_MANY = N_('{n} Gruppenadressen geändert');
 const STEP_MOVED = N_('„{name}“ nach „{target}“ verschoben');
 const STEP_MOVED_MANY = N_('{n} Elemente nach „{target}“ verschoben');
 const STEP_DELETED = N_('{level} „{name}“ gelöscht');
@@ -94,7 +96,7 @@ export function createProjectGroups(deps) {
   const dptText = (d, id) => dptTextOf(d.dpts, id, { withNumber: true });
 
   const label = (f) => `${f.text} ${f.node.name ?? ''}`.trim();
-  const linkable = (id) => ({ dragGa: id, dropCom: true });
+  const linkable = (id) => ({ dragGa: id, dropCom: true, gaLeaf: true });
   const gaLeafIcon = (node, anc) => (gaSecure({ security: gaSecurity(node, anc), keyed: !!node.keyed }) ? secureBadgeProps(gaIcon('ga')) : gaIcon('ga'));
   const gaGroupIcon = (node, anc, level) => (gaSecurity(node, anc) === 'on' ? secureBadgeProps(gaIcon(level)) : gaIcon(level));
   function freeNodes(d, ranges, anc = []) {
@@ -290,6 +292,7 @@ export function createProjectGroups(deps) {
 
   function props(d, tab, onCommit, id = null) {
     if (legacyFree(d)) return emptyNote(t(REIMPORT));
+    if (Array.isArray(id)) return propsMulti(d, tab, onCommit, id);
     const f = id ? find(d, id) : selected(d);
     if (d.sel.kind === 'gunassigned' && !id) {
       return el('div', 'details', {}, head(t(GA_UNASSIGNED_LABEL), t('Suchordner')), dsec(t('Gruppenadressen ohne Verknüpfung'), [[t('Anzahl'), String(unassigned(d).length)]]));
@@ -329,6 +332,40 @@ export function createProjectGroups(deps) {
     }
     return renderSettings(fields, (key, v) => onCommit(n.id, { [key]: v }));
   }
+  function propsMulti(d, tab, onCommit, ids) {
+    const fs = [...new Set(ids)].map((x) => find(d, x)).filter((f) => f?.level === 'ga');
+    if (fs.length < 2) return fs.length ? props(d, tab, (id, body) => onCommit([id], body), fs[0].node.id) : emptyNote();
+    const all = fs.map((f) => f.node.id);
+    const MIXED = t('Mehrfachauswahl');
+    const common = (get) => { const v = get(fs[0]); return fs.every((f) => get(f) === v) ? v : undefined; };
+    if (tab === 'comment') {
+      return renderSettings([{ key: 'comment', label: t('Kommentar'), kind: 'rich', value: common((f) => f.node.comment ?? '') ?? '', readonly }], (key, v) => (readonly ? null : onCommit(all, { [key]: v })));
+    }
+    if (tab === 'info') {
+      const n = fs.length;
+      return el('div', 'details', {}, head(tn(n, '1 Gruppenadresse markiert', '{n} Gruppenadressen markiert'), t(GA_LEVELS.ga.plural)), dsec(t(GA_LEVELS.ga.plural), [[t('Anzahl'), String(n)]]));
+    }
+    const text = (key, label, kind) => { const v = common((f) => f.node[key] ?? ''); return { key, label, kind, value: v ?? '', ...(v === undefined && { placeholder: MIXED }), readonly }; };
+    const flag = (get) => { const v = common((f) => !!get(f)); return { value: v === true, mixed: v === undefined, readonly }; };
+    const eff = (f) => !!f.node.unfiltered || !!inheritedUnfiltered(tree(d), f.node.id);
+    const allInherit = fs.every((f) => !f.node.unfiltered && inheritedUnfiltered(tree(d), f.node.id));
+    const uf = t('Weiterleiten (Veraltet)');
+    const sec = common((f) => gaSecurity(f.node, ancestors(f)));
+    const lock = secureLock(d.project, 'groupSecurity', { viewer: readonly });
+    const secLocked = fs.some((f) => !canSetSecurity(ancestors(f)));
+    const dptCur = common((f) => f.node.dpt ?? '');
+    const fields = [
+      text('name', t('Name'), 'text'),
+      { key: 'address', label: t('Adresse'), kind: 'text', value: '', disabled: true },
+      text('description', t('Beschreibung'), 'textarea'),
+      { key: 'central', label: t('Zentralfunktion'), kind: 'check', heading: t('Gruppenadress-Einstellungen'), text: t('Zentralfunktion'), ...flag((f) => f.node.central) },
+      { key: 'unfiltered', label: uf, kind: 'check', text: uf, ...flag(eff), disabled: allInherit },
+      { key: 'security', label: t('Sicherheit'), kind: 'select', value: sec ?? '', options: securityOptions(), mixed: sec === undefined, placeholder: MIXED, readonly, disabled: secLocked || lock.disabled,
+        ...(lock.disabled ? { title: lock.title } : secLocked && { title: t('Die Sicherheit ist von einer übergeordneten Gruppe vorgegeben.') }) },
+      { key: 'dpt', label: t('Datentyp'), kind: 'select', value: dptCur ?? '', options: dptOptionsMulti(d, all, dptCur), mixed: dptCur === undefined, placeholder: MIXED, readonly: readonly || dptCur === undefined },
+    ];
+    return renderSettings(fields, (key, v) => (readonly ? null : onCommit(all, { [key]: v })));
+  }
   const ancestors = (f) => (isFreeNode(f) ? [...(f.chain ?? [])].reverse() : f.level === 'main' ? [] : f.level === 'middle' ? [f.main] : [f.middle, f.main]).filter(Boolean);
   const isFreeNode = (f) => !f.main;
   function secureOf(d, id) {
@@ -353,6 +390,13 @@ export function createProjectGroups(deps) {
     if (id && !d.gaLenDone) deps.ensureGaLengths?.(d);
     const bitsById = new Map((d.dpts ?? []).map((x) => [x.id, x.bits]));
     const list = (d.dpts ?? []).filter((x) => x.id === cur || dptFitsBits(x.id, bits, bitsById)).map((x) => ({ value: x.id, label: dptTextOf(d.dpts, x.id, { withNumber: true }) }));
+    if (cur && !list.some((o) => o.value === cur)) list.unshift({ value: cur, label: dptTextOf(d.dpts, cur, { withNumber: true }) });
+    return [{ value: '', label: t('Nicht definiert') }, ...list];
+  }
+  function dptOptionsMulti(d, ids, cur) {
+    if (!d.gaLenDone) deps.ensureGaLengths?.(d);
+    const bitsById = new Map((d.dpts ?? []).map((x) => [x.id, x.bits]));
+    const list = (d.dpts ?? []).filter((x) => x.id === cur || ids.every((id) => dptFitsBits(x.id, d.gaLen?.get(id) ?? null, bitsById))).map((x) => ({ value: x.id, label: dptTextOf(d.dpts, x.id, { withNumber: true }) }));
     if (cur && !list.some((o) => o.value === cur)) list.unshift({ value: cur, label: dptTextOf(d.dpts, cur, { withNumber: true }) });
     return [{ value: '', label: t('Nicht definiert') }, ...list];
   }
@@ -490,6 +534,32 @@ export function createProjectGroups(deps) {
       }, async () => {
         if (key !== 'dpt' || !body.dpt) { await api.projects.groupAddresses.update(d.id, id, body); return; }
         const r = await dptChangeAsking((mixedDpt) => api.projects.groupAddresses.update(d.id, id, mixedDpt ? { ...body, mixedDpt: true } : body));
+        if (r.cancelled) cancelled = true;
+      });
+      await refresh(d);
+      setStatus(cancelled ? t('Der Datentyp wird nicht geändert.') : t('Gespeichert.'));
+    } catch (e) { setStatus(e.message, e); }
+    render(d);
+  }
+
+  async function patchMany(d, ids, body) {
+    const list = [...new Set(ids)].filter((id) => find(d, id)?.level === 'ga');
+    if (list.length === 1) return patch(d, list[0], body);
+    if (!list.length) return;
+    let cancelled = false;
+    try {
+      const key = Object.keys(body)[0];
+      const first = find(d, list[0]);
+      await projectOp(api, {
+        label: L(key === 'dpt' ? STEP_DPT_MANY : STEP_CHANGED_MANY, { n: list.length }),
+        object: { kind: 'groupAddress', id: list[0], text: label(first) },
+        jump: { view: 'groups', select: stepSel.ga(list[0]), focus: { kind: 'prop', key } },
+      }, async () => {
+        if (key !== 'dpt' || !body.dpt) { for (const id of list) await api.projects.groupAddresses.update(d.id, id, body); return; }
+        const before = new Map(list.map((id) => [id, find(d, id).node.dpt ?? '']));
+        const r = await dptChangeAskingMany(list,
+          (id, mixedDpt) => api.projects.groupAddresses.update(d.id, id, mixedDpt ? { ...body, mixedDpt: true } : body),
+          (id) => api.projects.groupAddresses.update(d.id, id, { dpt: before.get(id), mixedDpt: true }));
         if (r.cancelled) cancelled = true;
       });
       await refresh(d);
@@ -683,5 +753,5 @@ export function createProjectGroups(deps) {
     return true;
   }
 
-  return { treeNodes, nodesOf, selOf, readNumbers, keyOf, reveal, crumbs, holderOf, firstHolder, targetOf, linkLayout, nextLinkStart, addChain, choices, styleField, changeStyle, twoLevel, isFree, move, centerTabs, gaRows, rowOf, addFor, menu, props, add, patch, rename, remove, find, secureOf, levelOf, allRows, dptText, dptOptions, removeMany, readItems, writeItems, writeTargets, directList, legacyFree, addAsk };
+  return { treeNodes, nodesOf, selOf, readNumbers, keyOf, reveal, crumbs, holderOf, firstHolder, targetOf, linkLayout, nextLinkStart, addChain, choices, styleField, changeStyle, twoLevel, isFree, move, centerTabs, gaRows, rowOf, addFor, menu, props, add, patch, patchMany, rename, remove, find, secureOf, levelOf, allRows, dptText, dptOptions, removeMany, readItems, writeItems, writeTargets, directList, legacyFree, addAsk };
 }

@@ -83,6 +83,7 @@ export function createToolbarFit(host, { grow = null, room = null, watch = [], k
 
   function titles() {
     for (const b of items) {
+      if (b.dataset.tooltipTitle !== undefined) continue;
       const text = b.querySelector(':scope > .tool-btn-text');
       let m = meta.get(b);
       if (!m) { m = { hint: b.getAttribute('title') ?? '', set: null, aria: null }; meta.set(b, m); }

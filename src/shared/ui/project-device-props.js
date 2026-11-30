@@ -8,7 +8,7 @@ import { secureCommissioningLocked, certificateOf, needsCertificateOnAdd, device
 import { deviceLabel } from '../core/device-label.js';
 import { gaStyleOf } from '../core/group-addresses.js';
 import { slotName, slotDefaultName, slotHasBus } from './tunnel-slot.js';
-import { tunnelsOf, tunnelIsHost, tunnelAddressText, syncTunnelFields, tunnelConflict, tunnelNumberRequired, TUNNEL_ADDRESS_MIN, TUNNEL_ADDRESS_MAX } from '../core/tunnels.js';
+import { tunnelsOf, tunnelIsHost, tunnelAddressText, syncTunnelFields, tunnelConflict, TUNNEL_ADDRESS_MIN, TUNNEL_ADDRESS_MAX } from '../core/tunnels.js';
 import { tunnelPasswordShown, checkTunnelPassword, TUNNEL_PASSWORD_MAX, secureTunnelingActive, secureTunnelingAvailable } from '../core/tunnel-security.js';
 import { createKeyringDialog } from './keyring-dialog.js';
 import { connectorSecure } from '../core/group-security.js';
@@ -17,7 +17,6 @@ import { saveBlob } from './catalog-view.js';
 import { lineOf, addressOwner, isReservedAddress } from '../core/topology.js';
 import { renderInfo } from './project-props.js';
 import { COMPLETION_STATUS, COMPLETION_DEFAULT, LOADED_FLAGS, serialText, serialFromInput } from '../core/project-info.js';
-import { etsCaps } from '../core/schema-caps.js';
 import { dlist, dsec, emptyNote } from './props-panel.js';
 import { apduRows } from './apdu-view.js';
 import { isIPv4, isNetmask, ipToolManaged, IP_MULTICAST_DEFAULT } from '../core/ip-config.js';
@@ -464,22 +463,15 @@ export function createProjectDeviceProps(sh) {
     const dflt = slotDefaultName(slot, index);
     const own = slot.name && slot.name !== dflt ? slot.name : '';
     const numberOf = (v) => v.split('.')[2];
-    const numberRequired = d.project.etsSchema !== undefined && !etsCaps(d.project.etsSchema).tunnelAddressOptional;
-    const required = d.project.etsSchema !== undefined ? tunnelNumberRequired(d.project.etsSchema) : null;
-    const requiredText = required ? t(required.text, required.params) : '';
-    const noClear = (v) => numberRequired && slot.address !== undefined && !numberOf(v);
     const taken = (v) => (numberOf(v) ? !!tunnelConflict(d.project.devices, dv, index, Number(numberOf(v))) : false);
     if (!RO && tunnelPasswordShown(dv, slot, entryOf(d, dv)?.apps?.find((a) => a.id === dv.appId)?.secure)) loadTunnelPassword(tt);
     return sh.renderSettings(lockForProgram(d, dv, [
       { key: 'name', label: t('Name'), kind: 'text', value: own, placeholder: dflt, editDefault: true, readonly: RO, onClear: !RO && own ? () => patchTunnel(tt, { name: '' }) : undefined },
       ...(tunnelIsHost(slot) ? [{ key: 'address', label: t('Physikalische Adresse'), kind: 'address', readonly: true, lineLocked: true, tnLocked: true, lines: line ? [{ value: line, label: topoLabel(d.project.topology, line) }] : [], value: dv.address ?? '' }] : [
       { key: 'address', label: t('Physikalische Adresse'), kind: 'address', readonly: RO, lineLocked: true, tnLocked: !dv.address, tnMin: 1, fill: true, park: true, onAuto: () => patchTunnel(tt, { auto: true }),
-        parkBlocked: numberRequired && slot.address !== undefined ? requiredText : '',
         lines: line ? [{ value: line, label: topoLabel(d.project.topology, line) }] : [], value: line ? `${line}.${slot.address ?? ''}` : '',
-        validateEmpty: true,
-        validate: (v) => !noClear(v) && !taken(v),
-        invalidTitle: (v) => (noClear(v) ? requiredText
-          : !/^\d{1,3}$/.test(numberOf(v) ?? '') || Number(numberOf(v)) < TUNNEL_ADDRESS_MIN || Number(numberOf(v)) > TUNNEL_ADDRESS_MAX ? t('Ungültiger Teilnehmer (1 bis 255).')
+        validate: (v) => !taken(v),
+        invalidTitle: (v) => (!/^\d{1,3}$/.test(numberOf(v) ?? '') || Number(numberOf(v)) < TUNNEL_ADDRESS_MIN || Number(numberOf(v)) > TUNNEL_ADDRESS_MAX ? t('Ungültiger Teilnehmer (1 bis 255).')
             : isReservedAddress(v) ? t('{address} ist reserviert: der Editor nutzt sie für seine Routing-Verbindung.', { address: v })
             : t('Die physikalische Adresse {address} ist bereits vergeben.', { address: v })) },
       ]),

@@ -15,7 +15,7 @@ import { deviceBusyText } from './device-busy-note.js';
 import { listNames } from './name-list.js';
 import { programItems, maskNumber, isProgramAction, APP_PROGRAM_ACTIONS, DOWNLOAD_PLUGIN_TEXT } from './program-menu.js';
 import { programSelection, programGas, gasMayHaveDevices } from './program-selection.js';
-import { programKey } from './keys.js';
+import { programKey, programShortcut } from './keys.js';
 import { serialOffer } from '../core/ia-program.js';
 import { parseAddress } from '../core/line-scan.js';
 import { isDevSel, lineKind, rootOf } from './project-kit.js';
@@ -372,6 +372,16 @@ export function createProjectMenu(sh) {
     const action = programKey(e);
     if (!action) return;
     e.preventDefault();
+    if (action === 'devinfo') {
+      if (!ctx.config.api.diagnostics?.device?.info) return;
+      const dr = P.data.get(P.active);
+      if (!dr?.project) return;
+      const { all } = programSelectionOf(dr, { mark: e.target });
+      if (all.length !== 1) { setStatus(all.length ? t('Geräteinfo: bitte genau ein Gerät auswählen') : t('Kein Gerät in der Auswahl'), 'hint'); return; }
+      if (!all[0].address) { setStatus(t('Das Gerät hat keine physikalische Adresse.'), 'hint'); return; }
+      openDeviceInfo(dr, all[0].id, false);
+      return;
+    }
     if (!ctx.programOps) { setStatus(t('Programmieren ist hier nicht möglich.'), 'hint'); return; }
     const root = P.data.get(P.active);
     if (!root?.project) return;
@@ -385,7 +395,7 @@ export function createProjectMenu(sh) {
     const dv = rootOf(d).project.devices.find((x) => x.id === devId);
     const off = !dv?.address ? t('Das Gerät hat keine physikalische Adresse.') : '';
     return [{ icon: 'information-outline', label: t('Geräteinfo abfragen'), items: [
-      { action: 'devinfo', icon: 'information-outline', label: t('Geräteinfo'), disabled: !!off, title: off || t('Das Gerät lesen (nur lesende Telegramme); das Ergebnis steht im Panel „Operationen“') },
+      { action: 'devinfo', icon: 'information-outline', label: t('Geräteinfo'), shortcut: programShortcut('devinfo'), disabled: !!off, title: off || t('Das Gerät lesen (nur lesende Telegramme); das Ergebnis steht im Panel „Operationen“') },
       { action: 'devinfo-groups', icon: 'table-search', label: t('Geräteinfo mit Gruppenadressen'), disabled: !!off, title: off || t('Das Gerät samt Adress- und Assoziationstabelle lesen (nur lesende Telegramme); das Ergebnis steht im Panel „Operationen“') },
     ] }];
   }

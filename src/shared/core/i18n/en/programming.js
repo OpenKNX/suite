@@ -12,6 +12,7 @@ export default {
   'Werkszustand': 'Factory Reset',
   'Programmierung läuft': 'Programming in progress',
   'Kein Gerät in der Auswahl': 'No device in the selection',
+  'Geräteinfo: bitte genau ein Gerät auswählen': 'Device info: please select exactly one device',
   'Kein Gerät hat eine physikalische Adresse.': 'No device has a physical address.',
   'Keine Gruppenadresse in der Auswahl': 'No group address in the selection',
   'Nichts zu programmieren': 'Nothing to program',

@@ -63,7 +63,7 @@ export function parseCatalogTail(rest) {
 export function applyDevicePart(V, part, segments = null) {
   if (!V || !part) return false;
   let changed = false;
-  if (V.tab !== part.tab) { V.tab = part.tab; delete V.hiddenTab; changed = true; if (part.tab === 'coms') V.highlightCo = null; }
+  if (V.tab !== part.tab) { V.tab = part.tab; delete V.hiddenTab; changed = true; }
   if (part.tab === 'params' && part.key && V.selected.params !== part.key) { V.selected.params = part.key; V.multi = null; changed = true; }
   if (part.tab === 'coms') {
     const g = part.key ?? 'root';

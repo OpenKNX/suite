@@ -153,6 +153,17 @@ export function encodeStepHeader(info) {
   return null;
 }
 
+export async function withPageCalcs(send, body, { lang } = {}) {
+  let results = null;
+  const state = { spent: 0, stopped: false };
+  for (let round = 1; ; round++) {
+    const r = await send(results ? { ...body, calcResults: results, calcRound: round } : body);
+    if (!r || !Array.isArray(r.calcJobs)) return r;
+    const { runCalcJobs } = await import('./sandbox.js');
+    results = { ...(results ?? {}), ...await runCalcJobs(r.calcJobs, { script: typeof r.calcScript === 'string' ? r.calcScript : '', lang, state }) };
+  }
+}
+
 export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOURCE_LANG, auth = authSession, identity = null }) {
   const enc = encodeURIComponent;
   const { t, lang: ui } = createI18n(uiLang);
@@ -983,8 +994,8 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
         addCertificate: (prj, dev, certificate, { takeOver = false } = {}) => call('POST', prjPath(prj, `/devices/${enc(dev)}/certificate`), { certificate, ...(takeOver && { takeOver: true }) }),
         secureImpact: (prj, dev) => call('GET', prjPath(prj, `/devices/${enc(dev)}/secure-impact`)),
         passwords: (prj, dev) => call('GET', prjPath(prj, `/devices/${enc(dev)}/passwords`)),
-        previewApplication: (prj, dev, { pid, appId, global = false, charset, migrate }) => call('POST', prjPath(prj, `/devices/${enc(dev)}/application/preview${langQuery(lang())}`), { pid, appId, global, ...(charset && { charset }), ...(migrate !== undefined && { migrate }) }),
-        changeApplication: async (prj, dev, { pid, appId, charset, migrate, global, unlinkDropped }) => { const r = await call('POST', prjPath(prj, `/devices/${enc(dev)}/application${langQuery(lang())}`), { pid, appId, ...(charset && { charset }), ...(migrate !== undefined && { migrate }), ...(global && { global: true }), ...(unlinkDropped && { unlinkDropped: true }) }); return r?.device ? { ...r, device: await shownDevices(prj, r.device) } : r; },
+        previewApplication: (prj, dev, { pid, appId, global = false, charset, migrate }) => withPageCalcs((b) => call('POST', prjPath(prj, `/devices/${enc(dev)}/application/preview${langQuery(lang())}`), b), { pid, appId, global, ...(charset && { charset }), ...(migrate !== undefined && { migrate }) }, { lang: ui }),
+        changeApplication: async (prj, dev, { pid, appId, charset, migrate, global, unlinkDropped }) => { const r = await withPageCalcs((b) => call('POST', prjPath(prj, `/devices/${enc(dev)}/application${langQuery(lang())}`), b), { pid, appId, ...(charset && { charset }), ...(migrate !== undefined && { migrate }), ...(global && { global: true }), ...(unlinkDropped && { unlinkDropped: true }) }, { lang: ui }); return r?.device ? { ...r, device: await shownDevices(prj, r.device) } : r; },
         reconstruct: (prj, dev, { image, parts, charset, params }) => call('POST', prjPath(prj, `/devices/${enc(dev)}/reconstruct`), { image, ...(parts && { parts }), ...(charset && { charset }), ...(typeof params === 'boolean' && { params }) }),
         duplicate: async (prj, dev, data = {}) => shownDevices(prj, await call('POST', prjPath(prj, `/devices/${enc(dev)}/duplicate`), data)),
         channels: (prj, dev) => call('GET', prjPath(prj, `/devices/${enc(dev)}/channels`)),

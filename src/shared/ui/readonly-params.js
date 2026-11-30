@@ -6,7 +6,7 @@ import { createParamPage } from './param-page.js';
 import { el } from './dom.js';
 
 export function createReadonlyParams(host, { model, values = {}, defaults = null, charsetOf = null, source = null, onPage = () => {} } = {}) {
-  const treeEl = el('div', 'tree', { role: 'tree' });
+  const treeEl = el('div', 'tree', { role: 'tree', 'data-tooltip-at': 'mouse' });
   const contentEl = el('section', 'content');
   const element = el('div', 'workspace virtual-readonly-params', {}, el('aside', 'sidebar', {}, treeEl), el('div', 'device-main', {}, contentEl));
   host.append(element);

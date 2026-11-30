@@ -10,7 +10,7 @@ th.sortable { cursor: pointer; user-select: none; }
 
 .col-table { border-collapse: separate; border-spacing: 0; width: 100%; min-width: 100%; }
 .col-table th.fill, .col-table td.fill { width: 100%; padding: 0; }
-.col-table .cv { overflow: hidden; white-space: pre; line-height: var(--line-height); }
+.col-table .cv { overflow: hidden; text-overflow: ellipsis; white-space: pre; line-height: var(--line-height); }
 .col-table .is-shrink > .cv { text-overflow: ellipsis; }
 .col-table tbody td { vertical-align: top; padding: 4px var(--space-col-cell-pad-r) 0 var(--space-col-cell-pad-x); }
 .col-table .lead, .col-table thead th.lead { width: var(--size-col-lead-w); min-width: var(--size-col-lead-w); max-width: var(--size-col-lead-w); }

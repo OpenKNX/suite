@@ -75,3 +75,46 @@ export function applyScroll(hosts, saved, { alive = () => true, wait = WAIT_MS }
     pending() { return structuredClone(want); },
   };
 }
+
+export const ownTabScroll = (x) => {
+  if (!x || typeof x !== 'object') return null;
+  if (!Object.hasOwn(x, 'tabScroll') || !x.tabScroll || typeof x.tabScroll !== 'object') x.tabScroll = {};
+  return x.tabScroll;
+};
+export const tabScrollKey = (st, v) => `${st?.dev ?? ''}|${v?.tab === 'params' ? v.selected?.params ?? '' : ''}`;
+
+const visible = (hosts) => Object.fromEntries(Object.entries(hosts ?? {}).filter(([, e]) => !!e && e.isConnected && !e.closest('[hidden]')));
+
+export function createTabScroll({ memo, hosts }) {
+  let cur = null;
+  let run = null;
+  function note() {
+    if (!cur) return;
+    const m = memo(cur.st);
+    const h = visible(hosts());
+    if (!m || !h.content) return;
+    m[cur.tab] = { key: cur.key, ...readScroll(h), ...(run?.pending() ?? {}) };
+  }
+  function hold() {
+    if (!cur) return;
+    const m = memo(cur.st);
+    const h = visible(hosts());
+    if (!m || !h.content) return;
+    const got = readScroll(h);
+    if (!Object.keys(got).length) return;
+    const prev = m[cur.tab]?.key === cur.key ? m[cur.tab] : {};
+    m[cur.tab] = { ...prev, key: cur.key, ...got, ...(run?.pending() ?? {}) };
+  }
+  function cancel() { run?.cancel(); run = null; }
+  function shown(st, tab, key, { restore = false } = {}) {
+    const same = !!cur && cur.st === st && cur.tab === tab && cur.key === key;
+    if (same && !restore) return;
+    cancel();
+    const at = { st, tab, key };
+    cur = at;
+    const s = restore ? memo(st)?.[tab] : null;
+    if (s?.key === key) run = applyScroll(visible(hosts()), s, { alive: () => cur === at });
+    note();
+  }
+  return { note, hold, shown, cancel };
+}

@@ -1,4 +1,5 @@
 import { iaText } from '../../../shared/core/knxip.js';
+import { projectCouplersOf } from '../../../shared/core/apdu-discover.js';
 
 export const READ_REMEMBERS_IN_PROJECT = true;
 
@@ -27,3 +28,5 @@ export function sourceSegmentKnown(link, project, lineKnown) {
   const r = lineKnown(project, `${src >> 12}.${(src >> 8) & 15}`);
   return typeof r === 'boolean' ? r : null;
 }
+
+export { projectCouplersOf };

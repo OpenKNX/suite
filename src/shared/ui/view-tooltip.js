@@ -17,3 +17,16 @@ export function viewTooltipText({ title, upper = null, lower = null, dir = 'h' }
   lines.push(dir === 'v' ? t('Geteilt: nebeneinander') : t('Geteilt: übereinander'));
   return lines.join('\n');
 }
+
+export function viewTooltipContent({ title, icon = null, upper = null, lower = null, dir = 'h' } = {}, t) {
+  const out = { title, ...(icon && { icon }) };
+  const up = paneLine(upper, t);
+  if (!up) return out;
+  if (!lower) return { ...out, rows: [[t('Ansicht'), up]] };
+  const lo = paneLine(lower, t);
+  const side = dir === 'v';
+  const rows = [[side ? t('Links') : t('Oben'), up]];
+  if (lo) rows.push([side ? t('Rechts') : t('Unten'), lo]);
+  rows.push([t('Teilung'), side ? t('nebeneinander') : t('übereinander')]);
+  return { ...out, rows };
+}

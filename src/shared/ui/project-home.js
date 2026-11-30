@@ -13,12 +13,21 @@ import { deviceIconEl } from './device-icon.js';
 
 const CONFLICT_NOTE = N_('Nicht übernommene Änderungen gefunden (das Änderungsprotokoll passte nicht zur Projektdatei). Sie sind gesichert in „{file}“ im Ordner knxproj des Projekts.');
 const CONFLICT_SHORT = N_('Nicht übernommene Änderungen');
+const TIP_LINES = 8, TIP_CHARS = 400;
+export function clipDescription(text) {
+  const raw = String(text ?? '').replace(/\r\n?/g, '\n').trim();
+  let out = raw.split('\n').slice(0, TIP_LINES).join('\n');
+  if (out.length > TIP_CHARS) out = out.slice(0, TIP_CHARS).trimEnd();
+  return out.length < raw.length ? `${out}${ELLIPSIS}` : out;
+}
 const DAMAGED_NOTE = N_('Projektdateien beschädigt – bitte eine Sicherung wiederherstellen oder neu importieren');
 import { commentPlain } from '../core/rtf.js';
+import { COMPLETION_STATUS, PROJECT_TYPES } from '../core/project-info.js';
+import { setTip } from './tooltip.js';
 import { setImageSrc } from '../platform/api-client.js';
 import { scaleCover } from '../core/cover-scale.js';
 import { nextSchema, etsClassOf } from '../core/schema-caps.js';
-import { tagBars, schemaBadge, etsOfNamespace, allTags, keyOf } from './project-tags.js';
+import { tagBars, schemaBadge, schemaOfNamespace, etsOfNamespace, allTags, keyOf } from './project-tags.js';
 import { viewStorage } from '../platform/view-storage.js';
 import { createToolbarFit } from './toolbar-fit.js';
 
@@ -248,12 +257,21 @@ export function createProjectHome(host, props) {
 
   function schemaOf(prj) {
     const ets = etsClassOf(prj.etsSchema) || etsOfNamespace(prj.namespace);
-    return ets ? schemaBadge(ets, prj.namespace) : null;
+    return ets ? schemaBadge(ets, Number.isInteger(prj.etsSchema) ? prj.etsSchema : schemaOfNamespace(prj.namespace)) : null;
+  }
+
+  function tileTip(prj) {
+    const label = (list, v) => { const o = list.find((x) => x.value === v); return o ? t(o.label) : v; };
+    const rows = [[t('Projektnummer'), prj.projectNumber], [t('Vertragsnummer'), prj.contractNumber],
+      [t('Projekt-Typ'), prj.projectType && label(PROJECT_TYPES, prj.projectType)], [t('Status'), prj.status && label(COMPLETION_STATUS, prj.status)],
+    ].filter(([, v]) => v);
+    const note = clipDescription(commentPlain(prj.description));
+    return { title: singleLine(prj.name), icon: 'mdi-home-city-outline', ...(rows.length && { rows }), ...(note && { note }) };
   }
 
   function tile(prj) {
     const cls = ['project-tile', prj.id === p.selected && 'is-selected', !prj.archived && isOpen(prj) && 'is-open', prj.archived && 'is-archived', prj.damaged && 'is-legacy'].filter(Boolean).join(' ');
-    const node = el('div', cls, { role: 'option', tabindex: '0', 'data-id': prj.id, 'data-touch-label': singleLine(prj.name), 'aria-selected': String(prj.id === p.selected), title: commentPlain(prj.description) || prj.name },
+    const node = el('div', cls, { role: 'option', tabindex: '0', 'data-id': prj.id, 'data-touch-label': singleLine(prj.name), 'aria-selected': String(prj.id === p.selected) },
       tileImage(prj),
       el('div', 'tile-info', {},
         el('div', 'tile-line', {}, el('span', 'tile-name', { 'data-full': singleLine(prj.name), 'data-cut': '' }, highlight(singleLine(prj.name))),
@@ -268,6 +286,7 @@ export function createProjectHome(host, props) {
         el('div', 'tile-dates', {},
           prj.damaged ? el('div', 'tile-modified tile-legacy-note', { text: t(DAMAGED_NOTE) }) : prj.modified ? el('div', 'tile-modified', { text: t('Geändert: {date}', { date: fmtDate(prj.modified) }) }) : null,
           prj.journalConflict ? el('div', 'tile-modified tile-legacy-note tile-journal-note', { text: t(CONFLICT_SHORT), title: t(CONFLICT_NOTE, { file: prj.journalConflict }) }) : null)));
+    setTip(node, () => tileTip(prj), { label: prj.name, at: 'mouse' });
     wireTile(node, {
       select: () => select(prj.id), open: () => p.onOpen?.(prj.id), menu: (x, y) => {
         openMenu(x, y, projectMenu(prj.id));

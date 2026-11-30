@@ -154,7 +154,7 @@ export function createDevicesView({ host, store, contextHost = null, contextSep 
   function openMenu(x, y, node) {
     menuNow?.close();
     const mark = (e) => (e.items ? { ...e, items: e.items.map(mark) } : e.action === 'remove' ? { ...e, iconCls: 'is-danger' } : e);
-    ctxMenu.open(menuEntries(node).map(mark), x, y, (action) => run(action, node), { extras: false });
+    ctxMenu.open(menuEntries(node).map(mark), x, y, (action) => run(action, node), { target: [...section.querySelectorAll('.project-tile')].find((n) => n.dataset.key === node.key)?.querySelector('.tile-name') ?? null });
     menuNow = ctxMenu;
   }
 
@@ -163,7 +163,7 @@ export function createDevicesView({ host, store, contextHost = null, contextSep 
     if (reiter.mode() !== MANUAL) return;
     e.preventDefault();
     menuNow?.close();
-    ctxMenu.open([{ action: 'create', icon: MANUAL_ADD_ICON, label: t('Manuelles Gerät anlegen') }], e.clientX, e.clientY, (action) => run(action, null), { extras: false });
+    ctxMenu.open([{ action: 'create', icon: MANUAL_ADD_ICON, label: t('Manuelles Gerät anlegen') }], e.clientX, e.clientY, (action) => run(action, null));
     menuNow = ctxMenu;
   }, { signal: ac.signal });
 

@@ -32,7 +32,7 @@ export function createChannelsTable(ctx) {
     table.append(
       el('colgroup', '', {}, el('col', '', { style: 'width:182px' }), el('col', '', { style: 'width:120px' }), el('col', '', { style: 'width:120px' }), el('col')),
       el('thead', '', {}, el('tr', '', {}, ...heads, el('th', 'fill'))));
-    const tb = el('tbody');
+    const tb = el('tbody', '', { 'data-tooltip-at': 'mouse' });
     for (const c of chans) {
       const tr = el('tr', c.id === vs.selChannel ? 'selected' : '', { 'data-id': c.id, title: c.number ? t('Kanal {n}', { n: c.number }) : false },
         el('td', '', {}, el('span', 'ch-icon mdi mdi-view-column-outline'), el('span', '', { text: singleLine(c.title) })),

@@ -1,4 +1,6 @@
 import { mod, inField, formatShortcut } from './keys.js';
+import { multiSelectTip } from './key-chips.js';
+import { setTip } from './tooltip.js';
 import { deviceLabel } from '../core/device-label.js';
 import { $, el } from './dom.js';
 import { createProjectWindow, PANELS, PRODUCTS_PANEL, ADVANCED_PANEL } from './project-window.js';
@@ -182,6 +184,7 @@ export function createProjectRender(sh) {
       onToGlobal: (ids) => toGlobal(X(), ids),
       onAllToGlobal: () => toGlobal(X(), rootOf(X()).catalog.map((e) => e.id)),
       onGaSelect: (id) => { const x = X(); x.gaSel = id; savePanes(x); renderPane(x); ctx.renderProps(); },
+      onGaMarks: (ids) => { const x = X(); x.gaMarks = ids; if (!sh.editingProps?.()) ctx.renderProps(); },
       onGaOpen: (id) => { const x = X(); nav(x, x.panel === 'buildings' && x.sel.kind === 'func' ? { kind: 'fga', func: x.sel.func, ga: id } : { kind: 'ga', ga: id }); },
       onGaDrop: (id, dt) => dropComOnGa(X(), id, dt),
       onAssocOpen: (dev) => nav(X(), { kind: 'dev', dev }),
@@ -213,12 +216,14 @@ export function createProjectRender(sh) {
     return cbs;
   }
 
-  function focusPane(which) {
+  function focusPane(which, inDevice = false) {
     const d = P.data.get(P.active);
     if (!d) return;
     const st = which === 'lower' ? (lowerDevOf(d) ? P.lowerState : null) : (ctx.view === 'device' ? P.upperState : null);
     if (st && ctx.S !== st) { ctx.S = st; if (ctx.view === 'device') ctx.syncDeviceTools?.(); }
-    if (!d.lowerOpen || d.focus === which) return;
+    let shown = false;
+    if (st && !!st.panelFocus === inDevice) { st.panelFocus = !inDevice; shown = ctx.S === st && !!ctx.syncFocus?.(); }
+    if (!d.lowerOpen || d.focus === which) { if (shown) ctx.renderProps(); return; }
     d.focus = which;
     savePanes(d);
     P.win.update({ focus: which });
@@ -389,7 +394,7 @@ export function createProjectRender(sh) {
       centerOnce: Object.hasOwn(x, 'centerSel') && !!x.centerSel, onCentered: () => { x.centerSel = false; },
       ...(hasDeviceTree(x) && { multiKey: (n) => n.key.startsWith('dev:') || n.key.startsWith('tunnel:'), anchorKey: () => (x.lastDev ? `dev:${x.lastDev}` : null), leadKey: () => (isDevSel(x.sel) && x.sel.tunnel === undefined ? `dev:${x.sel.dev}` : null), onMark: (keys) => (keys.some((k) => k.startsWith('tunnel:')) ? markTunnels(x, keys) : markDevices(x, keys)),
         marked: new Set([...(treeMarkedIds(x) ?? []).map((id) => `dev:${id}`), ...(treeMarkedTunnels(x) ?? []).map((m) => `tunnel:${m.dev}:${m.index}`)]) }),
-      ...(x.panel === 'groups' && { multiKey: (n) => !!n.dragGa, onMark: (keys) => markGaTree(x, keys), marked: new Set((treeMarkedGaTree(x) ?? []).map((id) => `ga:${id}`)) }),
+      ...(x.panel === 'groups' && { multiKey: (n) => !!n.gaLeaf, onMark: (keys) => markGaTree(x, keys), marked: new Set((treeMarkedGaTree(x) ?? []).map((id) => `ga:${id}`)) }),
       selected: pcat ? (pcatCur(x) ? `pcat:${pcatCur(x)}` : 'pcat') : x.panel === 'buildings' && x.sel.kind === 'root' ? 'broot' : x.panel === 'groups' && x.sel.kind === 'root' ? 'groot' : koSel ?? selKey(x.sel),
       onSelect: (n, o) => {
         if (Object.hasOwn(x, 'centerSel')) x.centerSel = false;
@@ -417,7 +422,7 @@ export function createProjectRender(sh) {
         if (isFolderKey(n.key) && !SF.selOf(n.key, x.panel)) return false;
         const sel = selOfNodeKey(x, n.key);
         if (selKey(sel) === selKey(x.sel) && hashOf(x.id, sel) === hashOf(x.id, x.sel) && !(isDevSel(sel) && !devShown(x, sel))) {
-          if (hadKo || x.tableSel || x.lineSel || x.spaceSel || x.funcSel || x.tradeSel || x.gaSel) { x.tableSel = null; x.lineSel = null; x.spaceSel = null; x.funcSel = null; x.tradeSel = null; x.gaSel = null; savePanes(x); renderPane(x); ctx.renderProps(); }
+          if (hadKo || x.tableSel || x.lineSel || x.spaceSel || x.funcSel || x.tradeSel || x.gaSel) { x.tableSel = null; x.lineSel = null; x.spaceSel = null; x.funcSel = null; x.tradeSel = null; x.gaSel = null; x.gaMarks = null; savePanes(x); renderPane(x); ctx.renderProps(); }
           if (hadMulti) { renderPane(x); redrawLeadDevice(); }
           return;
         }
@@ -631,11 +636,14 @@ export function createProjectRender(sh) {
     const have = new Set(d.catalog.map((e) => e.id));
     const fresh = [...new Set(items.filter((it) => !(it.fassungen ?? [it.pid]).some((id) => have.has(id))).map((it) => it.pid))];
     b.disabled = !fresh.length || sh.frozen(d);
-    b.title = sh.frozen(d) ? t('Das Projekt wird in einem anderen Fenster bearbeitet – hier nur lesen.')
+    const addText = sh.frozen(d) ? t('Das Projekt wird in einem anderen Fenster bearbeitet – hier nur lesen.')
       : marked.length && !items.length ? (marked.find((m) => m.lockTitle)?.lockTitle ?? '')
       : !items.length ? t('Produkte im Katalog markieren (Mehrfachauswahl mit {mod}/{shift})', { mod: formatShortcut('mod'), shift: formatShortcut('shift') })
       : !fresh.length ? (items.length === 1 ? t('Das markierte Produkt liegt schon im Projektkatalog.') : t('Alle markierten Produkte liegen schon im Projektkatalog.'))
         : tn(fresh.length, '1 markiertes Produkt in den Projektkatalog übernehmen (ohne Gerät)', '{n} markierte Produkte in den Projektkatalog übernehmen (ohne Gerät)');
+    const askMark = !sh.frozen(d) && !(marked.length && !items.length) && !items.length;
+    b.title = addText;
+    setTip(b, () => (askMark ? multiSelectTip(t('Produkte im Katalog markieren')) : addText), { label: addText });
   }
 
   return { pathCrumbs: crumbs, focusPane, ensureWindow, selectedLine, centerTabsOf, tabArgOf, setTabHash, centerOf, selectedDevice, REFUSE_TEXT, TABLE_KEYS, renderWindow, renderPane, renderPanes, renderBar, refreshProgram, takeButton, syncTakeButton };

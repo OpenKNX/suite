@@ -9,6 +9,8 @@ import { openLink } from '../filetransfer/link.mjs';
 import { pingAddress, createPingQueue } from '../filetransfer/ping.mjs';
 import { readInterfaceApdu } from '../../shared/server/knxip/interface-apdu.js';
 import { createFileTransport, FILE_SESSION_TIMING } from '../filetransfer/session.mjs';
+import { discoverWayPath, projectCouplersOf } from '../../shared/core/apdu-discover.js';
+import { createApduCache } from '../../shared/core/apdu.js';
 import { createFileTransferClient, FILE_TIMING, normalizeTreePath } from '../filetransfer/client.mjs';
 import { FileTransferError } from '../filetransfer/protocol.mjs';
 import { prepareFirmware, readDeviceFirmware, compareFirmware, FIRMWARE_PATH } from '../filetransfer/firmware.mjs';
@@ -47,11 +49,11 @@ export function asManaged(e) {
 }
 const errorOf = (m) => ({ code: m.code, text: m.text, params: m.params, ...(m.status === 422 && { device: true }) });
 
-export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpers, network = false, access = null, catalogFile = null, local = null, secureAccess = null, routingKey = null, routingOpen = null, reserved = null, multicast = null, deps = {} } = {}) {
+export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpers, network = false, access = null, catalogFile = null, local = null, secureAccess = null, routingKey = null, routingOpen = null, reserved = null, multicast = null, projectDeviceAt = null, log = () => {}, deps = {} } = {}) {
   const {
     openTunnel = (target, { signal = null } = {}) => openLink({ target, secureAccess, routingKey, routingOpen, reserved, ...link, signal }), createTransport = createFileTransport, createClient = createFileTransferClient,
     apduProbe = (endpoint) => (endpoint?.secured ? null : readInterfaceApdu(endpoint)), idleMs = 5000, progressMs = 200, now = () => Date.now(), timers = { setTimeout, clearTimeout },
-    link = {}, maxBytes = MAX_UPLOAD, clientTiming = {}, sessionTiming = {}, retryWaitsMs = RETRY_WAITS_MS, shortTimeoutMs = SHORT_TIMEOUT_MS, hubOpenMs = HUB_OPEN_MS, closeMs = CLOSE_MS, infoReserveMs = INFO_RESERVE_MS, ping: pingDep = pingAddress, pingTiming = {}, pingSlots = PING_SLOTS,
+    discoverWay = discoverWayPath, wayTiming = {}, wayMaxMs = 120000, wayKeepMs = 1000, link = {}, maxBytes = MAX_UPLOAD, clientTiming = {}, sessionTiming = {}, retryWaitsMs = RETRY_WAITS_MS, shortTimeoutMs = SHORT_TIMEOUT_MS, hubOpenMs = HUB_OPEN_MS, closeMs = CLOSE_MS, infoReserveMs = INFO_RESERVE_MS, ping: pingDep = pingAddress, pingTiming = {}, pingSlots = PING_SLOTS,
   } = deps;
   const { json, readJson } = helpers;
   const infoTimeoutMs = deps.infoTimeoutMs ?? (clientTiming.infoReplyMs ?? FILE_TIMING.infoReplyMs) * ((sessionTiming.appRetries ?? FILE_SESSION_TIMING.appRetries) + 1) + infoReserveMs;
@@ -177,18 +179,56 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
     }
     return hubOpening;
   }
+  const wayCaches = new Map();
+  const wayChains = new Map();
+  const logged = new Map();
+  const staysForever = (r) => !!r && (r.reason === 'noExtended' || r.reason === 'notCoupler' || (r.reason === 'ok' && r.fromDevice !== true && r.apdu !== null && r.apdu !== undefined) || (r.connected === false && r.reason === 'noReply'));
+  function wayCacheOf(key) {
+    if (!wayCaches.has(key)) wayCaches.set(key, { forever: createApduCache({ ttlMs: Infinity, now }), short: createApduCache({ now }) });
+    const c = wayCaches.get(key);
+    return { get: (k) => c.forever.get(k) ?? c.short.get(k), set: (k, v) => { (staysForever(v) ? c.forever : c.short).set(k, v); return v; }, forget: (k) => { c.forever.forget(k); c.short.forget(k); } };
+  }
+  const abortError = () => Object.assign(new Error('Abgebrochen'), { name: 'AbortError' });
+  const untilOrAbort = (promise, signal) => new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(abortError());
+    const onAbort = () => reject(abortError());
+    signal?.addEventListener('abort', onAbort, { once: true });
+    promise.then(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, () => { signal?.removeEventListener('abort', onAbort); resolve(); });
+  });
+  function wayOf(h, { link: l, ia, signal = null, sess = null }) {
+    let inProject = false;
+    try { inProject = projectDeviceAt?.(iaText(ia)) === true; } catch { }
+    const projectCouplers = inProject ? projectCouplersOf((_, address) => projectDeviceAt(address), 'selection', l) : null;
+    const prev = wayChains.get(h.key) ?? Promise.resolve();
+    const mine = (async () => {
+      await untilOrAbort(prev, signal);
+      const since = now();
+      let timer = null;
+      const keep = () => { if (sess && now() - since < wayMaxMs) { sess.seen = now(); timer = timers.setTimeout(keep, wayKeepMs); timer.unref?.(); } };
+      keep();
+      try {
+        const path = await discoverWay({ link: l, ia, cache: wayCacheOf(h.key), timing: wayTiming, signal, projectCouplers });
+        if (signal?.aborted) throw abortError();
+        return path;
+      } finally { timers.clearTimeout(timer); if (sess) sess.seen = now(); }
+    })();
+    wayChains.set(h.key, Promise.all([prev.catch(() => {}), mine.catch(() => {})]));
+    return mine;
+  }
   async function acquire(ia, opts) {
     if (closed) throw new ManagedError(503, 'closing', N_('Der Server wird beendet'));
     const h = await getHub(ia, opts);
     let sess = h.sessions.get(ia);
     if (!sess) {
-      const transport = createTransport({ link: h.link, ia, apduProbe, timing: sessionTiming, maxApdu });
-      sess = { ia, hub: h, transport, client: null, timer: null, seen: now() };
+      const quiet = (m) => { const k = `${h.key}|${ia}`; if (logged.get(k) !== m) { logged.set(k, m); log(m); } };
+      const transport = createTransport({ link: h.link, ia, apduProbe, wayOf: (o) => wayOf(h, { ...o, signal: sess.signal, sess }), timing: sessionTiming, maxApdu, log: quiet });
+      sess = { ia, hub: h, transport, client: null, timer: null, seen: now(), signal: null };
       const invoke = transport.invoke.bind(transport);
       transport.invoke = async (...a) => { sess.seen = now(); try { return await invoke(...a); } finally { sess.seen = now(); } };
       sess.client = createClient({ transport, timing: clientTiming });
       h.sessions.set(ia, sess);
     }
+    sess.signal = opts?.signal ?? null;
     timers.clearTimeout(sess.timer);
     sess.timer = null;
     return sess;

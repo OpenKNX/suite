@@ -1,6 +1,7 @@
 import { createTableState, syncKeep, LOAD_DELAY_MS } from './loading-box.js';
 import { el } from './dom.js';
 import { t } from './i18n.js';
+import { setTip } from './tooltip.js';
 import { N_ } from '../core/i18n.js';
 import { formatShortcut, hasModifier } from './keys.js';
 
@@ -79,7 +80,9 @@ export function createHistoryPanel(host, props) {
     const set = (b, tip, can) => {
       if (!b) return;
       b.disabled = off || !can;
-      b.title = t(tip, { key: formatShortcut(tip === TIP_UNDO ? 'undo' : 'redo') });
+      const spec = tip === TIP_UNDO ? 'undo' : 'redo';
+      b.title = t(tip, { key: formatShortcut(spec) });
+      setTip(b, () => ({ title: tip === TIP_UNDO ? t('Rückgängig') : t('Wiederholen'), key: formatShortcut(spec) }), { label: t(tip, { key: formatShortcut(spec) }) });
     };
     set(p.undoBtn, TIP_UNDO, !!tg && p.history.canUndo(tg.key));
     set(p.redoBtn, TIP_REDO, !!tg && p.history.canRedo(tg.key));

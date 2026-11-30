@@ -5,7 +5,7 @@ import { tablePlaceholder } from './device-tables.js';
 import { TABLE_OF_INDEX, PROP_PLACEHOLDER_DATA, absSegmentWritesImage } from '../../shared/core/load-placeholders.js';
 import { withRealSecureSteps, secureConnect, writeSecureTable, secureGap } from './load-secure.js';
 import { segmentKnownWhole } from './param-octets.js';
-import { readDeviceApdu } from './apdu-discover.js';
+import { readDeviceApdu } from '../../shared/core/apdu-discover.js';
 import { normalizeApdu, etsFallbackApdu, APDU_STD, SECURE_APDU_OVERHEAD } from '../../shared/core/apdu.js';
 import { ProgModeError } from '../../shared/core/prog-mode.js';
 import { APCI, individualFrame, functionPropertyExtStateRead } from '../../shared/core/mgmt-frames.js';
@@ -371,6 +371,7 @@ function planPdt(propDesc, key, s, write, types) {
 const elementSizeOf = (propDesc, key, s, write, types = null) => planPdt(propDesc, key, s, write, types).size;
 
 export const FILL_RUN_MAX = 31;
+export const minFillRun = (apdu = 15) => Math.min(FILL_RUN_MAX, Math.max(1, apdu - 7));
 
 export function maskedRuns(data, { offset = 0, active = null, range = null, apdu = 15 } = {}) {
   const n = data.length;
@@ -379,7 +380,7 @@ export function maskedRuns(data, { offset = 0, active = null, range = null, apdu
   if (active) for (let i = 0; i < n; i++) if (!active[offset + i]) { drop[i] = 1; any = true; }
   const hi = range ? Math.min(n, range.to - offset) : 0;
   if (range && hi > 0) {
-    const minRun = Math.min(FILL_RUN_MAX, Math.max(1, apdu - 7));
+    const minRun = minFillRun(apdu);
     const fill = range.fill ?? 0;
     const startEdge = true;
     const endEdge = true;
@@ -813,7 +814,7 @@ export async function runProcedure(steps, session, options = {}) {
   const c = {
     session, T, wait, signal, plan, tables, beforeConnect: typeof beforeConnect === 'function' ? beforeConnect : null, assocFormat: null, assocAsked: false, values, m112ControlLength, lsmVia, verifyAuto: verifyMode !== false, memExt: expect.memoryExt === true, part, readDiff: readDiff === true, loadedImage, prefer, planArgs, preferState: null, work: null, workBase: 0, workRatio: 0, inner: 0, family: null, mask: null, way: null,
     vars: { EnableSegmentWrite: plan.autoSegmentWrite },
-    located: new Map(), objCache: newObjectCache(), preLocated: false, extDesc: new Map(), pdtCache: new Map(), propTypes: propertyTypes, propExt: expect.propertyExt === true, errorMap: [], diffObjects: new Set(), saved: new Map(), mcbBefore: new Map(), mcbPre: new Map(), mcbStamp: new Map(), koBase: new Map(), koRewritten: new Set(), koObjects: openKnxKoObjects(steps), baseSame: new Map(), fillObjects: new Set(), written: new Map(), touched: new Set(),
+    located: new Map(), objCache: newObjectCache(), preLocated: false, extDesc: new Map(), pdtCache: new Map(), propTypes: propertyTypes, propExt: expect.propertyExt === true, errorMap: [], diffObjects: new Set(), saved: new Map(), mcbBefore: new Map(), mcbPre: new Map(), mcbStamp: new Map(), koBase: new Map(), koRewritten: new Set(), koObjects: koDiffObjects(steps, !!prefer), koForeign: koForeignObjects(steps, !!prefer), baseSame: new Map(), fillObjects: new Set(), written: new Map(), touched: new Set(),
     sec, apduRetryPossible: options.apduRetryPossible !== false, deviceApdu: options.deviceApdu ?? null, apduDevice: null, apduAssumed: null, images: [], ignored: [], issues: [...plan.issues], bytes: 0, wrote: false, unloaded: false, lsmSeen: new Map(), completedLsm: new Set(), restarted: false, executed: 0, skipped: 0, current: null,
   };
   const emit = (e) => { try { progress({ ...e, count: plan.entries.length, bytes: { done: c.bytes, total: plan.plannedBytes }, work: workState(c) }); } catch { } };
@@ -1596,6 +1597,13 @@ async function loadImagePropAll(c, e) {
     const w = c.written.get(object);
     const rec1 = { object, pid: s.PropId, mcb, bytes: Uint8Array.from(mcb.flatMap((x) => [...u32(x.size), x.ctl, x.access, ...u16(x.crc)])) };
     const wider = w && mcb.length === 1 && mcb[0].size > Math.max(c.allocSize?.get(object) ?? 0, w.data.length);
+    if (w) {
+      try {
+        c.issues.push({ code: 'loadCheck', index: e.index, object, mcb: mcb.map((x) => `${x.size.toString(16).toUpperCase()}:${x.crc.toString(16).toUpperCase().padStart(4, '0')}`).join(','),
+          data: w.data.length, alloc: c.allocSize?.get(object) ?? null, check: w.offset === 0 && !wider && !c.partialOnly?.has(object) ? 'yes' : 'no',
+          reason: w.offset !== 0 ? 'offset' : wider ? 'mcbWider' : c.partialOnly?.has(object) ? 'partialOnly' : null });
+      } catch { }
+    }
     if (w && w.offset === 0 && !wider && !c.partialOnly?.has(object)) {
       rec1.crcExpected = crc16Mcb(w.data);
       rec1.crcOk = mcb.length === 1 && mcb[0].size === w.data.length && mcb[0].crc === rec1.crcExpected;
@@ -1606,7 +1614,8 @@ async function loadImagePropAll(c, e) {
         return loadImagePropAll(c, e);
       }
       if (!rec1.crcOk) c.issues.push({ code: 'crcMismatch', index: e.index, object, expected: rec1.crcExpected, found: mcb[0]?.crc ?? null });
-      if (!rec1.crcOk && c.diffObjects.has(object)) { c.unloaded = true; fail('crcMismatch', { object, expected: rec1.crcExpected, found: mcb[0]?.crc ?? null }); }
+      const checkable = !c.koRewritten.has(object) || !c.koForeign.has(object) || (mcb.length === 1 && mcb[0].size === w.data.length && (mcb[0].ctl & 1) === 0);
+      if (!rec1.crcOk && c.diffObjects.has(object) && checkable) { c.unloaded = true; fail('crcMismatch', { object, expected: rec1.crcExpected, found: mcb[0]?.crc ?? null }); }
     }
     c.images.push(rec1);
     c.saved.set(key, rec1.bytes);
@@ -1967,22 +1976,26 @@ const HANDLERS = {
       await writeData(c, e, base + offset, e.data, { verify: verifyOf(c, s), space: null, emit: o.emit, noDiff: true });
       c.written.set(object, { offset, data: e.data });
       c.issues.push({ code: 'loadedImageDiff', index: e.index, object, size: e.data.length, written: runBytes(e.runs, e.data.length) });
+      noteLoadWay(c, e, object, 'prefer', { written: runBytes(e.runs, e.data.length) });
       if (objectKnownWhole(c, e, filled)) c.diffObjects.add(object);
       return;
     }
-    let known = !filled && c.part && offset === 0 && before && before.state === LSM.loaded && mayDifferential(o, c, s, object) ? knownDiff(c, object, before, e) : null;
+    const why1 = {};
+    const may = mayDifferential(o, c, s, object);
+    let known = !filled && c.part && offset === 0 && before && before.state === LSM.loaded && may ? knownDiff(c, object, before, e, why1) : null;
     let koTable = false;
-    if (!known && !filled && c.part && offset === 0 && s.placeholder?.kind === 'tableData' && c.koObjects.has(object) && c.mcbStamp.has(object) && !c.koRewritten.has(object)) {
+    if (!known && !filled && c.part && offset === 0 && s.placeholder?.kind === 'tableData' && s.placeholder.table === 'groupObject' && c.koObjects.has(object) && c.mcbStamp.has(object) && !c.koRewritten.has(object)) {
       const was = c.koBase.get(object);
       if (!Number.isInteger(was) || was === 0 || was !== base) c.issues.push({ code: 'openknxKoMoved', object, before: Number.isInteger(was) ? was : null, after: base });
       else {
         const why = {};
-        known = knownDiff(c, object, c.mcbStamp.get(object), e, why);
+        if (c.koForeign.has(object) && !foreignStampOk(c, object, c.mcbStamp.get(object), e.data.length)) why.reason = 'crcNotVerifiable';
+        else known = knownDiff(c, object, c.mcbStamp.get(object), e, why);
         koTable = !!known;
         if (known) c.issues.push({ code: 'openknxKoDiff', object });
         else c.issues.push({ code: 'openknxKoFull', object, reason: why.reason ?? 'stampMismatch' });
       }
-    } else if (!known && !filled && c.part && offset === 0 && s.placeholder?.kind === 'tableData' && c.koObjects.has(object) && !c.mcbStamp.has(object) && !c.koRewritten.has(object)) {
+    } else if (!known && !filled && c.part && offset === 0 && s.placeholder?.kind === 'tableData' && s.placeholder.table === 'groupObject' && c.koObjects.has(object) && !c.mcbStamp.has(object) && !c.koRewritten.has(object)) {
       c.issues.push({ code: 'openknxKoFull', object, reason: 'noMcb' });
     }
     if (known) {
@@ -1990,6 +2003,7 @@ const HANDLERS = {
       const d = await writeKnownDiff(c, e, base, known.spans, o);
       c.written.set(object, { offset, data: e.data });
       c.issues.push({ code: 'loadedImageDiff', index: e.index, object, size: e.data.length, written: d });
+      noteLoadWay(c, e, object, 'diff', { spans: known.spans.length, written: d, exact: known.exact ? 'yes' : 'no', table: koTable ? 'yes' : null });
       const size = c.allocSize?.get(object) ?? e.data.length;
       if (known.exact && (koTable || (size === e.data.length && before.entries.length === 1 && before.entries[0].size === e.data.length))) c.diffObjects.add(object);
       if (!known.exact) (c.partialOnly ??= new Set()).add(object); else c.partialOnly?.delete(object);
@@ -2000,8 +2014,22 @@ const HANDLERS = {
       c.written.set(object, { offset, data: e.data });
       c.skipped++;
       c.issues.push({ code: 'differential', index: e.index, object, size: e.data.length });
+      noteLoadWay(c, e, object, 'skip', { reason: 'crcEqual' });
       return;
     }
+    const partLike = c.part || c.preferSwapped === true;
+    const spans = !filled && partLike && offset === 0 && s.dataFrom === 'image' && s.placeholder === undefined ? paramSpansOf(c, object, e) : null;
+    const reason = !c.part && partLike ? [...c.issues].reverse().find((i) => i.code === 'preferPartialSkipped')?.reason ?? 'prefer' : partFullReason(c, filled, offset, before, may, o, s, why1);
+    if (spans) {
+      c.unloaded = true;
+      const d = await writeKnownDiff(c, e, base, spans, o);
+      c.written.set(object, { offset, data: e.data });
+      c.issues.push({ code: 'loadedImageParams', index: e.index, object, size: e.data.length, written: d });
+      noteLoadWay(c, e, object, 'params', { reason, spans: spans.length, written: d });
+      (c.partialOnly ??= new Set()).add(object);
+      return;
+    }
+    noteLoadWay(c, e, object, 'full', { reason, alloc: c.allocSize?.get(object) ?? null, ko: s.placeholder?.kind === 'tableData' && s.placeholder.table === 'groupObject' ? 'yes' : null });
     c.unloaded = true;
     await writeData(c, e, base + offset, e.data, { verify: verifyOf(c, s), space: null, emit: o.emit });
     c.written.set(object, { offset, data: e.data });
@@ -2399,6 +2427,7 @@ async function preferCheck(c) {
     c.vars.EnableSegmentWrite = alt.autoSegmentWrite;
     c.work = null;
     c.swapped = true;
+    c.preferSwapped = true;
     c.issues.push({ code: 'preferPartialProcedure' });
   }
 }
@@ -2525,7 +2554,7 @@ function objectKnownWhole(c, e, filled) {
   return s.placeholder?.kind === 'tableData';
 }
 
-function knownDiff(c, object, before, e, why = null) {
+export function knownDiff(c, object, before, e, why = null) {
   const data = e.data;
   const blocks = (c.loadedImage?.blocks ?? []).filter((b) => b && b.obj === object && b.space !== 'mem' && b.data?.length > 0);
   if (!blocks.length) { if (why) why.reason = c.loadedImage ? 'noObject' : 'noStand'; return null; }
@@ -2552,6 +2581,7 @@ function knownDiff(c, object, before, e, why = null) {
   const param = seg?.paramOctets && seg.paramOctets.length >= data.length ? seg.paramOctets : null;
   const same = (i) => val[i] === data[i];
   const chunk = Math.max(1, c.session.limits().write.memx > c.session.limits().write.mem ? c.session.limits().write.memx : c.session.limits().write.mem);
+  const minGap = minFillRun(c.session.maxApdu?.() ?? 15);
   const spans = [];
   for (const [from, to] of e.runs ?? [[0, data.length]]) {
     for (let at = Math.floor(from / chunk) * chunk; at < to; at += chunk) {
@@ -2561,7 +2591,11 @@ function knownDiff(c, object, before, e, why = null) {
       let last = -1;
       for (let i = a; i < b; i++) {
         if (same(i)) continue;
-        if (!param || param[i]) { if (first < 0) first = i; last = i; } else if (first >= 0) { spans.push([first, last + 1]); first = -1; }
+        if (!param || param[i]) {
+          if (first >= 0 && i - last - 1 >= minGap) { spans.push([first, last + 1]); first = -1; }
+          if (first < 0) first = i;
+          last = i;
+        } else if (first >= 0) { spans.push([first, last + 1]); first = -1; }
       }
       if (first >= 0) spans.push([first, last + 1]);
     }
@@ -2571,6 +2605,43 @@ function knownDiff(c, object, before, e, why = null) {
   const exact = data.every((x, i) => written[i] === 1 || same(i));
   return { spans, exact };
 }
+function noteLoadWay(c, e, object, way, fields = {}) {
+  try {
+    const list = (x) => (Array.isArray(x) && x.length ? x.map((y) => `${Number.isFinite(y.size) ? y.size.toString(16).toUpperCase() : '-'}:${Number(y.crc).toString(16).toUpperCase().padStart(4, '0')}`).join(',') : null);
+    const before = c.mcbBefore.get(object);
+    const sums = c.loadedImage?.checkSums?.find((x) => x.obj === object)?.entries;
+    const extra = { ...fields };
+    if (way === 'full' || way === 'diff' || way === 'params') { extra.expected = list(sums); extra.found = list(before?.entries); extra.lsm = before?.state ?? null; }
+    c.issues.push({ code: 'loadWay', index: e.index, object, way, size: e.data.length, alloc: c.allocSize?.get(object) ?? null, ...extra });
+  } catch { }
+}
+function partFullReason(c, filled, offset, before, may, o, s, why1) {
+  if (!c.part) return 'notPartial';
+  if (filled) return 'fill';
+  if (offset !== 0) return 'offset';
+  if (!before) return c.loadedImage ? 'noMcbBefore' : 'noStand';
+  if (before.state !== LSM.loaded) return 'lsmNotLoaded';
+  if (!may) return !o.differential ? 'noDifferential' : s.dataFrom !== 'image' ? 'notImageData' : s.placeholder !== undefined ? 'table' : 'baseMoved';
+  return why1.reason ?? 'unknown';
+}
+
+export function paramSpansOf(c, object, e) {
+  const data = e.data;
+  const segments = Array.isArray(c.planArgs?.image) ? c.planArgs.image : c.planArgs?.image?.segments ?? [];
+  const seg = segments.find((x) => x.kind === 'RelativeSegment' && x.lsm === object && x.bytes && (x.offset ?? 0) === 0);
+  const param = seg?.paramOctets && seg.paramOctets.length >= data.length ? seg.paramOctets : null;
+  if (!param) return null;
+  const spans = [];
+  for (const [from, to] of e.runs ?? [[0, data.length]]) {
+    let first = -1;
+    for (let i = from; i < to; i++) {
+      if (param[i]) { if (first < 0) first = i; } else if (first >= 0) { spans.push([first, i]); first = -1; }
+    }
+    if (first >= 0) spans.push([first, to]);
+  }
+  return spans;
+}
+
 async function writeKnownDiff(c, e, base, spans, o) {
   if (!spans.length) { c.skipped++; return 0; }
   await writeData(c, { ...e, runs: spans }, base, e.data, { verify: verifyOf(c, e.step), space: null, emit: o.emit, noDiff: true });
@@ -2585,10 +2656,35 @@ async function rewriteKoTable(c, object) {
   for (const x of list) await HANDLERS[x.op](c, x, c.handlerOpts);
 }
 
-function openKnxKoObjects(steps) {
+function koDiffObjects(steps, prefer = false) {
   const out = new Set();
-  for (const s of steps ?? []) if (s?.inserted === 'openknxKoImage' && s.op === 'LoadImageProp' && Number.isInteger(s.object?.index ?? s.ObjIdx)) out.add(s.object?.index ?? s.ObjIdx);
+  const table = (steps ?? []).some((s) => s?.placeholder?.kind === 'tableData' && s.placeholder.table === 'groupObject');
+  for (const s of steps ?? []) {
+    if (s?.op !== 'LoadImageProp' || s.PropId !== PID.mcb) continue;
+    const i = s.object?.index ?? s.ObjIdx;
+    if (Number.isInteger(i) && (s.inserted === 'openknxKoImage' || (i === 3 && table && !prefer))) out.add(i);
+  }
   return out;
+}
+
+function koForeignObjects(steps, prefer = false) {
+  const all = koDiffObjects(steps, prefer);
+  const inserted = new Set((steps ?? []).filter((s) => s?.inserted === 'openknxKoImage' && s.op === 'LoadImageProp').map((s) => s.object?.index ?? s.ObjIdx));
+  return new Set([...all].filter((o) => !inserted.has(o)));
+}
+
+function foreignStampOk(c, object, stamp, length) {
+  const entries = stamp?.entries ?? [];
+  if (entries.length !== 1 || entries[0].size !== length || (entries[0].ctl & 1) !== 0) return false;
+  const val = new Int16Array(length).fill(-1);
+  for (const b of (c.loadedImage?.blocks ?? [])) {
+    if (!b || b.obj !== object || b.space === 'mem' || !b.data?.length) continue;
+    for (let j = 0; j < b.data.length; j++) {
+      const i = (b.offset ?? 0) + j;
+      if (i >= 0 && i < length && (b.mask ? b.mask[j] === 0xff : b.complete !== false)) val[i] = b.data[j];
+    }
+  }
+  return val.every((x) => x >= 0) && crc16Mcb(Uint8Array.from(val)) === entries[0].crc;
 }
 
 function mayDifferential(o, c, step, object) {
