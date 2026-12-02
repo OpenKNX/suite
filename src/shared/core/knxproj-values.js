@@ -4,6 +4,7 @@ import { checkValue, valueWarning } from './upgrade.js';
 import { paramStored, zeroTerminated } from './charset.js';
 import { comKey } from './group-addresses.js';
 import { unpadIds, resolveModelKey } from './id-zeros.js';
+import { colorRepair } from './format.js';
 
 export { unpadIds, resolveModelKey };
 
@@ -35,7 +36,7 @@ export function importValue(type, value) {
   return Number.isFinite(n) ? String(n) : s;
 }
 
-export const exportValue = (type, value) => (type?.kind === 'float' ? etsFloat(value) : String(value ?? ''));
+export const exportValue = (type, value) => (type?.kind === 'float' ? etsFloat(value) : (type?.kind === 'color' ? colorRepair(value) : null) ?? String(value ?? ''));
 
 export function sameParamValue(type, a, b) {
   if (a === b) return true;

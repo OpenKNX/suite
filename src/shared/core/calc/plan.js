@@ -1,4 +1,4 @@
-import { calcJob, sameOutput, acceptValue, outputRangeProblem } from './inline.js';
+import { calcJob, sameOutput, acceptParamValue, outputRangeProblem } from './inline.js';
 import { applyAssigns, assignHistory, setAssignHistory } from '../logic.js';
 
 const INDEX = Symbol('calcIndex');
@@ -123,7 +123,7 @@ export function runDerived(model, values, exec) {
     const res = exec(job);
     if (!Array.isArray(res) || res.length !== job.outRefs.length) continue;
     job.outRefs.forEach((ref, i) => {
-      const nv = acceptValue(res[i]);
+      const nv = acceptParamValue(model, job.outRefs[i], res[i]);
       if (nv === null || sameOutput(model, ref, values[ref], nv)) return;
       values[ref] = nv;
       out.set(ref, nv);
@@ -188,7 +188,7 @@ export function setWithCalcs(model, defaults, entries, exec, { keep = false, see
           if (!Array.isArray(res) || res.length !== job.outRefs.length) { ok = false; break; }
           const outs = [];
           for (let i = 0; i < res.length; i++) {
-            const nv = acceptValue(res[i]);
+            const nv = acceptParamValue(model, job.outRefs[i], res[i]);
             if (nv === null || outputRangeProblem(model, job.outRefs[i], nv)) { ok = false; break; }
             outs.push([job.outRefs[i], nv]);
           }

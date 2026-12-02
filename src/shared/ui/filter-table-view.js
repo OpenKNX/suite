@@ -1,6 +1,7 @@
 import { el } from './dom.js';
 import { t, tn } from './i18n.js';
 import { createColumnTable } from './column-table.js';
+import { highlightText } from './search-highlight.js';
 import { createSearchBox } from './search-box.js';
 import { deviceLabel, deviceAddressText, deviceName, deviceDescriptionText } from '../core/device-label.js';
 import { singleLine } from '../core/format.js';
@@ -93,14 +94,7 @@ export function createFilterTableView(host, props) {
   function pieces(text, field) {
     const s = singleLine(text);
     if (filter.empty || !field) return [s];
-    const out = [];
-    let i = 0;
-    for (const [a, b] of filter.ranges(field, s)) {
-      out.push(s.slice(i, a), el('mark', '', { text: s.slice(a, b) }));
-      i = b;
-    }
-    out.push(s.slice(i));
-    return out;
+    return [highlightText(s, { query: filter, field })];
   }
   function mark(text, column, prefix = '') {
     if (filter.empty) return prefix + singleLine(text);
@@ -134,6 +128,7 @@ export function createFilterTableView(host, props) {
     table = createColumnTable(body, {
       storeKey: 'openknx.cols.filtertable', cls: 'data-table project-devices-table filter-table-grid', columns: FILTER_COLUMNS.filter((c) => !(c.key === 'parked' && result.ets6)).map((c) => ({ ...c, title: t(c.title), ...(c.tip && { tip: t(c.tip) }) })),
       items, fitCells: true, defaultSort: { key: 'address', dir: 1 }, onChange: render,
+      search: filter.empty ? null : { query: filter, fields: {} },
       value: (r, k) => (k === 'address' ? r.number : String(r[k] ?? '').toLocaleLowerCase('de')),
       row: (r) => ({ tr: el('tr', r.isParked ? 'is-parked' : '', { 'data-ga': r.id ?? `#${r.number}` }), cells: { address: mark(r.address, 'address'), name: mark(r.name, 'name'), main: mark(r.mainName, 'main', r.mainPrefix), middle: mark(r.middleName, 'middle', r.middlePrefix), reason: r.reason, devices: devicesCell(r.deviceItems), parked: r.parked } }),
     });

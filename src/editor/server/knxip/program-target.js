@@ -58,7 +58,7 @@ const maskNumberOf = (text) => {
   return m ? Number.parseInt(m[1], 16) : null;
 };
 
-export async function buildProgramTargets({ projects, project, devices, kind, mode = 'button', oldIas = null, official = null, local: localArg = null }) {
+export async function buildProgramTargets({ projects, project, devices, kind, mode = 'button', oldIas = null, official = null, local: localArg = null, tablesAllDevices = false }) {
   if (!Array.isArray(devices) || !devices.length || devices.length > 500 || devices.some((d) => typeof d !== 'string')) throw new ProgramError('invalidDevices');
   if (new Set(devices).size !== devices.length) throw new ProgramError('invalidDevices', { reason: 'duplicate' });
   if (!['button', 'serial', 'overwrite'].includes(mode)) throw new ProgramError('invalidMode', { mode });
@@ -183,7 +183,7 @@ export async function buildProgramTargets({ projects, project, devices, kind, mo
             if (img?.loadedImage) loadedImage = { blocks: parseLoadedImage(img.loadedImage, inflateRaw).map((b) => ({ obj: b.obj, offset: b.offset, space: b.space, data: b.data, mask: b.mask, complete: blockIsComplete(b) })), checkSums: img.checkSums ? parseCheckSums(img.checkSums) : [] };
           } catch { loadedImage = null; }
         }
-        const input = { loadedImage, model: x.model, device: x.device, tree: x.tree, values: x.values, loaded: x.loaded, charset: x.charset ?? undefined, master: masterText ? parsedMaster(masterText) : null, filterProject: x.filterProject, ipMulticast: x.ipMulticast, secureState: x.secure, rfRoute: rfRouteOf(x, local) };
+        const input = { loadedImage, model: x.model, device: x.device, tree: x.tree, values: x.values, loaded: x.loaded, charset: x.charset ?? undefined, master: masterText ? parsedMaster(masterText) : null, filterProject: x.filterProject, ipMulticast: x.ipMulticast, secureState: x.secure, rfRoute: rfRouteOf(x, local), tablesAllDevices: tablesAllDevices === true };
         base.plan = planDeviceProgram({ kind, ...input, preferPartial: prefer });
         if (base.plan?.rf?.rf === true) base.local = local;
         if (base.plan?.rf?.rf === true) { const c = withCouplerSecure(base.plan.rf); if (c.couplerSecure) base.rfCouplerSecure = c.couplerSecure; }

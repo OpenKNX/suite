@@ -1,8 +1,11 @@
 import { parseXml, child, writeXml } from '../xml.js';
 import { schemaOfXml, bumpNamespace, setToolHead } from '../schema.js';
 import { emptyReport } from './step20to21.js';
+import { collapseBlankElements } from './collapse.js';
 
 const walk = (e, fn) => { fn(e); for (const c of e.children) walk(c, fn); };
+
+export { collapseBlankElements };
 
 export function bump21to22(text, ctx = {}) {
   if (schemaOfXml(text) !== 21) return { text, changed: false, report: emptyReport() };
@@ -18,6 +21,7 @@ export function bump21to22(text, ctx = {}) {
       out = writeXml(knx).replace(/(?<!\r)\n/g, '\r\n');
     }
   }
+  if (ctx.kind === 'product') out = collapseBlankElements(out);
   out = bumpNamespace(out, 22);
   if (ctx.options?.head) out = setToolHead(out, ctx.options.head);
   return { text: out, changed: true, report };

@@ -1,28 +1,50 @@
 import { parseXml, child, writeXml } from '../xml.js';
 import { schemaOfXml, ns, ETS6_HEAD } from '../schema.js';
+import { ConvertError, withApplication } from '../errors.js';
 import { computeProductHash, computeHardware2ProgramHash } from '../hash.js';
+import { collapseBlankElements } from './bump21to22.js';
 
 const LINE_KEEP = ['Id', 'Name', 'Address', 'Comment', 'CompletionStatus', 'Description', 'Puid'];
 const SEGMENT_KIDS = ['DeviceInstance', 'BusAccess', 'AdditionalGroupAddresses'];
 const MT_RF = 'MT-2';
 const RF_ATTRS = ['RFRxCapabilities', 'RFTxCapabilities'];
 
+const EDI_IP_TUNNEL = '{13BEC8E3-969D-4604-83F4-5EBF418E54F6}';
+const EDI_EIBLIB = '{EE530A02-D041-11D4-8B6E-0000E86A80B2}';
+const EDI_USB = '{273A2B65-F373-417D-8AB9-CC4399D6CC12}';
+export function busAccessParameter(edi, parameter) {
+  const old = new Map();
+  for (const piece of String(parameter ?? '').split(';')) {
+    const kv = piece.split('=');
+    if (kv.length === 2) old.set(kv[0].toLowerCase(), kv[1]);
+  }
+  const bool = (key, test) => (old.has(key) ? (test(old.get(key).toLowerCase()) ? 'True' : 'False') : undefined);
+  let fields;
+  switch (String(edi ?? '').toUpperCase()) {
+    case EDI_IP_TUNNEL: fields = [['Type', 'IpTunneling'], ['HostAddress', old.get('ipaddr')], ['IpPort', old.get('port')], ['UseNat', bool('nat', (v) => v === 'on')], ['Name', old.get('name')]]; break;
+    case EDI_EIBLIB: fields = [['Type', 'Eiblib'], ['IpAddress', old.get('server')], ['ConfigPort', old.get('configport')], ['ReadPort', old.get('readport')], ['WritePort', old.get('writeport')], ['UseTcp', bool('protocol', (v) => v === 'tcp')], ['ComPort', old.get('com')], ['Name', old.get('name')]]; break;
+    case EDI_USB: fields = [['Type', 'Usb']]; break;
+    default: return null;
+  }
+  return fields.filter(([, v]) => v !== undefined).map(([k, v]) => `${k}=${v}`).join(';') || null;
+}
+
 const walk = (e, fn) => { fn(e); for (const c of e.children) walk(c, fn); };
 export const emptyReport = () => ({ dropped: [], moved: [], added: [], notes: [] });
 const unchanged = (text) => ({ text, changed: false, report: emptyReport() });
 
-export function recomputeProductHashes(hardwareEl) {
+export function recomputeProductHashes(hardwareEl, { schema = 0 } = {}) {
   let n = 0;
   const products = child(hardwareEl, 'Products')?.children.filter((c) => c.name === 'Product') ?? [];
   for (const p of products) {
     if (p.attrs.Hash === undefined) continue;
-    p.attrs.Hash = computeProductHash(hardwareEl.attrs, p.attrs);
+    p.attrs.Hash = computeProductHash(hardwareEl.attrs, p.attrs, { schema });
     n++;
   }
   return n;
 }
 
-export function recomputeHardware2ProgramHashes(hardwareEl, applicationProgramHashes) {
+export function recomputeHardware2ProgramHashes(hardwareEl, applicationProgramHashes, { schema = 0, strict = false, file = null } = {}) {
   let computed = 0;
   let skipped = 0;
   const h2ps = child(hardwareEl, 'Hardware2Programs')?.children.filter((c) => c.name === 'Hardware2Program') ?? [];
@@ -31,9 +53,15 @@ export function recomputeHardware2ProgramHashes(hardwareEl, applicationProgramHa
     if (h2p.attrs.Hash === undefined) continue;
     const refIds = h2p.children.filter((c) => c.name === 'ApplicationProgramRef').map((r) => r.attrs.RefId);
     const hashes = refIds.map(hashOf);
-    if (!refIds.length || hashes.some((h) => h === undefined)) { skipped++; continue; }
+    if (strict && hashes.some((h) => h === undefined)) {
+      throw new ConvertError('hashInputMissing', `Datei ${file ?? '?'}: Hardware2Program ${h2p.attrs.Id ?? '?'}: ApplicationProgram@Hash der referenzierten Applikation fehlt (Applikation nicht im Aufruf oder ohne Hash).`, { file, hardware2Program: h2p.attrs.Id ?? null, applicationRefs: refIds.filter((r, i) => hashes[i] === undefined) });
+    }
+    if ((!refIds.length && schema === 14) || hashes.some((h) => h === undefined)) { skipped++; continue; }
     const refs = refIds.map((refId, i) => ({ refId, applicationProgramHash: hashes[i] }));
-    h2p.attrs.Hash = computeHardware2ProgramHash(hardwareEl.attrs, h2p.attrs, refs);
+    try { h2p.attrs.Hash = computeHardware2ProgramHash(hardwareEl.attrs, h2p.attrs, refs, { schema }); } catch (e) {
+      if (!(e instanceof ConvertError) || e.details.file !== undefined) throw e;
+      throw withApplication(e, file, e.details.refId);
+    }
     computed++;
   }
   return { computed, skipped };
@@ -48,7 +76,7 @@ export function setRoot(knx, schema, head) {
 }
 
 function projectInfo(text, ctx, head) {
-  const knx = child(parseXml(text), 'KNX');
+  const knx = child(parseXml(text, { normalizeAttrSpace: true }), 'KNX');
   const report = emptyReport();
   setRoot(knx, 21, head);
   const pi = child(child(knx, 'Project'), 'ProjectInformation');
@@ -60,7 +88,7 @@ function projectInfo(text, ctx, head) {
 }
 
 function installation(text, ctx, head) {
-  const knx = child(parseXml(text), 'KNX');
+  const knx = child(parseXml(text, { normalizeAttrSpace: true }), 'KNX');
   const report = emptyReport();
   const state = ctx.state;
   setRoot(knx, 21, head);
@@ -96,39 +124,42 @@ function installation(text, ctx, head) {
       }
     }
   });
+  { const ins = child(child(child(knx, 'Project'), 'Installations'), 'Installation'); if (ins && ins.attrs.DefaultLine !== undefined) { delete ins.attrs.DefaultLine; report.dropped.push({ element: 'Installation', attribute: 'DefaultLine', count: 1 }); } }
+  walk(knx, (e) => {
+    const std = e.name === 'Area' ? 'Neuer Bereich' : e.name === 'Line' ? 'Neue Linie' : null;
+    if (std && e.attrs.Name === std) { delete e.attrs.Name; report.dropped.push({ element: e.name, attribute: 'Name', count: 1 }); stdRemoved++; }
+  });
   if (stdRemoved) report.notes.push({ code: 'ets5DefaultNameRemoved', params: { count: stdRemoved } });
-  const cut = (elName, attr, code) => {
-    let n = 0;
-    walk(knx, (e) => { if (e.name === elName && e.attrs[attr] !== undefined) { delete e.attrs[attr]; n++; } });
-    if (n) {
-      report.dropped.push({ element: elName, attribute: attr, count: n });
-      report.notes.push({ code, params: { count: n } });
-    }
-  };
-  cut('BinaryData', 'AutoCopy', 'binaryDataAutoCopyUnmapped');
-  cut('BusAccess', 'Edi', 'busAccessEdiUnmapped');
-  const koText = new Map();
-  let koEntries = 0;
+  let autoCopyLeft = 0;
   walk(knx, (e) => {
     if (e.name !== 'DeviceInstance') return;
-    const box = e.children.find((c) => c.name === 'ComObjectInstanceRefs');
-    if (!box) return;
-    let touched = false;
-    const dropped = new Set();
-    for (const c of box.children) {
-      if (c.name !== 'ComObjectInstanceRef') continue;
-      let n = 0;
-      for (const a of ['Text', 'FunctionText']) if (c.attrs[a] !== undefined) { delete c.attrs[a]; koText.set(a, (koText.get(a) ?? 0) + 1); n++; }
-      if (!n) continue;
-      touched = true;
-      if (!c.children.length && Object.keys(c.attrs).every((k) => k === 'RefId')) dropped.add(c);
+    const box = e.children.find((c) => c.name === 'BinaryData');
+    for (const bd of box?.children ?? []) {
+      if (bd.name !== 'BinaryData' || bd.attrs.AutoCopy === undefined) continue;
+      const attrs = {};
+      for (const [k, v] of Object.entries(bd.attrs)) { if (k !== 'AutoCopy') attrs[k] = v; else if (v !== '') attrs.DoNotCopy = v; }
+      bd.attrs = attrs;
+      report.moved.push({ attribute: 'BinaryData@AutoCopy', count: 1 });
     }
-    koEntries += dropped.size;
-    box.children = box.children.filter((c) => !dropped.has(c));
-    if (touched && !box.children.length && !Object.keys(box.attrs).length) { e.children.splice(e.children.indexOf(box), 1); koEntries++; }
   });
-  for (const [attribute, count] of koText) report.dropped.push({ element: 'ComObjectInstanceRef', attribute, count });
-  if (koText.size) report.notes.push({ code: 'comInstanceTextRemoved', params: { count: [...koText.values()].reduce((a, b) => a + b, 0), entries: koEntries } });
+  walk(knx, (e) => { if (e.name === 'BinaryData' && e.attrs.AutoCopy !== undefined) { delete e.attrs.AutoCopy; autoCopyLeft++; } });
+  if (autoCopyLeft) report.dropped.push({ element: 'BinaryData', attribute: 'AutoCopy', count: autoCopyLeft });
+  let baMapped = 0;
+  let baRemoved = 0;
+  walk(knx, (e) => {
+    if (!e.children.some((c) => c.name === 'BusAccess')) return;
+    e.children = e.children.filter((c) => {
+      if (c.name !== 'BusAccess') return true;
+      const p = e.name === 'Installation' ? null : busAccessParameter(c.attrs.Edi, c.attrs.Parameter);
+      if (!p) { baRemoved++; return false; }
+      delete c.attrs.Edi;
+      c.attrs.Parameter = p;
+      baMapped++;
+      return true;
+    });
+  });
+  if (baMapped) report.moved.push({ attribute: 'BusAccess@Parameter', count: baMapped });
+  if (baRemoved) report.dropped.push({ element: 'BusAccess', attribute: '', count: baRemoved });
   let segments = 0;
   for (const line of lineEls) {
     const lineKids = line.children;
@@ -171,7 +202,7 @@ function project(text, ctx) {
 function product(text, ctx = {}) {
   if (schemaOfXml(text) !== 20) return unchanged(text);
   const head = ctx.options?.head === undefined ? ETS6_HEAD : ctx.options.head;
-  const knx = child(parseXml(text), 'KNX');
+  const knx = child(parseXml(text, { normalizeAttrSpace: true }), 'KNX');
   const report = emptyReport();
   const droppedN = new Map();
   const movedN = new Map();
@@ -200,7 +231,7 @@ function product(text, ctx = {}) {
         }
       }
       hashComputed += recomputeProductHashes(e);
-      const h2p = recomputeHardware2ProgramHashes(e, ctx.applicationProgramHashes);
+      const h2p = recomputeHardware2ProgramHashes(e, ctx.applicationProgramHashes, { strict: ctx.requireHashes === true, file: ctx.name });
       h2pComputed += h2p.computed;
       h2pSkipped += h2p.skipped;
     }
@@ -210,7 +241,7 @@ function product(text, ctx = {}) {
   if (hashComputed) report.notes.push({ code: 'productHashComputed', params: { count: hashComputed } });
   if (h2pComputed) report.notes.push({ code: 'hardware2ProgramHashComputed', params: { count: h2pComputed } });
   if (h2pSkipped) report.notes.push({ code: 'hardware2ProgramHashSkipped', params: { count: h2pSkipped } });
-  return { text: writeXml(knx).replace(/(?<!\r)\n/g, '\r\n'), changed: true, report };
+  return { text: collapseBlankElements(writeXml(knx).replace(/(?<!\r)\n/g, '\r\n')), changed: true, report };
 }
 
 export const step20to21 = { id: 'step20to21', from: 20, to: 21, project, product };

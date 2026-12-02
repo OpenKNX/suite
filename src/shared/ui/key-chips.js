@@ -9,13 +9,13 @@ const mk = (doc, cls, text) => {
   return n;
 };
 
-export function appendOperation(doc, parent, { keys, gesture, sep = ' + ' }) {
+export function appendOperation(doc, parent, { keys, gesture, sep = ' + ', icon = true }) {
   if (keys) parent.append(mk(doc, 'tip-keychip', formatShortcut(keys)));
   if (keys && gesture) parent.append(doc.createTextNode(sep));
   if (gesture) {
     const chip = mk(doc, 'tip-keychip tip-gesture');
-    const icon = gestureIcon(gesture);
-    if (icon) chip.append(mk(doc, `mdi ${icon}`));
+    const ic = icon && gestureIcon(gesture);
+    if (ic) chip.append(mk(doc, `mdi ${ic}`));
     chip.append(doc.createTextNode(formatGesture(gesture)));
     parent.append(chip);
   }

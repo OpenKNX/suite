@@ -72,6 +72,23 @@ function logIssues(action, item, ctx) {
   }
 }
 
+function logProcedureHead(action, spec, plan, kind, offer) {
+  if (!action?.note) return;
+  try {
+    action.note('procedure', { device: spec.address ?? null, kind, style: plan.style ?? null, requested: plan.fallback?.requested ?? (kind === 'full' ? 'all' : plan.sub ?? null), sub: plan.sub ?? null, procedure: plan.procedure ?? null,
+      part: plan.part ?? null, fallback: plan.fallback?.reason ?? null, derived: plan.derived?.reason ?? null, prefer: plan.preferPartial ? 1 : null, steps: plan.steps?.length ?? 0, first: plan.steps?.[0]?.op ?? null, apdu: offer ?? null,
+      fragments: Array.isArray(plan.fragments) ? plan.fragments.length : null, plain: Array.isArray(plan.fragments) ? plan.fragments.filter((m) => m === null).length : null,
+      merges: Array.isArray(plan.fragments) && plan.fragments.some((m) => m !== null) ? plan.fragments.filter((m) => m !== null).join(',') : null,
+      planIssues: [...new Set((plan.issues ?? []).map((i) => i?.code).filter(Boolean))].join(',') || null });
+  } catch { }
+}
+function logProcedureSteps(action, spec, e) {
+  if (!action?.note) return;
+  for (const x of e.steps ?? []) {
+    try { action.note('procedure-step', { device: spec.address ?? null, phase: e.phase, ...x }); } catch { }
+  }
+}
+
 export { isCouplerItem, couplersFirst };
 
 const APDU_RETRY = new Set(['noReply', 'refused', 'connectionClosed']);
@@ -357,7 +374,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
           if (back) spec.plan = { ...spec.replanFull(), fallback: back };
           spec.deviceCheck = null;
         }
-        const plan = spec.plan;
+        let plan = spec.plan;
         collectIssues(ctx, plan.issues);
         item.sub = plan.sub;
         item.fallback = plan.fallback;
@@ -419,22 +436,37 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
           } catch (e) { await rs.close().catch(() => {}); throw e; }
           return rs;
         };
+        let fullPlan = null;
+        const fullOf = () => (fullPlan ??= { ...spec.replanFull(), fallback: { requested: 'partial', used: 'all', reason: 'stampMismatch' } });
+        const toFullPlan = () => {
+          if (!fullPlan) return;
+          spec.plan = fullPlan;
+          plan = fullPlan;
+          item.sub = fullPlan.sub;
+          item.fallback = fullPlan.fallback;
+        };
+        const ranFull = (x) => x?.partialToFull === true || (x?.issues ?? []).some((i) => i?.code === 'partialToFull');
         for (;;) {
           const hook = secure ? ss.bind({ src: link.ia, key: new Uint8Array(16) }) : null;
           const session = createDeviceSession({ link, ia, own: link.ia, timing: sessionTiming, maxApdu: T.apdu ?? APDU_STD, repeats: 3, ...(hook ? { secure: hook } : {}) });
           const secureRun = secure ? { commissioning: secure.commissioning, own: link.ia, ia, ss, hook, keys: secure.keys, tables: secure.tables, proxyKeys: secure.proxyKeys, ipSecure: secure.ipSecure, stamp: () => etsSequence(T.secureNow?.()), onSecure: secure.onSecure, syncMs: T.secureSyncMs, syncGapMs: T.secureSyncGapMs, toJSON: () => '[secure]' } : null;
           try {
+            logProcedureHead(ctx.action, spec, plan, meta.kind, offer);
             const r = await runProcedure(plan.steps, session, {
               secureRun, deviceApdu: deviceApduOf(meta.project, ia), apduRetryPossible: !fellBack, ...(fastMode ? { beforeConnect: fastMode } : {}),
               image: plan.image, tables: plan.tables, values: plan.runValues, expect: plan.expect, signal, part: plan.part ?? null, readDiff: plan.readDiff === true, loadedImage: plan.loadedImage ?? null, timing: T.run,
+              tablePolicy: plan.tablePolicy ?? null,
+              toFull: plan.part && typeof spec.replanFull === 'function' ? () => { const f = fullOf(); return { steps: f.steps, image: f.image, tables: f.tables, values: f.runValues, part: f.part ?? null }; } : null,
               prefer: plan.preferPartial && spec.preferCheck ? { check: (s, report) => checkDeviceForPartial({ session: s, check: spec.preferCheck, signal, report }), loadedImage: plan.preferImage ?? null, steps: plan.preferSteps ?? null, part: plan.preferPart ?? null } : null, wayApdu: offer,
               progress: (e) => {
                 item.bytes = e.bytes;
                 item.work = e.work;
                 if (e.kind === 'step') item.step = { index: e.index, count: e.count, op: e.op, state: e.state };
+                else if (e.kind === 'procedure') logProcedureSteps(ctx.action, spec, e);
               },
             });
             collectIssues(ctx, r.issues);
+            if (ranFull(r) && (!r.aborted || r.wrote === true || r.unloaded === true)) toFullPlan();
             if (secure && plan.ipSecure && !r.aborted) { try { secure.onSecure({ kind: 'ipSecure' }); } catch { } }
             let relinked = null;
             if (r.restartPending && !r.aborted) {
@@ -506,6 +538,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
               else if (e.unloaded === true) deviceUnloaded = (deviceUnloaded ?? true) && e.deviceUnloaded === true;
             }
             collectIssues(ctx, e?.issues);
+            if (ranFull(e) && (e.wrote === true || e.unloaded === true)) toFullPlan();
             const used = session.maxApdu();
             item.apdu = { ...item.apdu, used };
             const afterRestart = e instanceof LoadRunError && (e.restarted === true || APDU_NO_RETRY_OPS.has(e.op));

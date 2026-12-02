@@ -8,13 +8,13 @@ import { createSendQueue, createTlConnection, createSlots, noteResponse } from '
 import { SCAN_TRANSPORT_TIMING, DEVICE_ACK_MS } from './scan-transport-timing.js';
 import { createReadCache, readDevice } from './line-scan-device.js';
 import { PID_PROGMODE, PID_LOAD_STATE_CONTROL, PID_RUN_STATE_CONTROL, PROG_MODE_ADDRESS, COUPLER_MEMORY, COUPLER_MASKS, NO_PROPERTIES, BCU2, LOAD_STATES, RUN_STATES,
-  progModeAccess, progModeRead, parseProgramVersion, parseMemoryApplication } from './line-scan-masks.js';
+  progModeAccess, switchProgModeAccess, progModeRead, parseProgramVersion, parseMemoryApplication } from './line-scan-masks.js';
 import { applicationKey, applicationText, matchApplication, matchByMask, projectAppKey, parseProjectApp } from './line-scan-catalog.js';
 
 export const SCAN_TIMING = { ...SCAN_TRANSPORT_TIMING, pauseMs: 100, collectMs: 9000, replyMs: 1500, tickMs: 250, graceMs: 300, lateMs: 80, progMs: 2500, probeReplyMs: 700, ddGapMs: 60, ddLateMs: 3500, parallel: 4, holdMs: 3000 };
 const DEVICE_COUNT = 256;
 
-export { PID_PROGMODE, PID_LOAD_STATE_CONTROL, PID_RUN_STATE_CONTROL, PROG_MODE_ADDRESS, COUPLER_MEMORY, COUPLER_MASKS, NO_PROPERTIES, BCU2, LOAD_STATES, RUN_STATES, progModeAccess, progModeRead, parseProgramVersion, parseMemoryApplication };
+export { PID_PROGMODE, PID_LOAD_STATE_CONTROL, PID_RUN_STATE_CONTROL, PROG_MODE_ADDRESS, COUPLER_MEMORY, COUPLER_MASKS, NO_PROPERTIES, BCU2, LOAD_STATES, RUN_STATES, progModeAccess, switchProgModeAccess, progModeRead, parseProgramVersion, parseMemoryApplication };
 export { MEM_READ_MAX, MEMX_READ_MAX, APCI_MEMX_READ, buildLData, linkFrames, parseLData, classify };
 
 export function isReadOnlyFrame(cemi) {

@@ -1,4 +1,4 @@
-import { parseLData, classify, progModeAccess, PID_PROGMODE, PROG_MODE_ADDRESS } from './line-scan.js';
+import { parseLData, classify, switchProgModeAccess, PID_PROGMODE, PROG_MODE_ADDRESS } from './line-scan.js';
 import { abortError, defaultSleep } from './abort.js';
 import { hex } from './hex.js';
 import { readLimits, writeLimits, normalizeApdu, APDU_STD, SECURE_APDU_OVERHEAD } from './apdu.js';
@@ -600,9 +600,11 @@ export function createDeviceSession({ link, ia, own = link?.ia, timing = {}, max
   return api;
 }
 
-export async function readProgMode(session, access) {
+const maskHex = (mask) => (mask === null || mask === undefined ? '' : mask.toString(16).toUpperCase().padStart(4, '0'));
+
+export async function readProgMode(session, access, mask = null) {
   const data = access === 'property' ? await session.readProp(PID_PROGMODE, 0) : await session.readMem(PROG_MODE_ADDRESS, 1);
-  if (!data?.length) throw new ProgModeError('unsupported', access);
+  if (!data?.length) throw new ProgModeError('unsupported', maskHex(mask));
   return { on: !!(data[0] & 1), raw: data[0] };
 }
 
@@ -616,11 +618,8 @@ export async function writeProgMode(session, access, lit, current) {
   await session.writeMem(PROG_MODE_ADDRESS, [current.raw ^ 0x81]);
 }
 
-const ETS_PROG_MEMORY = new Set([0x0700, 0x0705, 0x2705, 0x5705]);
-export const unloadProgModeAccess = (mask) => (ETS_PROG_MEMORY.has(mask) ? 'memory' : progModeAccess(mask));
-
 export async function switchProgModeOff(session, mask) {
-  const access = unloadProgModeAccess(mask);
+  const access = switchProgModeAccess(mask);
   if (!access) return { off: false, wrote: false, access: null, reason: 'unsupported' };
   try {
     if (access === 'property') {
@@ -628,10 +627,10 @@ export async function switchProgModeOff(session, mask) {
       if (!reply?.length) throw new ProgModeError('refused');
       return { off: true, wrote: true, access };
     }
-    const cur = await readProgMode(session, access);
+    const cur = await readProgMode(session, access, mask);
     if (!cur.on) return { off: true, wrote: false, access };
     await writeProgMode(session, access, false, cur);
-    const back = await readProgMode(session, access);
+    const back = await readProgMode(session, access, mask);
     return back.on ? { off: false, wrote: true, access, reason: 'verify' } : { off: true, wrote: true, access };
   } catch (e) {
     if (e instanceof ProgModeError) return { off: false, wrote: false, access, reason: e.code };
@@ -665,19 +664,19 @@ export async function blinkProgMode({ ia, link, signal = null, timing = {}, slee
     session = await open();
     await session.open();
     mask = await session.deviceDescriptor();
-    access = progModeAccess(mask);
-    if (!access) throw new ProgModeError('unsupported', mask === null ? '' : mask.toString(16).toUpperCase().padStart(4, '0'));
-    original = (await readProgMode(session, access)).on;
+    access = switchProgModeAccess(mask);
+    if (!access) throw new ProgModeError('unsupported', maskHex(mask));
+    original = (await readProgMode(session, access, mask)).on;
     state({ phase: 'blinking', lit: original });
     let lit = !original;
     let first = true;
     while (!signal?.aborted) {
-      const current = await readProgMode(session, access);
+      const current = await readProgMode(session, access, mask);
       touched = true;
       await writeProgMode(session, access, lit, current);
       if (first) {
         first = false;
-        if ((await readProgMode(session, access)).on !== lit) throw new ProgModeError('verify');
+        if ((await readProgMode(session, access, mask)).on !== lit) throw new ProgModeError('verify');
       }
       state({ phase: 'blinking', lit });
       await sleep(T.halfMs, signal);
@@ -698,10 +697,10 @@ export async function blinkProgMode({ ia, link, signal = null, timing = {}, slee
           session = await open();
           await session.open();
         }
-        const current = await readProgMode(session, access);
+        const current = await readProgMode(session, access, mask);
         if (current.on !== original) {
           await writeProgMode(session, access, original, current);
-          restored = (await readProgMode(session, access)).on === original;
+          restored = (await readProgMode(session, access, mask)).on === original;
         } else restored = true;
       } catch { }
       if (!restored) await sleep(T.restoreWaitMs);
@@ -718,12 +717,12 @@ export async function setProgMode({ ia, link, on, timing = {}, repeats = 1 }) {
   try {
     await session.open();
     const mask = await session.deviceDescriptor();
-    const access = progModeAccess(mask);
-    if (!access) throw new ProgModeError('unsupported', mask === null ? '' : mask.toString(16).toUpperCase().padStart(4, '0'));
-    const current = await readProgMode(session, access);
+    const access = switchProgModeAccess(mask);
+    if (!access) throw new ProgModeError('unsupported', maskHex(mask));
+    const current = await readProgMode(session, access, mask);
     if (current.on !== !!on) {
       await writeProgMode(session, access, !!on, current);
-      if ((await readProgMode(session, access)).on !== !!on) throw new ProgModeError('verify');
+      if ((await readProgMode(session, access, mask)).on !== !!on) throw new ProgModeError('verify');
     }
     return { mask, access, on: !!on };
   } finally {

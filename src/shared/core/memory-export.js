@@ -259,7 +259,7 @@ export function decodeValue(type, bits, size, { charset = DEFAULT_CHARSET, curre
       return b.join('.');
     }
     case 'color': {
-      const b = bitsBytes(bits, size / 8);
+      const b = bitsBytes(bits, size / 8).slice(0, 3);
       if (isHsv(type.space)) b.splice(0, 3, ...hsvToRgb(b[0], b[1], b[2]));
       return b.map((x) => hex(x, 2)).join('');
     }

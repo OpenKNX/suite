@@ -1,3 +1,4 @@
+import { CATALOG_SEARCH } from './catalog-search-fields.js';
 import { N_, createI18n } from '../core/i18n.js';
 import { LOADED_FLAGS, COMPLETION_STATUS } from '../core/project-info.js';
 import { SPACE_TYPES } from '../core/buildings.js';
@@ -165,12 +166,22 @@ const deviceGet = (d, k) => {
 const textField = (key, label) => ({ key, kind: 'text', label, desc: label });
 const NAMED_FIELDS = [textField('name', N_('Name')), textField('beschreibung', N_('Beschreibung')), textField('nummer', N_('Nummer'))];
 const NAMED_OF = { name: 'name', beschreibung: 'description', nummer: 'number' };
-const ENTRY_FIELDS = [textField('hersteller', N_('Hersteller')), textField('name', N_('Name')), textField('bestellnr', N_('Bestellnummer')), textField('medium', N_('Medientyp')),
-  textField('applikation', N_('Applikation')), textField('version', N_('Version')), 
-  textField('verwendet', N_('Verwendet von')), textField('global', N_('Im globalen Katalog'))];
-const ENTRY_OF = { hersteller: 'manufacturer', name: 'name', bestellnr: 'order', medium: 'medium', applikation: 'appName', version: 'version', verwendet: 'used', global: 'global' };
 const namedGet = (d, k) => some(d[NAMED_OF[k]]);
-const entryGet = (d, k) => some(d[ENTRY_OF[k]]);
+const ENTRY_FIELDS = [...CATALOG_SEARCH.products.fields, textField('version', N_('Version')), textField('verwendet', N_('Verwendet von')), textField('global', N_('Im globalen Katalog'))];
+const entryGet = (d, k) => {
+  switch (k) {
+    case 'name': return some(d.name);
+    case 'bestellnr': return some(d.order);
+    case 'hersteller': return some(d.manufacturer);
+    case 'applikation': return some(d.appName);
+    case 'medium': return d.medium ? String(d.medium).split(',') : undefined;
+    case 'datei': return some(d.file);
+    case 'version': return some(d.version);
+    case 'verwendet': return some(d.used);
+    case 'global': return some(d.global);
+    default: return undefined;
+  }
+};
 
 export const SEARCH_SPECS = {
   lines: { fields: LINE_FIELDS, get: lineGet, feldsuche: true },
@@ -178,7 +189,7 @@ export const SEARCH_SPECS = {
   assocs: { fields: ASSOC_FIELDS, get: assocGet, feldsuche: true },
   devices: { fields: DEVICE_FIELDS, get: deviceGet, feldsuche: true },
   spaces: { fields: NAMED_FIELDS, get: namedGet, feldsuche: false },
-  entries: { fields: ENTRY_FIELDS, get: entryGet, feldsuche: false },
+  entries: { fields: ENTRY_FIELDS, get: entryGet, feldsuche: true },
 };
 SEARCH_SPECS.areas = SEARCH_SPECS.lines;
 const SEGMENT_FIELDS = [textField('name', N_('Name')), textField('beschreibung', N_('Beschreibung')), textField('medium', N_('Medientyp')), textField('domaene', N_('Domänenadresse'))];
@@ -208,3 +219,22 @@ export function queryFilter(kind, q) {
 }
 
 export const rowFilter = (kind, text, gaStyle) => queryFilter(kind, compileQuery(text, SEARCH_SPECS[kind].fields, searchOptions(kind, gaStyle)));
+
+const NAMED_COLUMNS = { name: 'name', description: 'beschreibung', number: 'nummer' };
+export const SEARCH_COLUMNS = {
+  lines: { address: 'pa', name: 'name', description: 'beschreibung', medium: 'medium', devices: 'geraete' },
+  segments: { name: 'name', description: 'beschreibung', medium: 'medium', domain: 'domaene' },
+  spaces: NAMED_COLUMNS,
+  funcs: NAMED_COLUMNS,
+  gas: { address: 'ga', name: 'name', description: 'beschreibung', central: 'zentral', dpt: 'dpt', length: 'laenge', count: 'anzahl', last: 'wert', func: 'funktion', part: 'teil' },
+  assocs: { object: 'objekt', device: 'geraet', send: 'senden', dpt: 'dpt', product: 'produkt', app: 'applikation', size: 'laenge', priority: 'prio',
+    gas: { field: 'ga', sep: ', ' }, description: 'beschreibung' },
+  devices: { address: 'pa', room: 'teil', description: 'beschreibung', app: 'applikation', manufacturer: 'hersteller', serial: 'seriennr', order: 'bestellnr', product: 'produkt', name: 'name' },
+  entries: { manufacturer: 'hersteller', name: 'name', order: 'bestellnr', medium: { field: 'medium', sep: ',' }, appName: 'applikation', version: 'version', used: 'verwendet', global: 'global' },
+};
+
+const THEME_KINDS = { adressen: ['gas', 'assocs'], projekt: ['lines', 'devices', 'spaces'], kataloge: ['entries'] };
+export function historyThemeFields(theme, extra = []) {
+  const seen = new Set();
+  return [...(THEME_KINDS[theme] ?? []).flatMap((k) => SEARCH_SPECS[k].fields), ...extra].filter((f) => !seen.has(f.key) && seen.add(f.key));
+}

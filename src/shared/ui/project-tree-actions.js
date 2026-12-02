@@ -73,6 +73,13 @@ export function createProjectTreeActions(sh) {
     if (!retarget(d, (s) => was[sels.indexOf(s)] === true, () => res.to)) { renderWindow(d); ctx.renderProps(); }
   }
 
+  async function renameGasHere(x, ids) {
+    const d = rootOf(x);
+    await G.renameMany(x, ids);
+    renderWindow(d);
+    ctx.renderProps();
+  }
+
   async function changeGaStyle(x, style) {
     const d = rootOf(x);
     const changed = await G.changeStyle(d, style);
@@ -265,6 +272,8 @@ export function createProjectTreeActions(sh) {
   async function toGlobal(x, ids) {
     const d = rootOf(x);
     if (!ids.length) { setStatus(t('Nichts übernommen.')); return; }
+    if (!(await ask(t('Produkte im Projekt sind in der Regel gegenüber dem Original verändert, z. B. durch Schema-Upgrades der ETS. Für den globalen Katalog besser immer die Original-Datei des Herstellers (.knxprod) importieren.'),
+      { title: t('In den globalen Katalog übernehmen?'), kind: 'warning', icon: 'alert-outline', buttons: [{ label: t('Trotzdem übernehmen'), value: true }, { label: t('Abbrechen'), value: false, primary: true }] }))) { setStatus(t('Nichts übernommen.')); return; }
     const entries = ids.map((pid) => d.catalog.find((c) => c.id === pid));
     const labels = entries.map((e, i) => e?.items?.[0]?.name ?? e?.apps?.[0]?.name ?? e?.file ?? ids[i]);
     const dlg = createImportDialog(document.body, {
@@ -392,5 +401,5 @@ export function createProjectTreeActions(sh) {
     if (lowerInfo) { savePanes(d); if (!jump && isActive(d.id)) { const h = fullHash(d); if (location.hash !== h) replaceHash(h); d.lastHash = h; } }
   }
 
-  return { moveFree, removeGasHere, removeGaHere, readGaValues, writeGaValues, writeGaPress, writeGaRelease, changeGaStyle, importGas, onGaMenu, onSpaceMenu, onFunctionMenu, collectTrades, moveFunctionHere, toGlobal, dropOnSpaceNode, removeDevice, removeDevices };
+  return { moveFree, removeGasHere, renameGasHere, removeGaHere, readGaValues, writeGaValues, writeGaPress, writeGaRelease, changeGaStyle, importGas, onGaMenu, onSpaceMenu, onFunctionMenu, collectTrades, moveFunctionHere, toGlobal, dropOnSpaceNode, removeDevice, removeDevices };
 }

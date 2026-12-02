@@ -240,23 +240,21 @@ export function createProjectBuildings(deps) {
 
   async function addSpaces(d, type, parent = null) {
     const room = type === 'room';
-    const v = await deps.askAdd({ title: addText(type), sub: t('nach „{target}“', { target: parent ? spaceNameOf(d, parent) : d.project.name ?? '' }), max: 99,
-      ...(room && { usages: usageOptions(d.project, { viewer: readonly }) }), rows: [{ count: 1, name: '', ...(room && { usage: '' }) }] });
+    const v = await deps.askAdd({ title: addText(type), under: t('unter „{target}“', { target: parent ? spaceNameOf(d, parent) : d.project.name ?? '' }), placeholder: t(spaceType(type)?.defaultName ?? N_('Ort')),
+      ...(room && { usages: usageOptions(d.project, { viewer: readonly }) }), rows: [{ name: '', ...(room && { usage: '' }) }] });
     if (!v) return null;
     let last = null;
     let made = 0;
-    const total = v.rows.reduce((n, r) => n + r.count, 0);
-    const first = v.rows.find((r) => r.count > 0);
+    const total = v.rows.length;
+    const first = v.rows[0];
     try {
       await projectOp(api, {
         label: total === 1 && first?.name ? L(UNDO_ADDED, { type: typeLabel(type), name: first.name }) : total === 1 ? L(N_('{type} angelegt'), { type: typeLabel(type) }) : L(UNDO_ADDED_MANY, { n: total }),
         jump: created('space', { view: 'buildings', ...(parent && { parent: stepSel.space(parent) }) }),
       }, async () => {
         for (const r of v.rows) {
-          for (let i = 0; i < r.count; i++) {
-            last = await api.projects.buildings.addSpace(d.id, { parent, type, ...(r.name && { name: r.name }), ...(room && r.usage && { usage: r.usage }) });
-            made++;
-          }
+          last = await api.projects.buildings.addSpace(d.id, { parent, type, ...(r.name && { name: r.name }), ...(room && r.usage && { usage: r.usage }) });
+          made++;
         }
       });
     } catch (e) { setStatus(e.message, e); }

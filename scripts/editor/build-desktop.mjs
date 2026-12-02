@@ -72,17 +72,26 @@ export function stagePayload({ payload = PAYLOAD } = {}) {
   return { payload };
 }
 
+export async function stageProbeWorker({ payload = PAYLOAD } = {}) {
+  const { bundleProbeWorker, PROBE_WORKER_NAME } = await import('../shared/build.js');
+  fs.mkdirSync(payload, { recursive: true });
+  await bundleProbeWorker(path.join(payload, PROBE_WORKER_NAME));
+  return { payload };
+}
+
 export async function buildDesktopApp({ stage = STAGE, payload = PAYLOAD, icon = true, buildTime = null, stamp = null } = {}) {
-  const { buildEditor } = await import('../shared/build.js');
+  const { buildEditor, PROBE_WORKER_NAME } = await import('../shared/build.js');
   const editor = await buildEditor({ out: stage, date: stamp ? new Date(stamp.iso) : undefined });
   const version = stamp ? stamp.version : editor.version;
   fs.rmSync(path.join(stage, 'server.mjs'), { force: true });
+  fs.rmSync(path.join(stage, PROBE_WORKER_NAME), { force: true });
   const main = await bundleMain(version, buildTime);
   fs.writeFileSync(path.join(stage, 'main.mjs'), main.js);
   fs.writeFileSync(path.join(stage, 'THIRD-PARTY-LICENSES.txt'), main.legal);
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   fs.writeFileSync(path.join(stage, 'package.json'), `${JSON.stringify(appPackage(pkg, stamp ? stamp.semver : pkg.version), null, 2)}\n`);
   stagePayload({ payload });
+  await stageProbeWorker({ payload });
   if (icon) await renderIcons();
   return { stage, payload, version };
 }

@@ -128,6 +128,21 @@ export function tunnelAddressText(dv, slot) {
 
 export const tunnelAddresses = (tunnels) => (tunnels ?? []).map((t) => t.address).filter((n) => Number.isInteger(n));
 
+export function extraAddressSummary(dv) {
+  const line = dv?.address ? lineOf(dv.address) : null;
+  if (!line) return null;
+  const nums = [...new Set(tunnelsOf(dv).filter((x) => !tunnelIsHost(x)).map((x) => x.address).filter((n) => Number.isInteger(n)))].sort((a, b) => a - b);
+  if (!nums.length) return null;
+  const parts = [];
+  for (let i = 0; i < nums.length;) {
+    let j = i;
+    while (j + 1 < nums.length && nums[j + 1] === nums[j] + 1) j++;
+    parts.push(j > i ? `${line}.${nums[i]}–${line}.${nums[j]}` : `${line}.${nums[i]}`);
+    i = j + 1;
+  }
+  return { count: nums.length, text: parts.join(', ') };
+}
+
 export function tunnelsOf(dv) {
   if (Array.isArray(dv?.tunnels)) return dv.tunnels;
   const nums = dv?.additionalAddresses ?? [];

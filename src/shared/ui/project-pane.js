@@ -18,7 +18,9 @@ import { LOADED_FLAGS } from '../core/project-info.js';
 import { SECURE_SORT } from '../core/device-security.js';
 import { deviceName } from '../core/device-label.js';
 import { singleLine } from '../core/format.js';
-import { SEARCH_SPECS, rowFilter, queryFilter, searchOptions } from './project-search-fields.js';
+import { SEARCH_SPECS, SEARCH_COLUMNS, queryFilter, searchOptions, historyThemeFields } from './project-search-fields.js';
+import { CATALOG_SEARCH } from './catalog-search-fields.js';
+import { compileQuery } from '../core/search-query.js';
 import { formatShortcut } from './keys.js';
 import { multiSelectTip } from './key-chips.js';
 import { setTip } from './tooltip.js';
@@ -97,8 +99,7 @@ export const PANELS = [
   { value: 'buildings', text: NP_('Ansicht', 'Gebäude'), icon: 'domain' },
   { value: 'topology', text: N_('Topologie'), icon: 'sitemap' },
   { value: 'groups', text: N_('Gruppenadressen'), icon: 'view-grid-outline' },
-  { value: 'catalog', text: N_('Projektkatalog'), icon: 'package-variant-closed' },
-  PRODUCTS_PANEL,
+  { value: 'catalog', text: N_('Katalog'), icon: 'book-open-page-variant-outline' },
   ADVANCED_PANEL,
 ];
 export const ENTRY_COLUMNS = [
@@ -114,6 +115,7 @@ export const ENTRY_COLUMNS = [
 ];
 const FUNC_COLUMNS = SPACE_COLUMNS;
 const ENTRIES_TAB = { key: 'entries', label: N_('Projektkatalog'), icon: 'package-variant-closed', own: true };
+const GLOBAL_TAB = { key: 'global', label: N_('Globaler Katalog'), icon: 'book-open-page-variant-outline', own: true };
 
 export const DEVICE_COLUMNS = [
   { key: 'secure', title: N_('Sicherheit'), pinned: true, icon: 'shield' },
@@ -204,19 +206,39 @@ export function createProjectPane(host, props) {
   let entryTable = null;
   const assocMenuCtl = createContextMenu();
   const tableMenuCtl = createContextMenu();
-  const ROW_OPEN = { gas: 'onGaOpen', lines: 'onLineOpen', spaces: 'onSpaceOpen', funcs: 'onFuncOpen', trades: 'onTradeOpen' };
+  const ROW_OPEN = { segments: 'onSegmentOpen', gas: 'onGaOpen', lines: 'onLineOpen', spaces: 'onSpaceOpen', funcs: 'onFuncOpen', trades: 'onTradeOpen' };
   const RO_OPEN = { ...ROW_OPEN, devices: 'onDeviceOpen' };
   function openTableMenu(e, kind, id) {
     if (!p.tableMenu) return;
     let items = p.readonly && kind !== 'gas' ? [] : (p.tableMenu(kind, id) ?? []);
     const opener = id != null ? (p.readonly ? RO_OPEN : ROW_OPEN)[kind] : null;
-    if (p.readonly && !(opener && p[opener]) && !items.length) return;
+    const entryRow = kind === 'entries' && id != null && !!p.onToGlobal;
+    if (p.readonly && !(opener && p[opener]) && !items.length && !entryRow) return;
     e.preventDefault();
     if (!alive) return;
     const openRow = opener && p[opener] && !(kind === 'gas' && gaSel.ids().length > 1) ? () => p[opener](id) : null;
     if (openRow && !items.some((x) => x.action === 'open')) items = [{ action: 'open', icon: 'folder-open-outline', label: t('Öffnen'), shortcut: 'open', gesture: 'dblclick' }, ...(items.length ? [{ separator: true }] : []), ...items];
     else items = items.map((x) => (x.action === 'open' && !x.gesture && id != null ? { ...x, gesture: 'dblclick' } : x));
-    tableMenuCtl.open(items, e.clientX, e.clientY, (action) => { if (!alive) return; if (action === 'open' && openRow) openRow(); else p.onTableMenu?.(kind, id, action); }, { target: e.target });
+    if (kind === 'gas' && id != null && !p.readonly && p.onGaDpt && e.target.closest?.('td.c-dpt') && gaSel.ids().length <= 1) {
+      items = [{ action: 'edit-dpt', icon: 'pencil', label: t('Datentyp bearbeiten'), gesture: 'dblclick' }, ...(items.length ? [{ separator: true }] : []), ...items];
+    }
+    const removeIds = () => { const marked = inRowOrder(entrySel, entryList, 'data-pid'); return marked.length > 1 && marked.includes(id) ? marked : [id]; };
+    if (entryRow) {
+      const why = p.editFrozen ? t('Das Projekt wird in einem anderen Fenster bearbeitet – hier nur lesen.') : removeIds().map((i) => p.entries.find((x) => x.id === i)?.removeReason).find(Boolean);
+      const rows = removeIds().map((i) => p.entries.find((x) => x.id === i)).filter(Boolean);
+      const fresh = rows.filter((x) => !x.inGlobal);
+      items = [...items, ...(items.length ? [{ separator: true }] : []),
+        { action: 'to-global', icon: 'book-arrow-right-outline', label: t('In den globalen Katalog übernehmen'), disabled: !fresh.length, title: !fresh.length ? (rows.length === 1 ? t('Der Eintrag liegt schon im globalen Katalog.') : t('Alle markierten Einträge liegen schon im globalen Katalog.')) : t('Die knxprod der markierten Einträge in den globalen Katalog übernehmen (vorhandene werden übersprungen)') },
+        ...(p.readonly ? [] : [{ separator: true }, { action: 'remove-entry', icon: 'delete-outline', label: t('Entfernen'), shortcut: 'delete', disabled: !!why, title: why || t('Eintrag aus dem Projektkatalog entfernen') }])];
+    }
+    tableMenuCtl.open(items, e.clientX, e.clientY, (action) => {
+      if (!alive) return;
+      if (action === 'edit-dpt') { gaDptEdit = id; renderGas(); }
+      else if (action === 'open' && openRow) openRow();
+      else if (action === 'to-global') { const fresh = removeIds().filter((i) => !p.entries.find((x) => x.id === i)?.inGlobal); if (fresh.length) p.onToGlobal?.(fresh); }
+      else if (action === 'remove-entry') { const ids = removeIds(); if (ids.length > 1 && p.onRemoveEntries) p.onRemoveEntries(ids); else p.onRemoveEntry?.(id); }
+      else p.onTableMenu?.(kind, id, action);
+    }, { target: e.target });
   }
   function wireRowMenu(tr, kind, id, select) {
     tr.addEventListener('contextmenu', (e) => {
@@ -238,10 +260,11 @@ export function createProjectPane(host, props) {
   const select = el('button', 'project-panel-select', { type: 'button', title: t('Panel wählen'), 'aria-label': t('Panel'), 'aria-haspopup': 'menu', 'aria-expanded': 'false' },
     panelIcon, panelLabel, el('span', 'project-panel-chevron mdi mdi-chevron-down'));
   const picker = createToolMenu();
+  const panelKey = () => (p.panel === 'products' ? 'catalog' : p.panel);
   const openPicker = (focus) => picker.open({
-    items: p.panels.map((x) => ({ kind: x.value, label: panelTitle(x), icon: x.icon })), anchor: select, owner: select, selected: p.panel,
+    items: p.panels.map((x) => ({ kind: x.value, label: panelTitle(x), icon: x.icon })), anchor: select, owner: select, selected: panelKey(),
     minWidth: select.getBoundingClientRect().width, cls: 'tool-menu-panels', focus,
-    onPick: (v) => { if (alive && v !== p.panel) p.onPanel?.(v); },
+    onPick: (v) => { if (alive && v !== panelKey()) p.onPanel?.(v); },
   });
   select.addEventListener('click', () => { if (!alive) return; if (picker.isOpen(select)) picker.close(); else openPicker(false); });
   select.addEventListener('keydown', (e) => {
@@ -253,23 +276,21 @@ export function createProjectPane(host, props) {
   const treeHost = el('div', 'project-panel-body');
   const tree = createTopologyTree(treeHost, p.tree ?? {});
   const btn = (icon, text, title) => el('button', 'tool-btn', { type: 'button', title }, el('span', `mdi mdi-${icon}`), el('span', 'tool-btn-text', { text }));
-  const replaceBtn = btn('swap-horizontal', t('Ersetzen'), t('Ersetzen'));
   const removeBtn = btn('delete-outline', t('Entfernen'), t('Entfernen'));
   const cleanupBtn = btn('broom', t('Aufräumen'), t('Alle Einträge entfernen, die kein Gerät verwendet'));
   const globalBtn = btn('book-arrow-right-outline', t('In den globalen Katalog übernehmen'), '');
   const allGlobalBtn = btn('book-multiple-outline', t('Alle in globalen Katalog übernehmen'), '');
-  replaceBtn.dataset.action = 'replace';
   removeBtn.dataset.action = 'remove';
   cleanupBtn.dataset.action = 'cleanup';
   globalBtn.dataset.action = 'to-global';
   allGlobalBtn.dataset.action = 'all-to-global';
-  replaceBtn.addEventListener('click', () => { if (p.entrySel) p.onReplace?.(p.entrySel); });
   removeBtn.addEventListener('click', () => { if (p.entrySel) p.onRemoveEntry?.(p.entrySel); });
   cleanupBtn.addEventListener('click', () => p.onCleanup?.());
   globalBtn.addEventListener('click', () => { const ids = selectedEntries(); if (ids.length) p.onToGlobal?.(ids); });
   allGlobalBtn.addEventListener('click', () => p.onAllToGlobal?.());
-  const catalogTools = el('div', 'project-catalog-tools', {}, replaceBtn, removeBtn, cleanupBtn, globalBtn, allGlobalBtn);
-  [removeBtn.dataset.fitPrio, replaceBtn.dataset.fitPrio, cleanupBtn.dataset.fitPrio, globalBtn.dataset.fitPrio, allGlobalBtn.dataset.fitPrio] = ['4', '3', '2', '1', '0'];
+  const searchBox = el('div', 'search-box', { ...(!p.readonly && { 'data-history': 'prjdevices' }) }, el('input', '', { ...(p.searchId && { id: p.searchId }), type: 'text', placeholder: t('Suchen'), spellcheck: 'false', ...NO_AUTOFILL }));
+  const catalogTools = el('div', 'project-catalog-tools', {}, removeBtn, cleanupBtn, globalBtn, allGlobalBtn, searchBox);
+  [removeBtn.dataset.fitPrio, cleanupBtn.dataset.fitPrio, globalBtn.dataset.fitPrio, allGlobalBtn.dataset.fitPrio] = ['3', '2', '1', '0'];
   const catalogFit = createToolbarFit(catalogTools);
   const selectedEntries = () => entrySel.ids().filter((id) => p.entries.some((e) => e.id === id));
   const entryList = el('div', 'project-devices-list project-catalog-list');
@@ -279,7 +300,7 @@ export function createProjectPane(host, props) {
   const advList = el('div', 'view-nav-list', { role: 'tablist', tabindex: '0', 'aria-orientation': 'vertical', 'aria-label': t('Erweitert') });
   advMenu.append(advList);
   const advSlot = el('div', 'project-pane-advanced', { hidden: true });
-  const advBar = el('div', 'project-devices-bar project-adv-tabbar', { hidden: true });
+  const advBar = el('div', 'project-devices-bar project-adv-tabbar', { role: 'tablist', hidden: true });
   const advPick = (id) => { if (alive && id !== p.advPage) p.onAdvPage?.(id); };
   advList.addEventListener('keydown', (e) => {
     const items = p.advItems ?? [];
@@ -289,20 +310,50 @@ export function createProjectPane(host, props) {
     e.preventDefault();
     advPick(items[Math.max(0, Math.min(items.length - 1, next))].id);
   });
-  const panel = el('aside', 'project-panel', {}, head, treeHost, catTreeSlot, advMenu);
+  const projTreeEl = el('div', 'cat-tree', { role: 'tree' });
+  const projTreeSlot = el('div', 'project-panel-body project-cat-tree', { hidden: '' }, el('div', 'project-cat-tree-body', {}, projTreeEl));
+  let projTree = null;
+  let projTreeAc = null;
+  let projNodeShown = null;
+  const catKey = (path) => (path ? `all/${path}` : 'all');
+  function ensureProjTree() {
+    if (!projTree && p.createCatalogTree) {
+      projTreeAc = new AbortController();
+      projTree = p.createCatalogTree(projTreeEl, { paths: () => p.catPaths ?? [], makerIds: () => p.catMakerIds, signal: projTreeAc.signal,
+        idPrefix: `project-cat-tree-${p.tableScope?.includes('is-lower') ? 'lower' : 'upper'}`,
+        onPick: (key) => { projNodeShown = key; p.onCatNode?.(key === 'all' ? null : key.slice('all/'.length)); } });
+    }
+    return projTree;
+  }
+  function renderProjTree() {
+    if (!ensureProjTree()) return;
+    const want = catKey(p.catNode);
+    if (want !== projNodeShown) projNodeShown = projTree.adopt({ node: want });
+    projTree.render();
+  }
+  const panel = el('aside', 'project-panel', {}, head, treeHost, catTreeSlot, projTreeSlot, advMenu);
 
   const tabsHost = el('span', 'project-devices-tabs');
-  const searchBox = el('div', 'search-box', { ...(!p.readonly && { 'data-history': 'prjdevices' }) }, el('input', '', { ...(p.searchId && { id: p.searchId }), type: 'text', placeholder: t('Suchen'), spellcheck: 'false', ...NO_AUTOFILL }));
-  const bar = el('nav', 'project-devices-bar', { role: 'tablist' }, tabsHost, el('span', 'spacer'), searchBox);
+  const bar = el('nav', 'project-devices-bar', { role: 'tablist' }, tabsHost, el('span', 'spacer'));
   const tabFit = createTabFit(bar);
+  const SEARCH_THEME = { gas: 'adressen', assocs: 'adressen', lines: 'projekt', devices: 'projekt', spaces: 'projekt', entries: 'kataloge' };
+  const themeOf = (kind) => SEARCH_THEME[kind] ?? 'projekt';
+  const themeFieldsOf = (kind) => historyThemeFields(themeOf(kind), themeOf(kind) === 'kataloge' ? CATALOG_SEARCH.products.fields : []);
+  const hasSearch = () => !!activeKind() || (p.panel !== 'products' && p.panel !== 'advanced' && p.panel !== 'catalog' && p.center === 'busif');
   const activeKind = () => (p.panel === 'products' || p.panel === 'advanced' ? null : p.panel === 'catalog' ? 'entries' : SEARCH_SPECS[p.center] ? p.center : null);
   const filters = new Map();
   const filterOf = (kind) => {
     const hit = filters.get(kind);
     if (hit && hit.text === filter && hit.style === p.gaStyle) return hit.fn;
-    const fn = rowFilter(kind, filter, p.gaStyle);
-    filters.set(kind, { text: filter, style: p.gaStyle, fn });
+    const q = compileQuery(filter, SEARCH_SPECS[kind].fields, searchOptions(kind, p.gaStyle));
+    const fn = queryFilter(kind, q);
+    filters.set(kind, { text: filter, style: p.gaStyle, fn, q });
     return fn;
+  };
+  const searchOf = (kind) => {
+    const fn = filterOf(kind);
+    const q = fn ? filters.get(kind).q : null;
+    return q && !q.empty ? { query: q, fields: SEARCH_COLUMNS[kind] } : null;
   };
   const filtered = (kind, items) => { const fn = filterOf(kind); return fn ? items.filter(fn) : items; };
   const built = new Map();
@@ -317,11 +368,14 @@ export function createProjectPane(host, props) {
   };
   const search = createSearchBox(searchBox, {
     history: !p.readonly,
+    theme: themeOf(activeKind()),
+    themeFields: themeFieldsOf(activeKind()),
+    themeWide: activeKind() === 'entries',
     delay: () => searchDelayFor(shownRows()),
     onChange: (v, query) => {
       filter = v;
       const kind = activeKind();
-      if (query && kind) filters.set(kind, { text: v, style: p.gaStyle, fn: queryFilter(kind, query) });
+      if (query && kind) filters.set(kind, { text: v, style: p.gaStyle, fn: queryFilter(kind, query), q: query });
       renderTable(); renderSimples(); renderGas(); renderAssocs(); renderBusif(); renderEntries();
     },
   });
@@ -331,9 +385,9 @@ export function createProjectPane(host, props) {
     const sig = `${kind ?? ''}|${p.gaStyle ?? ''}`;
     if (sig === searchSig) return;
     searchSig = sig;
-    if (!kind) { search.update({ fields: [], gaStyle: p.gaStyle }); return; }
+    if (!kind) { search.update({ theme: themeOf(kind), themeFields: themeFieldsOf(kind), themeWide: false, fields: [], gaStyle: p.gaStyle }); return; }
     const o = searchOptions(kind, p.gaStyle);
-    search.update({ fields: SEARCH_SPECS[kind].fields, gaStyle: p.gaStyle, builder: o.named, named: o.named });
+    search.update({ theme: themeOf(kind), themeFields: themeFieldsOf(kind), themeWide: kind === 'entries', fields: SEARCH_SPECS[kind].fields, gaStyle: p.gaStyle, builder: o.named, named: o.named });
   };
   const list = el('div', 'project-devices-list');
   const lineList = el('div', 'project-devices-list project-lines-list');
@@ -443,7 +497,7 @@ export function createProjectPane(host, props) {
     },
   });
   const entrySel = makeSel(entryList, {
-    attr: 'data-pid', selKey: 'entrySel', notify: 'onEntrySelect', onChanged: () => syncTools(),
+    attr: 'data-pid', selKey: 'entrySel', notify: 'onEntrySelect', kind: 'entries', onChanged: () => syncTools(),
     keyHandlers: {
       onDelete: (tr) => {
         if (!alive) return false;
@@ -503,10 +557,10 @@ export function createProjectPane(host, props) {
       if ((inst.active() ?? null) !== (sel ?? null)) { if (sel == null) inst.clear(); else inst.only(sel); }
     } finally { syncing = false; }
   };
-  const devicesView = el('div', 'project-devices', {}, bar, catalogTools, list, lineList, segList, spaceList, funcList, tradeList, gaList, assocList, busifList, entryList);
+  const devicesView = el('div', 'project-devices', {}, catalogTools, list, lineList, segList, spaceList, funcList, tradeList, gaList, assocList, busifList, entryList);
   const deviceSlot = el('div', 'project-device-slot');
   const catalogSlot = el('div', 'project-pane-catalog');
-  const center = el('div', 'project-center', {}, devicesView, deviceSlot, catalogSlot, advBar, advSlot);
+  const center = el('div', 'project-center', {}, bar, devicesView, deviceSlot, catalogSlot, advBar, advSlot);
   const root = el('div', 'project-pane', {}, panel, center);
   const inDevice = (e) => deviceSlot.contains(e.target);
   root.addEventListener('pointerdown', (e) => { if (alive) p.onFocus?.(inDevice(e)); }, { capture: true });
@@ -515,12 +569,16 @@ export function createProjectPane(host, props) {
 
   const unseen = (host) => devicesView.hidden || host.hidden;
   function renderTabs() {
-    const counts = { devices: p.devices.length, lines: p.lines.length, ...p.tabCounts, spaces: p.spaces.length, funcs: p.funcs.length, trades: p.trades.length, gas: p.gas.length, assocs: p.assocsLoading || (p.assocsFailed && !p.assocs.length) ? undefined : p.assocs.length, busif: (p.busif ?? []).length, entries: p.entries.length };
+    const counts = { devices: p.devices.length, lines: p.lines.length, ...p.tabCounts, spaces: p.spaces.length, funcs: p.funcs.length, trades: p.trades.length, gas: p.gas.length, assocs: p.assocsLoading || (p.assocsFailed && !p.assocs.length) ? undefined : p.assocs.length, busif: (p.busif ?? []).length };
     tabsHost.replaceChildren(...tabs().map((tab) => {
       const name = tab.own ? t(tab.label) : tab.label;
-      const b = el('button', tab.key === p.center ? 'active' : '', { role: 'tab', type: 'button', 'data-center': tab.key, title: name },
+      const b = el('button', tab.key === (p.panel === 'products' ? 'global' : p.center) ? 'active' : '', { role: 'tab', type: 'button', 'data-center': tab.key, title: name },
         el('span', `mdi mdi-${tab.icon}`), el('span', '', { text: name }), counts[tab.key] === undefined && tab.key === 'assocs' ? el('span', 'tab-badge is-pending', { text: '0', 'aria-hidden': 'true' }) : el('span', 'tab-badge', { text: String(counts[tab.key] ?? '') }));
-      b.addEventListener('click', () => { if (alive && tab.key !== p.center) p.onCenterTab?.(tab.key); });
+      b.addEventListener('click', () => {
+        if (!alive) return;
+        if (p.panel === 'catalog' || p.panel === 'products') { const to = tab.key === 'global' ? 'products' : 'catalog'; if (to !== p.panel) p.onPanel?.(to); return; }
+        if (tab.key !== p.center) p.onCenterTab?.(tab.key);
+      });
       return b;
     }));
   }
@@ -551,7 +609,7 @@ export function createProjectPane(host, props) {
       shown: () => p.centerTabs.some((x) => x.key === 'segments'), list: segList, empty: segEmpty, items: () => p.segments ?? [], filter: 'segments',
       storeKey: 'openknx.cols.prjsegments', cls: 'project-segments-table', columns: SEGMENT_COLUMNS, defaultSort: { key: 'domain', dir: 1 },
       value: (d, k) => d[k] ?? '',
-      id: 'key', attr: 'data-segment', onOpen: 'onSegmentOpen',
+      id: 'key', attr: 'data-segment', onOpen: 'onSegmentOpen', menu: 'segments',
       lead: (d) => el('span', `mdi mdi-${d.icon ?? 'lan-connect'} ${d.iconCls ?? 'is-tp'}`),
       emptyText: () => ((p.segments ?? []).length ? t('Kein Segment passt zur Suche.') : t('Keine Segmente.')),
     },
@@ -577,6 +635,7 @@ export function createProjectPane(host, props) {
     const tprops = {
       scope: p.tableScope, storeKey: s.storeKey, cls: `data-table project-devices-table ${s.cls}`, columns: tcols(s.columns), items: rows, lead: true, ...(s.fitCells && { fitCells: true }),
       value: s.value,
+      search: searchOf(s.filter),
       defaultSort: s.defaultSort,
       onChange: () => renderSimple(kind),
       row: (d) => {
@@ -659,10 +718,10 @@ export function createProjectPane(host, props) {
     if (unseen(gaList)) return;
     syncSel(gaSel, p.gaSel, p.gas.map((g) => g.id));
     const rows = filtered('gas', p.gas);
-    const key = inputKey('openknx.cols.prjgas', gaDptEdit, !!p.onGaDpt, !!p.gaDptOptions, !!p.linkDrag);
+    const key = inputKey('openknx.cols.prjgas', filter, gaDptEdit, !!p.onGaDpt, !!p.gaDptOptions, !!p.linkDrag);
     const same = stands('gas', gaTable, rows, key);
     const tprops = same ? null : {
-      scope: p.tableScope, storeKey: 'openknx.cols.prjgas', cls: 'data-table project-devices-table project-gas-table', columns: tcols(GA_COLUMNS), items: rows, lead: true, fitCells: true, virtual: true,
+      scope: p.tableScope, storeKey: 'openknx.cols.prjgas', cls: 'data-table project-devices-table project-gas-table', columns: tcols(GA_COLUMNS), items: rows, lead: true, fitCells: true, virtual: true, search: searchOf('gas'),
       value: (d, k) => (k === 'address' ? gaKey(d.address) : k === 'secure' ? (d.secure ? 1 : 0) : k === 'count' ? Number(d.count) : (d[k] ?? '').toLocaleLowerCase('de')),
       defaultSort: { key: 'address', dir: 1 },
       onChange: renderGas,
@@ -732,7 +791,7 @@ export function createProjectPane(host, props) {
     const rows = filtered('assocs', p.assocs);
     const tprops = {
       scope: p.tableScope, storeKey: 'openknx.cols.prjassocs', cls: 'data-table project-devices-table project-assocs-table',
-      columns: tcols(ASSOC_COLUMNS), items: rows, lead: true,
+      columns: tcols(ASSOC_COLUMNS), items: rows, lead: true, search: searchOf('assocs'),
       emptyKeys: p.assocs.some((a) => a.secure) ? null : new Set(['secure']),
       value: (d, k) => (k === 'object' ? d.sortObject ?? d.object : k === 'secure' ? (d.secure ? 1 : 0) : (d[k] ?? '').toLocaleLowerCase('de')),
       defaultSort: { key: 'object', dir: 1 },
@@ -793,10 +852,10 @@ export function createProjectPane(host, props) {
     syncSel(devSel, p.deviceSel, p.devices.map((d) => d.id));
     const rows = filtered('devices', p.devices);
     const columns = tcols(DEVICE_COLUMNS);
-    const key = inputKey('openknx.cols.prjdevices');
+    const key = inputKey('openknx.cols.prjdevices', filter);
     const same = stands('devices', table, rows, key);
     const tprops = same ? null : {
-      scope: p.tableScope, storeKey: 'openknx.cols.prjdevices', cls: 'data-table project-devices-table', columns, items: rows, lead: true,
+      scope: p.tableScope, storeKey: 'openknx.cols.prjdevices', cls: 'data-table project-devices-table', columns, items: rows, lead: true, search: searchOf('devices'),
       value: (d, k) => (k === 'address' ? addrKey(d.address, d.line) : k === 'secure' ? SECURE_SORT[d.secureState ?? (d.secureCommissioning ? 'on' : 'none')] : k === 'loaded' ? loadedSort(d.loaded) : k === 'busCurrent' ? d.busCurrent ?? (d.productKnown ? BUS_CURRENT_GUESS : -1) : k === 'modified' || k === 'lastDownload' ? stampSort(d[k]) : d[k] ?? ''),
       defaultSort: { key: 'address', dir: 1 },
       onChange: renderTable,
@@ -837,7 +896,7 @@ export function createProjectPane(host, props) {
     syncSel(entrySel, p.entrySel, p.entries.map((e) => e.id));
     const rows = filtered('entries', p.entries);
     const tprops = {
-      scope: p.tableScope, storeKey: 'openknx.cols.prjcatalog', cls: 'data-table project-devices-table project-catalog-table', columns: tcols(ENTRY_COLUMNS), items: rows, lead: true,
+      scope: p.tableScope, storeKey: 'openknx.cols.prjcatalog', cls: 'data-table project-devices-table project-catalog-table', columns: tcols(ENTRY_COLUMNS), items: rows, lead: true, search: searchOf('entries'),
       value: (d, k) => (k === 'used' ? Number(d.usedBy) : k === 'secure' ? (d.secure ? 1 : 0) : String(d[k] ?? '').toLocaleLowerCase('de')),
       defaultSort: { key: 'name', dir: 1 },
       onChange: renderEntries,
@@ -862,8 +921,13 @@ export function createProjectPane(host, props) {
     entryList.append(entryEmpty);
     syncTools();
   }
+  function syncToolVisibility() {
+    const cat = p.panel === 'catalog';
+    for (const b of [removeBtn, cleanupBtn]) b.hidden = !cat || !!p.readonly;
+    for (const b of [globalBtn, allGlobalBtn]) b.hidden = !cat;
+  }
   function syncTools() {
-    for (const b of [replaceBtn, removeBtn, cleanupBtn]) b.hidden = !!p.readonly;
+    syncToolVisibility();
     const marked = selectedEntries().map((id) => p.entries.find((e) => e.id === id));
     const fresh = marked.filter((e) => !e.inGlobal);
     globalBtn.disabled = !fresh.length;
@@ -876,23 +940,22 @@ export function createProjectPane(host, props) {
     allGlobalBtn.disabled = !allFresh;
     allGlobalBtn.title = allFresh ? t('Die knxprod aller Einträge in den globalen Katalog übernehmen (vorhandene werden übersprungen)') : t('Alle Einträge liegen schon im globalen Katalog.');
     const sel = p.entries.find((e) => e.id === p.entrySel);
-    replaceBtn.disabled = !sel?.replace?.pid;
-    replaceBtn.title = !sel ? t('Eintrag wählen') : sel.replace?.pid ? t('Durch den abweichenden Stand aus dem globalen Katalog ersetzen') : (sel.replace?.reason ?? '');
     removeBtn.disabled = !sel || !!sel.removeReason;
     removeBtn.title = !sel ? t('Eintrag wählen') : sel.removeReason || t('Eintrag aus dem Projektkatalog entfernen');
     cleanupBtn.disabled = !p.entries.some((e) => !e.usedBy);
     if (p.editFrozen) {
       const why = t('Das Projekt wird in einem anderen Fenster bearbeitet – hier nur lesen.');
-      for (const b of [replaceBtn, removeBtn, cleanupBtn]) { b.disabled = true; b.title = why; }
+      for (const b of [removeBtn, cleanupBtn]) { b.disabled = true; b.title = why; }
     }
   }
 
-  const tabs = () => (p.panel === 'catalog' ? [ENTRIES_TAB] : p.centerTabs);
+  const tabs = () => (p.panel === 'catalog' || p.panel === 'products' ? (p.readonly ? [ENTRIES_TAB] : [ENTRIES_TAB, GLOBAL_TAB]) : p.centerTabs);
 
   function renderSelect() {
-    const cur = p.panels.find((x) => x.value === p.panel) ?? PANELS.find((x) => x.value === p.panel) ?? PANELS[0];
-    if (select.dataset.value !== p.panel) picker.close();
-    select.dataset.value = p.panel;
+    const key = panelKey();
+    const cur = p.panels.find((x) => x.value === key) ?? PANELS.find((x) => x.value === key) ?? PANELS[0];
+    if (select.dataset.value !== key) picker.close();
+    select.dataset.value = key;
     panelIcon.className = `project-panel-icon mdi mdi-${cur.icon}`;
     panelLabel.textContent = panelTitle(cur);
   }
@@ -906,24 +969,34 @@ export function createProjectPane(host, props) {
       row.addEventListener('click', () => advPick(x.id));
       return row;
     }));
+    const cur = items.find((x) => x.id === p.advPage);
+    advBar.replaceChildren(...(cur ? [el('button', 'active', { role: 'tab', type: 'button', 'aria-selected': 'true', title: cur.title, 'data-center': 'advanced' },
+      el('span', `mdi mdi-${cur.icon}`), el('span', '', { text: cur.title }), el('span', 'tab-badge'))] : []));
     p.advRender?.(p.advPage, advSlot);
+    advBar.classList.toggle('is-table', !!advSlot.querySelector('.project-adv-page.is-table'));
   }
 
   function apply() {
     renderSelect();
     const products = p.panel === 'products';
     const advanced = p.panel === 'advanced';
-    treeHost.hidden = products || advanced;
+    const projectCat = p.panel === 'catalog';
+    treeHost.hidden = products || projectCat || advanced;
     catTreeSlot.hidden = !products;
+    projTreeSlot.hidden = !projectCat;
+    if (projectCat) renderProjTree();
     catalogSlot.hidden = !products;
     advMenu.hidden = !advanced;
     advSlot.hidden = !advanced;
     advBar.hidden = !advanced;
     devicesView.hidden = products || advanced || p.mode !== 'table';
     deviceSlot.hidden = products || advanced || p.mode !== 'device';
-    catalogTools.hidden = p.panel !== 'catalog';
     const ts = tabs();
-    if (!ts.some((x) => x.key === p.center)) p.center = ts[0]?.key ?? 'devices';
+    if (p.panel === 'catalog') p.center = 'entries';
+    else if (p.panel !== 'products' && !ts.some((x) => x.key === p.center)) p.center = ts[0]?.key ?? 'devices';
+    bar.hidden = advanced || (!products && p.mode !== 'table');
+    catalogTools.hidden = !hasSearch();
+    syncToolVisibility();
     list.hidden = p.center !== 'devices';
     lineList.hidden = p.center !== 'lines' && p.center !== 'areas';
     segList.hidden = p.center !== 'segments';
@@ -970,8 +1043,18 @@ export function createProjectPane(host, props) {
 
   return {
     element: root, panel, head, tree, deviceSlot, catTreeSlot, catalogSlot,
+    catTreeState: () => (ensureProjTree() ? { node: projTree.node(), expanded: new Set(projTree.expanded) } : { node: 'all', expanded: new Set() }),
+    adoptCatTree(st) { if (!alive || !ensureProjTree()) return null; projNodeShown = projTree.adopt(st); return projNodeShown; },
     update(next = {}) { if (!alive) return; p = { ...p, ...next }; apply(); },
     patchGaLast,
+    clearSearch() {
+      if (!alive) return;
+      search.set('');
+      if (!filter) return;
+      filter = '';
+      filters.clear();
+      renderTable(); renderSimples(); renderGas(); renderAssocs(); renderBusif(); renderEntries();
+    },
     destroy() {
       if (!alive) return;
       alive = false;
@@ -991,6 +1074,8 @@ export function createProjectPane(host, props) {
       picker.destroy();
       search.destroy();
       tabFit.destroy();
+      projTreeAc?.abort();
+      projTree?.stop();
       tree.destroy();
       root.remove();
     },

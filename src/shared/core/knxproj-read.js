@@ -41,11 +41,12 @@ export const SPACE_TYPE_OF = {
   DistributionBoard: 'cabinet',
 };
 
-export const USAGE_OF = {
-  'tag:hallway': 'corridor',
-  'tag:utilityRoom': 'utility',
-  'tag:staircase': 'staircase',
+export const ETS_USAGE_TAG = {
+  'SU-1': 'kitchen', 'SU-2': 'bedroom', 'SU-3': 'staircase', 'SU-4': 'livingRoom', 'SU-5': 'diningRoom', 'SU-6': 'nursery', 'SU-7': 'bathroom', 'SU-8': 'hall', 'SU-9': 'hallway',
+  'SU-10': 'utilityRoom', 'SU-11': 'office', 'SU-12': 'meetingRoom', 'SU-13': 'garage', 'SU-14': 'terrace', 'SU-15': 'garden', 'SU-16': 'parking', 'SU-17': 'storeRoom', 'SU-18': 'pool',
+  'SU-19': 'wellness', 'SU-20': 'restroom', 'SU-21': 'technicalRoom', 'SU-22': 'dressingRoom', 'SU-23': 'gym', 'SU-24': 'multimediaRoom', 'SU-25': 'homeCinema', 'SU-26': 'entrance', 'SU-27': 'balcony',
 };
+export const USAGE_OF = Object.fromEntries(Object.entries(ETS_USAGE_TAG).map(([su, tag]) => [`tag:${tag}`, SPACE_USAGE_OF[su]]));
 
 export { SPACE_USAGE_OF };
 export const isSpaceUsageRef = (usage) => typeof usage === 'string' && /^SU-\d+$/.test(usage);

@@ -4,9 +4,12 @@ import fs from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import AdmZip from 'adm-zip';
 import { mergeDpts, readDpts } from '../../../../shared/core/dpt.js';
-import { N_ } from '../../../../shared/core/i18n.js';
+import { format, N_ } from '../../../../shared/core/i18n.js';
 import { appLang, checkProductFileName, importErrorMessage, localize, readKnxprod } from '../../../../shared/core/knxprod.js';
 import { checkProductSchemaOld } from '../product-schema-old.js';
+import { checkProductBlocked } from '../product-blocked.js';
+import { liftFailureMessage, liftNoteWarnings, productRaisedWarning } from '../../../../shared/core/knxproj-products-lift.js';
+import { ConvertError } from '../../../../shared/knx-convert/src/index.js';
 import { appHeads, hardware2Programs, pickHardware2Program, conflictSummary, entrySummary, fassungAllowed, fassungenOf, findSameVersion, hardwareCouplerCapabilities, hasAppNames, hasIpConfig, hasReconstructable, hasSchema, hasSegmentCoupler, downloadPluginIn, hasDownloadPlugin, withDownloadPlugin, hardwareOf, manufacturerName, mapAppId, metaFields, metaStale, rebuiltEntry, pickFassung, readMeta, schemaInZip, segmentCouplerInZip, securityProxyInZip, rfInZip, withRf, needsRf, withSecurityProxy, needsSecurityProxy, supersededBy, supersedesFor, withAppNames, withIpConfig, withItemApps, withReconstructable, withSchema, withSegmentCoupler } from '../../../../shared/core/meta.js';
 import { etsCaps, productSchemaBlock, SCHEMA_MIN_PRODUCT } from '../../../../shared/core/schema-caps.js';
 import { featureMinSchema } from '../../../../shared/core/schema-need.js';
@@ -246,17 +249,22 @@ export function createProjectCatalog(ctx) {
     }
     fileName = baseFileName(fileName || 'produkt.knxprod');
     const id = productId(buffer);
+    checkProductBlocked(buffer, (text, params) => new StoreError(409, text, { code: 'productBlocked' }, params));
     const original = buffer;
     let converted = false;
+    let liftNotes = [];
+    let liftedFrom = null;
     if (validEtsSchema(p.etsSchema) && !readIndex(prj).some((e) => e.id === id)) {
-      try {
-        checkZipLimits(buffer);
-        const s = schemaInZip(new AdmZip(buffer));
-        if (s !== null && s >= SCHEMA_MIN_PRODUCT && s < p.etsSchema) {
-          const r = convertKnxprodBuffer(buffer, p.etsSchema);
-          if (r.changed) { derivedFrom ??= { schema: s, id }; buffer = r.buffer; converted = true; }
+      let s = null;
+      try { checkZipLimits(buffer); s = schemaInZip(new AdmZip(buffer)); } catch { }
+      if (s !== null && s >= SCHEMA_MIN_PRODUCT && s < p.etsSchema) {
+        let r;
+        try { r = convertKnxprodBuffer(buffer, p.etsSchema); } catch (e) {
+          if (e instanceof ConvertError) { const m = liftFailureMessage(e, p.etsSchema); throw new StoreError(409, m.text, { code: 'productLiftFailed', convertCode: e.code }, m.params); }
+          r = { changed: false };
         }
-      } catch { }
+        if (r.changed) { derivedFrom ??= { schema: s, id }; buffer = r.buffer; converted = true; liftNotes = r.notes; liftedFrom = s; }
+      }
     }
     const index = readIndex(prj);
     const existing = index.find((e) => e.id === id);
@@ -323,7 +331,9 @@ export function createProjectCatalog(ctx) {
     let report = check ? translateProductCheck(check, t) : null;
     if (converted) {
       report ??= { warnings: [], productData: [] };
-      report = { ...report, warnings: [...report.warnings, { code: 'productSignature', message: (t ?? KEEP)(N_('Die Herstellersignatur (M-XXXX.signature) entfällt, weil die Herstellerdateien umgeschrieben wurden; die Datei muss extern signiert werden.')) }] };
+      const lift = liftNoteWarnings(liftNotes, { ets6Schema: p.etsSchema }).map((w) => ({ code: w.code, message: format((t ?? KEEP)(w.text, w.params), w.params ?? {}) }));
+      const raised = productRaisedWarning(liftedFrom, p.etsSchema);
+      report = { ...report, productData: [...(report.productData ?? []), { code: raised.code, message: format((t ?? KEEP)(raised.text, raised.params), raised.params) }], warnings: [...report.warnings, ...lift, { code: 'productSignature', message: (t ?? KEEP)(N_('Die Herstellersignatur (M-XXXX.signature) entfällt, weil die Herstellerdateien umgeschrieben wurden; die Datei muss extern signiert werden.')) }] };
     }
     return { entry, isNew: true, replaced: drop.map((e) => e.id), ...(report && { report }) };
   }
@@ -365,7 +375,7 @@ export function createProjectCatalog(ctx) {
     let r;
     const derived = e.derivedFrom && typeof e.derivedFrom === 'object' ? e.derivedFrom : null;
     const outName = baseFileName(fileName);
-    try { r = catalog.addProduct(buffer, outName, { onlyOwnApps: own, ...(derived && { derivedFrom: derived }) }); } catch (err) {
+    try { r = catalog.addProduct(buffer, outName, { onlyOwnApps: own, probeLift: false, ...(derived && { derivedFrom: derived }) }); } catch (err) {
       if (err?.syscall) throw err;
       if (err instanceof StoreError) throw err;
       const m = importErrorMessage(err);

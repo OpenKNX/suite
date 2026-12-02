@@ -224,6 +224,16 @@ async function bundleServer(version) {
   return { js: js.contents, legal: legal?.contents ?? new Uint8Array() };
 }
 
+export const PROBE_WORKER_NAME = 'knxprod-probe-worker.mjs';
+export async function bundleProbeWorker(outfile) {
+  await esbuild.build({
+    entryPoints: [at(LAYOUT.apps.editor.probeWorker)],
+    bundle: true, format: 'esm', platform: 'node', target: 'node24', minify: true, keepNames: true, legalComments: 'none', outfile, logLevel: 'error', define: { ...parserSumDefine() },
+    banner: { js: "import { createRequire as __openknxRequire } from 'node:module'; const require = __openknxRequire(import.meta.url);" },
+  });
+  return outfile;
+}
+
 export async function buildEditor({ out = EDITOR_OUT, date = buildDate() } = {}) {
   const stand = standVorBau('editor', out, EDITOR_OUT);
   cleanOut(out);
@@ -233,6 +243,7 @@ export async function buildEditor({ out = EDITOR_OUT, date = buildDate() } = {})
   const server = await bundleServer(version);
   fs.writeFileSync(path.join(out, 'server.mjs'), server.js);
   fs.writeFileSync(path.join(out, 'THIRD-PARTY-LICENSES.txt'), server.legal);
+  await bundleProbeWorker(path.join(out, PROBE_WORKER_NAME));
   writeBuildStand('editor', { root, stand });
   return { out, server: path.join(out, 'server.mjs'), public: ui.out, app: ui.app, version, buildTime: stamp.iso };
 }
@@ -273,6 +284,7 @@ export async function buildSuite({ out = SUITE_OUT, date = buildDate() } = {}) {
   const legal = [];
   const bundles = [
     ['editor', at(apps.editor.serverGateway), path.join(out, 'editor', 'server.mjs')],
+    ['editor-worker', at(apps.editor.probeWorker), path.join(out, 'editor', PROBE_WORKER_NAME)],
     ['devices', at(apps.devices.binGateway), path.join(out, 'devices', 'devices.mjs')],
     ['virtual', at(`${apps.virtual.root}/bin/openknx-virtual.mjs`), path.join(out, 'virtual', 'bin', 'virtual.mjs')],
     ['virtual-worker', at(`${apps.virtual.root}/plant/knxprod-worker.mjs`), path.join(out, 'virtual', 'bin', 'knxprod-worker.mjs')],

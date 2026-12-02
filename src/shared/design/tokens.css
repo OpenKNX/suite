@@ -2,6 +2,7 @@
   --font-family: "Segoe UI", Selawik, "Segoe UI Symbol", Tahoma, Arial, sans-serif;
   --font-family-mono: Consolas, monospace;
   --font-family-dump: Consolas, "Cascadia Mono", monospace;
+  --font-size-menu-key: 11px;
   --font-size-xs: 10px;
   --font-size: 12px;
   --font-size-tab: 13px;
@@ -17,6 +18,7 @@
   --font-weight-light: 300;
 
   --color-text: #333333;
+  --color-text-menu: #555555;
   --color-text-muted: #808080;
   --color-text-strong: #000;
   --color-text-param: var(--color-text-strong);
@@ -94,7 +96,8 @@
 
   --color-highlight: #ffffc0;
   --color-favorite: #c98a00;
-  --color-search-hit: #ffff00;
+  --color-search-hit: #9fd3ff;
+  --color-search-head: #dcefff;
   --color-search-icon: #5b5b5b;
   --color-search-clear: #0e0e0b;
   --color-search-chevron: #5e88be;
@@ -159,7 +162,7 @@
   --size-bar-h: var(--size-bar-tool-h);
   --size-tab-h: 27px;
   --size-tab-active-h: 28px;
-  --size-device-title-h: 41px;
+  --size-device-title-h: var(--size-bar-tool-h);
   --size-search-w: 192px;
   --size-search-w-help: calc(var(--size-search-w) + var(--size-field-btn-w));
   --size-search-h: 24px;
@@ -170,6 +173,9 @@
   --size-devices-way-h: 20px;
   --size-devices-way-pad: 7px;
   --size-devices-way-gap: 6px;
+  --size-bar-search-gap: var(--size-bar-inset);
+  --color-tab-device: var(--color-surface-panel);
+  --color-tab-project: var(--color-surface-raised);
   --size-bar-tool-h: 33px;
 
   --size-import-list-h: 320px;
@@ -438,6 +444,9 @@
   --size-secure-badge-cut-ry: 7.5px;
   --space-secure-badge-cut-x: 2px;
   --space-secure-badge-cut-y: 3px;
+  --color-pa-mark: var(--color-accent);
+  --size-pa-mark: 5px;
+  --size-pa-mark-cut: 7px;
   --space-action-icon: 5px;
   --size-label-cap: 5px;
   --color-list-bg: #f2f2f2;

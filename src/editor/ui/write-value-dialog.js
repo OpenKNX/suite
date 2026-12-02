@@ -33,7 +33,7 @@ export function openWriteValueDialog(host, { label = '', dpt = null, choices = [
     sendBtn.disabled = false;
     total += n;
   }
-  const input = createDptInput({ dpt: cur, values: values(cur), onEnter: submit });
+  const input = createDptInput({ dpt: cur, values: values(cur), onEnter: submit, unitInside: true });
 
   const sendRaw = async (raw) => {
     let n = 0;

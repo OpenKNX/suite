@@ -2,9 +2,13 @@ import * as model from '../core/model.js';
 import { findPage, findPath, hasCoTreeFlag, allObjs } from '../core/model.js';
 import { singleLine } from '../core/format.js';
 import { createDeviceQuery } from './device-search-fields.js';
+import { deviceSearchText } from './device-search-state.js';
 import { $, el } from './dom.js';
 import { highlightOn } from './highlight-layer.js';
+import { markedText } from './search-highlight.js';
 import { t, locale } from './i18n.js';
+import { createContextMenu } from './context-menu.js';
+import { foldMenu, foldChanges, isFoldAction } from './fold-menu.js';
 import { appTitle } from '../device/app-title.js';
 import { normalizeMulti, nextTreeSelection } from '../core/multi-page.js';
 
@@ -52,6 +56,7 @@ export function pagePathFor(pages, id) {
 }
 
 export function createTree(ctx) {
+  let treeMenu = null;
   const deviceQuery = createDeviceQuery();
   const isChanged = (node) => model.isChanged(ctx.S.model, ctx.S.values, ctx.S.defaults, node, ctx.memo.changed);
 
@@ -70,6 +75,7 @@ export function createTree(ctx) {
     host.classList.remove('tree--flat');
     const V = area === 'split' ? ctx.S.split : ctx.S;
     if (!V.expanded) { V.expanded = new Set(ctx.S.expanded); V.expandedInit = !!ctx.S.expandedInit; }
+    let autoSel = false;
     const choice0 = [V.selected.params, V.selected.coms, V.mem?.seg].join('\u0000');
     const tree = { expanded: V.expanded, rerender: () => renderTree(area), area, multi: V.tab === 'params' };
     const select = (sync = true) => { ctx.setActiveArea?.(area); ctx.render(false, area); if (sync) ctx.syncDeviceHash?.(ctx.S, area); };
@@ -90,16 +96,32 @@ export function createTree(ctx) {
       const cur = flat.find((p) => p.id === V.selected.params);
       if (multi) { } else if (!cur) V.selected.params = (flat.find(hasOwnContent) ?? flat[0])?.id ?? null;
       else if (cur.kind === 'ch' && cur.children.length) V.selected.params = (cur.children.find(hasOwnContent) ?? cur.children[0]).id;
-      const q = deviceQuery('pages', V.search ?? '', {}, area);
+      const q = deviceQuery('pages', deviceSearchText(ctx, area, 'params'), {}, area);
+      const matchSelf = (p) => q.match((k) => (k === 'name' ? p.title : undefined));
+      const whole = (list) => list.map((p) => ({ ...p, children: whole(p.children), forceOpen: p.children.length > 0 }));
       const prune = (list) => list.map((p) => {
+        if (matchSelf(p)) return { ...p, children: whole(p.children), forceOpen: p.children.length > 0 };
         const kids = prune(p.children);
-        return !q || q.match((k) => (k === 'name' ? p.title : undefined)) || kids.length ? { ...p, children: kids, forceOpen: kids.length > 0 } : null;
+        return kids.length ? { ...p, children: kids, forceOpen: true } : null;
       }).filter(Boolean);
       const shown = q ? prune(pages) : pages;
+      V.searchNoPage = false;
+      if (q && !multi) {
+        const kept = new Set();
+        (function ids(list) { for (const p of list) { kept.add(p.id); ids(p.children); } })(shown);
+        const cur2 = flat.find((p) => p.id === V.selected.params);
+        const shownPage = cur2?.kind === 'ch' && cur2.children.length ? (cur2.children.find(hasOwnContent) ?? cur2.children[0]) : cur2;
+        if (!shownPage || !kept.has(shownPage.id)) {
+          const matched = new Set();
+          (function walk(list, inherited) { for (const p of list) { const m = inherited || matchSelf(p); if (m) matched.add(p.id); walk(p.children, m); } })(pages, false);
+          const hit = flat.find((p) => kept.has(p.id) && matched.has(p.id) && hasOwnContent(p));
+          if (hit) { V.selected.params = hit.id; V.revealed = undefined; autoSel = true; } else V.searchNoPage = true;
+        }
+      }
       if (q) (function open(list) { for (const p of list) if (p.forceOpen) { V.expanded.add(p.id); open(p.children); } })(shown);
       host.classList.toggle('tree--flat', pages.length > 0 && !pages.some((p) => p.children.length));
       host.append(treeList(shown, (p) => ({
-        key: p.id, label: p.title, icon: p.icon, kids: p.children, selected: p.id === V.selected.params || !!multi?.some((m) => m.id === p.id), active: p.id === V.selected.params, kind: p.kind, changed: ownChanged(p.node), changedDeep: isChanged(p.node),
+        key: p.id, label: p.title, mark: q ? { query: q, field: 'name' } : null, icon: p.icon, kids: p.children, selected: p.id === V.selected.params || !!multi?.some((m) => m.id === p.id), active: p.id === V.selected.params, kind: p.kind, changed: ownChanged(p.node), changedDeep: isChanged(p.node),
         onSelect: (e) => {
           if (e && (e.ctrlKey || e.metaKey || e.shiftKey)) {
             const rowIds = [];
@@ -153,7 +175,10 @@ export function createTree(ctx) {
       }), 0, tree));
     }
     if (top) host.scrollTop = top;
-    if ([V.selected.params, V.selected.coms, V.mem?.seg].join('\u0000') !== choice0) ctx.pullDeviceHash?.(ctx.S, area);
+    if ([V.selected.params, V.selected.coms, V.mem?.seg].join('\u0000') !== choice0) {
+      if (autoSel) { const st = ctx.S; queueMicrotask(() => ctx.syncDeviceHash?.(st, area)); }
+      else ctx.pullDeviceHash?.(ctx.S, area);
+    }
   }
 
   function pagesOnce() {
@@ -165,6 +190,20 @@ export function createTree(ctx) {
   }
 
   function treeList(items, describe, depth = 0, tree = { expanded: ctx.S.expanded, rerender: () => renderTree(), area: 'main' }) {
+    if (depth === 0) {
+      const foldables = [];
+      const paths = new Map();
+      (function walk(list, up) {
+        for (const it of list) {
+          const d = describe(it);
+          const path = [...up, d.key];
+          paths.set(d.key, path);
+          if (d.kids?.length && d.kind !== 'root') foldables.push({ key: d.key, path, open: tree.expanded.has(d.key) });
+          if (d.kids?.length) walk(d.kids, path);
+        }
+      })(items, []);
+      tree.folds = { foldables, paths };
+    }
     const ul = el('ul', `tree-list tree-list--depth${Math.min(depth, 3)}`, { role: 'group' });
     for (const it of items) {
       const d = describe(it);
@@ -172,17 +211,36 @@ export function createTree(ctx) {
       const open = tree.expanded.has(d.key) || d.key === 'root';
       const li = el('li', `tree-node tree-node--${d.kind}` + (depth === 0 ? ' tree-node--top' : '') + (open ? ' open' : '') + (hasKids ? ' has-children' : ''),
         { role: 'treeitem', 'aria-expanded': hasKids ? String(open) : false, 'data-key': d.key });
+      const labelEl = (x) => {
+        const marked = x.mark ? markedText(x.label, x.mark) : null;
+        return marked ? el('span', 'tree-label', {}, marked) : el('span', 'tree-label', { text: singleLine(x.label) || (x.kind === 'ch' ? '' : t('(ohne Namen)')) });
+      };
       const row = el('div', 'tree-item' + (d.selected ? ' selected' : '') + (highlightOn(ctx, tree.area) && (depth === 0 ? d.changedDeep : d.changed) ? ' is-changed' : ''));
       const tog = el('span', 'tree-toggle mdi ' + (hasKids && d.kind !== 'root' ? (open ? 'mdi-minus' : 'mdi-plus') : ''));
       const toggle = () => { tree.expanded.has(d.key) ? tree.expanded.delete(d.key) : tree.expanded.add(d.key); };
       tog.addEventListener('click', (e) => { e.stopPropagation(); toggle(); tree.rerender(); });
-      row.append(tog, ctx.iconEl(d.icon, 'tree-icon') ?? el('span', 'tree-icon tree-icon--empty'), el('span', 'tree-label', { text: singleLine(d.label) || (d.kind === 'ch' ? '' : t('(ohne Namen)')) }));
+      row.append(tog, ctx.iconEl(d.icon, 'tree-icon') ?? el('span', 'tree-icon tree-icon--empty'), labelEl(d));
       if (d.count !== undefined) row.append(el('span', 'tree-count', { text: d.count }));
       if (tree.multi) row.addEventListener('mousedown', (e) => { if (e.shiftKey) e.preventDefault(); });
       row.addEventListener('click', (e) => {
         if (tree.multi && (e.ctrlKey || e.metaKey || e.shiftKey)) { d.onSelect(e); return; }
         if (hasKids && depth === 0 && !(d.active ?? d.selected)) toggle(); else if (hasKids) tree.expanded.add(d.key);
         d.onSelect();
+      });
+      row.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        const folds = tree.folds ?? { foldables: [], paths: new Map() };
+        const items = [
+          { action: 'open', icon: 'folder-open-outline', label: t('Öffnen'), gesture: 'click' },
+          ...(folds.foldables.length ? [{ separator: true }, ...foldMenu(folds.foldables, d.key, folds.paths.get(d.key))] : []),
+        ];
+        treeMenu ??= createContextMenu();
+        treeMenu.open(items, e.clientX, e.clientY, (action) => {
+          if (action === 'open') { if (hasKids) tree.expanded.add(d.key); d.onSelect(); return; }
+          if (!isFoldAction(action)) return;
+          for (const k of foldChanges(folds.foldables, action, d.key, folds.paths.get(d.key))) tree.expanded.has(k) ? tree.expanded.delete(k) : tree.expanded.add(k);
+          tree.rerender();
+        }, { target: e.target });
       });
       li.append(row);
       if (hasKids && open) {

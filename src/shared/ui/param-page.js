@@ -241,40 +241,21 @@ export function createParamPage(ctx) {
       }
       case 'color': {
         const c = parseColor(val);
-        const rgbw = /RGBW/i.test(t.space || '') || c.w !== null;
-        const parts = (vals ?? [val]).map(parseColor);
-        const mixRgb = mixed && new Set(parts.map((x) => x.rgb.toLowerCase())).size > 1;
-        const mixW = mixed && new Set(parts.map((x) => String(x.w ?? 0))).size > 1;
-        const w = !rgbw ? null : el('input', 'ui-input ui-color-w' + (mixW ? ' is-multi' : ''), { type: 'text', inputmode: 'numeric', value: mixW ? '' : String(c.w ?? 0), disabled: ro,
-          title: i18n.t('Weißanteil (0 … 255)'), 'aria-label': i18n.t('Weißanteil'), placeholder: mixW ? MULTI : false });
+        const mixRgb = mixed && new Set((vals ?? [val]).map((x) => parseColor(x).rgb.toLowerCase())).size > 1;
         const save = (rgb) => {
           if (orphaned(picker.element, st)) return;
-          const wText = w ? w.value.trim() : '';
-          const wNum = w && wText !== '' && !Number.isNaN(Number(wText.replace(',', '.'))) ? Math.min(255, Math.max(0, Math.round(Number(wText.replace(',', '.'))))) : null;
           if (mixed) {
-            if (!rgb && wNum === null) { if (w && mixW) w.value = ''; return; }
-            set((r) => {
-              const cur = st.values[r] ?? '';
-              const pc = parseColor(cur);
-              return colorValue(cur, rgb ?? pc.rgb, w ? (wNum ?? pc.w ?? 0) : null);
-            });
+            if (!rgb) return;
+            set((r) => colorValue(st.values[r] ?? '', rgb));
             return;
           }
           const cur = st.values[ref] ?? '';
-          let n = null;
-          if (w) {
-            n = Number(w.value.trim().replace(',', '.'));
-            if (w.value.trim() === '' || Number.isNaN(n)) n = parseColor(cur).w ?? 0;
-            n = Math.min(255, Math.max(0, Math.round(n)));
-          }
-          const v = colorValue(cur, rgb, n);
+          const v = colorValue(cur, rgb);
           if (v !== cur) set(v);
-          else if (w) w.value = String(n);
         };
         const picker = createColorPicker(null, { id, value: c.rgb, empty: mixRgb, disabled: ro, ...(mixRgb ? { placeholder: MULTI } : {}), inputClass: 'ui-color', recent: colorRecent, inputTitle: i18n.t('Farbwert als Hexcode (#RRGGBB)'),
           ariaLabel: i18n.t('Hexcode'), onChange: (hex) => save(hex.toLowerCase()) });
-        if (w) w.addEventListener('change', () => save(picker.value ? picker.value.toLowerCase() : null));
-        return el('div', 'ui-color-rgbw', {}, picker.element, ...(w ? [w] : []));
+        return el('div', 'ui-color-rgbw', {}, picker.element);
       }
       case 'picture': {
         if (!t.ref) return null;
@@ -830,6 +811,7 @@ export function createParamPage(ctx) {
         V.selected.params = (flat.find(ctx.hasOwnContent) ?? flat[0])?.id ?? null;
       }
     }
+    if (V.searchNoPage) { host.replaceChildren(); return; }
     const sel = normalizeMulti(V, flatPages(ctx.S.pages ?? []));
     const devs = area === 'main' ? ctx.multiDevices?.() : null;
     if (devs?.mismatch) {

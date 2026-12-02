@@ -199,18 +199,21 @@ export function createTodoPanel(host, props) {
   }
 
   function menuFor(todo, x, y, target) {
-    if (p.readonly) return;
+    const ref = p.refOf?.(todo) ?? null;
+    const jump = ref && ref.kind !== 'unknown' && p.onOpen ? [{ action: 'jump', icon: 'crosshairs-gps', label: t('Zum Objekt springen'), gesture: 'dblclick' }] : [];
+    if (p.readonly && !jump.length) return;
     selectedId = todo.id;
     render(true);
-    menu.open([
+    menu.open(p.readonly ? jump : [
+      ...jump, ...(jump.length ? [{ separator: true }] : []),
       { action: 'toggle', icon: todo.status === DONE ? 'checkbox-blank-outline' : 'check', label: todo.status === DONE ? t('Wieder öffnen') : t('Erledigt') },
-      { action: 'edit', icon: 'pencil', label: t('Bearbeiten'), shortcut: 'rename' },
+      { action: 'edit', icon: 'pencil', label: t('Bearbeiten'), shortcut: 'rename', ...(jump.length ? {} : { gesture: 'dblclick' }) },
       ...(p.onDuplicate ? [{ action: 'duplicate', icon: 'content-duplicate', label: t('Duplizieren'), shortcut: 'mod+d', title: t('Kopie ohne Objektreferenz, immer offen ({key})', { key: formatShortcut('mod+d') }) }] : []),
       ...(todo.objectPath && p.onClearRef ? [{ action: 'clearRef', icon: 'link-variant-off', label: t('Objektreferenz entfernen') }] : []),
       { separator: true },
       { action: 'remove', icon: 'close', label: t('Löschen'), shortcut: 'delete' },
     ], x, y, (a) => {
-      if (a === 'toggle') toggle(todo.id); else if (a === 'edit') startEdit(todo.id); else if (a === 'duplicate') duplicate(todo.id); else if (a === 'remove') remove(todo.id); else if (a === 'clearRef') clearRef(todo.id);
+      if (a === 'jump') p.onOpen?.(todo, ref); else if (a === 'toggle') toggle(todo.id); else if (a === 'edit') startEdit(todo.id); else if (a === 'duplicate') duplicate(todo.id); else if (a === 'remove') remove(todo.id); else if (a === 'clearRef') clearRef(todo.id);
     }, { target: target?.querySelector?.('.todo-title') ?? target });
   }
 

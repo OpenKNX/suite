@@ -66,6 +66,7 @@ export function resolveSwitches(profile, opts = {}) {
     mcb: opts.mcb ?? true,
     mcbWrite: opts.mcbWrite ?? false,
     assocFormat: opts.assocFormat ?? 0,
+    absentObjects: opts.absentObjects ?? [],
     heapBase: opts.heapBase ?? null,
     mcbCtlValid: opts.mcbCtlValid ?? 0x00,
     mcbCrcInvalid: opts.mcbCrcInvalid ?? 0x0000,

@@ -2,6 +2,7 @@ import { N_, format } from './i18n.js';
 import { openZip, verifyZipEntries } from './knxproj-container.js';
 import { parseXml, child, kids, decode } from './xml.js';
 import { normPath } from './zip-path.js';
+import { SCHEMA_MIN_PRODUCT } from '../knx-convert/src/index.js';
 
 function checkFail(code, text, params = null) {
   const err = new Error(format(text, params));
@@ -27,6 +28,8 @@ const hashBytes = (v) => (B64_RE.test(v) && v.length % 4 === 0 ? Math.floor(v.le
 const APP_ID_RE = /^(M-[0-9A-Fa-f]{4})_A-([0-9A-Fa-f]{4})-([0-9A-Fa-f]{2})-([0-9A-Za-z]{4})(-O[0-9A-Fa-f]{4})?$/;
 const APP_FILE_RE = /^(M-[0-9A-Fa-f]{4})\/(M-[0-9A-Fa-f]{4}_A-[^/]+)\.xml$/;
 const MAX_DETAIL = 3;
+const HASH_BYTES_SHA1 = 20;
+const HASH_BYTES_MD5 = 16;
 
 const splitsInto = (rest, parts) => (parts.length === 0
   ? rest === ''
@@ -37,8 +40,11 @@ const manufacturerOf = (doc) => child(child(child(doc, 'KNX'), 'ManufacturerData
 function appHead(text) {
   const tag = /<ApplicationProgram\s[^>]*>/.exec(text.slice(0, 200000))?.[0] ?? '';
   const attr = (n) => { const m = new RegExp(`\\s${n}="([^"]*)"`).exec(tag); return m ? decode(m[1]) : undefined; };
-  return { id: attr('Id'), number: attr('ApplicationNumber'), version: attr('ApplicationVersion'), hash: attr('Hash') };
+  const schema = /xmlns="http:\/\/knx\.org\/xml\/project\/(\d+)"/.exec(text.slice(0, 4000))?.[1];
+  return { id: attr('Id'), number: attr('ApplicationNumber'), version: attr('ApplicationVersion'), hash: attr('Hash'), schema: schema === undefined ? undefined : Number(schema) };
 }
+
+const appHashLength = (schema) => (schema === undefined || schema > SCHEMA_MIN_PRODUCT ? HASH_BYTES_MD5 : schema === SCHEMA_MIN_PRODUCT ? HASH_BYTES_SHA1 : null);
 
 function masterNames(text) {
   const names = new Map();
@@ -75,16 +81,17 @@ export function checkProductData(source, { refTargets = false, signatureInfo = t
           || (head.number !== undefined && Number(head.number) !== parseInt(parts[2], 16))
           || (head.version !== undefined && Number(head.version) !== parseInt(parts[3], 16));
         if (wrongId) problems.push(`ApplicationProgram ${head.id} ↔ ApplicationNumber/ApplicationVersion`);
-        if (head.hash !== undefined && hashBytes(head.hash) !== 16) problems.push(`ApplicationProgram ${head.id}: Hash`);
+        const want = appHashLength(head.schema);
+        if (head.hash !== undefined && want !== null && hashBytes(head.hash) !== want) problems.push(`ApplicationProgram ${head.id}: Hash`);
       }
       const hw = `${id}/Hardware.xml`;
       if (names.includes(hw)) {
         for (const h of kids(child(manufacturerOf(parseXml(files.text(hw))), 'Hardware'), 'Hardware')) {
           for (const p of kids(child(h, 'Products'), 'Product')) {
-            if (p.attrs.Hash !== undefined && hashBytes(p.attrs.Hash) !== 20) problems.push(`Product ${p.attrs.Id}: Hash`);
+            if (p.attrs.Hash !== undefined && hashBytes(p.attrs.Hash) !== HASH_BYTES_SHA1) problems.push(`Product ${p.attrs.Id}: Hash`);
           }
           for (const hp of kids(child(h, 'Hardware2Programs'), 'Hardware2Program')) {
-            if (hp.attrs.Hash !== undefined && hashBytes(hp.attrs.Hash) !== 20) problems.push(`Hardware2Program ${hp.attrs.Id}: Hash`);
+            if (hp.attrs.Hash !== undefined && hashBytes(hp.attrs.Hash) !== HASH_BYTES_SHA1) problems.push(`Hardware2Program ${hp.attrs.Id}: Hash`);
             const tail = (s, mark) => (s.includes(mark) ? s.slice(s.indexOf(mark) + mark.length) : null);
             const targets = kids(hp, 'ApplicationProgramRef').map((ref) => ref.attrs.RefId ?? '');
             const tails = targets.map((target) => tail(target, '_A-'));

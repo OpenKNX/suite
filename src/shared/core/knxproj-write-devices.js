@@ -7,7 +7,7 @@ import { writeBackbone, writeIpConfig, writeSecurity, writeRetransmitter, writeF
 import { serialBase64, writeComment, tunnelAttrs, sameValues, sameLinks, etsTime, sameTime } from './knxproj-write-helpers.js';
 import { writeAllLinks, mergeLinks, mergeComSettings, syncDerivedComTexts } from './knxproj-write-links.js';
 import { setOrdered, STATUS, SETTABLE_LOADED } from './knxproj-write-maps.js';
-import { writeAllValues, writeAllModules, mergeValues, mergeModules, writeGroupObjectTree } from './knxproj-write-values.js';
+import { writeAllValues, repairColorValues, writeAllModules, mergeValues, mergeModules, writeGroupObjectTree } from './knxproj-write-values.js';
 import { DEVICE_COMMENT_ATTRS, LOADED_FLAGS, loadedAttrOn } from './project-info.js';
 import { lineOf, deviceSegment } from './topology.js';
 import { el } from './xml-write.js';
@@ -121,6 +121,7 @@ export function writeDevices(ctx, { topoEl, holderOf, inLine }) {
       if (writeAllValues(ctx, dev, dEl, stored)) changed = true;
       if (writeAllModules(ctx, dev, dEl, stored)) changed = true;
     } else if (dev.appId) {
+      if (repairColorValues(ctx, dev, dEl)) changed = true;
       let base = B.valuesOf?.(dev.ets.id);
       const etsDev = B.etsDevices?.get(dev.ets.id);
       if (!base && etsDev) {

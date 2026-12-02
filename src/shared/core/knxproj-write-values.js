@@ -1,6 +1,7 @@
 import { deviceLabel as label } from './device-label.js';
 import { buildGroupObjectTree, groupObjectTreeEl, normalizedTree } from './group-object-tree.js';
 import { N_ } from './i18n.js';
+import { colorRepair, colorRepairCandidate } from './format.js';
 import { unpadIds, resolveModelKey } from './id-zeros.js';
 import { splitParameterRef } from './knxproj-read.js';
 import { sameParamValue, paramType, exportValue } from './knxproj-values.js';
@@ -38,6 +39,21 @@ export function writeAllValues(ctx, dev, dEl, stored) {
   const pirs = pirsOf(ctx, dEl);
   for (const [r, v] of list) pirs.children.push(el('ParameterInstanceRef', puid12({ RefId: withModuleInstance(unpadIds(r)), Value: String(v ?? '') })));
   return true;
+}
+
+export function repairColorValues(ctx, dev, dEl) {
+  const pirs = child(dEl, 'ParameterInstanceRefs');
+  const bad = pirs?.children.filter((c) => c.name === 'ParameterInstanceRef' && colorRepairCandidate(c.attrs.Value));
+  if (!bad?.length) return false;
+  const m = ctx.modelOf(dev);
+  if (!m) return false;
+  let n = 0;
+  for (const c of bad) {
+    const ref = resolveModelKey(m.params, splitParameterRef(c.attrs.RefId).ref) ?? splitParameterRef(c.attrs.RefId).ref;
+    const fixed = m.types?.[m.params[ref]?.type]?.kind === 'color' ? colorRepair(c.attrs.Value) : null;
+    if (fixed) { c.attrs.Value = fixed; n++; }
+  }
+  return n > 0;
 }
 
 export function mergeValues(ctx, dev, dEl, stored, base) {

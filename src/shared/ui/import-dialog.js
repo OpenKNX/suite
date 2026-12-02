@@ -109,7 +109,7 @@ export function createImportDialog(host, { title = t('Import'), files = [], step
     if (stepMode) {
       const main = items.filter((x) => !x.detail);
       const all = log ? Math.max(total ?? main.length, main.length) : items.length;
-      const sum = main.reduce((a, x) => a + (STEP_DONE.has(x.state) ? 1 : x.state === 'running' ? Math.min(1, Math.max(0, x.progress ?? 0)) : 0), 0);
+      const sum = log && finished ? all : main.reduce((a, x) => a + (STEP_DONE.has(x.state) ? 1 : x.state === 'running' ? Math.min(1, Math.max(0, x.progress ?? 0)) : 0), 0);
       const pct = all ? Math.floor((sum / all) * 100) : 100;
       countEl.textContent = t('{prozent} %', { prozent: pct });
       bar.style.width = `${all ? (sum / all) * 100 : 100}%`;
@@ -118,7 +118,7 @@ export function createImportDialog(host, { title = t('Import'), files = [], step
     }
     const n = items.filter((x) => DONE.has(x.state)).length;
     const run = items.find((x) => x.state === 'running');
-    const part = run?.progress != null ? run.progress / 2 : 0;
+    const part = run?.share != null ? Math.min(1, Math.max(0, run.share)) : run?.progress != null ? run.progress / 2 : 0;
     countEl.textContent = t('{n} von {gesamt}', { n, gesamt: items.length });
     bar.style.width = `${items.length ? ((n + part) / items.length) * 100 : 100}%`;
     barEl.setAttribute('aria-valuenow', String(n));
@@ -165,7 +165,7 @@ export function createImportDialog(host, { title = t('Import'), files = [], step
       const i = typeof key === 'string' ? items.findIndex((x) => x.id === key) : key;
       if (closed || !items[i]) return;
       const started = next.state === 'running' && items[i].state !== 'running';
-      items[i] = { ...items[i], text: '', progress: null, action: null, ...next };
+      items[i] = { ...items[i], text: '', progress: null, share: null, action: null, ...next };
       renderRow(i);
       renderProgress();
       if (started && !log) rows[i].row.scrollIntoView?.({ block: 'nearest' });

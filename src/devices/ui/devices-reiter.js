@@ -34,7 +34,7 @@ export function createDevicesReiter({ store, showNote = () => {}, askPassword = 
   let query = compileQuery('', DEVICE_SEARCH_FIELDS, DEVICE_SEARCH_OPTIONS);
   const fit = createReiterFit(bar, nav);
   bar.append(nav, fit.box, spacer, searchBox);
-  const search = createSearchBox(searchBox, { fields: DEVICE_SEARCH_FIELDS, builder: false, named: false, onChange: (v, q) => { query = q ?? compileQuery(v, DEVICE_SEARCH_FIELDS, DEVICE_SEARCH_OPTIONS); onSearch(query); } });
+  const search = createSearchBox(searchBox, { theme: 'devices', fields: DEVICE_SEARCH_FIELDS, builder: false, named: false, onChange: (v, q) => { query = q ?? compileQuery(v, DEVICE_SEARCH_FIELDS, DEVICE_SEARCH_OPTIONS); onSearch(query); } });
 
   const project = () => store.state.project;
   const projects = () => {

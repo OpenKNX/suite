@@ -408,7 +408,7 @@ export function createProjectPropsTabs(sh) {
     const r = { name: row.name, manufacturer: row.manufacturer, order: row.order, medium: row.medium, it, app, appName: app ? sh.appLabel(app) : '',
       version: app ? etsVersion(app.version) : '', p: e };
     return catalogInfo(r, { withFile: false, extra: [detailSection(t('Im Projekt'), [
-      [t('Verwendet von'), devicesText(row.usedBy)], [t('Ersetzen'), row.replace.reason], [t('Entfernen'), row.busy]])] });
+      [t('Verwendet von'), devicesText(row.usedBy)], [t('Entfernen'), row.busy]])] });
   }
 
   function doaFields(x, RO, onNew, fromArea = false) {

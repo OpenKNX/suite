@@ -35,6 +35,11 @@ export function deviceSearchSpec(kind, { project = false } = {}) {
   }
 }
 
+export function deviceHistoryFields() {
+  const seen = new Set();
+  return ['coms', 'memory', 'pages', 'channels'].flatMap((k) => deviceSearchSpec(k, { project: true }).fields).filter((f) => !seen.has(f.key) && seen.add(f.key));
+}
+
 export function compileDevice(kind, text, { project = false, gaStyle } = {}) {
   const spec = deviceSearchSpec(kind, { project });
   const c = compileQuery(text ?? '', spec.fields, { gaStyle, named: spec.named });

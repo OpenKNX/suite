@@ -50,7 +50,7 @@ export function createFindKey({ isVisible = defaultVisible } = {}) {
     let inRegion = false;
     for (let r = anchor.closest(REGION_SELECTOR); r; r = r.parentElement?.closest(REGION_SELECTOR)) {
       inRegion = true;
-      const own = list.filter((i) => r.contains(i));
+      const own = list.filter((i) => r.contains(i) && (r.matches(CLOSED_REGION) || !i.closest(CLOSED_REGION)));
       if (own.length) return nearest(own);
       if (r.matches(CLOSED_REGION)) return null;
     }

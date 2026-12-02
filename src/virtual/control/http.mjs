@@ -236,6 +236,7 @@ export async function startHttp(control, { port = 0, password = '', now, allowed
     ['PUT', /^\/api\/devices\/([^/]+)\/fdsk$/, async (ctx) => { const body = await readJson(ctx.req); return { device: await control.changeFdsk(ctx.arg(1), body?.fdsk) }; }],
     ['GET', /^\/api\/suggestion$/, (ctx) => { const q = ctx.url.searchParams; return control.suggestion({ line: q.get('line') ?? undefined, ia: q.get('ia') ?? undefined, serial: q.get('serial') ?? undefined, product: q.get('product') ?? undefined, mask: q.get('mask') ?? undefined, style: q.get('style') ?? undefined }); }],
     ['PUT', /^\/api\/devices\/([^/]+)\/max-apdu$/, async (ctx) => { const body = await readJson(ctx.req); return { device: await control.changeMaxApdu(ctx.arg(1), body) }; }],
+    ['PUT', /^\/api\/devices\/([^/]+)\/faults$/, async (ctx) => { const body = await readJson(ctx.req); return { device: await control.changeFaults(ctx.arg(1), body) }; }],
     ['POST', /^\/api\/devices\/([^/]+)\/move$/, async (ctx) => { const body = await readJson(ctx.req); return { device: await control.move(ctx.arg(1), body) }; }],
     ['POST', /^\/api\/devices\/([^/]+)\/power$/, async (ctx) => { const body = await readJson(ctx.req); return { device: control.power(ctx.arg(1), body?.on) }; }],
   ];

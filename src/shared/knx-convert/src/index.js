@@ -2,9 +2,9 @@ import { ConvertError } from './errors.js';
 import { schemaOfXml, nextSchema, SCHEMA_CHAIN, SCHEMA_MIN, SCHEMA_MIN_PRODUCT, SCHEMA_MIN_PROJECT, SCHEMA_MAX, ETS5_SCHEMA, ETS6_SCHEMA, ETS6_HEAD } from './schema.js';
 import { listSteps, checkTarget, checkSchema, runChain, stepsWith } from './registry.js';
 import { computeProductHash, computeHardware2ProgramHash, deriveApplicationProgramFingerprint } from './hash.js';
-import { parseXml, child } from './xml.js';
 import { computeApplicationProgramHash } from './apphash.js';
 import { rehashApplications, applyIdMap } from './rehash.js';
+import { collectBaggageIndex } from './steps/step14to20.js';
 
 export { ConvertError, schemaOfXml, listSteps, nextSchema, SCHEMA_CHAIN, ETS6_HEAD, SCHEMA_MIN, SCHEMA_MIN_PRODUCT, SCHEMA_MIN_PROJECT, SCHEMA_MAX, ETS5_SCHEMA, ETS6_SCHEMA };
 export { computeProductHash, computeHardware2ProgramHash, deriveApplicationProgramFingerprint, computeApplicationProgramHash, applyIdMap };
@@ -12,21 +12,44 @@ export { computeProductHash, computeHardware2ProgramHash, deriveApplicationProgr
 const baseName = (name) => name.slice(Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\')) + 1);
 const PRODUCT_FILE = /(^|[\\/])M-[0-9A-Fa-f]+[\\/][^\\/]+\.xml$/;
 const INSTALLATION_FILE = /^\d+\.xml$/;
+const ROOT_NAME = /^﻿?\s*(?:(?:<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE[^>]*>)\s*)*<([A-Za-z_][\w.:-]*)/;
+const EMBEDDED_PROJECT = /^P-([0-9A-Fa-f]+)(?:[\\/]|\.[^\\/]*$)/;
+const foreignXml = (text) => { const m = typeof text === 'string' ? ROOT_NAME.exec(text) : null; return !!m && m[1] !== 'KNX'; };
 
-const walkEls = (e, fn) => { fn(e); for (const c of e.children) walkEls(c, fn); };
-
-function collectApplicationProgramHashes(input, names) {
+function collectApplicationProgramHashes(input, names, known = null) {
   const map = new Map();
   for (const n of names) {
-    let knx;
-    try { knx = child(parseXml(input[n]), 'KNX'); } catch { continue; }
-    if (!knx) continue;
-    walkEls(knx, (e) => {
-      if (e.name === 'ApplicationProgram' && e.attrs.Id !== undefined && e.attrs.Hash !== undefined) map.set(e.attrs.Id, e.attrs.Hash);
-    });
+    const text = input[n];
+    if (typeof text !== 'string' || !text.includes('<ApplicationProgram ')) continue;
+    for (const m of text.matchAll(APP_TAG_ALL)) {
+      const id = /\sId="([^"]*)"/.exec(m[0])?.[1];
+      const hash = /\sHash="([^"]*)"/.exec(m[0])?.[1];
+      if (id !== undefined && hash !== undefined) map.set(id, hash);
+    }
   }
+  if (known) for (const [old, k] of known) { if (!map.has(old)) map.set(old, k.fromHash ?? k.hash); if (!map.has(k.id)) map.set(k.id, k.hash); }
   return map;
 }
+function usedKnownApplications(options, texts) {
+  const all = options.knownApplications;
+  if (all === undefined || all === null) return null;
+  if (typeof all !== 'object' || Array.isArray(all)) throw new ConvertError('inputInvalid', 'options.knownApplications: Objekt { alte Id: { id, hash } } erwartet.');
+  const have = new Set();
+  const refs = new Set();
+  for (const text of texts) {
+    if (text.includes('<ApplicationProgram ')) for (const m of text.matchAll(/<ApplicationProgram\s[^>]*?\bId="([^"]+)"/g)) have.add(m[1]);
+    if (text.includes('<ApplicationProgramRef ')) for (const m of text.matchAll(/<ApplicationProgramRef\s[^>]*?\bRefId="([^"]+)"/g)) refs.add(m[1]);
+  }
+  const known = new Map();
+  for (const ref of refs) {
+    if (have.has(ref) || !Object.prototype.hasOwnProperty.call(all, ref)) continue;
+    const k = all[ref];
+    if (!k || typeof k.id !== 'string' || typeof k.hash !== 'string' || (k.fromHash !== undefined && typeof k.fromHash !== 'string')) throw new ConvertError('inputInvalid', `options.knownApplications[${ref}]: { id, hash } erwartet.`, { application: ref });
+    known.set(ref, k);
+  }
+  return known.size ? known : null;
+}
+const APP_TAG_ALL = /<ApplicationProgram\s(?:[^>"']|"[^"]*"|'[^']*')*>/g;
 
 const asFiles = (files) => {
   if (files instanceof Map) return Object.fromEntries(files);
@@ -41,16 +64,17 @@ function absorb(agg, file, r) {
   for (const k of ['dropped', 'moved', 'added']) for (const e of r[k]) agg[k].push({ file, ...e });
   for (const n of r.notes) agg.notes.push({ code: n.code, file, params: n.params });
 }
-function finish(agg, { changed, kind }) {
+function finish(agg, { changed, kind, hashRelevant = null }) {
   const codes = new Set(agg.notes.map((n) => n.code));
   if (agg.dropped.length) codes.add('upgradeDropped');
   if (changed.length) codes.add('signatureNotWritten');
   if (changed.length && kind === 'product') {
     codes.add('productSignatureStale');
+    const relevant = hashRelevant ? changed.filter((f) => hashRelevant.has(f)) : changed;
     const computedIn = new Set(agg.notes.filter((n) => n.code === 'productHashComputed').map((n) => n.file));
-    if (changed.some((f) => !computedIn.has(f))) codes.add('productHashStale');
+    if (relevant.some((f) => !computedIn.has(f))) codes.add('productHashStale');
     const h2pComputedIn = new Set(agg.notes.filter((n) => n.code === 'hardware2ProgramHashComputed').map((n) => n.file));
-    if (changed.some((f) => !h2pComputedIn.has(f))) codes.add('hardware2ProgramHashStale');
+    if (relevant.some((f) => !h2pComputedIn.has(f))) codes.add('hardware2ProgramHashStale');
   }
   agg.codes = [...codes].sort();
   return agg;
@@ -71,7 +95,7 @@ export function convertProject({ files, from = null, to = ETS6_SCHEMA, options =
   const roleOf = (n) => (baseName(n) === 'project.xml' ? 'project' : INSTALLATION_FILE.test(baseName(n)) ? 'installation' : null);
   const todo = [...names.filter((n) => roleOf(n) === 'installation'), ...projects];
   const schemas = new Map(todo.map((n) => [n, checkSchema(n, input[n], { from, to, steps, kind: 'project' })]));
-  const state = { maxPuid: projects.length ? Number(/<ProjectInformation\s[^>]*?\bLastUsedPuid="(\d+)"/.exec(input[projects[0]])?.[1]) || 0 : 0 };
+  const state = { maxPuid: 0 };
   const out = { ...input };
   const changed = [];
   const results = [];
@@ -91,47 +115,135 @@ export function convertProject({ files, from = null, to = ETS6_SCHEMA, options =
 }
 
 export function convertProducts({ files, from = null, to = ETS6_SCHEMA, options = {}, extraSteps = null } = {}) {
-  const input = asFiles(files);
+  const all = asFiles(files);
   const steps = stepsWith(extraSteps);
   checkTarget(to, steps);
+  const droppedProjects = new Map();
+  const input = {};
+  for (const n of Object.keys(all)) {
+    const m = EMBEDDED_PROJECT.exec(n);
+    if (m) { const id = `P-${m[1]}`; if (!droppedProjects.has(id)) droppedProjects.set(id, []); droppedProjects.get(id).push(n); } else input[n] = all[n];
+  }
   const names = Object.keys(input);
-  const todo = names.filter((n) => PRODUCT_FILE.test(n));
+  const todo = names.filter((n) => PRODUCT_FILE.test(n) && !foreignXml(input[n]));
   const minProduct = options.minProductSchema ?? SCHEMA_MIN_PRODUCT;
   if (!Number.isInteger(minProduct) || minProduct < SCHEMA_MIN_PRODUCT || minProduct > SCHEMA_MIN_PROJECT) {
     throw new ConvertError('inputInvalid', `options.minProductSchema: ${SCHEMA_MIN_PRODUCT} … ${SCHEMA_MIN_PROJECT} erwartet.`, { minProductSchema: options.minProductSchema });
   }
   const schemas = new Map(todo.map((n) => [n, checkSchema(n, input[n], { from, to, steps, kind: 'product', minProduct })]));
-  const applicationProgramHashes = collectApplicationProgramHashes(input, todo);
-  const out = { ...input };
-  const changed = [];
-  const results = [];
+  const withHash = options.applicationHash !== false;
+  const known = usedKnownApplications(options, todo.map((n) => input[n]));
+  let out = { ...input };
+  const cur = new Map(todo.map((n) => [n, n]));
+  const now = new Map(schemas);
+  const ran = new Map(todo.map((n) => [n, []]));
+  const changedOrig = new Set();
+  const toHash = new Set();
+  const gone = new Set();
+  const removed = [];
   const agg = newAggregate();
-  for (const n of todo) {
-    const schema = schemas.get(n);
-    const r = runChain(n, input[n], { schema, to, steps, kind: 'product', ctx: { name: n, options, applicationProgramHashes } });
-    out[n] = r.text;
-    if (r.changed) changed.push(n);
-    results.push({ file: n, from: schema, to, changed: r.changed, steps: r.steps });
-    absorb(agg, n, r.report);
+  if (droppedProjects.size) {
+    removed.push(...[...droppedProjects.values()].flat());
+    agg.notes.push({ code: 'embeddedProjectDropped', file: null, params: { projects: [...droppedProjects.keys()].sort(), files: [...droppedProjects.values()].flat() } });
   }
-  let outFiles = out;
   let appIdMap = {};
-  if (options.applicationHash !== false && changed.length) {
-    const rh = rehashApplications({ files: out, names: todo, changedNames: new Set(changed) });
-    outFiles = rh.files;
-    appIdMap = rh.appIdMap;
-    const nameOf = (n) => rh.renamed.get(n) ?? n;
+  const nameAfter = (renamed) => (n) => renamed.get(n) ?? n;
+  const absorbRehash = (rh) => {
+    out = rh.files;
+    const nameOf = nameAfter(rh.renamed);
+    for (const [o, c] of cur) cur.set(o, nameOf(c));
+    appIdMap = composeIdMaps(appIdMap, rh.appIdMap);
     agg.notes = agg.notes.filter((n) => !(n.code === 'productIdsKept' && rh.hashed.has(n.file)));
-    for (const n of rh.notes) agg.notes.push(n);
-    for (const [n, count] of rh.h2pCounts) {
-      if (!agg.notes.some((x) => x.code === 'hardware2ProgramHashComputed' && nameOf(x.file) === n)) agg.notes.push({ code: 'hardware2ProgramHashComputed', file: n, params: { count } });
-    }
     for (const nt of agg.notes) if (nt.file) nt.file = nameOf(nt.file);
-    for (const r of results) r.file = nameOf(r.file);
-    changed.length = 0;
-    for (const n of Object.keys(outFiles)) if (rh.changedNames.has(n)) changed.push(n);
-    if (rh.renamed.size) agg.notes.push({ code: 'applicationIdsRenamed', file: null, params: { count: Object.keys(appIdMap).length } });
+    const once = (code, file, params) => { if (!agg.notes.some((x) => x.code === code && x.file === file)) agg.notes.push({ code, file, params }); };
+    for (const n of rh.notes) {
+      if (n.file && n.code === 'applicationProgramHashComputed') once(n.code, nameOf(n.file), n.params);
+      else agg.notes.push({ ...n, file: n.file ? nameOf(n.file) : n.file });
+    }
+    for (const [n, count] of rh.h2pCounts) once('hardware2ProgramHashComputed', n, { count });
+    for (const [n, count] of rh.productCounts ?? []) once('productHashComputed', n, { count });
+    for (const o of todo) if (rh.changedNames.has(cur.get(o))) { changedOrig.add(o); toHash.add(o); }
+  };
+  const stages = stagesOf(steps, to);
+  const report = typeof options.onProgress === 'function' ? (p) => { try { options.onProgress(p); } catch { } } : () => {};
+  let stepNo = 0;
+  for (const stage of stages) {
+    report({ stage: stage.to, step: stepNo, total: stages.length });
+    stepNo += 1;
+    const applicationProgramHashes = collectApplicationProgramHashes(out, [...cur.values()], known);
+    const stageChanged = new Set();
+    const shared = {};
+    const alive = todo.filter((o) => !gone.has(o));
+    const baggageIndex = stage.steps.some((s) => s.id === 'step14to20') && alive.some((o) => now.get(o) <= 14)
+      ? collectBaggageIndex(alive.map((o) => out[cur.get(o)]))
+      : undefined;
+    for (const o of todo) {
+      if (gone.has(o)) continue;
+      const n = cur.get(o);
+      const schema = now.get(o);
+      if (schema >= stage.to) continue;
+      const r = runChain(n, out[n], { schema, to: stage.to, steps: stage.steps, kind: 'product', ctx: { name: n, options, applicationProgramHashes, shared, baggageIndex, requireHashes: withHash, originSchema: schemas.get(o) } });
+      now.set(o, stage.to);
+      if (!r.changed) continue;
+      out[n] = r.text;
+      ran.get(o).push(...r.steps);
+      changedOrig.add(o);
+      if (r.rehash) toHash.add(o);
+      stageChanged.add(n);
+      absorb(agg, n, r.report);
+    }
+    for (const s of stage.steps) {
+      if (!s.finish) continue;
+      const live = todo.filter((o) => !gone.has(o));
+      const origOf = (n) => live.find((o) => cur.get(o) === n);
+      const fin = s.finish({ files: out, names: live.map((o) => cur.get(o)), shared, options });
+      for (const [n, text] of Object.entries(fin.files)) { out[n] = text; stageChanged.add(n); if (origOf(n)) { changedOrig.add(origOf(n)); toHash.add(origOf(n)); } }
+      for (const n of fin.removed) { const o = origOf(n); if (o) gone.add(o); delete out[n]; stageChanged.delete(n); removed.push(n); }
+      agg.notes.push(...fin.notes);
+    }
+    const idsOnly = to >= ETS5_SCHEMA && (stage.rehash === 12 || stage.rehash === 13 || stage.rehash === 14);
+    if (withHash && (stage.rehash ? stageChanged.size : stage.last && toHash.size)) {
+      const catalogItemIds = !stage.rehash && [...ran.values()].some((ids) => ids.includes('step14to20') || ids.includes('step20to21'));
+      const lastNames = new Set([...toHash].filter((o) => !gone.has(o)).map((o) => cur.get(o)));
+      const rh = rehashApplications({ files: out, names: todo.filter((o) => !gone.has(o)).map((o) => cur.get(o)), changedNames: stage.rehash ? stageChanged : lastNames, schema: stage.rehash ?? 0, allHardware: Boolean(stage.rehash), idsOnly, catalogItemIds, known });
+      absorbRehash(rh);
+    }
   }
+  report({ stage: to, step: stages.length, total: stages.length });
+  for (const o of todo) if (changedOrig.has(o) && !gone.has(o)) out[cur.get(o)] = literalTabs(out[cur.get(o)], to <= 14);
+  const curChanged = new Set([...changedOrig].map((o) => cur.get(o)));
+  const changed = Object.keys(out).filter((n) => curChanged.has(n));
+  const results = todo.map((o) => ({ file: cur.get(o), from: schemas.get(o), to, changed: changedOrig.has(o), steps: [...new Set(ran.get(o))], ...(gone.has(o) && { removed: true }) }));
+  if (Object.keys(appIdMap).length && [...cur].some(([o, c]) => o !== c)) agg.notes.push({ code: 'applicationIdsRenamed', file: null, params: { count: Object.keys(appIdMap).length } });
   for (const n of names) if (baseName(n) === 'knx_master.xml') masterNote(agg, n, input[n], to);
-  return { files: outFiles, changed, results, appIdMap, report: finish(agg, { changed, kind: 'product' }) };
+  const hashRelevant = new Set([...toHash].map((o) => cur.get(o)));
+  return { files: out, changed, results, appIdMap, removed, report: finish(agg, { changed, kind: 'product', hashRelevant }) };
+}
+
+const TAG_ANY = /<[A-Za-z_][\w:.-]*(?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*\s*\/?>/g;
+function literalTabs(text, catalog) {
+  if (typeof text !== 'string' || !text.includes('&#x9;') || !(/<Hardware[\s>]/.test(text) || (catalog && /<Catalog[\s>]/.test(text)))) return text;
+  return text.replace(TAG_ANY, (tag) => (tag.includes('&#x9;') ? tag.replace(/&#x9;/g, '\t') : tag));
+}
+
+function stagesOf(steps, to) {
+  const chain = steps.filter((s) => s.scopes.includes('product') && s.to <= to).sort((a, b) => a.from - b.from);
+  const stages = [];
+  let part = [];
+  for (const s of chain) {
+    part.push(s);
+    if (s.rehash) { stages.push({ steps: part, to: s.to, rehash: s.rehash }); part = []; }
+  }
+  if (part.length) stages.push({ steps: part, to: part[part.length - 1].to, rehash: null });
+  if (stages.length) stages[stages.length - 1].last = true;
+  return stages;
+}
+
+function composeIdMaps(a, b) {
+  const res = {};
+  const mid = new Set(Object.values(a));
+  for (const [k, v] of Object.entries(a)) res[k] = b[v] ?? v;
+  for (const [k, v] of Object.entries(b)) if (!mid.has(k) && !(k in res)) res[k] = v;
+  for (const [k, v] of Object.entries(res)) if (k === v) delete res[k];
+  return res;
 }

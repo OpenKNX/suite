@@ -40,7 +40,7 @@ export const LOG_SETTLE_MS = 2000;
 export const TUNNEL_SETTLE_MS = 3000;
 export const DEV_STOP_MESSAGE = 'dev-watch:stop';
 
-export function startServer({ dataDir, port = PORTS.editor, host, ui, name = 'OpenKNX Editor', version, buildTime, shutdown = false, localOnly = false, token, browserToken, dev = false, password = passwordFromEnv(), trustProxy = trustProxyFromEnv(), behindGateway = false, publicPort = '', gatewaySecret = '', insecure = false, calcSpawn, log = console.log }) {
+export function startServer({ dataDir, port = PORTS.editor, host, ui, name = 'OpenKNX Editor', version, buildTime, shutdown = false, localOnly = false, token, browserToken, dev = false, password = passwordFromEnv(), trustProxy = trustProxyFromEnv(), behindGateway = false, publicPort = '', gatewaySecret = '', insecure = false, calcSpawn, probeWorker, log = console.log }) {
   if (behindGateway) {
     const bad = (localOnly ? `The gateway mode (${GATEWAY_ENV}) cannot be combined with the desktop program` : null)
       ?? gatewayConfigError({ host, publicPort, secret: gatewaySecret })
@@ -50,7 +50,7 @@ export function startServer({ dataDir, port = PORTS.editor, host, ui, name = 'Op
     browserToken = undefined;
   }
   fs.mkdirSync(dataDir, { recursive: true });
-  const app = createServer({ dataDir, ui, localOnly, token, browserToken, dev, password, trustProxy, ...(behindGateway ? { behindGateway: true, publicPort: publicPort ?? '', gatewaySecret } : {}), calcSpawn, log, about: { version, buildTime } });
+  const app = createServer({ dataDir, ui, localOnly, token, browserToken, dev, password, trustProxy, ...(behindGateway ? { behindGateway: true, publicPort: publicPort ?? '', gatewaySecret } : {}), calcSpawn, ...(probeWorker && { probeWorker }), log, about: { version, buildTime } });
   const { catalog } = app.locals;
 
   return new Promise((resolve, reject) => {
@@ -89,7 +89,8 @@ export function startServer({ dataDir, port = PORTS.editor, host, ui, name = 'Op
         const pool = app.locals.toolsPool?.closeAll();
         await settleTunnels([app.locals.bus, app.locals.busmonitor, app.locals.toolBus].map((b) => b?.settled?.()).concat([pool]));
         await settleLog(app.locals.telegramLog);
-        await Promise.all([closeServer(server), settleJobs(app.locals.importJobs), settleJobs(app.locals.passwordJobs), settleJobs(app.locals.restoreJobs), settleJobs(app.locals.upgradeJobs), settleJobs(app.locals.exportJobs), settleJobs(app.locals.prepareJobs)]);
+        await Promise.all([closeServer(server), settleJobs(app.locals.importJobs), settleJobs(app.locals.passwordJobs), settleJobs(app.locals.restoreJobs), settleJobs(app.locals.upgradeJobs), settleJobs(app.locals.exportJobs), settleJobs(app.locals.prepareJobs), settleJobs(app.locals.catalogImportJobs)]);
+        await app.locals.probePool?.close();
         try { flushDeferred(); } catch (e) { log(`Zusammenschreiben beim Beenden fehlgeschlagen (${e?.message ?? e}) – das Protokoll bleibt, der nächste Start spielt es nach.`); }
       };
       const handle = { app, server, port: actual, close };

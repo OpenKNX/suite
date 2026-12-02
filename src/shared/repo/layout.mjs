@@ -11,6 +11,7 @@ const editor = {
   server: 'src/editor/server',
   serverDev: 'src/editor/server/index.js',
   serverBundle: 'src/editor/server/bundle.js',
+  probeWorker: 'src/editor/server/store/knxprod-probe-worker.mjs',
   serverGateway: 'src/editor/server/bundle-gateway.js',
   desktop: 'src/editor/desktop',
   scripts: 'scripts/editor',
@@ -182,7 +183,7 @@ export const LAYOUT = {
   },
 
   runtime: {
-    node: ['src/editor/server/**/*.js', 'src/editor/desktop/*.{js,mjs}', 'src/shared/server/**/*.{js,mjs}', 'src/shared/desktop-kit/**/*.mjs', 'src/shared/repo/**/*.mjs', 'scripts/**/*.{js,mjs}', '*.config.mjs', 'tests/**/*.mjs'],
+    node: ['src/editor/server/**/*.{js,mjs}', 'src/editor/desktop/*.{js,mjs}', 'src/shared/server/**/*.{js,mjs}', 'src/shared/desktop-kit/**/*.mjs', 'src/shared/repo/**/*.mjs', 'scripts/**/*.{js,mjs}', '*.config.mjs', 'tests/**/*.mjs'],
     libSource: ['src/shared/knx-convert/src/**/*.js'],
     libTests: ['tests/shared/unit/knx-convert/**/*.mjs'],
     core: ['src/shared/core/**/*.js', 'src/editor/core/**/*.js'],

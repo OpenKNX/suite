@@ -1,5 +1,6 @@
 
 import { JSCRIPT_RELAX_SOURCE } from './jscript.js';
+import { colorParts, colorToArgb, colorHexText, argbToHex } from '../format.js';
 
 export const calcLanguage = (attr) => (/vb/i.test(attr ?? '') ? 'vbs' : 'js');
 
@@ -14,7 +15,9 @@ export function commentOnly(code, lang) {
 export function scriptValue(model, ref, values) {
   const p = model.params[ref];
   const v = values[ref] ?? p?.value ?? '';
-  const k = model.types[p?.type]?.kind;
+  const t = model.types[p?.type];
+  const k = t?.kind;
+  if (k === 'color') { const a = colorToArgb(v); if (a !== null) return a; }
   if (['enum', 'number', 'checkbox', 'float', 'time'].includes(k)) { const n = Number(v); return Number.isFinite(n) ? n : v; }
   return String(v);
 }
@@ -26,6 +29,12 @@ export function acceptValue(v) {
   if (typeof v === 'number') return Number.isFinite(v) ? String(v) : null;
   if (typeof v === 'string') return v.length <= MAX_VALUE_LENGTH ? v : null;
   return null;
+}
+
+export function acceptParamValue(model, ref, v) {
+  if (model?.types?.[model?.params?.[ref]?.type]?.kind !== 'color' || v === null || v === undefined) return acceptValue(v);
+  if (typeof v === 'number') return argbToHex(v);
+  return typeof v === 'string' ? colorHexText(v) : null;
 }
 
 export function outputRangeProblem(model, ref, nv) {
@@ -96,6 +105,7 @@ export function parseOutputs(text, n) {
 export function sameOutput(model, ref, cur, nv) {
   if (String(cur ?? '') === nv) return true;
   const k = model.types[model.params[ref]?.type]?.kind;
+  if (k === 'color') { const a = colorParts(cur), b = colorParts(nv); return a.length > 0 && a.length === b.length && a.every((x, i) => x === b[i]); }
   if (!['enum', 'number', 'checkbox', 'float', 'time'].includes(k) || cur === '' || nv === '') return false;
   return Number(cur) === Number(nv) && Number.isFinite(Number(nv));
 }

@@ -15,7 +15,7 @@ dialog.dlg.online-dialog { height: min(var(--size-online-dialog-h), 80vh); }
 .online-table .data-row { cursor: default; }
 .online-table { user-select: none; }
 .online-table thead th, .online-table thead th:hover { cursor: default; background: var(--color-surface-panel); }
-.online-table.is-filtered thead th, .online-table.is-filtered thead th:hover { background: var(--color-highlight); }
+.online-table.is-filtered thead th, .online-table.is-filtered thead th:hover { background: var(--color-search-head); }
 .online-state .mdi { margin-right: 4px; color: var(--color-openknx-green); vertical-align: middle; }
 .online-pick { padding: 16px 0; color: var(--color-text-muted); line-height: var(--line-height); }
 .online-empty { padding: 16px; color: var(--color-text-muted); line-height: var(--line-height); }

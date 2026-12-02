@@ -5,6 +5,15 @@ export { etsVersionText };
 
 export { ETS5_SCHEMA, ETS6_SCHEMA, SCHEMA_MIN, SCHEMA_MIN_PRODUCT, SCHEMA_CHAIN, nextSchema };
 
+export function upgradeTarget(from) {
+  const n = Number(from);
+  if (!SCHEMA_CHAIN.includes(n)) return null;
+  if (n < ETS5_SCHEMA) return ETS5_SCHEMA;
+  return n < ETS6_SCHEMA ? ETS6_SCHEMA : null;
+}
+
+export const NEW_PROJECT_SCHEMAS = Object.freeze([ETS6_SCHEMA, ETS5_SCHEMA]);
+
 export const PROJECT_NAME_MAX = 50;
 
 const capsOf = (n) => ({

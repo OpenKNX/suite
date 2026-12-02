@@ -44,7 +44,6 @@
 .param-value .ui-updown:not(:only-child) { flex: 1; }
 
 .ui-color-rgbw { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.ui-color-w { width: 48px; height: var(--size-field-h); padding: 0 4px; }
 .ui-color-rgbw.is-invalid .color-picker { border-color: var(--color-error-border); background: var(--color-error-bg); }
 .ui-checkbox { width: 13px; height: 13px; margin: 0; accent-color: var(--color-accent); }
 .ui-radio-group { display: flex; flex-wrap: wrap; gap: 0 var(--space-radio-gap); align-items: center; }

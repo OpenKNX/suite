@@ -1,6 +1,7 @@
 import { etsVersion, fmtBytes, singleLine, keepSpaces } from '../core/format.js';
 import { compileQuery } from '../core/search-query.js';
 import { CATALOG_SEARCH } from './catalog-search-fields.js';
+import { historyThemeFields } from './project-search-fields.js';
 import { createTableState, LOAD_DELAY_MS } from './loading-box.js';
 import { createCatalogRebuildHint } from './catalog-rebuild-hint.js';
 import { el, onDoubleClick } from './dom.js';
@@ -55,6 +56,7 @@ function productList(pid, products, nameOf) {
 const noApplication = (r) => !r.ok && r.reason === 'NO_APPLICATION';
 
 function importRow(r, onForce, nameOf, want) {
+  if (r.cancelled) return { state: 'cancelled', text: t('Abgebrochen – nicht importiert') };
   if (r.ok) {
     const e = r.entry ?? {};
     const name = e.items?.[0]?.name ?? (e.apps?.[0] && appName(e.apps[0], want)) ?? e.file ?? r.file;
@@ -185,7 +187,7 @@ export function createCatalogView(host, props) {
   const importLabel = q('#catalog-import')?.closest('.tool-btn');
   if (importLabel) importLabel.dataset.fitPrio = '3';
   const toolFit = toolbar ? createToolbarFit(toolbar) : null;
-  const search = createSearchBox(q('#catalog-searchbox'), { fields: CATALOG_SEARCH.products.fields, delay: () => searchDelayFor(C.rows.length), onChange: (v) => { C.filter = v; renderTree(); renderList(); } });
+  const search = createSearchBox(q('#catalog-searchbox'), { theme: 'kataloge', themeWide: true, themeFields: historyThemeFields('kataloge', CATALOG_SEARCH.products.fields), fields: CATALOG_SEARCH.products.fields, delay: () => searchDelayFor(C.rows.length), onChange: (v) => { C.filter = v; renderTree(); renderList(); } });
   q('#catalog-import').addEventListener('change', (e) => { importFiles([...e.target.files]); e.target.value = ''; }, { signal: ac.signal });
   let online = null;
   q('#catalog-online')?.addEventListener('click', () => {
@@ -350,12 +352,14 @@ export function createCatalogView(host, props) {
     if (imp.busy) { props.onStatus(t('Es läuft bereits ein Import – bitte warten, bis er abgeschlossen ist.'), true); return; }
     imp.busy = true;
     imp.dlg?.destroy();
+    const abort = new AbortController();
     const dlg = createImportDialog(document.body, {
       files: all.map((f) => ({ name: f.name, size: f.size })),
+      onCancel: () => abort.abort(),
       onClose: () => { if (imp.dlg === dlg) imp.dlg = null; },
     });
     imp.dlg = dlg;
-    const run = { dlg, res: new Map(), cancelled: 0, overwrite, blocked: false, error: '' };
+    const run = { dlg, abort, res: new Map(), cancelled: 0, overwrite, blocked: false, error: '' };
     all.forEach((f, i) => { if (!isProdFile(f)) dlg.set(i, { state: 'skipped', text: t('Übersprungen – keine .knxprod-, .vd4- oder .vd5-Datei') }); });
     const jobs = all.map((f, i) => ({ i, f })).filter((x) => isProdFile(x.f));
     props.onStatus(overwrite ? t('Überschreibe {n} Datei(en) …', { n: jobs.length }) : t('Importiere {n} Datei(en) …', { n: jobs.length }));
@@ -363,7 +367,8 @@ export function createCatalogView(host, props) {
       if (!overwrite || (await flushBeforeOverwrite(run, jobs.filter((x) => isProdFile(x.f))))) {
         for (const { i, f } of jobs) {
           if (dlg.cancelled) { dlg.set(i, { state: 'cancelled', text: t('Abgebrochen – nicht importiert') }); run.cancelled++; continue; }
-          run.res.set(i, await sendOne(run, i, f, overwrite));
+          const r = await sendOne(run, i, f, overwrite);
+          if (r.cancelled) run.cancelled++; else run.res.set(i, r);
         }
         await afterImport([...run.res.values()]);
       }
@@ -381,7 +386,20 @@ export function createCatalogView(host, props) {
     dlg.set(i, { state: 'running' });
     let r;
     try {
-      [r] = await props.api.catalog.import([f], { overwrite, onProgress: (p) => dlg.set(i, { state: 'running', progress: p }) });
+      [r] = await props.api.catalog.import([f], {
+        overwrite,
+        onProgress: (p) => dlg.set(i, { state: 'running', progress: p }),
+        onStatus: (st) => {
+          if (st?.files) dlg.update({ cancelNote: t('Die laufende Prüfung wird beendet, bereits importierte Dateien bleiben im Katalog.') });
+          const fs = st?.files?.[0];
+          if (fs?.state !== 'checking' || r) return;
+          const sg = fs.stage;
+          dlg.set(i, sg?.total > 0
+            ? { state: 'running', share: 0.5 + 0.5 * Math.min(1, sg.step / sg.total), text: t('Wird geprüft … (Stufe {x} von {y})', { x: Math.min(sg.step + 1, sg.total), y: sg.total }) }
+            : { state: 'running', share: 0.5, text: t('Wird geprüft …') });
+        },
+        signal: run.abort?.signal,
+      });
     } catch (e) {
       r = { ok: false, file: f.name, error: t('Server nicht erreichbar ({fehler})', { fehler: e.message }) };
     }
@@ -459,8 +477,16 @@ export function createCatalogView(host, props) {
   function buildTree() {
     const keep = C.node === 'all' ? '' : C.node.slice('all/'.length);
     const rows = C.rows.filter((row) => matches(row) || (keep && pathUnder(row.path, keep)));
-    return { key: 'all', title: t('Hersteller'), ...buildCatalogTree(rows.map((row) => row.path)) };
+    const extra = (props.extra?.()?.paths ?? []).filter((p) => queryOf('products').empty || (keep && pathUnder(p, keep)));
+    return { key: 'all', title: t('Hersteller'), ...buildCatalogTree(rows.map((row) => row.path), undefined, extra) };
   }
+  const fullTree = () => buildCatalogTree(C.rows.map((row) => row.path), undefined, props.extra?.()?.paths ?? []);
+  const keysOf = (root) => { const out = new Set(['all']); (function walk(kids) { for (const k of kids) { out.add(k.key); walk(k.kids); } })(root.kids); return out; };
+  const nearest = (keys, key) => { let k = key ?? 'all'; while (k !== 'all' && !keys.has(k)) { const i = k.lastIndexOf('/'); k = i < 0 ? 'all' : k.slice(0, i); } return k; };
+  const adoptInto = (keys, st, cur) => ({
+    node: st.node != null ? nearest(keys, st.node) : cur,
+    expanded: st.expanded ? new Set([...st.expanded].filter((k) => keys.has(k))) : null,
+  });
 
   function treeIcon(title, depth, makerIds) {
     const sym = depth === 0 ? makerSymbol(title) : null;
@@ -471,24 +497,24 @@ export function createCatalogView(host, props) {
     return el('span', `cat-tree-icon mdi ${sym?.icon ? 'mdi-' + sym.icon : depth === 0 ? 'mdi-domain' : 'mdi-folder-outline'}`);
   }
 
-  const rowId = (i) => `${treeEl.id || 'cat-tree'}-n${i}`;
+  function createTreeView(el0, tv) {
+  const rowId = (i) => `${el0.id || tv.idPrefix || 'cat-tree'}-n${i}`;
   let treeRows = [];
   let treePend = null;
-  treeEl.tabIndex = 0;
-  treeEl.setAttribute('aria-label', t('Katalog'));
+  el0.tabIndex = 0;
+  el0.setAttribute('aria-label', t('Katalog'));
   const stopPend = () => { if (treePend) clearTimeout(treePend.timer); treePend = null; };
-  const treeMark = () => treePend?.key ?? C.node;
+  const treeMark = () => treePend?.key ?? tv.node();
   function pickNode(key) {
     stopPend();
-    C.node = key;
+    tv.setNode(key);
     renderTree();
-    renderList();
-    props.onNode?.();
+    tv.onPick?.(key);
   }
   const treeFoldables = () => {
     const out = [];
-    const walk = (nodes, path) => { for (const n of nodes) { const here = [...path, n.key]; if (n.kids.length) out.push({ key: n.key, path: here, open: C.expanded.has(n.key) }); walk(n.kids, here); } };
-    walk(buildTree().kids, []);
+    const walk = (nodes, path) => { for (const n of nodes) { const here = [...path, n.key]; if (n.kids.length) out.push({ key: n.key, path: here, open: tv.expanded.has(n.key) }); walk(n.kids, here); } };
+    walk(tv.build().kids, []);
     return out;
   };
   function openTreeMenu(key, path, e) {
@@ -498,19 +524,19 @@ export function createCatalogView(host, props) {
     menu.open(items, e.clientX, e.clientY, (action) => {
       if (!isFoldAction(action)) return;
       const all = treeFoldables();
-      for (const k of foldChanges(all, action, key, path)) { if (C.expanded.has(k)) C.expanded.delete(k); else C.expanded.add(k); }
+      for (const k of foldChanges(all, action, key, path)) { if (tv.expanded.has(k)) tv.expanded.delete(k); else tv.expanded.add(k); }
       renderTree();
     }, { target: e.target });
   }
-  const toggleNode = (key, open) => { if (open) C.expanded.delete(key); else C.expanded.add(key); renderTree(); };
+  const toggleNode = (key, open) => { if (open) tv.expanded.delete(key); else tv.expanded.add(key); renderTree(); };
   const markNode = (key) => {
     if (key === treeMark()) return;
     if (treePend) clearTimeout(treePend.timer);
     treePend = { key, timer: setTimeout(() => { if (treePend?.key === key) pickNode(key); }, TREE_NAV_IDLE_MS) };
     renderTree();
   };
-  treeEl.addEventListener('keydown', (e) => {
-    if (e.target !== treeEl || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || !treeRows.length) return;
+  el0.addEventListener('keydown', (e) => {
+    if (e.target !== el0 || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || !treeRows.length) return;
     const i = treeRows.findIndex((r) => r.key === treeMark());
     const cur = treeRows[i];
     const go = (j) => { const r = treeRows[Math.max(0, Math.min(treeRows.length - 1, j))]; if (r) markNode(r.key); };
@@ -536,14 +562,14 @@ export function createCatalogView(host, props) {
       default: return;
     }
     e.preventDefault();
-  }, { signal: ac.signal });
+  }, { signal: tv.signal });
 
   function renderTree() {
-    const root = buildTree();
-    const tree = treeEl;
+    const root = tv.build();
+    const tree = el0;
     const mark = treeMark();
     treeRows = [];
-    const makerIds = new Map(C.rows.map((r) => [r.manufacturer, makerIconId(r.p.manufacturerId)]));
+    const makerIds = tv.makerIds();
     const reg = (row, key, level, info = {}) => {
       row.id = rowId(treeRows.length);
       row.setAttribute('role', 'treeitem');
@@ -562,8 +588,8 @@ export function createCatalogView(host, props) {
       const ul = el('ul', 'cat-tree-list', { role: 'none' });
       for (const n of nodes) {
         const kids = n.kids;
-        const isOpen = C.expanded.has(n.key);
-        const row = el('div', 'cat-tree-item' + (mark === n.key ? ' selected' : ''), { style: `padding-left:${4 + depth * 16}px`, title: `${keepSpaces(n.title)} (${n.count})` },
+        const isOpen = tv.expanded.has(n.key);
+        const row = el('div', 'cat-tree-item' + (mark === n.key ? ' selected' : ''), { style: `padding-left:${4 + depth * 16}px`, title: tv.counts === false ? keepSpaces(n.title) : `${keepSpaces(n.title)} (${n.count})` },
           el('span', 'cat-tree-chevron mdi ' + (kids.length ? (isOpen ? 'mdi-chevron-down' : 'mdi-chevron-right') : '')),
           treeIcon(n.title, depth, makerIds),
           el('span', 'cat-tree-label', { text: singleLine(n.title) }));
@@ -586,6 +612,16 @@ export function createCatalogView(host, props) {
     const markRow = treeRows.find((r) => r.key === mark)?.row;
     if (markRow) { tree.setAttribute('aria-activedescendant', markRow.id); if (treePend) scrollRowIntoView(markRow); } else tree.removeAttribute('aria-activedescendant');
   }
+    return { render: renderTree, stop: stopPend };
+  }
+
+  const globalMakerIds = () => new Map([...(props.extra?.()?.makerIds ?? []), ...C.rows.map((r) => [r.manufacturer, makerIconId(r.p.manufacturerId)])]);
+  const gTree = createTreeView(treeEl, {
+    build: buildTree, node: () => C.node, setNode: (k) => { C.node = k; }, expanded: C.expanded, signal: ac.signal,
+    makerIds: () => globalMakerIds(),
+    onPick: () => { renderList(); props.onNode?.(); },
+  });
+  const renderTree = () => gTree.render();
 
   function visibleRows() {
     const prefix = C.node === 'all' ? null : C.node.slice('all/'.length);
@@ -788,6 +824,35 @@ export function createCatalogView(host, props) {
 
   return {
     load, render, importFiles, productEntry, stats, details, selection, nodePath,
+    createProjectTree(host, o) {
+      let node = 'all';
+      const expanded = new Set();
+      const build = () => ({ key: 'all', title: t('Hersteller'), ...buildCatalogTree(o.paths(), undefined, C.rows.map((row) => row.path)) });
+      const view = createTreeView(host, { build, node: () => node, setNode: (k) => { node = k; }, expanded, signal: o.signal, idPrefix: o.idPrefix,
+        makerIds: () => new Map([...globalMakerIds(), ...(o.makerIds?.() ?? [])]), onPick: (k) => o.onPick?.(k), counts: false });
+      const keys = () => keysOf(build());
+      const has = (key) => keys().has(key);
+      return {
+        render: view.render, stop: view.stop, expanded, has,
+        node: () => node,
+        adopt: (st) => {
+          const r = adoptInto(keys(), st, node);
+          node = r.node;
+          if (r.expanded) { expanded.clear(); for (const k of r.expanded) expanded.add(k); }
+          return node;
+        },
+      };
+    },
+    treeState: () => ({ node: C.node, expanded: new Set(C.expanded) }),
+    adoptTree(st) {
+      const r = adoptInto(keysOf(fullTree()), st, C.node);
+      C.node = r.node;
+      if (r.expanded) { C.expanded.clear(); for (const k of r.expanded) C.expanded.add(k); }
+      renderTree();
+      renderList();
+      return C.node;
+    },
+    paths: () => C.rows.map((row) => row.path),
     update(next = {}) { props = { ...props, ...next }; },
     destroy() {
       toolFit?.destroy();
@@ -801,7 +866,7 @@ export function createCatalogView(host, props) {
       columns = null;
       search.destroy();
       ac.abort();
-      stopPend();
+      gTree.stop();
       treeEl.replaceChildren();
       for (const a of ['tabindex', 'aria-label', 'aria-activedescendant']) treeEl.removeAttribute(a);
       q('#catalog-list').replaceChildren();

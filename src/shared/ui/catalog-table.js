@@ -1,24 +1,10 @@
-import { singleLine } from '../core/format.js';
+import { highlightText } from './search-highlight.js';
 import { el } from './dom.js';
 import { wireColumns } from './column-table.js';
 
 export const ICON_W = 23;
 
-export function highlightText(text, { query, field, sep = null }) {
-  const s = singleLine(text);
-  const frag = document.createDocumentFragment();
-  if (!field || !query || query.empty) { frag.append(s); return frag; }
-  (sep ? s.split(sep) : [s]).forEach((part, n) => {
-    if (n) frag.append(sep);
-    let i = 0;
-    for (const [a, b] of query.ranges(field, part)) {
-      frag.append(part.slice(i, a), el('mark', '', { text: part.slice(a, b) }));
-      i = b;
-    }
-    frag.append(part.slice(i));
-  });
-  return frag;
-}
+export { highlightText };
 
 export function buildTableHead(table, { cols, allCols, st, makeTh, onChange }) {
   const widthOf = (c) => st.widths[c.key] ?? c.w;

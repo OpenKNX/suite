@@ -388,7 +388,7 @@ Options E 0 -
  SupportsExtendedMemoryServices SEMS Bool 0 .
  SupportsExtendedPropertyServices SEPS Bool 0 .
  SupportsIpSystemBroadcast SISB Bool 0 .
-Extension E 1 B
+Extension X 1 B
 Argument E 0 -
  Alignment Ali UInt16 1 .
  Allocates A Int64 - .

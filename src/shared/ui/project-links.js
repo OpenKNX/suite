@@ -11,7 +11,7 @@ import { channelRef } from '../core/function-channels.js';
 import { t, tn } from './i18n.js';
 import { N_ } from '../core/i18n.js';
 import { comRef } from '../core/com-settings.js';
-import { rootOf } from './project-kit.js';
+import { hostsCatalog, rootOf } from './project-kit.js';
 import { setPanelTab } from './panel-tab.js';
 
 const UNDO_LINK = N_('KO {num} „{name}“ mit {ga} verknüpft');
@@ -87,13 +87,14 @@ export function createProjectLinks(sh) {
       openGa: (ga, opt = {}) => {
         const own = paneOf(d, dv.id, area);
         sh.noteLeave(own);
-        if (!opt.split) { nav(own, { kind: 'ga', ga }); return; }
-        if (own !== d) { nav(d, { kind: 'ga', ga }); return; }
-        if (d.lowerOpen) { nav(d.lower, { kind: 'ga', ga }); return; }
+        if (!opt.split) { clearSearchOf(own); nav(own, { kind: 'ga', ga }); return; }
+        if (own !== d) { clearSearchOf(d); nav(d, { kind: 'ga', ga }); return; }
+        if (d.lowerOpen) { clearSearchOf(d.lower); nav(d.lower, { kind: 'ga', ga }); return; }
         const lo = d.lower;
+        clearSearchOf(lo);
         const prev = lo.panel;
         sh.applySel(lo, { kind: 'ga', ga });
-        if (prev !== 'groups' && prev !== 'products') lo.prevPanel = prev;
+        if (prev !== 'groups' && !hostsCatalog(prev)) lo.prevPanel = prev;
         d.focus = 'lower';
         sh.setLower(d, 'groups');
       },
@@ -634,12 +635,14 @@ export function createProjectLinks(sh) {
     }
     const area = x.isLower ? (st.split ??= {}) : st;
     area.tab = 'coms';
+    if (coId || com) ctx.deviceSearchText?.clear(x.isLower ? 'split' : 'main', 'coms');
     setPanelTab(x, 'coms');
     if (coId && !(area.comSel ?? []).includes(coId)) { area.highlightCo = coId; area.comSel = [coId]; }
     if (coId) area.revealCo = coId;
     if (com && !st.model) area.jumpCom = com; else delete area.jumpCom;
     return st;
   }
+  const clearSearchOf = (x) => { if (x) P.win?.clearSearch(x.isLower ? 'lower' : 'upper'); };
   function openAssocDevice(x, r, opt = {}) {
     const d = rootOf(x);
     const dv = d.project.devices.find((v) => v.id === r.dev);
@@ -647,6 +650,7 @@ export function createProjectLinks(sh) {
     sh.noteLeave(x);
     const coId = koEntriesOf(d, dv)?.find((e) => e.com === r.com)?.id ?? null;
     const target = !opt.split ? x : x !== d ? d : d.lowerOpen ? d.lower : null;
+    clearSearchOf(target ?? d.lower);
     if (target) {
       if (target.isLower && !sh.hasDeviceTree(target)) sh.setPanel(target, sh.deviceViewOf(target));
       showDeviceCom(target, r.dev, coId, devShown(target, { dev: r.dev }), r.com);

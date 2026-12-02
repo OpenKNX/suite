@@ -13,14 +13,14 @@ import { listNames } from './name-list.js';
 import { prepareProject } from './project-prepare.js';
 import { createContextMenu } from './context-menu.js';
 import { VIEWS_MAX, viewLabels } from '../core/project-views-format.js';
-import { PANELS } from './project-window.js';
+import { PANELS, PRODUCTS_PANEL } from './project-window.js';
 import { viewTooltipContent } from './view-tooltip.js';
 import { isDevSel } from './project-kit.js';
 import { viewStorage } from '../platform/view-storage.js';
 import { setShellTabState } from './shell-tab.js';
 
 export const PROJECT_TAB_ICON = 'home-city-outline';
-export const viewTabIcon = (kind) => (kind ? PANELS.find((x) => x.value === kind)?.icon : null) ?? PROJECT_TAB_ICON;
+export const viewTabIcon = (kind) => (kind ? (kind === 'products' ? PRODUCTS_PANEL.icon : PANELS.find((x) => x.value === kind)?.icon) : null) ?? PROJECT_TAB_ICON;
 
 export const paneFields = () => ({ sel: { kind: 'root' }, panel: 'products', prevPanel: null, pcatSel: null, expanded: new Set(['line:1.0', 'line:1.1']), center: null, tableSel: null, lineSel: null,
   spaceSel: null, funcSel: null, tradeSel: null, gaSel: null, entrySel: null, assocs: null, assocsReq: 0, pendingTableSel: null,
@@ -361,16 +361,13 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
   function closeView(prj, view) {
     const d = P.data.get(prj);
     if (!canRemoveView(prj, view)) return false;
-    const order = syncTabOrder();
-    const i = order.findIndex((x) => x.prj === prj && x.view === view);
-    const keep = { prev: i > 0 ? order[i - 1] : null, next: order[i + 1] ?? null };
     if (!d?.project) {
-      const views = sh.views.dropUnloaded(prj, view, { keep });
+      const views = sh.views.dropUnloaded(prj, view);
       if (views && !RO) putViews(prj, views);
       ctx.renderTabs();
       return true;
     }
-    sh.views.remove(d, view, { keep });
+    sh.views.remove(d, view);
     ctx.renderTabs();
     return true;
   }
@@ -380,31 +377,6 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
     if (!view || !d?.project || !sh.views?.duplicate(d, view)) return;
     if (routeId(location.hash) !== prj) location.hash = d.lastHash ?? `#/prj/${prj}`;
     ctx.renderTabs();
-  }
-  function restoreTitle(r) {
-    const name = (RO ? tabLabels(P.open).get(r.prj) : null) ?? P.open.find((o) => o.id === r.prj)?.name ?? r.prj;
-    return t('{name} [{n}]', { name, n: r.n });
-  }
-  function restoreView() {
-    const r = sh.views?.restorable?.();
-    if (!r || !P.open.some((o) => o.id === r.prj)) return false;
-    const got = sh.views.restorePoint();
-    if (!got) { ctx.renderTabs(); return false; }
-    const order = syncTabOrder().filter((x) => !(x.prj === got.prj && x.view === got.id));
-    const key = (x) => (x ? tabKeyOf(x.prj, x.view) : null);
-    const at = order.findIndex((x) => key(x) === key(r.extra?.next));
-    const after = order.findIndex((x) => key(x) === key(r.extra?.prev));
-    order.splice(at >= 0 ? at : after >= 0 ? after + 1 : order.length, 0, { prj: got.prj, view: got.id });
-    P.tabOrder = order;
-    const d = P.data.get(got.prj);
-    if (d?.project) {
-      if (routeId(location.hash) !== got.prj) location.hash = d.lastHash ?? `#/prj/${got.prj}`;
-    } else {
-      if (got.views && !RO) putViews(got.prj, got.views);
-      activateView(got.prj, got.id);
-    }
-    ctx.renderTabs();
-    return true;
   }
   let tabMenu = null;
   const lastViewTip = () => t('Die einzige Ansicht eines Projekts kann nicht entfernt werden');
@@ -560,7 +532,6 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
       ctx.deviceUndo?.forgetProject(id);
       P.data.delete(id);
       forgetNav(id);
-      sh.views?.dropPoint?.(id);
       P.enc.set(id, true);
       const row = P.projects.find((x) => x.id === id);
       if (row) row.locked = true;
@@ -651,10 +622,10 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
       restorePanes(d, await viewReq);
       sh.views?.opened?.(d);
     }
-    if (!P.open.some((o) => o.id === id)) { P.open.push({ id, name: d.project.name }); sh.views?.dropPoint?.(); saveOpen(); }
+    if (!P.open.some((o) => o.id === id)) { P.open.push({ id, name: d.project.name }); saveOpen(); }
     if (!again && ctx.projectUndo && !d.project.archived && (!editSession || editSession.isHolder(id))) ctx.projectUndo.load(id);
     return d;
   }
 
-  return { onProjectIdleLock, onProjectClosed, editSession, editReadOnly, frozen, refuseBusyDevices, refuseBusyGroup, deviceBusy, deviceFrozen, refuseBusy, syncDeviceBusy, syncLockBar, takeOverEdit, openIds, saveOpen, restoreProjectTabs, isActive, projectTabs, syncTabIcons, moveProjectTab, flushProject, flushFailedText, forgetHistory, dropDeviceTabs, closeProject, refresh, ensureProject, restoreView, restoreTitle };
+  return { onProjectIdleLock, onProjectClosed, editSession, editReadOnly, frozen, refuseBusyDevices, refuseBusyGroup, deviceBusy, deviceFrozen, refuseBusy, syncDeviceBusy, syncLockBar, takeOverEdit, openIds, saveOpen, restoreProjectTabs, isActive, projectTabs, syncTabIcons, moveProjectTab, flushProject, flushFailedText, forgetHistory, dropDeviceTabs, closeProject, refresh, ensureProject };
 }

@@ -134,7 +134,7 @@ export function createProjectShell(ctx) {
     onEditLock: (data) => sh.editSession?.handleEvent({ type: 'editLock', data }),
     onProjectClosed: (data) => sh.onProjectClosed?.(data),
     onProjectIdleLock: (data) => sh.onProjectIdleLock?.(data),
-    routeProjects, restoreProjectTabs, restoreView: sh.restoreView, projectTabs, moveProjectTab, layoutProject: syncLayout, projectPropsTabs, projectTodos, todoUndo: todoUndoApi, projectProps, projectSettings: (d) => sh.projectSettings(d ?? P.data.get(P.active)), projectSettingsInfo: (d) => sh.projectSettingsInfo(d ?? P.data.get(P.active)), projectLinks, projectChannelFunctions, linkGuard,
+    routeProjects, restoreProjectTabs, projectTabs, moveProjectTab, layoutProject: syncLayout, projectPropsTabs, projectTodos, todoUndo: todoUndoApi, projectProps, projectSettings: (d) => sh.projectSettings(d ?? P.data.get(P.active)), projectSettingsInfo: (d) => sh.projectSettingsInfo(d ?? P.data.get(P.active)), projectLinks, projectChannelFunctions, linkGuard,
     projectCharset: (id) => P.data.get(id)?.project?.charset,
     monitorProjects: () => P.open.map((o) => ({ id: o.id, name: o.name })),
     activeProjectId: () => P.active ?? null,
@@ -176,6 +176,12 @@ export function createProjectShell(ctx) {
     projectSplitArea: (st) => (deviceAreas(st).split ? P.lowerArea : null),
     renderCatalogBar: () => { const d = P.data.get(P.active); if (d && ctx.catalogInProject?.()) sh.renderBar(d); },
     catalogInProject: () => { const d = P.data.get(P.active); return !!d && ctx.view !== 'projects' && !P.winHost?.hidden && act(d).panel === 'products'; },
+    catalogExtra: () => {
+      const d = P.data.get(P.active);
+      if (!d || ctx.view === 'projects' || P.winHost?.hidden) return null;
+      const rows = sh.entryRows(d);
+      return { paths: rows.flatMap((r) => r.paths), makerIds: new Map(rows.flatMap((r) => r.paths.map((path) => [path[0], r.makerId]))) };
+    },
     addProjectDevices: (id, opts) => addDevices(P.data.get(id), opts),
     ...(RO && { openProjectFiles, openProjectDeviceAt, openProjectPicker: () => pickInput.click(), pageLinkFor }),
   };

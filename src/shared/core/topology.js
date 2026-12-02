@@ -176,16 +176,16 @@ export const segmentLabel = (line, segment, tr = (s) => s) => {
   return `${line} ${own ? String(own).trim() : segmentDefaultName(segment?.number ?? '', segment?.medium, tr)}`;
 };
 
-export function assignNumbers({ count, mode = 'fill', start = null, taken = new Set(), min, max }) {
+export function assignNumbers({ count, mode = 'fill', start = null, taken = new Set(), min, max, skip = null }) {
   const used = new Set(taken);
   let from = min;
   if (mode === 'append') from = Math.max(min, used.size ? Math.max(...used) + 1 : min);
   if (mode === 'start') {
     if (!Number.isInteger(start) || start < min || start > max) return { error: 'range' };
-    if (used.has(start)) return { error: 'taken', n: start };
+    if (used.has(start) || skip?.(start)) return { error: 'taken', n: start };
     from = start;
   }
   const numbers = [];
-  for (let n = from; n <= max && numbers.length < count; n++) if (!used.has(n)) numbers.push(n);
+  for (let n = from; n <= max && numbers.length < count; n++) if (!used.has(n) && !skip?.(n)) numbers.push(n);
   return numbers.length < count ? { error: 'full' } : { numbers };
 }

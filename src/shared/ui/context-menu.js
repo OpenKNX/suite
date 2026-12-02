@@ -1,5 +1,5 @@
 import { el } from './dom.js';
-import { ariaShortcut } from './keys.js';
+import { ariaShortcut, touchGesture } from './keys.js';
 import { appendOperation } from './key-chips.js';
 
 export const MENU_EXTRAS_EVENT = 'openknx:menu-extras';
@@ -7,7 +7,15 @@ export const MENU_EXTRAS_EVENT = 'openknx:menu-extras';
 export const TOUCH_MENU_ATTR = 'data-menu-touch';
 export const fromTouchMenu = () => !!globalThis.document?.documentElement?.hasAttribute(TOUCH_MENU_ATTR);
 
-const noKey = (it) => (it.items ? { ...it, items: it.items.map(noKey) } : it.shortcut || it.gesture ? { ...it, shortcut: undefined, gesture: undefined } : it);
+const noKey = (it) => (it.items ? { ...it, items: it.items.map(noKey) } : it.shortcut || it.gesture ? { ...it, shortcut: undefined, gesture: touchGesture(it.gesture) } : it);
+
+function operationCell(it) {
+  const cell = el('span', 'topology-menu-key');
+  if (!(it.shortcut && it.gesture)) return appendOperation(document, cell, { keys: it.shortcut, gesture: it.gesture, icon: false });
+  cell.classList.add('alternate');
+  for (const part of [{ keys: it.shortcut }, { gesture: it.gesture, icon: false }]) cell.append(appendOperation(document, el('span', 'topology-menu-key-alt'), part));
+  return cell;
+}
 
 export function dedupeExtraKeys(own, extras) {
   const used = new Set();
@@ -79,7 +87,7 @@ export function createContextMenu() {
         const row = el('div', 'topology-menu-item' + (it.disabled ? ' is-disabled' : '') + (it.items ? ' has-sub' : ''),
           { role: 'menuitem', ...(it.action && { 'data-action': it.action }), title: it.title ?? '', 'aria-disabled': String(!!it.disabled), ...(it.items && { 'aria-haspopup': 'menu' }), ...(it.shortcut && { 'aria-keyshortcuts': ariaShortcut(it.shortcut) }) },
           el('span', `topology-menu-icon mdi mdi-${it.icon} ${it.iconCls ?? ''}`.trim()), el('span', 'topology-menu-label', { text: it.label }),
-          ...(it.shortcut || it.gesture ? [appendOperation(document, el('span', 'topology-menu-key'), { keys: it.shortcut, gesture: it.gesture, sep: ' · ' })] : []),
+          ...(it.shortcut || it.gesture ? [operationCell(it)] : []),
           ...(it.items ? [el('span', 'topology-menu-arrow mdi mdi-chevron-right')] : it.badge ? [el('span', `topology-menu-badge mdi mdi-${it.badge}`)] : []));
         const entry = { row, it };
         row.addEventListener('click', () => { if (it.hold) return; (it.items ? openSub(depth, entry, false) : pick(it)); });

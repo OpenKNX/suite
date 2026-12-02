@@ -143,6 +143,7 @@ export function createProjectWindow(host, props) {
       if (Object.keys(pane).length || !Object.keys(own).length) upper.update(pane);
       syncLower('lower' in next);
     },
+    clearSearch(which) { (which === 'lower' ? lower : upper)?.clearSearch(); },
     destroy() {
       if (!alive) return;
       alive = false;

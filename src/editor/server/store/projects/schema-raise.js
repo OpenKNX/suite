@@ -2,16 +2,19 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import AdmZip from 'adm-zip';
 import { format, N_ } from '../../../../shared/core/i18n.js';
 import { decodeText } from '../../../../shared/core/knxproj-container.js';
-import { liftNoteWarnings, liftProductText, MANUFACTURER_XML } from '../../../../shared/core/knxproj-products-lift.js';
+import { liftNoteWarnings, MANUFACTURER_XML } from '../../../../shared/core/knxproj-products-lift.js';
+import { appIdOfHardware2Program, emptyCounts } from '../../../core/knxproj-ets6-import.js';
 import { etsTime } from '../../../../shared/core/knxproj-write.js';
-import { schemaInZip } from '../../../../shared/core/meta.js';
+import { ownAppsOnly, rebuiltEntry } from '../../../../shared/core/meta.js';
 import { namespaceOfSchema } from '../../../../shared/core/project-tags.js';
-import { ETS5_SCHEMA, etsCaps, nextSchema, SCHEMA_CHAIN, SCHEMA_MIN, SCHEMA_MIN_PRODUCT } from '../../../../shared/core/schema-caps.js';
-import { ConvertError, convertProject, schemaOfXml } from '../../../../shared/knx-convert/src/index.js';
-import { convertKnxprodBuffer } from '../knxprod-schema.js';
+import { ETS5_SCHEMA, etsCaps, upgradeTarget, SCHEMA_MIN, SCHEMA_MIN_PRODUCT } from '../../../../shared/core/schema-caps.js';
+import { ConvertError, schemaOfXml } from '../../../../shared/knx-convert/src/index.js';
+import { addKnownApplication } from '../knxprod-schema.js';
+import { renameSync } from '../../fs-retry.js';
+import { forApps } from '../../../../shared/core/knxproj-products.js';
+import { liftFailureMessage, mergeIdMaps } from '../../../../shared/core/knxproj-products-lift.js';
 import { now, StoreError, UPGRADE, workDir, clearWork } from './base.js';
 import { changedCouplersBetween, withSegmentCouplers } from '../../../../shared/core/filter-table.js';
 import { KEEP, resetLoaded, validEtsSchema } from './checks.js';
@@ -22,10 +25,16 @@ import { commitPlan, PLAIN, rawPath, readBytes, readJson, safeRel, sealFor, SECR
 
 export function createSchemaRaise(ctx) {
   const { cache, factsChecked, infoCache, masterSource, rawCache, schemaCache, upgradeRun, upgrading, xmlFiles, xmlMeta } = ctx;
-  const { boxOf, busyCheck, dirOf, exportBusy, finishUpgrade, indexFile, listFacts, makeCheckpoint, productFile, readIndex, readProject, relOf, saveProject, segmentCouplerIdsOf, tick } = late(ctx, 'saveProject', 'segmentCouplerIdsOf', 'boxOf', 'busyCheck', 'dirOf', 'exportBusy', 'finishUpgrade', 'indexFile', 'listFacts', 'makeCheckpoint', 'productFile', 'readIndex', 'readProject', 'relOf', 'tick');
+  const { boxOf, busyCheck, dirOf, exportBusy, finishUpgrade, indexFile, listFacts, makeCheckpoint, plainFacts, preparePlan, productFile, readIndex, readProject, relOf, runPrepare, saveProject, segmentCouplerIdsOf, tick } = late(ctx, 'saveProject', 'segmentCouplerIdsOf', 'boxOf', 'busyCheck', 'dirOf', 'exportBusy', 'finishUpgrade', 'indexFile', 'listFacts', 'makeCheckpoint', 'plainFacts', 'preparePlan', 'productFile', 'readIndex', 'readProject', 'relOf', 'runPrepare', 'tick');
 
   const raisePending = new Set();
   const resetAfterRaise = new Map();
+  const factsAfterRaise = new Map();
+  function markFactsAfterRaise(prj) {
+    const ids = factsAfterRaise.get(prj);
+    factsAfterRaise.delete(prj);
+    if (ids?.length) { try { ctx.refreshFacts?.(prj, ids, { markOnly: true }); } catch (err) { console.warn(`KO-Angaben nach dem Anheben nicht vorgemerkt (${err?.message ?? err}).`); } }
+  }
   function persistCouplerReset(prj) {
     const ids = resetAfterRaise.get(prj);
     resetAfterRaise.delete(prj);
@@ -42,6 +51,12 @@ export function createSchemaRaise(ctx) {
     if (raisePending.has(prj)) throw new StoreError(409, N_('Das Schema des Projekts wird gerade angehoben – bitte warten.'), { code: 'upgradeBusy' });
     return r;
   }
+  async function prepareAfterRaise(prj) {
+    try {
+      const plan = await preparePlan(prj);
+      if (plan) await runPrepare(prj, plan, { log: () => {} });
+    } catch (err) { console.warn(`Abgeleitete Daten nach dem Anheben nicht vorbereitet (${err?.message ?? err}).`); }
+  }
   async function raiseSchema(prj, opts = {}) {
     const { to } = raiseCheck(prj, opts.to);
     const progress = opts.progress ?? (() => {});
@@ -53,6 +68,9 @@ export function createSchemaRaise(ctx) {
       if (!master) throw new StoreError(409, N_('Die Stammdaten (knx_master.xml) für Schema {to} sind nicht verfügbar ({reason}) – Anheben nicht möglich. Ohne Internet: die Datei von {url} laden und als {file} im Datenordner ablegen.'), { code: 'masterMissing' }, { to, reason: error ?? '?', ...masterSource.manualHint?.(to) });
       const result = await raiseRun(prj, { ...opts, master });
       persistCouplerReset(prj);
+      markFactsAfterRaise(prj);
+      await prepareAfterRaise(prj);
+      flushDeferred(dirOf(prj));
       return result;
     } finally { raisePending.delete(prj); }
   }
@@ -64,26 +82,27 @@ export function createSchemaRaise(ctx) {
     const box = boxOf(prj);
     const dir = dirOf(prj);
     const from = p.etsSchema;
-    const to = validEtsSchema(from) ? nextSchema(from) : null;
+    const to = validEtsSchema(from) ? upgradeTarget(from) : null;
     if (to === null) throw new StoreError(409, N_('Das Projekt hat schon das höchste Schema.'), { code: 'schemaLatest' });
     if (target === undefined || target === null) return { p, box, dir, from, to };
-    if (!SCHEMA_CHAIN.includes(target) || target <= from) {
-      throw new StoreError(409, N_('Schema {to} ist kein Ziel für dieses Projekt (Schema {from}) – möglich sind nur höhere Schemata der Kette.'), { code: 'schemaTarget' }, { to: String(target), from });
+    if (target !== to) {
+      throw new StoreError(409, N_('Schema {to} ist kein Ziel für dieses Projekt (Schema {from}) – möglich ist nur Schema {only}.'), { code: 'schemaTarget' }, { to: String(target), from, only: String(to) });
     }
     return { p, box, dir, from, to: target };
   }
-  async function raiseRun(prj, { t = KEEP, progress = () => {}, to: target, master = null } = {}) {
+  async function raiseRun(prj, { t = KEEP, progress = () => {}, to: target, master = null, checkpoint: withCheckpoint = true } = {}) {
     const { p, box, dir, from, to } = raiseChecks(prj, target);
     flushDeferred(dir);
-    const head = to <= ETS5_SCHEMA ? { options: { head: null } } : {};
     const fail = (e) => {
       if (!(e instanceof ConvertError)) return e;
       return new StoreError(500, N_('Das Projekt lässt sich nicht nach Schema {to} umschreiben (Fehler {code}).'), { code: 'upgradeFailed' }, { code: e.code, to });
     };
+    const liftFail = (e) => { const m = liftFailureMessage(e, to); return new StoreError(409, m.text, { code: 'productLiftFailed', convertCode: e.code }, m.params); };
     const root = workDir(dir, UPGRADE);
     upgrading.add(prj);
     upgradeRun.prj = prj;
     const pause = async () => { upgradeRun.prj = null; await tick(); upgradeRun.prj = prj; };
+    const offThread = async (job) => { upgradeRun.prj = null; try { return await ctx.liftRunner.run(job); } finally { upgradeRun.prj = prj; } };
     let committed = false;
     try {
       clearWork(root);
@@ -91,8 +110,17 @@ export function createSchemaRaise(ctx) {
       const moves = [];
       let n = 0;
       const stage = (file, bytes) => {
+        if (bytes === null) { moves.push({ from: relOf(dir, file), to: null, stage: null }); return; }
         const name = `files/${n++}`;
         fs.writeFileSync(path.join(root, ...name.split('/')), bytes, { mode: SECRET });
+        const rel = relOf(dir, file);
+        moves.push({ from: rel, to: rel, stage: name });
+      };
+      const stageFile = (file, src) => {
+        const name = `files/${n++}`;
+        const dest = path.join(root, ...name.split('/'));
+        renameSync(src, dest);
+        fs.chmodSync(dest, SECRET);
         const rel = relOf(dir, file);
         moves.push({ from: rel, to: rel, stage: name });
       };
@@ -102,93 +130,209 @@ export function createSchemaRaise(ctx) {
       const names = (info?.manifest ?? []).filter((m) => m?.in === 'project' && m.of && safeRel(m.name)).map((m) => m.name);
       const hasRaw = !!info && names.includes('0.xml');
       let rawFiles = 0;
+      const factsByApp = new Map();
+      const ets6Counts = emptyCounts();
+      let rawJob = null;
+      const appIdMap = {};
+      const removedNames = new Set(Array.isArray(info?.upgradedRemoved) ? info.upgradedRemoved : []);
       const rawNames = hasRaw ? names.filter((x) => x === 'project.xml' || /^\d+\.xml$/.test(x)) : [];
       progress({ step: 'raw', done: 0, total: rawNames.length, cancellable: false });
       await pause();
+      const needApps = new Set();
+      const readRawProject = (name) => {
+        try { return readBytes(box, rawPath(box, `project/${name}`)); } catch (e) {
+          if (e instanceof StoreError) throw e;
+          throw new StoreError(409, N_('Die Rohdatei „{file}“ des Imports ist nicht lesbar – das Schema wurde nicht angehoben.'), { code: 'rawUnreadable' }, { file: name });
+        }
+      };
       if (hasRaw) {
-        const files = {};
-        const bom = new Map();
+        let behind = false;
         for (const name of rawNames) {
-          let buf;
-          try { buf = readBytes(box, rawPath(box, `project/${name}`)); } catch (e) {
-            if (e instanceof StoreError) throw e;
-            throw new StoreError(409, N_('Die Rohdatei „{file}“ des Imports ist nicht lesbar – das Schema wurde nicht angehoben.'), { code: 'rawUnreadable' }, { file: name });
-          }
-          bom.set(name, buf.length >= 3 && buf[0] === 0xEF && buf[1] === 0xBB && buf[2] === 0xBF);
-          files[name] = decodeText(buf);
-          progress({ step: 'raw', done: Object.keys(files).length, total: rawNames.length });
+          const text = decodeText(readRawProject(name));
+          const v = schemaOfXml(text);
+          if (v !== null && v < to) behind = true;
+          if (to >= 21 && /^\d+\.xml$/.test(name) && v <= ETS5_SCHEMA) for (const m of text.matchAll(/Hardware2ProgramRefId="([^"]+)"/g)) { const id = appIdOfHardware2Program(m[1]); if (id) needApps.add(id); }
+          progress({ step: 'raw', done: rawNames.indexOf(name) + 1, total: rawNames.length });
           await pause();
         }
-        const behind = Object.keys(files).some((name) => { const v = schemaOfXml(files[name]); return v !== null && v < to; });
-        if (behind) {
+        rawJob = async () => {
+          if (!behind) return;
+          const load = () => {
+            const files = {};
+            const transfer = [];
+            for (const name of rawNames) {
+              const buf = readRawProject(name);
+              const u8 = new Uint8Array(buf.length);
+              u8.set(buf);
+              files[name] = u8;
+              transfer.push(u8.buffer);
+            }
+            return { fields: { files }, transfer };
+          };
           let r;
-          try { r = convertProject({ files, to, ...head }); } catch (e) {
+          try { r = await offThread({ kind: 'project', to, head: to <= ETS5_SCHEMA, appIdMap, factsByApp: Object.fromEntries(factsByApp), stamp: etsTime(now()), load }); } catch (e) {
             if (e instanceof ConvertError && e.code === 'schemaTooOld') {
               throw new StoreError(409, N_('Das Projekt stammt aus einem Schema vor {min} (ETS4) und lässt sich nicht nach Schema {to} umschreiben.'), { code: 'schemaTooOld' }, { min: SCHEMA_MIN, to });
             }
             throw fail(e);
           }
-          const piStamp = etsTime(now());
-          if (r.files['project.xml'] && piStamp) {
-            r.files['project.xml'] = r.files['project.xml'].replace(/(<ProjectInformation\b[^>]*?) LastModified="[^"]*"/, `$1 LastModified="${piStamp}"`);
-            if (!r.changed.includes('project.xml')) r.changed.push('project.xml');
-          }
+          if (!r) return;
+          for (const k of Object.keys(r.counts)) ets6Counts[k] += r.counts[k];
           for (const name of r.changed) {
-            const text = r.files[name].replace(/^\uFEFF+/, '');
-            const data = Buffer.concat([bom.get(name) || r.files[name].startsWith('\uFEFF') ? Buffer.from([0xEF, 0xBB, 0xBF]) : Buffer.alloc(0), Buffer.from(text, 'utf8')]);
-            stage(rawPath(box, `project/${name}`), sealFor(box, data));
+            stage(rawPath(box, `project/${name}`), sealFor(box, Buffer.from(r.data[name].buffer, r.data[name].byteOffset, r.data[name].length)));
             rawFiles += 1;
           }
-          notes.push(...r.report.notes);
-          dropped.push(...r.report.dropped);
-        }
+          notes.push(...r.notes);
+          dropped.push(...r.dropped);
+        };
       }
       const index = readIndex(prj);
       const touched = [];
       const prov = {};
       for (const [k, v] of Object.entries(info?.upgradedFiles && typeof info.upgradedFiles === 'object' ? info.upgradedFiles : {})) prov[k] = (Array.isArray(v) ? v : [v]).filter((x) => x && typeof x.from === 'string' && typeof x.to === 'string');
       const manifestSha = new Map((info?.manifest ?? []).filter((m) => typeof m?.name === 'string' && typeof m.sha256 === 'string').map((m) => [m.name, m.sha256]));
+      const ownersOf = new Map();
+      for (const x of index) for (const a of x.apps ?? []) { if (!ownersOf.has(a.id)) ownersOf.set(a.id, []); ownersOf.get(a.id).push(x.id); }
+      const ownersFor = (selfId) => {
+        const o = {};
+        for (const [id, ids] of ownersOf) { const files = ids.filter((x) => x !== selfId).map((x) => productFile(prj, x)); if (files.length) o[id] = files; }
+        return o;
+      };
       let kept = 0;
       let rewritten = 0;
-      progress({ step: 'products', done: 0, total: index.length, cancellable: false });
-      let seen = 0;
-      for (const e of index) {
-        await pause();
-        progress({ step: 'products', done: seen++, total: index.length });
-        let buf;
-        try { buf = fs.readFileSync(productFile(prj, e.id)); } catch { continue; }
-        let r;
-        try { r = convertKnxprodBuffer(buf, to); } catch (err) {
-          if (err instanceof ConvertError && err.code === 'schemaTooOld') {
-            if (to <= ETS5_SCHEMA) { kept += 1; continue; }
-            throw new StoreError(409, N_('Die Produktdaten haben Schema {schema} (älter als {min}, ETS4) und lassen sich nicht für ein ETS6-Projekt umwandeln. Sie sind nur in einem ETS5-Projekt verwendbar.'),
-              { code: 'productSchemaOld', schema: e.schema }, { schema: e.schema, min: SCHEMA_MIN_PRODUCT });
-          }
-          if (err instanceof ConvertError) throw fail(err);
-          throw new StoreError(409, N_('Die Produktdatei „{file}“ im Projektkatalog ist nicht lesbar – das Schema wurde nicht angehoben.'), { code: 'productUnreadable' }, { file: e.file ?? e.id });
-        }
+      const takeResult = (e, r, schemaNow) => {
         if (!r.changed) {
-          let s = null;
-          try { s = schemaInZip(new AdmZip(buf)); } catch { }
-          if (s !== null && s !== e.schema) { e.schema = s; touched.push(e); }
-          continue;
+          if (schemaNow !== null && schemaNow !== e.schema) { e.schema = schemaNow; touched.push(e); }
+          return;
         }
-        stage(productFile(prj, e.id), r.buffer);
+        stageFile(productFile(prj, e.id), r.file);
         notes.push(...r.notes);
+        mergeIdMaps(appIdMap, r.appIdMap);
+        for (const n of r.removed) { if (manifestSha.has(n)) removedNames.add(n); if (/(^|\/)Baggages\.xml$/.test(n) && to > ETS5_SCHEMA) ets6Counts.baggages++; }
         for (const f of r.files) {
-          const list = (prov[f.name] ??= []);
+          const was = f.was ?? f.name;
+          const list = (prov[was] ??= []);
           const prev = list.find((x) => x.to === f.from);
+          const rec = prev ? { ...prev, to: f.to } : manifestSha.get(was) === f.from && !list.some((x) => x.from === f.from && x.to === f.to) ? { from: f.from, to: f.to, ...(was !== f.name && { was }) } : null;
+          if (prev && was !== f.name) { prev.to = f.to; prov[f.name] = [{ ...prev, was: prev.was ?? was }]; delete prov[was]; continue; }
           if (prev) prev.to = f.to;
-          else if (manifestSha.get(f.name) === f.from && !list.some((x) => x.from === f.from && x.to === f.to)) list.push({ from: f.from, to: f.to });
-          if (!list.length) delete prov[f.name];
+          else if (rec) list.push(rec);
+          if (!list.length) delete prov[was];
         }
         e.derivedFrom ??= { schema: Number.isFinite(Number(e.schema)) ? Number(e.schema) : r.from, id: e.id };
-        e.size = r.buffer.length;
+        e.size = r.size;
         e.schema = to;
         touched.push(e);
         rewritten += 1;
+        if (Object.keys(r.appIdMap).length) {
+          try {
+            const metaFile = `${r.file}.meta.json`;
+            const all = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
+            fs.rmSync(metaFile, { force: true });
+            index[index.indexOf(e)] = rebuiltEntry(e, ownAppsOnly(e) ? forApps(all) : all);
+          } catch { throw new StoreError(409, N_('Die Produktdatei „{file}“ im Projektkatalog ist nicht lesbar – das Schema wurde nicht angehoben.'), { code: 'productUnreadable' }, { file: e.file ?? e.id }); }
+        }
+      };
+      const unreadable = (e) => new StoreError(409, N_('Die Produktdatei „{file}“ im Projektkatalog ist nicht lesbar – das Schema wurde nicht angehoben.'), { code: 'productUnreadable' }, { file: e.file ?? e.id });
+      const liftError = (e, err) => {
+        if (err instanceof StoreError) return err;
+        if (err instanceof ConvertError && err.code === 'schemaTooOld') {
+          if (to <= ETS5_SCHEMA) return true;
+          return new StoreError(409, N_('Die Produktdaten haben Schema {schema} (älter als {min}, ETS4) und lassen sich nicht für ein ETS6-Projekt umwandeln. Sie sind nur in einem ETS5-Projekt verwendbar.'),
+            { code: 'productSchemaOld', schema: e.schema }, { schema: e.schema, min: SCHEMA_MIN_PRODUCT });
+        }
+        if (err instanceof ConvertError) return liftFail(err);
+        return unreadable(e);
+      };
+      const appLoc = new Map();
+      const prodDir = path.join(root, 'products');
+      fs.mkdirSync(prodDir, { recursive: true });
+      const known = {};
+      const live = index.filter((x) => fs.existsSync(productFile(prj, x.id)));
+      const total = live.length * 2;
+      let step = 0;
+      progress({ step: 'products', done: 0, total, cancellable: false });
+      const plans = new Map();
+      const lifted = new Map();
+      let seq = 0;
+      for (const e of live) {
+        await pause();
+        progress({ step: 'products', done: step, total });
+        let plan;
+        try { plan = await offThread({ kind: 'plan', file: productFile(prj, e.id), to }); } catch (err) {
+          const x = liftError(e, err);
+          if (x === true) { kept += 1; step += 2; continue; }
+          throw x;
+        }
+        plans.set(e.id, plan);
+        for (const a of plan.apps) if (!appLoc.has(a.id)) appLoc.set(a.id, { e, name: a.name });
+        if (!plan.splittable) {
+          if (plan.behind) {
+            await pause();
+            let r;
+            const out = path.join(prodDir, `w${seq++}.knxprod`);
+            try { r = await offThread({ kind: 'whole', file: productFile(prj, e.id), to, owners: ownersFor(e.id), out, dropEmptyBaggages: to > ETS5_SCHEMA }); } catch (err) {
+              const x = liftError(e, err);
+              if (x === true) { kept += 1; step += 2; plans.delete(e.id); continue; }
+              throw x;
+            }
+            takeResult(e, { ...r, file: out }, r.changed ? null : plan.schema);
+            for (const a of r.applications) addKnownApplication(known, a);
+            plans.set(e.id, { ...plan, done: true });
+          } else {
+            for (const a of plan.apps) addKnownApplication(known, { oldId: a.id, id: a.id, hash: a.hash, fromHash: a.hash });
+            takeResult(e, { changed: false }, plan.schema);
+            plans.set(e.id, { ...plan, done: true });
+          }
+          step += 2;
+          continue;
+        }
+        const runs = new Map();
+        for (const a of plan.apps) {
+          if (a.schema >= to) { runs.set(a.name, null); addKnownApplication(known, { oldId: a.id, id: a.id, hash: a.hash, fromHash: a.hash }); continue; }
+          await pause();
+          const out = path.join(prodDir, `${seq++}.xml`);
+          let meta;
+          try { meta = await offThread({ kind: 'app', file: productFile(prj, e.id), name: a.name, to, out, facts: needApps.has(a.id) }); } catch (err) {
+            const x = liftError(e, err);
+            if (x === true) throw unreadable(e);
+            throw x;
+          }
+          if (meta.facts) factsByApp.set(a.id, meta.facts);
+          if (!meta.changed) { runs.set(a.name, null); addKnownApplication(known, { oldId: a.id, id: a.id, hash: a.hash, fromHash: a.hash }); continue; }
+          runs.set(a.name, { ...meta, out });
+          addKnownApplication(known, meta);
+        }
+        lifted.set(e.id, runs);
+        step += 1;
       }
-      progress({ step: 'products', done: index.length, total: index.length });
+      for (const e of live) {
+        const plan = plans.get(e.id);
+        if (!plan || plan.done) continue;
+        await pause();
+        progress({ step: 'products', done: step, total });
+        const out = path.join(prodDir, `p${seq++}.knxprod`);
+        let r;
+        try {
+          r = await offThread({ kind: 'package', file: productFile(prj, e.id), to, apps: plan.apps.map((a) => ({ name: a.name, lifted: lifted.get(e.id)?.get(a.name) ?? null })), known, out, dropEmptyBaggages: to > ETS5_SCHEMA });
+        } catch (err) {
+          const x = liftError(e, err);
+          if (x === true) { kept += 1; step += 1; continue; }
+          throw x;
+        }
+        takeResult(e, { ...r, file: out }, plan.schema);
+        for (const a of lifted.get(e.id)?.values() ?? []) if (a) fs.rmSync(a.out, { force: true });
+        step += 1;
+      }
+      for (const id of needApps) {
+        if (factsByApp.has(id) || !appLoc.has(id)) continue;
+        const { e, name } = appLoc.get(id);
+        await pause();
+        try { const f = await offThread({ kind: 'facts', file: productFile(prj, e.id), name }); if (f) factsByApp.set(id, f); } catch { }
+      }
+      for (const [oldId, k] of Object.entries(known)) if (factsByApp.has(oldId) && k.id !== oldId) factsByApp.set(k.id, factsByApp.get(oldId));
+      fs.rmSync(prodDir, { recursive: true, force: true });
+      progress({ step: 'products', done: total, total });
       const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
       let outerRewritten = 0;
       if (info) {
@@ -196,36 +340,64 @@ export function createSchemaRaise(ctx) {
         const outerNames = fs.existsSync(outerDir)
           ? fs.readdirSync(outerDir, { recursive: true }).map((f) => String(f).split(path.sep).join('/')).filter((f) => MANUFACTURER_XML.test(f) && fs.statSync(path.join(outerDir, ...f.split('/'))).isFile())
           : [];
+        const byManu = new Map();
+        const unreadableOuter = (name) => new StoreError(409, N_('Die Produktdatei „{file}“ im Projektkatalog ist nicht lesbar – das Schema wurde nicht angehoben.'), { code: 'productUnreadable' }, { file: name });
+        const readOuter = (name) => { try { return readBytes(box, rawPath(box, `outer/${name}`)); } catch (err) { if (err instanceof StoreError) throw err; throw unreadableOuter(name); } };
         for (const name of outerNames.sort()) {
           await pause();
-          const file = rawPath(box, `outer/${name}`);
-          let buf;
-          try { buf = readBytes(box, file); } catch (err) {
-            if (err instanceof StoreError) throw err;
-            throw new StoreError(409, N_('Die Produktdatei „{file}“ im Projektkatalog ist nicht lesbar – das Schema wurde nicht angehoben.'), { code: 'productUnreadable' }, { file: name });
+          const buf = readOuter(name);
+          const fromSchema = schemaOfXml(decodeText(buf.subarray(0, 9000)));
+          if (fromSchema === null || fromSchema > to) continue;
+          if (fromSchema < SCHEMA_MIN_PRODUCT) {
+            if (to <= ETS5_SCHEMA) { kept += 1; continue; }
+            throw new StoreError(409, N_('Die Produktdaten haben Schema {schema} (älter als {min}, ETS4) und lassen sich nicht für ein ETS6-Projekt umwandeln. Sie sind nur in einem ETS5-Projekt verwendbar.'),
+              { code: 'productSchemaOld', schema: fromSchema }, { schema: fromSchema, min: SCHEMA_MIN_PRODUCT });
           }
-          const text = decodeText(buf);
-          const fromSchema = schemaOfXml(text);
-          if (fromSchema === null || fromSchema >= to) continue;
-          let out;
-          try { out = liftProductText(name, text, { ets6Schema: to, report: notes }); } catch (err) {
-            if (err instanceof ConvertError && err.code === 'schemaTooOld') {
-              if (to <= ETS5_SCHEMA) { kept += 1; continue; }
-              throw new StoreError(409, N_('Die Produktdaten haben Schema {schema} (älter als {min}, ETS4) und lassen sich nicht für ein ETS6-Projekt umwandeln. Sie sind nur in einem ETS5-Projekt verwendbar.'),
-                { code: 'productSchemaOld', schema: fromSchema }, { schema: fromSchema, min: SCHEMA_MIN_PRODUCT });
+          const manu = name.split('/')[0];
+          if (!byManu.has(manu)) byManu.set(manu, { sha: {}, behind: false });
+          const g = byManu.get(manu);
+          g.sha[name] = sha(buf);
+          if (fromSchema < to) g.behind = true;
+        }
+        for (const g of byManu.values()) {
+          if (!g.behind) continue;
+          await pause();
+          const load = () => {
+            const files = {};
+            const transfer = [];
+            for (const name of Object.keys(g.sha)) {
+              const buf = readOuter(name);
+              const u8 = new Uint8Array(buf.length);
+              u8.set(buf);
+              files[name] = u8;
+              transfer.push(u8.buffer);
             }
-            if (err instanceof ConvertError) throw fail(err);
+            return { fields: { files }, transfer };
+          };
+          let r;
+          try { r = await offThread({ kind: 'outer', to, known, dropEmptyBaggages: to > ETS5_SCHEMA, load }); } catch (err) {
+            if (err instanceof ConvertError) throw liftFail(err);
             throw err;
           }
-          if (out === null) continue;
-          const data = Buffer.from(out, 'utf8');
-          stage(file, sealFor(box, data));
-          const list = (prov[name] ??= []);
-          const prev = list.find((x) => x.to === sha(buf));
-          if (prev) prev.to = sha(data);
-          else if (manifestSha.get(name) === sha(buf) && !list.some((x) => x.from === sha(buf) && x.to === sha(data))) list.push({ from: sha(buf), to: sha(data) });
-          if (!list.length) delete prov[name];
-          outerRewritten += 1;
+          notes.push(...r.notes);
+          mergeIdMaps(appIdMap, r.appIdMap);
+          for (const n of r.removed) { if (manifestSha.has(n)) removedNames.add(n); if (g.sha[n]) stage(rawPath(box, `outer/${n}`), null); }
+          const byOld = new Map((r.moves ?? []).map((m) => [m.to, m.from]));
+          for (const n of r.emptyBaggages) { if (manifestSha.has(n)) removedNames.add(n); if (g.sha[n]) stage(rawPath(box, `outer/${n}`), null); ets6Counts.baggages++; }
+          for (const name of r.changed.filter((n) => !r.emptyBaggages.includes(n))) {
+            const was = byOld.get(name) ?? name;
+            const oldSha = g.sha[was];
+            const data = Buffer.from(r.data[name].buffer, r.data[name].byteOffset, r.data[name].length);
+            stage(rawPath(box, `outer/${name}`), sealFor(box, data));
+            if (was !== name) stage(rawPath(box, `outer/${was}`), null);
+            const list = (prov[was] ??= []);
+            const prev = list.find((x) => oldSha && x.to === oldSha);
+            if (prev) { prev.to = sha(data); if (was !== name) { prov[name] = [{ ...prev, was: prev.was ?? was }]; delete prov[was]; } }
+            else if (oldSha && manifestSha.get(was) === oldSha) list.push({ from: oldSha, to: sha(data), ...(was !== name && { was }) });
+            if (was !== name && prov[was] && !prov[was].length) delete prov[was];
+            if (!prov[was]?.length) delete prov[was];
+            outerRewritten += 1;
+          }
         }
         const masterFile = rawPath(box, 'outer/knx_master.xml');
         if (master?.data) {
@@ -239,23 +411,22 @@ export function createSchemaRaise(ctx) {
           }
         }
       }
+      await rawJob?.();
       stage(indexFile(prj), sealFor(box.cipher ? PLAIN : box, Buffer.from(JSON.stringify(box.cipher ? index.map(stripKnxprojName) : index, null, 2), 'utf8')));
       if (info) {
         const next = { ...info, upgrades: [...(Array.isArray(info.upgrades) ? info.upgrades : []), { from, to, at: now() }] };
         if (Object.keys(prov).length) next.upgradedFiles = prov;
+        const gone = [...new Set([...(Array.isArray(info.upgradedRemoved) ? info.upgradedRemoved : []), ...removedNames])];
+        if (gone.length) next.upgradedRemoved = gone;
         if (info.schema && typeof info.schema === 'object') next.schema = { ...info.schema, version: to, namespace: namespaceOfSchema(to) };
         stage(rawPath(box, 'import.json'), sealFor(box, Buffer.from(JSON.stringify(next, null, 2), 'utf8')));
       }
       progress({ step: 'checkpoint', cancellable: false });
       await pause();
-      const checkpoint = makeCheckpoint(prj, box, 'upgradeSchema');
+      const checkpoint = withCheckpoint ? makeCheckpoint(prj, box, 'upgradeSchema') : null;
       const next = { ...p, etsSchema: to, namespace: namespaceOfSchema(to), modified: now() };
-      if (box.cipher) {
-        fs.writeFileSync(path.join(root, 'summary.clear'), JSON.stringify(listFacts({ ...next, id: prj }), null, 2));
-        moves.push({ from: 'summary.json', to: 'summary.json', stage: 'summary.clear' });
-      } else {
-        moves.push({ from: 'summary.json', to: null, stage: null });
-      }
+      fs.writeFileSync(path.join(root, 'summary.clear'), JSON.stringify((box.cipher ? listFacts : plainFacts)({ ...next, id: prj }), null, 2));
+      moves.push({ from: 'summary.json', to: 'summary.json', stage: 'summary.clear' });
       progress({ step: 'finish', cancellable: false });
       await pause();
       upgradeRun.prj = null;
@@ -273,10 +444,19 @@ export function createSchemaRaise(ctx) {
       const classChange = before.ets5 && !after.ets5;
       const warn = [];
       for (const w of liftNoteWarnings(notes, { ets6Schema: to })) warn.push({ code: w.code, text: format(t(w.text, w.params), w.params ?? {}) });
-      const droppedAttrs = dropped.filter((d) => d.element !== 'ComObjectInstanceRef');
+      const droppedAttrs = dropped;
       if (droppedAttrs.length) {
         const count = droppedAttrs.reduce((c, d) => c + (d.count ?? 1), 0);
         warn.push({ code: 'upgradeDropped', text: format(t(count === 1 ? N_('Beim Umschreiben nach Schema {to} entfällt 1 Attribut, das es dort nicht gibt.') : N_('Beim Umschreiben nach Schema {to} entfallen {count} Attribute, die es dort nicht gibt.'), { to, count }), { to, count }) });
+      }
+      const c6 = ets6Counts;
+      if (c6.spaceTags || c6.allocatorArgs || c6.comTexts || c6.comRefs || c6.security || c6.nodeTexts || c6.baggages) {
+        const p = { tags: c6.spaceTags, args: c6.allocatorArgs, texts: c6.comTexts, refs: c6.comRefs, security: c6.security, nodes: c6.nodeTexts, baggages: c6.baggages };
+        warn.push({ code: 'ets6Import', text: format(t(N_('Wie beim Einlesen in der ETS6 umgesetzt: {tags} Raumnutzungen als Tag, {args} Modul-Argumente als berechneter Wert, {texts} KO-Texte nach dem Standardtext der Applikation entfernt, {refs} KO-Einträge ohne weitere Angaben entfernt, {security} leere Sicherheitsangaben, {nodes} abgeleitete Namen im Gruppenobjekt-Baum, {baggages} leere Baggage-Dateien.'), p), p) });
+      }
+      if (c6.comTextsUnknown || c6.allocatorOpen) {
+        const p = { texts: c6.comTextsUnknown, args: c6.allocatorOpen };
+        warn.push({ code: 'ets6ImportOpen', text: format(t(N_('Nicht wie in der ETS6 umgesetzt, weil die Angaben der Applikation fehlen oder nicht auswertbar sind: {texts} KO-Texte und {args} Modul-Argumente bleiben wie in der ETS5.'), p), p) });
       }
       if (kept) warn.push({ code: 'productSchemaOld', text: format(t(kept === 1 ? N_('1 Herstellerdatei der Produktdaten hat ein Schema älter als {min} (ETS4) und bleibt unverändert im Originalschema (ungeprüft).') : N_('{count} Herstellerdateien der Produktdaten haben ein Schema älter als {min} (ETS4) und bleiben unverändert im Originalschema (ungeprüft).'), { count: kept, min: SCHEMA_MIN_PRODUCT }), { count: kept, min: SCHEMA_MIN_PRODUCT }) });
       if (classChange) warn.push({ code: 'ets5Closed', text: t('Die ETS5 kann dieses Projekt nach dem Anheben nicht mehr öffnen; ein Herabstufen gibt es nicht. Der Zustand davor bleibt als Sicherung („Vor dem Anheben des Schemas“) erhalten.') });
@@ -297,7 +477,7 @@ export function createSchemaRaise(ctx) {
         report = { from, to, classChange: false, rawFiles, products: rewritten, newlyFree: { spaceUsages: null, functionTypes: [], projectType: false }, notes: [] };
       }
       dropMemory(prj, 'schema');
-      ctx.refreshFacts?.(prj, null);
+      factsAfterRaise.set(prj, (p.devices ?? []).filter((d) => d.appId).map((d) => d.id));
       return { etsSchema: to, from, to, checkpoint, report };
     } catch (e) {
       if (!committed) clearWork(root);

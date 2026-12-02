@@ -4,6 +4,9 @@ import { t } from './i18n.js';
 import { wheelStep } from './wheel-step.js';
 import { uiSelect, boxedSelect } from './ui-select.js';
 import { createDialogFrame } from './dialog-frame.js';
+import { addressField } from './address-field.js';
+import { parseNumber, numberSpinner } from './number-spinner.js';
+import { assignNumbers } from '../core/topology.js';
 
 const ids = { n: 0 };
 
@@ -35,31 +38,38 @@ export function addNumberField(value, { min, max, label, disabled = false, cls =
 }
 
 export function createAddDialog(host, initial = {}) {
-  let props = { title: '', sub: '', rows: [{ count: 1, name: '' }], max: 255, startMax: 255, address: false, usages: null, onClose: null, ...initial };
+  let props = { title: '', under: '', rows: [{ name: '' }], max: 99, usages: null, medias: null, defaultMedium: '', placeholder: '', numbers: null, paste: false, brief: '', onClose: null, ...initial };
+  const uid = ++ids.n;
   let resolve;
   const result = new Promise((r) => { resolve = r; });
   let closed = false;
-  let rows = (props.rows?.length ? props.rows : [{ count: 1, name: '' }]).map((r) => ({ count: clampCount(r.count), name: r.name ?? '', usage: r.usage ?? '' }));
+  const makeRows = () => (props.rows?.length ? props.rows : [{ name: '' }]).map((r) => ({ name: r.name ?? '', usage: r.usage ?? '', medium: r.medium ?? props.defaultMedium }));
+  let rows = makeRows();
   let mode = 'fill';
-  let start = 0;
   let offset = 1;
   let pasteCount = 1;
-  const uid = ++ids.n;
+  let start = firstFree();
+  let field = null;
+  let offsetField = null;
+  let startRadio = null;
+  let offsetRadio = null;
 
-  function clampCount(v) {
-    const n = parseInt(v, 10);
-    return Number.isInteger(n) ? Math.min(props?.max ?? 255, Math.max(1, n)) : 1;
-  }
-
-  const frame = createDialogFrame({ kind: 'info', size: 'm', title: props.title, icon: props.paste ? 'content-paste' : 'plus-circle-outline', className: 'add-dialog', enterSubmits: false, onCancel: () => done(null) });
+  const frame = createDialogFrame({ kind: 'info', size: 'm', title: props.title, icon: props.paste ? 'content-paste' : 'plus-circle-outline', className: 'add-dialog topology-add', enterSubmits: false, onCancel: () => done(null) });
   const dlg = frame.dialog;
-  const subEl = el('p', 'add-dialog-sub');
+  const briefEl = el('p', 'add-dialog-brief');
   const grid = el('div', 'add-dialog-rows', { role: 'group' });
   const group = el('fieldset', 'add-dialog-group');
   const ok = el('button', 'msg-btn is-primary', { type: 'button', text: t('OK') });
   const cancel = el('button', 'msg-btn is-cancel', { type: 'button', text: t('Abbrechen') });
-  frame.body.append(subEl, grid, group);
+  frame.body.append(briefEl, grid);
   frame.setButtons([ok, cancel]);
+
+  function firstFree() {
+    const nm = props.numbers;
+    if (!nm) return 0;
+    for (let n = nm.min; n <= nm.max; n++) if (!nm.taken?.has(n) && !nm.skip?.(n)) return n;
+    return nm.min;
+  }
 
   const done = (v) => {
     if (closed) return;
@@ -68,79 +78,142 @@ export function createAddDialog(host, initial = {}) {
     props.onClose?.(v);
     resolve(v);
   };
-  const values = () => (props.paste ? { count: pasteCount, mode, start, offset } : { rows: rows.map((r) => ({ count: r.count, name: r.name.trim(), ...(props.usages && { usage: r.usage }) })), ...((props.address || props.paste) && { mode, start }) });
-  const submit = () => done(values());
 
-  const numField = addNumberField;
+  function plan() {
+    const nm = props.numbers;
+    if (!nm) return { numbers: null, message: '', where: '' };
+    const base = { min: nm.min, max: nm.max, taken: nm.taken ?? new Set(), skip: nm.skip ?? null };
+    let r;
+    if (props.paste && mode === 'offset') {
+      const out = [];
+      const used = new Set(base.taken);
+      let bad = Number.isInteger(offset) ? null : { error: 'range' };
+      for (let k = 1; k <= pasteCount && !bad; k++) {
+        for (const src of nm.sources ?? []) {
+          const n = src + offset * k;
+          if (n < nm.min || n > nm.max) { bad = { error: 'range' }; break; }
+          if (used.has(n) || base.skip?.(n)) { bad = { error: 'taken', n }; break; }
+          used.add(n);
+          out.push(n);
+        }
+      }
+      r = bad ?? { numbers: out };
+    } else {
+      r = assignNumbers({ count: props.paste ? pasteCount * (nm.sources?.length ?? 1) : rows.length, mode, start, ...base });
+    }
+    if (r.numbers) return { numbers: r.numbers, message: '', where: '' };
+    const label = nm.label ?? ((n) => String(n));
+    const message = r.error === 'taken' ? t('{label} ist schon vergeben.', { label: label(r.n) })
+      : r.error === 'range' ? t('Die Nummer muss zwischen {min} und {max} liegen.', { min: nm.min, max: nm.max })
+        : t('Es sind nicht genug freie Nummern vorhanden.');
+    return { numbers: null, message, where: mode === 'offset' ? 'offset' : r.error === 'full' && mode !== 'start' ? 'option' : 'field' };
+  }
+  function check() {
+    const { message, where } = plan();
+    field?.setInvalid(where === 'field' ? message : '');
+    if (offsetField) { offsetField.element.classList.toggle('is-invalid', where === 'offset'); if (where === 'offset') offsetField.element.title = message; else offsetField.element.removeAttribute('title'); }
+    group.querySelectorAll('.add-dialog-choice').forEach((c) => c.classList.toggle('is-invalid', where === 'option' && c.dataset.mode === mode));
+    ok.disabled = !!message;
+    if (message) ok.title = message; else ok.removeAttribute('title');
+    const ph = props.placeholder;
+    grid.querySelectorAll('.add-dialog-name').forEach((inp, i) => { inp.placeholder = typeof ph === 'function' ? ph(rows[i], i, rows.length) : ph; });
+    return !message;
+  }
+  const values = () => {
+    const { numbers } = plan();
+    if (props.paste) return { count: pasteCount, mode, start, offset, numbers };
+    return { rows: rows.map((r, i) => ({ name: r.name.trim(), ...(props.usages && { usage: r.usage }), ...(props.medias && { medium: r.medium }), ...(numbers && { number: numbers[i] }) })), ...(props.numbers && { mode, start }) };
+  };
+  const submit = () => { if (check()) done(values()); };
 
   function renderRows(focus = null) {
     if (props.paste) {
-      const num = numField(pasteCount, { min: 1, max: props.max, label: t('Anzahl Objekte'), onChange: (v) => { pasteCount = v; } });
-      num.input.id = `add-${uid}-count-0`;
-      grid.replaceChildren(el('div', 'add-dialog-row is-paste', {}, el('label', 'add-dialog-label is-count', { for: num.input.id, text: t('Anzahl Objekte') }), num.box));
+      const num = numberSpinner({ id: `add-${uid}-count-0`, value: pasteCount, min: 1, max: props.max, commitDelay: 0, ariaLabel: t('Anzahl der Kopien') });
+      for (const ev of ['input', 'change']) num.element.addEventListener(ev, () => { const n = parseNumber(num.input.value); pasteCount = n === null || n < 1 ? 1 : Math.min(n, props.max); check(); });
+      grid.replaceChildren(el('div', 'add-dialog-row is-paste', {}, el('label', 'add-dialog-label is-count', { for: num.input.id, text: t('Anzahl der Kopien') }), num.element));
+      check();
       return;
     }
-    const head = el('div', 'add-dialog-row is-head', {},
-      el('label', 'add-dialog-label is-count', { for: `add-${uid}-count-0`, text: t('Anzahl') }),
-      el('label', 'add-dialog-label is-name' + (props.usages ? ' has-usage' : ''), { for: `add-${uid}-name-0`, text: t('Name') }),
+    const cls = props.usages ? ' has-usage' : props.medias ? ' has-medium' : '';
+    const head = el('div', `add-dialog-row is-head${cls}`, {},
+      el('label', 'add-dialog-label is-name', { for: `add-${uid}-name-0`, text: t('Name') }),
       ...(props.usages ? [el('label', 'add-dialog-label is-usage', { for: `add-${uid}-usage-0`, text: t('Nutzung') })] : []),
+      ...(props.medias ? [el('span', 'add-dialog-label', { text: t('Medientyp') })] : []),
       el('span', 'add-dialog-label is-rows', { text: t('Reihen') }));
     const lines = rows.map((r, i) => {
-      const num = numField(r.count, { min: 1, max: props.max, label: t('Anzahl'), onChange: (v) => { r.count = v; } });
-      num.input.id = `add-${uid}-count-${i}`;
-      const name = el('input', 'add-dialog-name' + (props.usages ? ' has-usage' : ''), { id: `add-${uid}-name-${i}`, type: 'text', value: r.name, spellcheck: 'false', 'aria-label': t('Name'), ...NO_AUTOFILL });
+      const name = el('input', 'add-dialog-name', { id: `add-${uid}-name-${i}`, type: 'text', value: r.name, spellcheck: 'false', 'aria-label': t('Name'), ...NO_AUTOFILL });
       name.addEventListener('input', () => { r.name = name.value; });
-      const plus = el('button', 'add-dialog-rowbtn', { type: 'button', title: t('Reihe hinzufügen'), 'aria-label': t('Reihe hinzufügen'), 'data-row': 'add' }, el('span', '', { text: '+' }));
-      const minus = el('button', 'add-dialog-rowbtn', { type: 'button', title: t('Reihe entfernen'), 'aria-label': t('Reihe entfernen'), 'data-row': 'remove' }, el('span', '', { text: '-' }));
-      minus.disabled = rows.length < 2;
-      plus.addEventListener('click', () => { rows.splice(i + 1, 0, { count: 1, name: r.name, usage: r.usage }); renderRows(i + 1); });
-      minus.addEventListener('click', () => { if (rows.length < 2) return; rows.splice(i, 1); renderRows(Math.min(i, rows.length - 1)); });
       let usage = null;
       if (props.usages) {
         usage = uiSelect('project-input project-select add-dialog-usage', { id: `add-${uid}-usage-${i}`, 'aria-label': t('Nutzung') }, props.usages);
         usage.value = r.usage;
         usage.addEventListener('change', () => { r.usage = usage.value; });
       }
-      return el('div', 'add-dialog-row', { 'data-index': String(i) }, num.box, name, ...(usage ? [boxedSelect(usage)] : []), el('span', 'add-dialog-rowbtns', {}, plus, minus));
+      let sel = null;
+      if (props.medias) {
+        sel = uiSelect('ui-select form-select', { 'aria-label': t('Medientyp') }, props.medias.map((m) => ({ value: m, label: m })));
+        sel.value = r.medium;
+        sel.addEventListener('change', () => { r.medium = sel.value; check(); });
+      }
+      const remove = el('button', 'add-dialog-rowbtn', { type: 'button', title: t('Zeile entfernen'), 'aria-label': t('Zeile entfernen'), 'data-row': 'remove' }, el('span', 'mdi mdi-delete-outline'));
+      if (rows.length < 2) remove.style.visibility = 'hidden';
+      remove.addEventListener('click', () => { if (rows.length > 1) { rows.splice(i, 1); renderRows(Math.min(i, rows.length - 1)); } });
+      const add = el('button', 'add-dialog-rowbtn', { type: 'button', title: t('Zeile darunter einfügen'), 'aria-label': t('Zeile darunter einfügen'), 'data-row': 'add' }, el('span', 'mdi mdi-plus'));
+      add.addEventListener('click', () => { rows.splice(i + 1, 0, { name: r.name, usage: r.usage, medium: r.medium }); renderRows(i + 1); });
+      return el('div', `add-dialog-row${cls}`, { 'data-index': String(i) }, name, ...(usage ? [boxedSelect(usage)] : []), ...(sel ? [sel] : []), el('span', 'add-dialog-rowbtns', {}, add, remove));
     });
     grid.replaceChildren(head, ...lines);
-    if (focus !== null) {
-      const name = grid.querySelectorAll('.add-dialog-name')[focus];
-      name?.focus();
-      name?.select();
-    }
+    if (focus !== null) { const n = grid.querySelectorAll('.add-dialog-name')[focus]; n?.focus(); n?.select(); }
+    check();
   }
 
   function renderGroup() {
-    group.hidden = !(props.address || props.paste);
-    if (!(props.address || props.paste)) { group.replaceChildren(); return; }
+    const nm = props.numbers;
+    if (!nm) { group.remove(); group.replaceChildren(); field = null; return; }
+    if (!group.isConnected) frame.body.append(group);
     const name = `add-${uid}-mode`;
-    const sm = props.startMax ?? 255;
-    const startNum = numField(start, { min: 0, max: sm, label: t('Starte mit'), disabled: mode !== 'start', cls: 'is-start', onChange: (v) => { start = v; } });
+    field = addressField({ value: start, min: nm.min, max: nm.max, prefix: nm.prefix ?? '', suffix: nm.suffix ?? '', boxClass: nm.wide ? 'is-wide' : '', commitDelay: 0, ariaLabel: t('Starte mit') });
+    const pick = () => { if (mode !== 'start') { mode = 'start'; startRadio.checked = true; } const n = parseNumber(field.input.value); start = n === null ? NaN : n; check(); };
+    for (const ev of ['input', 'change']) field.element.addEventListener(ev, pick);
     const radio = (value, text, extra = null) => {
       const r = el('input', 'add-dialog-radio', { type: 'radio', name, value, id: `${name}-${value}` });
       r.checked = mode === value;
-      r.addEventListener('change', () => { if (r.checked) { mode = value; renderGroup(); } });
-      return el('div', 'add-dialog-choice', {}, r, el('label', '', { for: `${name}-${value}`, text }), extra);
+      r.addEventListener('change', () => { if (r.checked) { mode = value; check(); } });
+      return { r, node: el('div', 'add-dialog-choice', { 'data-mode': value }, r, el('label', '', { for: `${name}-${value}`, text }), extra) };
     };
-    group.replaceChildren(el('legend', 'add-dialog-legend', { text: t('Adresse erzeugen') }),
-      radio('fill', t('Auffüllen (erste freie)')), radio('append', t('Anhängen')), radio('start', t('Starte mit'), startNum.box),
-      ...(props.paste ? [radio('offset', t('Versatz'), numField(offset, { min: -sm, max: sm, label: t('Versatz'), disabled: mode !== 'offset', cls: 'is-start', onChange: (v) => { offset = v; } }).box)] : []));
+    const fill = radio('fill', t('Auffüllen (erste freie)'));
+    const append = radio('append', t('Anhängen'));
+    const starting = radio('start', t('Starte mit'), field.element);
+    startRadio = starting.r;
+    const nodes = [fill.node, append.node, starting.node];
+    if (props.paste) {
+      offsetField = numberSpinner({ value: offset, min: -nm.max, max: nm.max, integer: false, commitDelay: 0, ariaLabel: t('Versatz') });
+      const pickOffset = () => { if (mode !== 'offset') { mode = 'offset'; offsetRadio.checked = true; } const n = parseNumber(offsetField.input.value, false); offset = n === null || !Number.isInteger(n) ? NaN : n; check(); };
+      for (const ev of ['input', 'change']) offsetField.element.addEventListener(ev, pickOffset);
+      const off = radio('offset', t('Versatz'), offsetField.element);
+      offsetRadio = off.r;
+      nodes.push(off.node);
+    }
+    group.classList.toggle('is-2x2', !!props.paste);
+    group.replaceChildren(el('legend', 'add-dialog-legend', { text: t('Adresse erzeugen') }), ...nodes);
   }
 
   function renderHead() {
     frame.setTitle(props.title);
-    subEl.textContent = props.sub ?? '';
-    subEl.hidden = !props.sub;
+    if (props.under) frame.titleEl.append(' ', el('span', 'add-dialog-under', { text: props.under }));
+    dlg.setAttribute('aria-label', [props.title, props.under].filter(Boolean).join(' '));
+    briefEl.textContent = props.brief ?? '';
+    briefEl.title = props.brief ?? '';
+    briefEl.hidden = !props.brief;
   }
 
   ok.addEventListener('click', submit);
   cancel.addEventListener('click', () => done(null));
-  dlg.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches?.('input')) { e.preventDefault(); e.target.dispatchEvent(new Event('change')); submit(); } });
+  dlg.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches?.('input[type="text"]')) { e.preventDefault(); e.target.dispatchEvent(new Event('change')); if (!ok.disabled) submit(); } });
 
   renderHead();
-  renderRows();
   renderGroup();
+  renderRows();
   frame.open(host);
   const first = grid.querySelector('.add-dialog-name') ?? grid.querySelector('input');
   first?.focus();
@@ -152,10 +225,11 @@ export function createAddDialog(host, initial = {}) {
     update(next = {}) {
       if (closed) return;
       props = { ...props, ...next };
-      if ('rows' in next) rows = (props.rows?.length ? props.rows : [{ count: 1, name: '' }]).map((r) => ({ count: clampCount(r.count), name: r.name ?? '', usage: r.usage ?? '' }));
+      if ('rows' in next) rows = makeRows();
+      if ('numbers' in next) { start = firstFree(); mode = 'fill'; }
       renderHead();
-      renderRows();
       renderGroup();
+      renderRows();
     },
     destroy() { done(null); },
   };

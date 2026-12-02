@@ -10,6 +10,9 @@ import { deviceCharset } from './settings-view.js';
 import { splitDirOf } from './split-button.js';
 import { comBadge } from './ko-table.js';
 import { developerModeOn, fallBackFromMemory } from '../platform/developer-mode.js';
+import { createSearchBox, SEARCH_DELAY_MS } from './search-box.js';
+import { deviceHistoryFields } from './device-search-fields.js';
+import { deviceSearchText, deviceSearchSpecFor } from './device-search-state.js';
 import { viewStorage } from '../platform/view-storage.js';
 import { createTabScroll, tabScrollKey } from './view-scroll.js';
 
@@ -55,12 +58,11 @@ export const PARAM_TOOL_PRIO = { help: 3, highlight: 2, reset: 1, recalc: 0 };
 
 export function createTitlebarFit(bar) {
   for (const b of bar.querySelectorAll('.tool-btn[data-tool]')) if (PARAM_TOOL_PRIO[b.dataset.tool] !== undefined) b.dataset.fitPrio = String(PARAM_TOOL_PRIO[b.dataset.tool]);
-  const title = bar.querySelector(':scope > .device-title');
-  return createToolbarFit(bar, { room: () => bar.clientWidth, after: () => !!title && title.scrollWidth > title.clientWidth });
+  return createToolbarFit(bar, { room: () => bar.clientWidth });
 }
 
-export function createSplitView(host, { tab: start, renderTab, badge = () => '', memory = () => true, maxHeight = () => Infinity, maxWidth = () => Infinity, standardWidth = () => 0, onSelect = () => {}, onTool = () => {}, beforeRender = () => {}, resizable = true, dir = 'h' }) {
-  let props = { renderTab, badge, memory, maxHeight, maxWidth, standardWidth, onSelect, onTool, beforeRender };
+export function createSplitView(host, { tab: start, renderTab, badge = () => '', memory = () => true, maxHeight = () => Infinity, maxWidth = () => Infinity, standardWidth = () => 0, onSelect = () => {}, onTool = () => {}, beforeRender = () => {}, searchSpec = () => null, getSearch = () => '', setSearch = () => {}, resizable = true, dir = 'h' }) {
+  let props = { renderTab, badge, memory, maxHeight, maxWidth, standardWidth, onSelect, onTool, beforeRender, searchSpec, getSearch, setSearch };
   let destroyed = false;
   let tab = TAB_KEYS.includes(start) ? start : loadSplitTab();
   let hiddenTab = null;
@@ -79,14 +81,22 @@ export function createSplitView(host, { tab: start, renderTab, badge = () => '',
   const help = el('aside', 'help-pane split-help', { hidden: '' }, helpBody);
   const content = el('div', 'split-content', {}, body, help);
   const main = el('div', 'split-main', {}, sidebar, content);
-  const title = el('div', 'device-title split-title');
+  const title = el('div', 'device-title split-title', { hidden: '' });
   const tools = el('span', 'param-tools split-param-tools', { hidden: '' }, ...AREA_TOOLS.map((tl) => {
     const b = el('button', 'tool-btn', { type: 'button', 'data-tool': tl.key, title: t(tl.title) }, el('span', `mdi mdi-${tl.icon}`), el('span', 'tool-btn-text', { text: t(tl.text) }));
     b.addEventListener('click', () => { if (!destroyed) props.onTool(tl.key); });
     return b;
   }));
   const memTools = el('span', 'param-tools split-param-tools', { hidden: '' });
-  const head = el('div', 'device-titlebar split-titlebar', {}, title, tools, memTools);
+  const searchHost = el('div', 'search-box', { 'data-history': 'device', hidden: '' }, el('input', '', { type: 'text', placeholder: t('Suchen'), autocomplete: 'off', spellcheck: 'false' }));
+  let searchShown = '';
+  let searchSig = null;
+  const searchBox = createSearchBox(searchHost, {
+    theme: 'geraet', themeFields: deviceHistoryFields(),
+    onChange: (v) => { if (destroyed) return; searchShown = v; props.setSearch(tab, v); render(true); },
+    delay: () => (tab === 'memory' ? SEARCH_DELAY_MS : 0),
+  });
+  const head = el('div', 'device-titlebar split-titlebar', {}, title, tools, memTools, searchHost);
   host.replaceChildren(nav, head, main);
   const fit = createTabFit(nav);
   const headFit = createTitlebarFit(head);
@@ -125,6 +135,19 @@ export function createSplitView(host, { tab: start, renderTab, badge = () => '',
     fit.remeasure();
   }
 
+  let searchTabNow = null;
+  function syncSearch() {
+    const spec = props.searchSpec(tab);
+    const switched = searchTabNow !== (spec ? tab : null);
+    searchTabNow = spec ? tab : null;
+    if (searchHost.hidden === !!spec) searchHost.hidden = !spec;
+    if (!spec) return;
+    const sig = `${tab}|${spec.fields.map((f) => f.key).join(',')}|${spec.gaStyle ?? ''}`;
+    if (sig !== searchSig) { searchSig = sig; searchBox.update(spec); }
+    const want = props.getSearch(tab);
+    if (switched || want !== searchShown) { searchShown = want; searchBox.set(want); }
+  }
+
   function render(keepScroll = true) {
     if (destroyed) return;
     props.beforeRender();
@@ -134,6 +157,8 @@ export function createSplitView(host, { tab: start, renderTab, badge = () => '',
     syncBadges();
     if (!keepScroll) { body.scrollTop = 0; body.scrollLeft = 0; }
     sidebar.hidden = !TREE_TABS.has(tab);
+    head.hidden = tab === 'channels';
+    syncSearch();
     if (tab !== 'memory') memTools.hidden = true;
     props.renderTab(tab, body, keepScroll, memTools);
   }
@@ -179,6 +204,7 @@ export function createSplitView(host, { tab: start, renderTab, badge = () => '',
       destroyed = true;
       fit.destroy();
       headFit.destroy();
+      searchBox.destroy();
       treeSplitter.destroy();
       helpSplitter.destroy();
       splitter?.destroy();
@@ -225,9 +251,9 @@ export function createSplitPane(ctx) {
         const rerender = () => view?.render();
         if (key !== 'coms') ctx.releaseComs('split');
         if (key !== 'memory') releaseMemory(body);
-        if (key === 'coms') ctx.renderComsContent(body, { state: vs, slot: 'split', search: '', rerender, syncBadge: () => view?.syncBadges() });
+        if (key === 'coms') ctx.renderComsContent(body, { state: vs, slot: 'split', search: deviceSearchText(ctx, 'split', 'coms'), rerender, syncBadge: () => view?.syncBadges() });
         else if (key === 'memory') {
-          renderMemory(body, ctx.S.model, ctx.S.values, vs.mem, rerender, { charset: deviceCharset(ctx), actions: ctx.memoryActions?.(ctx.S), check: memoryCheck(ctx), tools: memTools, search: '' });
+          renderMemory(body, ctx.S.model, ctx.S.values, vs.mem, rerender, { charset: deviceCharset(ctx), actions: ctx.memoryActions?.(ctx.S), check: memoryCheck(ctx), tools: memTools, search: deviceSearchText(ctx, 'split', 'memory') });
         }
         else if (key === 'params') ctx.renderParamsContent(body, 'split');
         else {
@@ -265,6 +291,9 @@ export function createSplitPane(ctx) {
         view = createSplitView(host, {
           tab: vs.tab, renderTab, resizable,
           beforeRender: () => tabScroll.hold(), dir: dir(), memory: () => developerModeOn(ctx),
+          searchSpec: (k) => withOwner(st, () => deviceSearchSpecFor(ctx, k, 'split')),
+          getSearch: (k) => deviceSearchText(ctx, 'split', k),
+          setSearch: (k, v) => ctx.deviceSearchText?.set('split', k, v),
           badge: (k) => withOwner(st, () => (k === 'coms' ? comBadge(ctx.S.split, ctx.countComs(ctx.S.model.dynamic)) : k === 'channels' ? ctx.buildChannels().length : '')),
           maxHeight: () => (device()?.clientHeight ?? 0) - 200,
           maxWidth: () => (device()?.clientWidth ?? 0) - SPLIT_MIN_W,

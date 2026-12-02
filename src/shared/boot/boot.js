@@ -25,6 +25,8 @@ import { createShell } from '../ui/shell.js';
 import { createServerWatch } from '../ui/server-watch.js';
 import { createServerOffline } from '../ui/server-offline.js';
 import { createSearchBox, SEARCH_DELAY_MS } from '../ui/search-box.js';
+import { deviceHistoryFields } from '../ui/device-search-fields.js';
+import { createDeviceSearchText } from '../ui/device-search-state.js';
 import { deviceCharset } from '../ui/settings-view.js';
 import { createTabFit } from '../ui/tab-fit.js';
 import { createSplitter } from '../ui/splitter.js';
@@ -147,6 +149,7 @@ async function start(spec, settings, preloaded = null) {
     catalogLoaded: false,
     catalog: null,
     deviceSearch: null,
+    deviceSearchText: createDeviceSearchText(),
     dragDepth: 0,
     memo: {
       changed: new Map(),
@@ -282,7 +285,7 @@ async function start(spec, settings, preloaded = null) {
   createSplitter($('.cat-tree-pane'), { key: 'catalog-tree', edge: 'right', min: 120, max: () => $('.cat-body').clientWidth - 240, onResize: syncCatHead });
   syncCatHead();
 
-  ctx.deviceSearch = createSearchBox($('#device-searchbox'), { onChange: (v) => { ctx.S.search = v; render(true); }, delay: () => (ctx.S?.tab === 'memory' ? SEARCH_DELAY_MS : 0) });
+  ctx.deviceSearch = createSearchBox($('#device-searchbox'), { theme: 'geraet', themeFields: deviceHistoryFields(), onChange: (v) => ctx.onSearchInput(v), delay: () => (ctx.mainState?.()?.tab === 'memory' ? SEARCH_DELAY_MS : 0) });
   document.querySelectorAll('.props-tabs button').forEach((b) => b.addEventListener('click', () => { ctx.P.tab = b.dataset.ptab; renderProps(); }));
 
   $('#content').addEventListener('pointerdown', () => ctx.setActiveArea('main'));
@@ -292,12 +295,12 @@ async function start(spec, settings, preloaded = null) {
   document.addEventListener('pointerdown', (e) => ctx.paramPointerAway(e.target), true);
   const deviceTabs = document.querySelector('.device-tabs');
   if (deviceTabs) createTabFit(deviceTabs);
-  document.querySelectorAll('.device-tabs button').forEach((b) => b.addEventListener('click', () => {
+  document.querySelectorAll('.device-tabs button[data-tab]').forEach((b) => b.addEventListener('click', () => {
     ctx.S.tab = b.dataset.tab;
     delete ctx.S.hiddenTab;
     ctx.setActiveArea('main');
     ctx.notePanelTab?.(ctx.S, 'main');
-    document.querySelectorAll('.device-tabs button').forEach((x) => x.classList.toggle('active', x === b));
+    document.querySelectorAll('.device-tabs button[data-tab]').forEach((x) => x.classList.toggle('active', x === b));
     render();
     ctx.syncDeviceHash?.(ctx.S, 'main');
   }));
@@ -379,6 +382,7 @@ async function start(spec, settings, preloaded = null) {
     contextItems: () => ctx.catalogContextItems?.() ?? [],
     onContextPick: (action) => ctx.catalogContextPick?.(action),
     onSelect: () => { ctx.onCatalogSelect?.(); if (ctx.view === 'catalog' || ctx.catalogInProject?.()) renderProps(); },
+    extra: () => ctx.catalogExtra?.() ?? null,
     onNode: () => { ctx.renderCatalogContext?.(); ctx.renderCatalogBar?.(); },
     onBeforeOverwrite: () => ctx.flushSaves(),
     onReplaced: (list) => { for (const x of list) if (x?.from) ctx.deviceUndo?.forgetCatalog(x.from); ctx.replaceTabs(list); },

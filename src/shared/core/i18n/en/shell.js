@@ -117,6 +117,9 @@ export default {
   'Trenner: Ziehen ändert die Größe, Doppelklick setzt die Standardgröße zurück': 'Divider: drag to resize, double-click to reset the default size',
 
   'Nach {column} sortieren': 'Sort by {column}',
+  'Aufsteigend sortieren': 'Sort ascending',
+  'Absteigend sortieren': 'Sort descending',
+  'Spaltenbreite zurücksetzen': 'Reset column width',
   'Breite ändern (Doppelklick: Standard)': 'Resize column (double-click: default width)',
   'Spaltenbreite': 'Column width',
   'Breite ändern': 'Resize',
@@ -257,6 +260,8 @@ export default {
   'Ende': 'End',
   'Klick': 'Click',
   'Doppelklick': 'Double-click',
+  'Touch': 'Tap',
+  'Doppel-Touch': 'Double tap',
   'Mittelklick': 'Middle-click',
   'Anmeldung': 'Sign In',
   'Passwort': 'Password',
@@ -275,6 +280,11 @@ export default {
     'Applies to all connections through interface and couplers from the next operation onwards. 0 = unlimited (only the device, interface and couplers limit it, at most 254), otherwise 15 to 254; the ETS6 uses 239 (default). Below 34, KNX Secure is not possible.',
   'Die maximale APDU-Länge konnte nicht gelesen werden.': 'The maximum APDU length could not be read.',
   'Ungültiger Wert: 0 (unbegrenzt) oder eine ganze Zahl von {min} bis {max} erwartet.': 'Invalid value: 0 (unlimited) or a whole number from {min} to {max} expected.',
+  'Adress- und Assoziationstabelle bei allen Geräten optimiert schreiben': 'Write address and association table in an optimized way for all devices',
+  'Beim Teilladen lässt der Editor die Adress- und Assoziationstabelle aus, wenn sie unverändert ist, oder schreibt nur die Änderungen – sofern die Ladeprozedur des Geräts es erlaubt, sonst ganz. Ohne das Häkchen gilt das nur für OpenKNX-Geräte. Nicht jedes Gerät ist dafür geprüft; die Bedingungen der Ladeprozedur gelten weiter.':
+    'On a partial download the editor skips the address and association table if it is unchanged, or writes only the changes – as far as the device\'s load procedure allows it, otherwise the whole table. Without the checkmark this applies to OpenKNX devices only. Not every device has been tested for this; the conditions of the load procedure still apply.',
+  'Adress- und Assoziationstabelle werden bei allen Geräten optimiert geschrieben.': 'The address and association table are written in an optimized way for all devices.',
+  'Adress- und Assoziationstabelle werden nur bei OpenKNX-Geräten optimiert geschrieben.': 'The address and association table are written in an optimized way for OpenKNX devices only.',
   'Telegramm-Protokoll': 'Telegram Log',
   'Telegramme in telegram.log schreiben': 'Write telegrams to telegram.log',
   'Für die Fehlersuche: schreibt jedes Telegramm, das der Editor beim Programmieren, Lesen und beim Linien-Scan sendet und empfängt, mit Beginn und Ende jeder Aktion in telegram.log. Gruppen- und Busmonitor schreiben nicht hinein. Der Schalter wirkt sofort.':

@@ -74,5 +74,5 @@
 .ui-multisel-item { gap: var(--space-check-gap); padding: 0 12px 0 8px; cursor: pointer; }
 .ui-multisel-item .project-check { flex: none; }
 .ui-sel-sep { height: 0; margin: 2px 0; border-top: 1px solid var(--color-border-tab); }
-.ui-sel-mark { padding: 0; background: var(--color-highlight); color: inherit; }
+.ui-sel-mark { padding: 0; background: var(--color-search-hit); color: inherit; }
 .ui-sel-empty { padding: 4px 12px; color: var(--color-select-empty); font-style: italic; cursor: default; }

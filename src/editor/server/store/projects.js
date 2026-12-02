@@ -22,6 +22,7 @@ import { createReadWrite } from './projects/read-write.js';
 import { createLifecycle } from './projects/lifecycle.js';
 import { createImportCopy } from './projects/import-copy.js';
 import { createSchemaRaise } from './projects/schema-raise.js';
+import { createLiftRunner } from './knxprod-lift-runner.js';
 import { createProjectCatalog } from './projects/project-catalog.js';
 import { createDevices } from './projects/devices.js';
 import { createAppChange } from './projects/app-change.js';
@@ -48,7 +49,7 @@ export { ID_RE, StoreError, newId, isId } from './projects/base.js';
 export { rawPath, coverType } from './projects/io.js';
 export { PROJECT_SCHEMA } from './projects/checks.js';
 
-export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linkedComIds(d), backup = () => ({}), masterFetch = null, kdf = KDF, now = Date.now, historyLimits = null, xmlWriteMode = process.env.OPENKNX_XML_WRITE_MODE || 'held', journalMs = journalIdleMs(), spliceStats = null, koStats = null, facts = {}, calcSpawn, modelDiskOpts = {} } = {}) {
+export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linkedComIds(d), backup = () => ({}), masterFetch = null, kdf = KDF, now = Date.now, historyLimits = null, xmlWriteMode = process.env.OPENKNX_XML_WRITE_MODE || 'held', journalMs = journalIdleMs(), spliceStats = null, koStats = null, facts = {}, calcSpawn, modelDiskOpts = {}, liftWorker, liftRunner } = {}) {
   if (!dataDir) throw new Error('createProjects: dataDir fehlt');
   const masterSource = createMasterSource({ fetch: masterFetch, ...masterSourceOptions(dataDir) });
   const ROOT = dataLayout(dataDir).editor.projects;
@@ -105,6 +106,7 @@ export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linked
     journalMs,
     koStats,
     spliceStats,
+    liftRunner: liftRunner ?? createLiftRunner({ ...(liftWorker && { workerFile: liftWorker }) }),
     calcSpawn,
     factsOpts: facts,
     xmlWriteMode,
@@ -181,6 +183,7 @@ export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linked
     runScheduled, settlePrune, checkpoint, noteClosed, closedFor, closedError, acquireEdit, heartbeatEdit, releaseEdit, guardEdit, isHolderOrFree, editHolder, touchActivity, idleSweep, activityNow,
     historyScope, historyExit, historyList, historyUndo, historyRedo, historyGoto, historyClear, historyIdle, historyStats, historyState, historyRecordXml, getProjectView, putProjectView,
     preparePlan, runPrepare,
+    runLiftJob: (job) => ctx.liftRunner.run(job),
   };
   api.modelDisk = modelDisk;
   Object.assign(api, { settleFacts: ctx.settleFacts, factsPending: ctx.factsPending, comFactsStats: ctx.comFactsStats, factsPendingOf: ctx.factsPendingOf });

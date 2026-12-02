@@ -1,6 +1,7 @@
 import { dptLabel } from '../core/logic.js';
 import { sizeBits, singleLine } from '../core/format.js';
 import { createDeviceQuery } from './device-search-fields.js';
+import { deviceSearchText } from './device-search-state.js';
 import { allObjs, hasCoTreeFlag, countComs } from '../core/model.js';
 import { highlightOn } from './highlight-layer.js';
 import { comKey } from '../core/group-addresses.js';
@@ -27,6 +28,7 @@ import { revealRow } from './reveal-row.js';
 import { createTableSelection } from './table-select.js';
 import { foldMenuItems, FOLD_TOGGLE, FOLD_EXPAND_ALL, FOLD_COLLAPSE_OTHERS } from './fold-menu.js';
 
+const KO_SEARCH_COLUMNS = { nr: 'nr', name: 'name', fn: 'funktion', desc: 'beschreibung', linked: 'verbunden', ga: 'ga', size: 'laenge', dpt: 'dpt', prio: 'prio' };
 export const KO_COLUMNS = [
   { key: 'secure', title: N_('Sicherheit'), pinned: true, icon: 'shield' },
   { key: 'nr', title: N_('Nummer'), cls: 'nr' },
@@ -117,7 +119,7 @@ export function createKoTable(ctx) {
     if (menuSlot === slot) { menu.close(); menuSlot = null; }
   }
 
-  function wireLinks(tr, o, { pl, label, slot, dragged, menuComs, info, select, marked }) {
+  function wireLinks(tr, o, { pl, label, slot, dragged, menuComs, info, select, marked, dptEdit }) {
     tr.draggable = true;
     tr.addEventListener('dragstart', (e) => {
       const coms = dragged();
@@ -156,9 +158,11 @@ export function createKoTable(ctx) {
       const own = info(o);
       const ko = pl.koClip ? { copyOff: own.gas ? '' : t('Kommunikationsobjekt {nr} hat keine Gruppenadressen.', { nr: own.number }), pasteOff: pl.koClip() } : undefined;
       const lk = e.target.closest?.('.ko-link-item')?.linkOpen;
-      menu.open([...(lk ? linkOpenItems(t('Öffnen')) : []), ...linkMenu(linked, ko, { linkOff: linkSizeReason(coms) })], e.clientX, e.clientY, (action) => {
+      const dptCell = dptEdit && e.target.closest?.('td.c-dpt');
+      menu.open([...(dptCell ? [{ action: 'edit-dpt', icon: 'pencil', label: t('Datentyp bearbeiten'), gesture: 'dblclick' }, { separator: true }] : []), ...(lk ? linkOpenItems(t('Öffnen')) : []), ...linkMenu(linked, ko, { linkOff: linkSizeReason(coms) })], e.clientX, e.clientY, (action) => {
         if (lk && runLinkOpen(action, lk)) return;
-        if (action === 'link') pl.openLinkDialog(coms);
+        if (action === 'edit-dpt') dptEdit();
+        else if (action === 'link') pl.openLinkDialog(coms);
         else if (action === 'unlink') pl.unlinkAll(coms.filter((c) => c.gas));
         else if (action === 'copy-ko') pl.copyKo(own);
         else if (action === 'paste-ko') pl.pasteKo(own);
@@ -175,9 +179,9 @@ export function createKoTable(ctx) {
     });
   }
 
-  function renderComsContent(host = $('#content'), { state = ctx.S, slot = 'main', search = ctx.S.search, rerender = () => ctx.render(true), syncBadge = null } = {}) {
+  function renderComsContent(host = $('#content'), { state = ctx.S, slot = 'main', search = deviceSearchText(ctx, 'main', 'coms'), rerender = () => ctx.render(true), syncBadge = null } = {}) {
     const many = slot === 'main' ? ctx.multiDevices?.() : null;
-    if (many) { renderMultiComs(host, many, slot); return; }
+    if (many) { renderMultiComs(host, many, slot, search); return; }
     const vs = state;
     const st = ctx.S;
     const nameOf = (o) => comName(st.model, st.values, o);
@@ -363,6 +367,7 @@ export function createKoTable(ctx) {
     pull();
     tables.set(slot, createColumnTable(art, {
       storeKey: 'openknx.cols.coms', cls: 'data-table', columns: koColumns(pl ? 'project' : 'catalog'), items, lead: true,
+      search: q ? { query: q, fields: KO_SEARCH_COLUMNS } : null,
       defaultSort: { key: 'nr', dir: 1 }, grouping: t('Nach Kanälen gruppieren'),
       orderRuns: (runs, sort) => {
         if (sort.key !== 'nr') return runs;
@@ -401,7 +406,8 @@ export function createKoTable(ctx) {
           const chosen = () => { const ids = selectedComs(vs); return ids.includes(o.id) ? ids.map((id) => byId.get(id)).filter(Boolean) : [o]; };
           const menuComs = () => chosen().map(info);
           const marked = () => selectedComs(vs).map((id) => byId.get(id)).filter(Boolean).map(info);
-          wireLinks(tr, o, { pl, label: comLabel({ number: o.number, text: nameOf(o), fn: fnOf(o) }), slot, dragged: menuComs, menuComs, info, select, marked });
+          wireLinks(tr, o, { pl, label: comLabel({ number: o.number, text: nameOf(o), fn: fnOf(o) }), slot, dragged: menuComs, menuComs, info, select, marked,
+            dptEdit: pl.dptItems ? () => { vs.dptEdit = o.id; rerender(); } : null });
         }
         if (pl?.dragRef) {
           tr.draggable = true;
@@ -493,9 +499,21 @@ export function createKoTable(ctx) {
     reveal(lead ?? host.querySelector('tr.selected'));
   }
 
-  function renderMultiComs(host, many, slot) {
+  function renderMultiComs(host, many, slot, search = '') {
     releaseComs(slot);
-    const rows = many.comRows();
+    const q = deviceQuery('coms', search, { project: true, gaStyle: ctx.projectLinks?.(slot)?.gaStyle }, slot);
+    const valueOf = (o, k) => {
+      const none = (v) => (v === '' || v == null ? undefined : v);
+      switch (k) {
+        case 'nr': return String(o.number);
+        case 'name': return none(o.name);
+        case 'funktion': return none(o.fn);
+        case 'ga': { const l = o.gas.map((g) => g.text); return l.length ? l : undefined; }
+        case 'verbunden': { const l = o.gas.map((g) => g.name).filter(Boolean); return l.length ? l : undefined; }
+        default: return undefined;
+      }
+    };
+    const rows = many.comRows().filter((o) => !q || q.match((k) => valueOf(o, k)));
     const art = el('article', 'page page--table multi-device-coms');
     const columns = [
       { key: 'dev', title: t('Gerät') }, { key: 'nr', title: t('Nummer'), cls: 'nr' }, { key: 'name', title: t('Name') }, { key: 'fn', title: t('Objektfunktion') },
@@ -504,6 +522,7 @@ export function createKoTable(ctx) {
     const gaText = (o) => o.gas.map((g) => g.text).join(', ');
     tables.set(slot, createColumnTable(art, {
       storeKey: 'openknx.cols.multicoms', cls: 'data-table', columns, items: rows, lead: true, defaultSort: { key: 'dev', dir: 1 },
+      search: q ? { query: q, fields: { nr: 'nr', name: 'name', fn: 'funktion', ga: 'ga', linked: 'verbunden' } } : null,
       value: (o, k) => (k === 'nr' ? o.number : k === 'dev' ? `${o.devNr || 'zzz'} ${o.dev}` : k === 'ga' ? gaText(o) : k === 'linked' ? firstLinkedName(o.gas) : o[k] ?? ''),
       onChange: () => ctx.render(true),
       row: (o) => ({ tr: el('tr', '', { 'data-ref': o.id, 'data-name': o.name }), lead: el('span', 'mdi mdi-swap-horizontal'), cells: { dev: o.dev, nr: o.number, name: o.name, fn: o.fn, ga: gaText(o), linked: firstLinkedName(o.gas) } }),

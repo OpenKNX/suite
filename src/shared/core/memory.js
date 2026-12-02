@@ -138,7 +138,7 @@ export function encodeValue(type, raw, size, { charset, zeroTerminate = false } 
       return bytesToBig(parts.slice(0, size / 8));
     }
     case 'color': {
-      const nums = colorParts(raw);
+      const nums = colorParts(raw).slice(0, 3);
       if (isHsv(type.space) && nums.length) nums.splice(0, 3, ...rgbToHsv(nums[0], nums[1], nums[2]));
       return bytesToBig(Array.from({ length: size / 8 }, (_, i) => (nums[i] || 0) & 0xff));
     }

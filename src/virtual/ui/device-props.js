@@ -45,7 +45,7 @@ function editField({ value, placeholder = '', label, readonly = false, title, co
     try { await commit(text); base = text; tried = null; show(''); } catch (err) {
       tried = text;
       const errors = fieldErrors(err);
-      show(errors.length ? errors.map((x) => x.text).join('; ') : (err?.message ?? errorText(err)));
+      show(errors.length ? errors.map((x) => x.text).join('; ') : errorText(err));
     } finally { busy = false; }
   };
   input.addEventListener('keydown', (ev) => {
@@ -61,7 +61,7 @@ function editField({ value, placeholder = '', label, readonly = false, title, co
     clear.addEventListener('click', async () => {
       try { await onClear(); tried = null; show(''); } catch (err) {
         const errors = fieldErrors(err);
-        show(errors.length ? errors.map((x) => x.text).join('; ') : (err?.message ?? errorText(err)));
+        show(errors.length ? errors.map((x) => x.text).join('; ') : errorText(err));
       }
     });
     input.classList.add('has-clear');
@@ -213,6 +213,90 @@ export function createDeviceProps({ store, api = null, actions = null }) {
     return e.apduSecureWarning ? el('span', 'virtual-prop-with-warn virtual-ia-warn', { 'data-apdu-warning': '' }, value, apduSecureWarningIcon(e.apduSecureWarning)) : value;
   }
 
+  const FAULT_LIMITS = { from: [1, 65535], count: [1, 255], disconnectAfter: [0, 65535], replyDelayMs: [1, 60000] };
+  function faultsSection(e) {
+    if (!api || e.faults === undefined) return null;
+    const cur = e.faults ?? {};
+    const st = {
+      swallow: !!cur.swallow, from: String(cur.swallow?.from ?? 1), count: String(cur.swallow?.count ?? 4),
+      disc: cur.disconnectAfter !== undefined && cur.disconnectAfter !== null, disconnectAfter: String(cur.disconnectAfter ?? 5),
+      delay: cur.replyDelayMs !== undefined && cur.replyDelayMs !== null, replyDelayMs: String(cur.replyDelayMs ?? 500),
+    };
+    const active = st.swallow || st.disc || st.delay;
+    const error = el('div', 'form-error virtual-prop-error', { role: 'alert', hidden: true, 'data-faults-error': '' });
+    const rangeText = (key) => t('Ganze Zahl von {min} bis {max}', { min: FAULT_LIMITS[key][0], max: FAULT_LIMITS[key][1] });
+    const showError = (msg) => { error.textContent = msg; error.hidden = !msg; };
+    let busy = false;
+    const boxes = [];
+    const send = async (over = {}) => {
+      const cand = { ...st, ...over };
+      const faults = {};
+      const num = (key) => {
+        const text = String(cand[key]).trim();
+        const n = /^\d+$/.test(text) ? Number(text) : NaN;
+        if (Number.isNaN(n) || n < FAULT_LIMITS[key][0] || n > FAULT_LIMITS[key][1]) throw new Error(rangeText(key));
+        return n;
+      };
+      try {
+        if (cand.swallow) faults.swallow = { from: num('from'), count: num('count') };
+        if (cand.disc) faults.disconnectAfter = num('disconnectAfter');
+        if (cand.delay) faults.replyDelayMs = num('replyDelayMs');
+      } catch (err) { showError(err.message); return false; }
+      busy = true;
+      for (const b of boxes) b.disabled = true;
+      try { store.apply(await api.changeFaults(e.key, Object.keys(faults).length ? faults : null)); Object.assign(st, over); showError(''); return true; } catch (err) {
+        const errors = fieldErrors(err);
+        showError(errors.length ? errors.map((x) => x.text).join('; ') : errorText(err));
+        return false;
+      } finally { busy = false; for (const b of boxes) b.disabled = false; }
+    };
+    const inputs = [];
+    const numberField = (key, label, unit) => {
+      const input = el('input', 'project-input virtual-prop-input virtual-fault-input', { type: 'text', inputmode: 'numeric', value: st[key], spellcheck: 'false', autocomplete: 'off', 'aria-label': label, 'data-fault': key });
+      let base = st[key];
+      const submit = async () => {
+        if (busy || input.value.trim() === base) return;
+        const text = input.value.trim();
+        if (await send({ [key]: text })) base = text; else input.classList.add('is-invalid');
+      };
+      input.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') { ev.preventDefault(); submit(); } else if (ev.key === 'Escape') { input.value = base; input.classList.remove('is-invalid'); showError(''); }
+      });
+      input.addEventListener('input', () => input.classList.remove('is-invalid'));
+      input.addEventListener('blur', () => { submit(); });
+      inputs.push([key, input]);
+      return el('label', 'virtual-fault-value', {}, el('span', 'muted', { text: unit }), input);
+    };
+    const check = (flag, label, tip, ...fields) => {
+      const box = el('input', 'ui-checkbox', { type: 'checkbox', checked: st[flag], 'aria-label': label, 'data-fault-on': flag });
+      boxes.push(box);
+      const group = fields.map(([key]) => key);
+      const sync = () => { for (const [key, input] of inputs) if (group.includes(key)) input.disabled = !box.checked; };
+      box.addEventListener('change', async () => {
+        const want = box.checked;
+        sync();
+        if (!(await send({ [flag]: want }))) { box.checked = !want; sync(); }
+      });
+      const row = el('div', 'virtual-fault-row', { title: tip }, el('label', 'virtual-prop-check', {}, box, el('span', '', { text: label })), ...fields.map(([, node]) => node));
+      sync();
+      return row;
+    };
+    const fieldOf = (key, label, unit) => [key, numberField(key, label, unit)];
+    const rows = [
+      check('swallow', t('Antworten verschlucken'), t('Ab dem n-ten schreibenden Speicherrahmen (A_Memory_Write, A_MemoryExtended_Write, A_UserMemory_Write) gehen für k Sendungen Quittung (T_ACK) und Antwort verloren; Wiederholungen zählen mit (k = 4 lässt einen Client mit 3 Wiederholungen aufgeben, k = 2 erzwingt nur Wiederholungen). Das Gerät verarbeitet die Rahmen trotzdem.'),
+        fieldOf('from', t('ab Telegramm'), t('ab Telegramm')), fieldOf('count', t('Anzahl'), t('Anzahl'))),
+      check('disc', t('Verbindung trennen'), t('Nach n angenommenen Datenrahmen sendet das Gerät beim nächsten ein T_Disconnect und beendet die Verbindung, ohne den Rahmen zu quittieren. Wirkt nur einmal; erneutes Setzen (Haken aus und an oder Wert übernehmen) und der Neustart der Anlage machen sie wieder scharf.'),
+        fieldOf('disconnectAfter', t('nach Telegrammen'), t('nach Telegrammen'))),
+      check('delay', t('Antworten verzögern'), t('Jede Antwort des Geräts und jede Wiederholung geht um diese Zeit später hinaus; das T_ACK auf den Rahmen des Absenders bleibt unverzögert.'),
+        fieldOf('replyDelayMs', t('Verzögerung in ms'), t('ms'))),
+    ];
+    const dl = el('dl', 'details-list');
+    for (const row of rows) dl.append(el('dd', 'virtual-fault-dd', {}, row));
+    const head = el('h3', '', {}, el('span', '', { text: t('Störungen') }));
+    if (active) head.append(el('span', 'virtual-ia-warn', { 'data-faults-active': '', title: t('Am Gerät ist eine Störung eingeschaltet') }, el('span', 'mdi mdi-alert-outline virtual-ia-warn-icon', { 'aria-hidden': 'true' }), el('span', '', { text: t('aktiv') })));
+    return el('section', `details-section${active ? ' has-faults' : ''}`, { 'data-section': 'faults' }, head, dl, error);
+  }
+
   function deviceBody(e) {
     const warns = entryWarnings(store.state, e);
     const placeWarns = warns.filter((w) => PLACE_CODES.has(w.code));
@@ -243,6 +327,7 @@ export function createDeviceProps({ store, api = null, actions = null }) {
         ...(e.apduSecureWarning ? [[t('Hinweis'), el('span', 'virtual-ia-warn', { 'data-apdu-hint': '', title: apduSecureWarningTitle(e.apduSecureWarning) },
           el('span', 'mdi mdi-alert virtual-ia-warn-icon', { 'aria-hidden': 'true' }), el('span', '', { text: apduSecureWarningText() }))]] : []),
       ]),
+      faultsSection(e),
     ].filter(Boolean);
   }
 

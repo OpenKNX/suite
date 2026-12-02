@@ -36,7 +36,7 @@ export function monitorNames(project, tr = (x) => x) {
       if (level !== 'ga') return;
       const n = main ? gaNumber(main, middle, node) : node.address;
       if (!Number.isInteger(n)) return;
-      gas.set(n, { name: node.name ?? '', dpt: node.dpt ?? null });
+      gas.set(n, { name: node.name ?? '', dpt: node.dpt ?? null, id: node.id });
       const uses = project?.buildings ? functionsOfGa(project.buildings, node.id) : [];
       const places = [...new Set(uses.map((u) => spaceLabel(u.space, tr)).filter(Boolean))];
       if (places.length) gaParts.set(n, places.join(', '));

@@ -1,4 +1,6 @@
 
+import { ConvertError } from './errors.js';
+
 const te = new TextEncoder();
 export const concatBytes = (parts) => {
   const total = parts.reduce((n, p) => n + p.length, 0);
@@ -71,6 +73,14 @@ function sha1(data) {
 }
 
 export function write7BitString(str) {
+  if (typeof str === 'string' && str.length < 128) {
+    const n = str.length;
+    const out = new Uint8Array(n + 1);
+    out[0] = n;
+    let i = 0;
+    for (; i < n; i++) { const c = str.charCodeAt(i); if (c > 0x7f) break; out[i + 1] = c; }
+    if (i === n) return out;
+  }
   const bytes = te.encode(str);
   const lenBytes = [];
   let v = bytes.length;
@@ -132,10 +142,11 @@ export function encodeValue(type, resolved) {
   }
 }
 
-export function serializeElement(tableDef, values) {
+export function serializeElement(tableDef, values, { emptyAsNull = false } = {}) {
   const parts = [];
   for (const attr of tableDef.attrs) {
     let v = Object.prototype.hasOwnProperty.call(values, attr.name) ? values[attr.name] : undefined;
+    if (emptyAsNull && v === '') v = undefined;
     if (v === undefined || v === null) v = attr.defaultValue;
     parts.push(write7BitString(attr.shortName));
     if (v === undefined || v === null) {
@@ -171,6 +182,15 @@ export const HARDWARE_TABLE = {
   ],
 };
 
+const RF_12 = [
+  { name: 'RFDeviceMode', type: 'StringAttributeInfo', shortName: 'DM', defaultValue: null, nullString: null },
+  { name: 'RuntimeUnidirectional', type: 'BoolAttributeInfo', shortName: 'RU', defaultValue: '0', nullString: null },
+];
+export const HARDWARE_TABLE_12 = {
+  short: 'H',
+  attrs: HARDWARE_TABLE.attrs.flatMap((a) => (a.name === 'RFRxCapabilities' ? RF_12 : a.name === 'RFTxCapabilities' ? [] : [a])),
+};
+
 export const PRODUCT_TABLE = {
   short: 'Prod',
   attrs: [
@@ -188,23 +208,34 @@ export const HARDWARE2PROGRAM_TABLE = {
   ],
 };
 
-export function computeProductHash(hardwareValues, productValues) {
+export const HARDWARE2PROGRAM_TABLE_12 = { short: 'H2P', attrs: HARDWARE2PROGRAM_TABLE.attrs.filter((a) => a.name !== 'CouplerCapabilities') };
+const RF_11 = new Set(['IsRFRetransmitter', 'RFRxCapabilities', 'RFTxCapabilities']);
+export const HARDWARE_TABLE_11 = { short: 'H', attrs: HARDWARE_TABLE.attrs.filter((a) => !RF_11.has(a.name)) };
+const HARDWARE_TABLES = { 11: HARDWARE_TABLE_11, 12: HARDWARE_TABLE_12, 13: HARDWARE_TABLE_12, 14: HARDWARE_TABLE_12 };
+const HARDWARE2PROGRAM_TABLES = { 11: HARDWARE2PROGRAM_TABLE_12, 12: HARDWARE2PROGRAM_TABLE_12, 13: HARDWARE2PROGRAM_TABLE_12, 14: HARDWARE2PROGRAM_TABLE_12 };
+const EMPTY_AS_NULL = new Set([12, 13, 14]);
+const serializeOpts = (schema) => ({ emptyAsNull: EMPTY_AS_NULL.has(schema) || !HARDWARE_TABLES[schema] });
+const hardwareTable = (schema) => HARDWARE_TABLES[schema] ?? HARDWARE_TABLE;
+const hardware2ProgramTable = (schema) => HARDWARE2PROGRAM_TABLES[schema] ?? HARDWARE2PROGRAM_TABLE;
+
+export function computeProductHash(hardwareValues, productValues, { schema = 0 } = {}) {
   const bytes = concatBytes([
-    serializeElement(HARDWARE_TABLE, hardwareValues),
-    serializeElement(PRODUCT_TABLE, productValues),
+    serializeElement(hardwareTable(schema), hardwareValues, serializeOpts(schema)),
+    serializeElement(PRODUCT_TABLE, productValues, serializeOpts(schema)),
   ]);
   return base64Encode(sha1(bytes));
 }
 
-const APPLICATION_REF_HASH_PART = /^(M-[0-9A-F]{4}_A-[0-9A-F]{4}-[0-9A-F]{2})-[0-9A-F]{4}/i;
 export function normalizeApplicationProgramRefId(refId) {
-  return String(refId).replace(APPLICATION_REF_HASH_PART, '$1');
+  const s = String(refId);
+  if (s.length < 21) throw new ConvertError('hashUnsupported', 'Applikations-Id zu kurz für die Hash-Berechnung (mindestens 21 Zeichen).', { refId: s });
+  return s.slice(0, 16) + s.slice(21);
 }
 
-export function computeHardware2ProgramHash(hardwareValues, hardware2ProgramValues, refs = []) {
-  const parts = [serializeElement(HARDWARE_TABLE, hardwareValues)];
+export function computeHardware2ProgramHash(hardwareValues, hardware2ProgramValues, refs = [], { schema = 0 } = {}) {
+  const parts = [serializeElement(hardwareTable(schema), hardwareValues, serializeOpts(schema))];
   for (const r of refs) parts.push(utf16leBytes(r.applicationProgramHash));
-  parts.push(serializeElement(HARDWARE2PROGRAM_TABLE, hardware2ProgramValues));
+  parts.push(serializeElement(hardware2ProgramTable(schema), hardware2ProgramValues, serializeOpts(schema)));
   for (const r of refs) parts.push(concatBytes([write7BitString('R'), write7BitString(normalizeApplicationProgramRefId(r.refId))]));
   return base64Encode(sha1(concatBytes(parts)));
 }

@@ -34,11 +34,9 @@ export default {
   'Ungültige IPv4-Adresse (z. B. 192.168.1.1)': 'Invalid IPv4 address (e.g. 192.168.1.1)',
   'Eingabewert entspricht nicht dem angegebenen Format': 'Inputvalue does not match the given Pattern',
   'Ungültige IPv6-Adresse (z. B. 2001:db8::1)': 'Invalid IPv6 address (e.g. 2001:db8::1)',
-  'Weißanteil (0 … 255)': 'White component (0 … 255)',
   'Parameter Validation': 'Parameter Validation',
   'ungültig: {message}': 'invalid: {message}',
   'Prüfung': 'Validation',
-  'Weißanteil': 'White component',
   'Farbwert als Hexcode (#RRGGBB)': 'Colour value as hex code (#RRGGBB)',
   'Hexcode': 'Hex code',
 

@@ -206,6 +206,7 @@ export function errorText(err) {
       : code === 'secureTables' && raw.reason === 'tableTooBig' && raw.table === 'groupKeys' ? N_('Die Gruppenschlüssel-Tabelle der Applikation fasst höchstens {max} Einträge, das Projekt braucht {count} – es wurde nichts an das Gerät gesendet.')
         : code === 'secureTables' && raw.reason === 'tableTooBig' ? N_('Die Tabelle der Security-Individualadressen der Applikation fasst höchstens {max} Einträge, das Projekt braucht {count} – es wurde nichts an das Gerät gesendet.')
         : code === 'secureTables' && raw.reason === 'keyMissing' && raw.ga !== undefined ? N_('Für die Gruppenadresse {ga} fehlt der Gruppenschlüssel – es wurde nichts an das Gerät gesendet.')
+        : code === 'noProcedure' && raw.reason === 'noLoadProcedures' && raw.detail === 'mergeOnly' ? N_('Die Ladeprozedur der Applikation (ProductProcedure) enthält nur Einschübe mit MergeId, aber keinen eigenen Ablauf – es wurde nichts an das Gerät gesendet.')
         : code === 'moduleMerge' && raw.reason === 'cycle' ? N_('Die Ladeschritte der Module verweisen im Kreis aufeinander (MergeId {mergeId}) – es wurde nichts an das Gerät gesendet.')
         : code === 'moduleMerge' && raw.reason === 'argMissing' ? N_('Für die Ladeschritte des Moduls {module} fehlt der Zahlenwert des Arguments {arg} – es wurde nichts an das Gerät gesendet.')
         : code === 'busError' && raw.message ? N_('Beim Zugriff auf den Bus ist ein Fehler aufgetreten: {message}')

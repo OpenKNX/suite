@@ -4,7 +4,7 @@ import { withPropertySegments } from '../../shared/core/memory-export.js';
 import { hardwareTypeOfImage } from '../../shared/core/hardware-type.js';
 import { buildTablesOfDevice, gaNumberMap, groupObjectsOfDevice, linksOfDevice } from './device-tables.js';
 import { walkSteps } from '../../shared/core/load-steps.js';
-import { resolveProcedure } from './load-procedure.js';
+import { resolveProcedure, isOpenKnxApplication } from './load-procedure.js';
 import { resolvePartial } from './partial-procedure.js';
 import { attachParamOctets, attachActiveOctets, segmentKnownWhole } from './param-octets.js';
 import { compatibleManufacturers, masksCompatibleTo, findMask } from './load-master.js';
@@ -52,6 +52,12 @@ function withRepeaterType(steps) {
   if (at < 0) return list;
   const step = { op: 'WriteProp', ObjType: 6, PropId: 59, Verify: true, InlineData: '01', origin: { kind: 'ets', what: 'segmentCoupler' }, object: { type: 6, occurrence: 0 }, dataFrom: 'inline' };
   return [...list.slice(0, at), step, ...list.slice(at)];
+}
+
+export function identityPlacesOf(config) {
+  const place = (name) => { const rs = (config?.resources ?? []).filter((x) => x.name === name && (x.space === 'SystemProperty' || x.space === 'Property') && Number.isInteger(x.objectRef) && Number.isInteger(x.propertyId)); const x = rs.find((y) => !y.mgmtStyle) ?? rs[0]; return x ? { space: x.space, objectRef: x.objectRef, propertyId: x.propertyId } : null; };
+  const app = place('ApplicationId'), pei = place('PeiprogId');
+  return app || pei ? { app, pei } : null;
 }
 
 export function maskOfModel(model) {
@@ -150,6 +156,37 @@ export function legacyOptionSteps(model) {
     ...(on('LegacyDoNotReportPropertyWriteErrors') ? [{ op: 'MapError', OriginalError: 0xc0042b08, MappedError: 0, LdCtrlFilter: 5 }] : []),
   ];
 }
+export const INACTIVE_LDCTRL = new Set(['Merge', 'MapError', 'SetControlVariable', 'Delay', 'DeclarePropDesc', 'ClearCachedObjectTypes']);
+export function withConnectFrame(steps) {
+  const issues = [];
+  if (!steps.length) return { steps, issues };
+  const out = [];
+  let connected = false;
+  let seenConnect = false;
+  let changed = false;
+  const drop = (s, index) => { issues.push({ code: 'anomalyRemoved', op: s.op, index }); changed = true; };
+  for (let i = 0; i < steps.length; i++) {
+    const s = steps[i];
+    if (s.op === 'Disconnect' && steps[i + 1]?.op === 'Connect' && connected) { drop(s, i); drop(steps[i + 1], i + 1); i++; continue; }
+    if (s.op === 'Connect') {
+      if (connected) { drop(s, i); continue; }
+      connected = true; seenConnect = true; out.push(s); continue;
+    }
+    if (s.op === 'Disconnect') {
+      if (!connected) { drop(s, i); continue; }
+      connected = false; out.push(s); continue;
+    }
+    if (s.op === 'Restart' && out.at(-1)?.op === 'Restart') { drop(s, i); continue; }
+    if (!seenConnect && !INACTIVE_LDCTRL.has(s.op)) {
+      out.push({ op: 'Connect', origin: { kind: 'builder', what: 'missingConnect' } });
+      issues.push({ code: 'missingConnect' });
+      connected = true; seenConnect = true; changed = true;
+    }
+    out.push(s);
+  }
+  if (connected) { out.push({ op: 'Disconnect', origin: { kind: 'builder', what: 'missingDisconnect' } }); issues.push({ code: 'missingDisconnect' }); changed = true; }
+  return { steps: changed ? out : steps, issues };
+}
 export function withLegacyOptions(steps, model) {
   const extra = legacyOptionSteps(model);
   if (!extra.length) return steps;
@@ -189,10 +226,17 @@ export const promptsFullDownload = (model) => prefersPartial(model) && /^(1|true
 
 const NO_SECURE_TABLES = { groupKeys: { count: 0 }, individualAddresses: { count: 0 }, goFlags: { count: 0 } };
 
-export function planDeviceProgram({ kind, model, device, tree, values, loaded = {}, charset, master, filterProject = null, ipMulticast = null, loadedImage = null, preferPartial = false, secureState = null, rfRoute = null } = {}) {
+export function tablePolicy({ openKnx = false, allDevices = false } = {}) {
+  const on = openKnx || allDevices;
+  return { skipUnchanged: on ? [1, 2] : [], delta: on ? [1, 2] : [] };
+}
+
+export function planDeviceProgram({ kind, model, device, tree, values, loaded = {}, charset, master, filterProject = null, ipMulticast = null, loadedImage: loadedImageIn = null, preferPartial = false, secureState = null, rfRoute = null, tablesAllDevices = false } = {}) {
   if (!['full', 'partial', 'unloadApp'].includes(kind)) throw new ProgramError('badKind', { kind });
   if (!model) throw new ProgramError('noApplication');
   const product = device?.productText ?? null;
+  const policy = tablePolicy({ openKnx: isOpenKnxApplication(model, product), allDevices: tablesAllDevices === true });
+  const loadedImage = standWithoutTables(loadedImageIn, policy);
   if (kind !== 'unloadApp' && (model.downloadPlugin === true || device?.downloadPlugin === true)) throw new ProgramError('downloadPlugin');
   if (kind !== 'unloadApp' && device?.applicationNotLoadable === true) throw new ProgramError('applicationNotLoadable');
   if (!master) throw new ProgramError('noMaster');
@@ -312,9 +356,8 @@ export function planDeviceProgram({ kind, model, device, tree, values, loaded = 
     if (reads.length) base.expect.memoryReads = reads;
   }
   {
-    const place = (name) => { const rs = (r.config?.resources ?? []).filter((x) => x.name === name && (x.space === 'SystemProperty' || x.space === 'Property') && Number.isInteger(x.objectRef) && Number.isInteger(x.propertyId)); const x = rs.find((y) => !y.mgmtStyle) ?? rs[0]; return x ? { space: x.space, objectRef: x.objectRef, propertyId: x.propertyId } : null; };
-    const app = place('ApplicationId'), pei = place('PeiprogId');
-    if (app || pei) base.expect.identityPlaces = { app, pei };
+    const places = identityPlacesOf(r.config);
+    if (places) base.expect.identityPlaces = places;
   }
   if (cfgOnly) return rfCfg && !cfg ? planRfConfigOnly({ base, r, mask, rf }) : planConfigOnly({ base, r, model, device, mask, ipMulticast, secureIp: ipSecureFor(secureWanted, secureState) });
   const isCoupler = ['coupler1', 'router', 'coupler2'].includes(familyOfMask(mask));
@@ -424,7 +467,8 @@ export function planDeviceProgram({ kind, model, device, tree, values, loaded = 
     return null;
   };
   const withRf = (list) => (rf ? withRfSteps(list, { mask, rf, sub: used, cfg: rfCfg, tables: rfTables() }).steps : list);
-  const steps = withRf(withProxy(withSecure(withLegacyOptions(withoutRepeaterClear(secureMasterReset(lsmSpec.steps, model), device), model))));
+  const frame = withConnectFrame(lsmSpec.steps);
+  const steps = withRf(withProxy(withSecure(withLegacyOptions(withoutRepeaterClear(secureMasterReset(frame.steps, model), device), model))));
   const identity = applicationIdOf(model) ? { id: applicationIdOf(model), memory: familyOfMask(mask) === 'bcu1', ...(base.expect.identityPlaces ? { places: base.expect.identityPlaces } : {}) } : null;
   const propertyTypes = Object.keys(master?.propertyTypes?.general ?? {}).length
     ? { general: master.propertyTypes.general, byType: master.propertyTypes.byType, objects: (r.config?.interfaceObjects ?? []).map((o) => ({ index: o.index, type: o.type, properties: o.properties })) } : null;
@@ -438,7 +482,7 @@ export function planDeviceProgram({ kind, model, device, tree, values, loaded = 
       let alt = want === 'all' && device?.hasAp2 === false ? resolveProcedure(model, master, { type: 'Load', sub: 'ap1', values, kinds: ['par', 'grp'], product }) : null;
       if (!alt?.ok) alt = resolveProcedure(model, master, { type: 'Load', sub: want, values, kinds: ['par', 'grp'], ap2, product });
       if (alt.ok) {
-        const altSteps = withSecure(withLegacyOptions(withoutRepeaterClear(secureMasterReset(lsmStepsBySpec(dynamicSteps(alt.steps, tables).steps, maskData).steps, model), device), model));
+        const altSteps = withSecure(withLegacyOptions(withoutRepeaterClear(secureMasterReset(withConnectFrame(lsmStepsBySpec(dynamicSteps(alt.steps, tables).steps, maskData).steps).steps, model), device), model));
         planProcedure(altSteps, { image, tables, values: runValues, part, identity });
         preferSteps = altSteps;
       }
@@ -449,7 +493,7 @@ export function planDeviceProgram({ kind, model, device, tree, values, loaded = 
     try {
       const alt = resolvePartial(model, master, { sub: 'par,grp', values, product });
       if (alt.ok && alt.part) {
-        const altSteps = withSecure(withLegacyOptions(withoutRepeaterClear(secureMasterReset(lsmStepsBySpec(dynamicSteps(alt.steps, tables).steps, maskData).steps, model), device), model));
+        const altSteps = withSecure(withLegacyOptions(withoutRepeaterClear(secureMasterReset(withConnectFrame(lsmStepsBySpec(dynamicSteps(alt.steps, tables).steps, maskData).steps).steps, model), device), model));
         planProcedure(altSteps, { image, tables, values: runValues, part: alt.part, identity });
         preferSteps = altSteps;
         preferPart = alt.part;
@@ -458,7 +502,7 @@ export function planDeviceProgram({ kind, model, device, tree, values, loaded = 
     if (!preferSteps) prefer = false;
   }
   const absStamp = absStampSources(checked.entries, mask);
-  return { ...base, ...(prefer ? { preferPartial: true, preferImage: loadedImage, preferSteps, ...(preferPart ? { preferPart } : {}) } : {}), ...(absStamp.length ? { absStamp } : {}), runValues, upToDate: false, sub: used, procedure: r.subUsed, derived: r.derived ?? null, part, readDiff, loadedImage: part ? loadedImage : null, fallback, steps, image, tables, parts: PARTS[used], ...(rfCfg && mask !== 0x2920 ? { rfCfgNeedsAddress: true } : {}), flags: withConfigFlag(loadedAfter(kind, used), (cfg && ip?.inserted === true) || (rfCfg && mask === 0x2920)), issues: [...r.issues, ...tableIssues, ...lsmSpec.issues, ...(ip?.issues ?? []), ...checked.issues],
+  return { ...base, style: r.style ?? model.loadStyle ?? null, fragments: (model.loadProc ?? []).map((f) => f.merge ?? null), ...(prefer ? { preferPartial: true, preferImage: loadedImage, preferSteps, ...(preferPart ? { preferPart } : {}) } : {}), ...(absStamp.length ? { absStamp } : {}), runValues, upToDate: false, tablePolicy: policy, sub: used, procedure: r.subUsed, derived: r.derived ?? null, part, readDiff, loadedImage: part ? loadedImage : null, fallback, steps, image, tables, parts: PARTS[used], ...(rfCfg && mask !== 0x2920 ? { rfCfgNeedsAddress: true } : {}), flags: withConfigFlag(loadedAfter(kind, used), (cfg && ip?.inserted === true) || (rfCfg && mask === 0x2920)), issues: [...r.issues, ...tableIssues, ...lsmSpec.issues, ...frame.issues, ...(ip?.issues ?? []), ...checked.issues],
     ...(ip?.inserted && secureIp.length ? { ipSecure: true } : {}),
     ...(ip?.inserted && device?.ipConfig?.assign !== 'Fixed' ? { readIp: { ext: propertyExtOf(model), index: mask === 0x091a ? 2 : mask === 0x5705 ? 5 : null } } : {}) };
 }
@@ -513,6 +557,16 @@ export function absStampSources(entries, mask) {
 }
 
 export const STAMP_FIRST_OBJECT = 3;
+const tableObjectsOf = (policy) => new Set([...(policy?.skipUnchanged ?? []), ...(policy?.delta ?? [])].filter((o) => o === 1 || o === 2));
+const inStand = (plan, obj) => obj >= STAMP_FIRST_OBJECT || tableObjectsOf(plan?.tablePolicy).has(obj);
+function standWithoutTables(loadedImage, policy) {
+  if (!loadedImage) return loadedImage;
+  const free = tableObjectsOf(policy);
+  const drop = (o) => (o === 1 || o === 2) && !free.has(o);
+  const has = (loadedImage.checkSums ?? []).some((x) => drop(x?.obj)) || (loadedImage.blocks ?? []).some((b) => drop(b?.obj) && b.space !== 'mem');
+  if (!has) return loadedImage;
+  return { ...loadedImage, ...(loadedImage.checkSums ? { checkSums: loadedImage.checkSums.filter((x) => !drop(x?.obj)) } : {}), ...(loadedImage.blocks ? { blocks: loadedImage.blocks.filter((b) => !(drop(b?.obj) && b.space !== 'mem')) } : {}) };
+}
 
 function writtenSourceOf(plan, obj) {
   const seg = (plan.image?.segments ?? []).find((x) => x.kind === 'RelativeSegment' && x.lsm === obj && x.bytes);
@@ -540,7 +594,7 @@ export function imageOfPlan(plan, { mcb = null, diff, params = null } = {}) {
   for (const s of plan.steps ?? []) {
     if (s.op !== 'LoadImageProp' || s.PropId !== 27) continue;
     const obj = stepObjectIndex(plan.mask, s);
-    if (Number.isInteger(obj) && obj >= STAMP_FIRST_OBJECT && !objects.includes(obj)) objects.push(obj);
+    if (Number.isInteger(obj) && inStand(plan, obj) && !objects.includes(obj)) objects.push(obj);
   }
   if (!objects.length) return null;
   const writtenTo = new Set((plan.steps ?? []).filter((s) => s.op === 'WriteRelMem' && s.dataFrom === 'image').map((s) => stepObjectIndex(plan.mask, s)));
@@ -548,6 +602,15 @@ export function imageOfPlan(plan, { mcb = null, diff, params = null } = {}) {
   const blocks = [];
   const sums = [];
   for (const obj of objects) {
+    if (obj < STAMP_FIRST_OBJECT) {
+      if (!Object.values(plan.tables ?? {}).some((t) => t && typeof t === 'object' && t.object === obj && t.bytes?.length)) continue;
+      const reportedT = mcb ? (mcb.find((m) => m.object === obj)?.entries ?? null) : undefined;
+      const srcT = writtenTo.has(obj) ? writtenSourceOf(plan, obj) : null;
+      const noneT = reportedT === null || (Array.isArray(reportedT) && reportedT.length > 0 && reportedT.every((e) => e.size === 0));
+      const ownT = noneT ? null : srcT ? relativeStand(plan, obj, srcT, reportedT, diff, { table: true, params: Array.isArray(params) && params.includes(obj) }) : keptStand(plan, obj, reportedT);
+      if (ownT) { blocks.push(...ownT.blocks); sums.push({ obj, entries: ownT.entries }); }
+      continue;
+    }
     const abs = plan.absStamp?.find((x) => x.obj === obj)?.segs;
     if (abs) {
       if (plan.part) return null;
@@ -627,8 +690,9 @@ function relativeStand(plan, obj, src, reported, diff, { table = false, params =
 }
 
 const isKoStep = (plan) => {
-  const table = !!plan?.part && Object.values(plan?.tables ?? {}).some((t) => t && typeof t === 'object' && t.object === 3 && t.bytes?.length);
-  return (s) => s.op === 'LoadImageProp' && s.PropId === 27 && (s.inserted === 'openknxKoImage' || (table && stepObjectIndex(plan.mask, s) === 3));
+  const free = tableObjectsOf(plan?.tablePolicy);
+  const objects = new Set(!plan?.part ? [] : Object.values(plan?.tables ?? {}).filter((t) => t && typeof t === 'object' && t.bytes?.length && (t.object === 3 || free.has(t.object))).map((t) => t.object));
+  return (s) => objects.size > 0 && s.op === 'LoadImageProp' && s.PropId === 27 && objects.has(stepObjectIndex(plan.mask, s));
 };
 export function hasKoImageStep(plan) {
   return (plan?.steps ?? []).some(isKoStep(plan));

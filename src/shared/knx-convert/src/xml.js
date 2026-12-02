@@ -45,7 +45,9 @@ function blank(s, from, to) {
 export const XML_MAX_DEPTH = 2000;
 const N_ = (text) => text;
 
-export function parseXml(text) {
+const ATTR_SPACE = /\r\n|[\r\n\t]/g;
+export function parseXml(text, options = {}) {
+  const normalizeAttrSpace = options.normalizeAttrSpace === true;
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   const root = { name: '#root', attrs: {}, children: [] };
   const stack = [root];
@@ -95,7 +97,7 @@ export function parseXml(text) {
     if (m[3]) {
       ATTR_RE.lastIndex = 0;
       let a;
-      while ((a = ATTR_RE.exec(m[3]))) attrs[a[1]] = decode(a[2] ?? a[3]);
+      while ((a = ATTR_RE.exec(m[3]))) attrs[a[1]] = decode(normalizeAttrSpace ? (a[2] ?? a[3]).replace(ATTR_SPACE, ' ') : (a[2] ?? a[3]));
     }
     const el = { name: m[2], attrs, children: [] };
     stack[depth].children.push(el);
@@ -120,17 +122,18 @@ export const kids = (el, name) => (el ? el.children.filter((c) => c.name === nam
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\n': '&#xA;', '\r': '&#xD;', '\t': '&#x9;' };
 const INVALID_XML = /[\x00-\x08\x0B\x0C\x0E-\x1F￾￿]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 const validXml = (v) => String(v).replace(INVALID_XML, '');
-export const escapeAttr = (v) => validXml(v).replace(/[&<>"\n\r\t]/g, (c) => ESC[c]);
+const PLAIN_ATTR = /^[ !#-%'-;=?-~]*$/;
+export const escapeAttr = (v, rawTab = false) => (typeof v === 'string' && PLAIN_ATTR.test(v) ? v : validXml(v).replace(rawTab ? /[&<>"\n\r]/g : /[&<>"\n\r\t]/g, (c) => ESC[c]));
 
 const TEXT_ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '\r': '&#xD;' };
 export const escapeText = (v) => validXml(v).replace(/[&<>\r]/g, (c) => TEXT_ESC[c]);
 
-export function writeXml(root, { bom = true } = {}) {
+export function writeXml(root, { bom = true, rawTab = false } = {}) {
   if (root.name === '#root') throw new Error('writeXml: Dokumentelement erwartet (z. B. KNX-Element), nicht den Wurzelknoten #root von parseXml');
   const out = [];
   const open = (el) => {
     let s = `<${el.name}`;
-    for (const [k, v] of Object.entries(el.attrs)) if (v !== undefined && v !== null) s += ` ${k}="${escapeAttr(v)}"`;
+    for (const [k, v] of Object.entries(el.attrs)) if (v !== undefined && v !== null) s += ` ${k}="${escapeAttr(v, rawTab)}"`;
     return s;
   };
   const inline = (el) => {

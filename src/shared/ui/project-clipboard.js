@@ -8,7 +8,7 @@ import { t, tn } from './i18n.js';
 import { isDevSel, rootOf, topoLabel } from './project-kit.js';
 import { projectOp, beginOp, stepLabel as L, stepSel, created } from './project-step.js';
 import { N_ } from '../core/i18n.js';
-import { pasteAddresses, gaSubMax } from '../core/group-addresses.js';
+import { gaSubMax } from '../core/group-addresses.js';
 import { askAdd } from './add-dialog.js';
 
 const STEP_PASTE_DEVICE = N_('Gerät „{name}“ eingefügt');
@@ -349,12 +349,15 @@ export function createProjectClipboard(sh) {
     const max = gaSubMax(tree);
     const targetText = target.text ?? '';
     const brief = nodes.map((f) => `${f.text} ${f.node.name ?? ''}`.trim()).join(', ');
-    const v = await askAdd({ paste: true, title: t('Inhalte einfügen'), sub: brief.length > 90 ? `${brief.slice(0, 90)} …` : brief, max: 99, startMax: max });
-    if (!v) return null;
     const used = new Set((target.node.addresses ?? []).map((g) => g.address));
     const zero = target.level === 'middle' ? target.main?.address === 0 && target.node.address === 0 : target.node.address === 0;
-    const addrs = pasteAddresses(nodes.map((f) => f.node.address), used, { count: v.count, mode: v.mode, start: v.start, offset: v.offset, max, skip: zero ? (a) => a === 0 : null });
-    if (addrs.error) { setStatus(addrs.error === 'offset' ? t('Versatz außerhalb des Bereichs: nichts eingefügt.') : t('Nicht genug freie Adressen in {address}: nichts eingefügt.', { address: targetText }), 'hint'); return null; }
+    const prefix = targetText ? `${targetText}/` : '';
+    const v = await askAdd({
+      paste: true, title: t('Inhalte einfügen'), under: targetText ? t('unter „{target}“', { target: `${targetText} ${target.node.name ?? ''}`.trim() }) : '', brief: brief.length > 90 ? `${brief.slice(0, 90)} …` : brief, max: 99,
+      numbers: { min: zero ? 1 : 0, max, taken: used, prefix, label: (n) => `${prefix}${n}`, wide: true, sources: nodes.map((f) => f.node.address) },
+    });
+    if (!v) return null;
+    const addrs = v.numbers;
     const jobs = [];
     for (let k = 0; k < v.count; k++) for (const id of ids) jobs.push({ id });
     return jobs.map((j, i) => ({ ...j, address: addrs[i] }));

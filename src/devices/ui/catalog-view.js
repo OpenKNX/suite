@@ -248,7 +248,7 @@ export function createCatalogView({ host, store, toolsHost = null, initial = nul
     const n = key ? nodes().find((x) => x.key === key) : null;
     if (n) toggleGroup(n);
   }, { signal: ac.signal });
-  const search = createSearchBox(searchBox, { onChange: (v) => { query = v; drawTree(); } });
+  const search = createSearchBox(searchBox, { theme: 'devices-catalog', onChange: (v) => { query = v; drawTree(); } });
 
   const none = () => el('span', 'devices-none', { text: '–' });
   const isZip = isZipAsset;

@@ -5,12 +5,12 @@ import { findSpace } from '../core/buildings.js';
 import { deviceLine, deviceSegment, findLine, findSegment } from '../core/topology.js';
 import { splitDirOf } from './split-button.js';
 import { splitProjectHash } from './routes.js';
-import { BUILDING_SELS, FIXED_SELS, GROUP_SELS, PANEL_SELS, TOPOLOGY_SELS, isDevSel, rootOf } from './project-kit.js';
+import { BUILDING_SELS, FIXED_SELS, GROUP_SELS, PANEL_SELS, TOPOLOGY_SELS, hostsCatalog, isDevSel, rootOf } from './project-kit.js';
 import { fitViews, canonJson } from '../core/project-views-format.js';
 import { isDeviceTab, panelTabOf } from './panel-tab.js';
 import { viewStorage } from '../platform/view-storage.js';
 
-const isPanel = (v) => PANELS.some((x) => x.value === v);
+const isPanel = (v) => v === 'products' || PANELS.some((x) => x.value === v);
 const FREE_PANELS = ['catalog', 'products', 'advanced'];
 
 export function createProjectPanes(sh) {
@@ -133,7 +133,7 @@ export function createProjectPanes(sh) {
     const lo = d.lower;
     return { devTab: panelTabOf(lo), open: !!d.lowerOpen, dir: d.lowerDir, height: sizeOf(d.lowerHeight), width: sizeOf(d.lowerWidth), treeUpper: sizeOf(d.treeUpperW), treeLower: sizeOf(d.treeLowerW), panel: lo.panel, focus: d.focus, sel: lo.sel, expanded: [...lo.expanded],
       center: lo.center, tableSel: lo.tableSel, lineSel: lo.lineSel, spaceSel: lo.spaceSel, funcSel: lo.funcSel, tradeSel: lo.tradeSel, gaSel: lo.gaSel, entrySel: lo.entrySel,
-      pcatSel: lo.pcatSel, prevPanel: lo.prevPanel, upperPanel: d.panel, upperPrev: d.prevPanel, upperPcat: d.pcatSel, upper: upperState(d, viewLast.get(d.id)?.upper) };
+      pcatSel: lo.pcatSel, prevPanel: lo.prevPanel, upperPanel: d.panel, upperPrev: d.prevPanel, upperPcat: d.pcatSel, catTab: d.catTab ?? null, upper: upperState(d, viewLast.get(d.id)?.upper) };
   }
   function upperState(d, prev) {
     const main = typeof d.lastHash === 'string' ? splitProjectHash(d.lastHash).main : null;
@@ -214,11 +214,13 @@ export function createProjectPanes(sh) {
     if (isPanel(s.upperPanel)) d.panel = s.upperPanel;
     if (isPanel(s.upperPrev)) d.prevPanel = s.upperPrev;
     if (typeof s.upperPcat === 'string') d.pcatSel = s.upperPcat;
+    if (s.catTab === 'catalog' || s.catTab === 'products') d.catTab = s.catTab;
     if (isPanel(s.prevPanel)) lo.prevPanel = s.prevPanel;
     if (typeof s.pcatSel === 'string') lo.pcatSel = s.pcatSel;
     d.devTab = isDeviceTab(s.upper?.devTab) ? s.upper.devTab : null;
     lo.devTab = isDeviceTab(s.devTab) ? s.devTab : null;
-    if (d.panel === 'products' && lo.panel === 'products') lo.panel = lo.prevPanel && lo.prevPanel !== 'products' ? lo.prevPanel : 'buildings';
+    if (d.panel === 'products' && lo.panel === 'products') lo.panel = lo.prevPanel && !hostsCatalog(lo.prevPanel) ? lo.prevPanel : 'buildings';
+    if (!d.catTab) { const k = [d.panel, lo.panel].find(hostsCatalog); if (k) d.catTab = k; }
     const u = s.upper;
     if (u && typeof u === 'object' && !Array.isArray(u)) {
       if (Array.isArray(u.expanded)) d.expanded = new Set(u.expanded.filter((k) => typeof k === 'string'));
@@ -256,7 +258,7 @@ export function createProjectPanes(sh) {
     const sameSel = selKey(sel) === selKey(x.sel);
     if (koOf(x) && !(sel.kind === 'dev' && sel.tunnel === undefined && x.treeKo.split(':')[1] === sel.dev)) x.treeKo = null;
     x.sel = sel;
-    const follow = (p) => { if (x.panel !== p) { if (x.panel !== 'products') x.prevPanel = x.panel; x.panel = p; } };
+    const follow = (p) => { if (x.panel !== p) { if (!hostsCatalog(x.panel)) x.prevPanel = x.panel; x.panel = p; } };
     if (BUILDING_SELS.includes(sel.kind)) follow('buildings');
     if (TOPOLOGY_SELS.includes(sel.kind)) follow('topology');
     if (GROUP_SELS.includes(sel.kind)) follow('groups');
@@ -344,7 +346,7 @@ export function createProjectPanes(sh) {
     d.lowerDir = dir;
     const lo = d.lower;
     let kind = lo.panel;
-    if (kind === 'products' && d.panel === 'products') kind = lo.prevPanel && lo.prevPanel !== 'products' ? lo.prevPanel : 'buildings';
+    if (kind === 'products' && d.panel === 'products') kind = lo.prevPanel && !hostsCatalog(lo.prevPanel) ? lo.prevPanel : 'buildings';
     d.focus = 'lower';
     setLower(d, kind);
   }
@@ -372,14 +374,15 @@ export function createProjectPanes(sh) {
   }
   function setPanelRun(x, v) {
     const d = rootOf(x);
-    if (x.panel !== v && x.panel !== 'products') x.prevPanel = x.panel;
+    if (x.panel !== v && !hostsCatalog(x.panel)) x.prevPanel = x.panel;
     x.panel = v;
+    if (hostsCatalog(v)) d.catTab = v;
     if (v === 'catalog') loadGlobal(x);
     if (v === 'groups') loadDpts(x);
     if (v === 'products') {
       const o = x.isLower ? d : d.lower;
       if (o.panel === 'products') {
-        o.panel = o.prevPanel && o.prevPanel !== 'products' ? o.prevPanel : 'buildings';
+        o.panel = o.prevPanel && !hostsCatalog(o.prevPanel) ? o.prevPanel : 'buildings';
         if (o.panel === 'groups') loadDpts(o);
         if (o.panel === 'catalog') loadGlobal(o);
       }

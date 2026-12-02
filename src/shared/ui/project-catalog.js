@@ -1,7 +1,6 @@
 import { etsVersion } from '../core/format.js';
 import { deviceLabel } from '../core/device-label.js';
 import { ApiError } from '../platform/api-client.js';
-import { el } from './dom.js';
 import { ask, YES_NO_SAFE, messageBlocks } from './dialog.js';
 import { mediumRefusal } from './link-dialog.js';
 import { createCatalogAddProgress } from './catalog-add-progress.js';
@@ -9,7 +8,7 @@ import { DRAG_TYPE } from './topology-tree.js';
 import { productSchemaLock } from './schema-lock.js';
 import { t, tn } from './i18n.js';
 import { listNames } from './name-list.js';
-import { buildCatalogTree, pathKey, pathUnder, hasTreePath } from '../core/catalog-tree.js';
+import { pathUnder } from '../core/catalog-tree.js';
 import { displayManufacturerOf, makerSymbol, makerIconId, findSameVersion } from '../core/meta.js';
 import { isProdFile } from './catalog-view.js';
 import { OK, rootOf } from './project-kit.js';
@@ -20,7 +19,6 @@ const STEP_TAKE = N_('Eintrag „{name}“ in den Projektkatalog übernommen');
 const STEP_TAKE_MANY = N_('{n} Einträge in den Projektkatalog übernommen');
 const STEP_DEVICE_ADDED = N_('Gerät „{name}“ angelegt');
 const STEP_DEVICES_ADDED = N_('{n} Geräte angelegt');
-const STEP_ENTRY_REPLACED = N_('Projektkatalog-Eintrag „{name}“ ersetzt');
 const STEP_ENTRY_REMOVED = N_('Projektkatalog-Eintrag „{name}“ entfernt');
 const STEP_ENTRIES_REMOVED = N_('{n} Projektkatalog-Einträge entfernt');
 const STEP_CLEANUP = N_('Projektkatalog aufgeräumt');
@@ -37,23 +35,19 @@ export function createProjectCatalog(sh) {
   const appLabel = (...a) => sh.appLabel(...a);
   const askCertificates = (...a) => sh.askCertificates(...a);
 
-  const appKey = (m, a) => `${m}|${a.number}|${a.version}`;
   function entryRows(d) {
     return d.catalog.map((e) => {
       const app = e.apps?.[0];
       const used = e.usedBy?.length ?? 0;
-      const mine = new Set((e.apps ?? []).map((a) => appKey(e.manufacturerId, a)));
-      const g = P.global.find((x) => x.id !== e.id && (x.apps ?? []).some((a) => mine.has(appKey(x.manufacturerId, a))));
       const inGlobal = P.global.some((x) => x.id === e.id) || findSameVersion(P.global, e, e.id).length > 0;
       const busy = tn(used, 'Wird von 1 Gerät verwendet – erst möglich, wenn kein Gerät den Eintrag nutzt.', 'Wird von {n} Geräten verwendet – erst möglich, wenn kein Gerät den Eintrag nutzt.');
       return {
         id: e.id, name: e.items?.[0]?.name ?? app?.name ?? e.file, version: app ? etsVersion(app.version) : '', file: e.file, usedBy: used,
-        manufacturer: displayManufacturerOf(e) ?? '',
+        manufacturer: displayManufacturerOf(e) ?? '', makerId: makerIconId(e.manufacturerId),
         paths: e.items?.length ? e.items.map((it) => [displayManufacturerOf(e, e.apps?.find((a) => a.id === it.appId)) || '?', ...(it.sectionPath ?? [])]) : [[displayManufacturerOf(e) || '?']],
         order: e.items?.[0]?.product?.orderNumber ?? '', medium: (e.items?.[0]?.medium ?? []).join(','), appName: app ? appLabel(app) : '', secure: !!app?.secure,
         appId: e.items?.[0] ? e.items[0].appId ?? undefined : app?.id, product: e.items?.[0]?.name ?? app?.name, item: e.items?.[0]?.id,
         used: used ? devicesNom(used) : t('ungenutzt'), inGlobal, global: inGlobal ? t('Ja') : t('Nein'),
-        replace: !g ? { reason: t('Kein abweichender Stand dieser Applikationsversion im globalen Katalog.') } : used ? { reason: t('Ersetzen: {reason}', { reason: busy }) } : { pid: g.id },
         removeReason: used ? t('Entfernen: {reason}', { reason: busy }) : '',
         lock: productSchemaLock(d.project, e, { viewer: RO, item: e.items?.[0] }),
         busy: used ? busy : '',
@@ -61,22 +55,7 @@ export function createProjectCatalog(sh) {
     });
   }
 
-  const pcatKey = (path) => pathKey(path, 'pcat', ':');
-  const pcatTree = (x) => buildCatalogTree(entryRows(x).flatMap((r) => r.paths), pcatKey);
-  const pcatNodeIcon = (path, ids) => {
-    const sym = path.length === 1 ? makerSymbol(path[0]) : null;
-    if (sym?.image) return { icon: 'domain', iconCls: 'is-pcat', iconNode: el('span', `topology-icon maker-icon maker-icon-${sym.image}`) };
-    const mid = path.length === 1 && !sym ? ids?.get(path[0]) : null;
-    if (mid && ctx.makerIcons?.has(mid)) return { icon: 'domain', iconCls: 'is-pcat', iconNode: ctx.makerIcons.node(mid, 'topology-icon') };
-    return { icon: sym?.icon ?? (path.length === 1 ? 'domain' : 'folder-outline'), iconCls: 'is-pcat' };
-  };
-  function pcatNodes(x) {
-    const tree = pcatTree(x);
-    const ids = new Map(x.catalog.flatMap((e) => (e.apps?.length ? e.apps : [null]).map((a) => [displayManufacturerOf(e, a), makerIconId(e.manufacturerId)])));
-    const conv = (n) => ({ key: n.key, label: n.title, ...pcatNodeIcon(n.path, ids), count: n.count, ...(n.kids.length && { kids: n.kids.map(conv) }) });
-    return [{ key: 'pcat', label: t('Projektkatalog'), icon: 'package-variant-closed', iconCls: 'is-pcat', count: tree.count, kids: tree.kids.map(conv) }];
-  }
-  const pcatCur = (x) => (x.pcatSel && hasTreePath(pcatTree(x), x.pcatSel) ? x.pcatSel : null);
+  const pcatCur = (x) => (x.pcatSel && (entryRows(x).some((r) => r.paths.some((p) => pathUnder(p, x.pcatSel))) || (ctx.catalog?.paths?.() ?? []).some((p) => pathUnder(p, x.pcatSel))) ? x.pcatSel : null);
   const pcatRows = (x) => { const cur = pcatCur(x); return entryRows(x).filter((r) => !cur || r.paths.some((p) => pathUnder(p, cur))); };
   const pcatCrumbs = (titles) => titles.map((label, i) => ({ label, ...(i === 0 ? { icon: makerSymbol(label)?.icon ?? 'domain' } : { icon: 'folder-outline' }) }));
 
@@ -92,6 +71,7 @@ export function createProjectCatalog(sh) {
     try {
       const r = await run(() => api.projects.catalog.add(d.id, { pid, file }));
       report.existing = !!r.existing;
+      report.warnings = (r.report?.warnings ?? []).map((w) => w.message).filter(Boolean);
       return await byId(r.entry.id);
     } catch (e) {
       const c = e instanceof ApiError && e.status === 409 ? e.data?.conflict : null;
@@ -109,6 +89,7 @@ export function createProjectCatalog(sh) {
         + (forDevice ? t('Projektkatalog-Eintrag durch den neuen Stand ersetzen? Bei „Nein“ verwendet das Gerät den vorhandenen Eintrag.')
           : t('Projektkatalog-Eintrag durch den neuen Stand ersetzen? Bei „Nein“ bleibt der vorhandene Eintrag.')), { title: t('Projektkatalog-Eintrag ersetzen'), kind: 'danger', icon: 'alert-outline' })) {
         const r = await run(() => api.projects.catalog.add(d.id, { pid, file, replace: true }));
+        report.warnings = (r.report?.warnings ?? []).map((w) => w.message).filter(Boolean);
         return byId(r.entry.id);
       }
       return byId(old.id);
@@ -148,12 +129,13 @@ export function createProjectCatalog(sh) {
     const added = [];
     const present = [];
     const errors = [];
+    const hints = [];
     let last = null;
     const op = beginOp(api, {
       label: todo.length === 1 ? L(STEP_TAKE, { name: todo[0].label ?? '' }) : L(STEP_TAKE_MANY, { n: todo.length }),
       jump: { view: 'catalog', ...(todo.length === 1 && todo[0].pid && { focus: { id: todo[0].pid } }) },
     });
-    const prog = createCatalogAddProgress(document.body, { title: t('In den Projektkatalog übernehmen'), labels: todo.map((x) => x.label ?? '') });
+    const prog = createCatalogAddProgress(document.body, { title: t('In den Projektkatalog übernehmen'), labels: todo.map((x) => x.label ?? ''), holdOnWarning: true });
     for (const [i, it] of todo.entries()) {
       if (prog.cancelled) { prog.skip(i); continue; }
       setStatus(t('Übernehme {i} von {n} in den Projektkatalog …', { i: i + 1, n: todo.length }));
@@ -163,22 +145,26 @@ export function createProjectCatalog(sh) {
         const entry = await ensureEntry(d, it, { forDevice: false, report, op });
         if (entry) last = entry.id;
         if (report.existing) { present.push(it.label); prog.ok(i, t('Bereits im Projektkatalog')); }
-        else if (entry) { added.push(entry); prog.ok(i, t('Übernommen')); } else prog.ok(i, '');
+        else if (entry) {
+          added.push(entry);
+          if (report.warnings?.length) { hints.push(`${it.label}: ${report.warnings.join(' ')}`); prog.warn(i, `${t('Übernommen')} – ${report.warnings.join(' ')}`); } else prog.ok(i, t('Übernommen'));
+        } else prog.ok(i, '');
       } catch (e) { errors.push(`${it.label}: ${e.message}`); prog.error(i, e.message); }
     }
     try { await prog.finish(); } finally { prog.destroy(); }
     try { await refresh(d); } catch { }
-    return { added, present, errors, last };
+    return { added, present, errors, hints, last };
   }
 
   async function addToProjectCatalog(d, items, files = []) {
     if (sh.frozen(d)) return [];
-    const { added, present, errors, last } = await takeOver(d, items, files);
+    const { added, present, errors, hints, last } = await takeOver(d, items, files);
     if (last) d.entrySel = last;
     if (added.length) await ctx.refreshCatalog?.();
     const msg = [
       added.length ? tn(added.length, '1 Eintrag in den Projektkatalog übernommen', '{n} Einträge in den Projektkatalog übernommen') : '',
       present.length ? t('bereits im Projektkatalog: {list}', { list: present.join(', ') }) : '',
+      hints.length ? t('Hinweis: {list}', { list: hints.join('; ') }) : '',
       errors.length ? t('Fehler: {list}', { list: errors.join('; ') }) : '',
     ].filter(Boolean).join(' · ');
     setStatus(msg || t('Nichts übernommen.'), errors.length > 0 && !added.length);
@@ -242,19 +228,6 @@ export function createProjectCatalog(sh) {
     ctx.renderProps();
     await askCertificates(d, added);
     return added;
-  }
-
-  async function replaceEntry(d, pid) {
-    const row = entryRows(d).find((r) => r.id === pid);
-    if (!row?.replace?.pid) { if (row?.replace?.reason) setStatus(row.replace.reason, 'hint'); return; }
-    try {
-      await projectOp(api, { label: L(STEP_ENTRY_REPLACED, { name: row.name }), object: { kind: 'catalogEntry', id: row.replace.pid, text: row.name } }, () => api.projects.catalog.add(d.id, { pid: row.replace.pid, replace: true }));
-      d.entrySel = row.replace.pid;
-      setStatus(t('Projektkatalog-Eintrag „{name}“ ersetzt.', { name: row.name }));
-    } catch (e) { setStatus(e.message, e); }
-    try { await refresh(d); } catch (e) { setStatus(e.message, e); }
-    renderWindow(d);
-    ctx.renderProps();
   }
 
   function productLines(e) {
@@ -332,5 +305,5 @@ export function createProjectCatalog(sh) {
     await ask(tn(n, '1 Eintrag entfernt:', '{n} Einträge entfernt:'), { title: t('Projektkatalog aufräumen'), icon: 'information-outline', buttons: OK(), content: messageBlocks(blocks) });
   }
 
-  return { entryRows, pcatNodes, pcatCur, pcatRows, pcatCrumbs, loadGlobal, ensureEntry, dropOn, droppedProducts, dropOnCatalog, refuseDrop, addToProjectCatalog, addDevices, replaceEntry, removeEntry, removeEntries, cleanup };
+  return { entryRows, pcatCur, pcatRows, pcatCrumbs, loadGlobal, ensureEntry, dropOn, droppedProducts, dropOnCatalog, refuseDrop, addToProjectCatalog, addDevices, removeEntry, removeEntries, cleanup };
 }

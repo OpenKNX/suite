@@ -441,6 +441,14 @@ export function createControl(plant, { ringSize = RING_SIZE, pollMs = 200, setti
     poll();
     return infoOf(d);
   }
+  async function changeFaults(serial, body) {
+    const sn = needDevice(serial);
+    const v = body?.faults;
+    if (v === undefined || (v !== null && (typeof v !== 'object' || Array.isArray(v)))) throw new ControlError('badRequest', N_('„faults“ muss ein Objekt (swallow, disconnectAfter, replyDelayMs) oder null sein'));
+    const d = await plant.changeFaults(sn, v);
+    poll();
+    return infoOf(d);
+  }
   async function move(serial, target) {
     const sn = needDevice(serial);
     if (target === null || typeof target !== 'object' || Array.isArray(target)) throw new ControlError('badRequest', N_('Das Ziel muss als Objekt angegeben werden (line, segment, ia)'));
@@ -528,7 +536,7 @@ export function createControl(plant, { ringSize = RING_SIZE, pollMs = 200, setti
 
   return {
     snapshot, devices, tables, params, productModel, deviceModel, tunnels, knxipLog, lines, mediaOf, products, productFile, productsZip, importProduct, removeImported, masterList: masterAdmin.list, masterPut: masterAdmin.put, masterLoad: masterAdmin.load, masterRemove: masterAdmin.remove, masterRead: masterAdmin.read, suggestSerial, suggestion, telegrams, telegramSeq: () => rings.last, lineIds,
-    progButton, restart, power, factoryReset, unload, unloadAll, changeIa, changeSerial, changeFdsk, changeMaxApdu, move, addDevice, addCoupler, removeDevice, removeLine,
+    progButton, restart, power, factoryReset, unload, unloadAll, changeIa, changeSerial, changeFdsk, changeMaxApdu, changeFaults, move, addDevice, addCoupler, removeDevice, removeLine,
     coupling, sendLimit, setSendLimit, backboneKey: backboneInfo, unlockKeyring, lockKeyring,
     settings: settingsInfo, updateSettings, network: () => network.state(),
     onEvent: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },

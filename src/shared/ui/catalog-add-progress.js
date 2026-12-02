@@ -5,7 +5,7 @@ export const OPEN_DELAY = 300;
 export const RETRY = 100;
 export const MIN_SHOWN = 600;
 
-export function createCatalogAddProgress(host, { title, labels, openDelay = OPEN_DELAY, minShown = MIN_SHOWN, cancellable = true }) {
+export function createCatalogAddProgress(host, { title, labels, openDelay = OPEN_DELAY, minShown = MIN_SHOWN, cancellable = true, holdOnWarning = false }) {
   const rows = labels.map(() => ({ state: 'waiting', text: '' }));
   let dlg = null;
   let openedAt = 0;
@@ -16,6 +16,9 @@ export function createCatalogAddProgress(host, { title, labels, openDelay = OPEN
     timer = null;
     if (ended) return;
     if (host.ownerDocument.querySelector('dialog[open]')) { timer = setTimeout(open, RETRY); return; }
+    build();
+  };
+  const build = () => {
     dlg = createImportDialog(host, { title, steps: [], log: true, total: labels.length });
     if (!cancellable) dlg.update({ cancellable: false });
     openedAt = Date.now();
@@ -35,13 +38,17 @@ export function createCatalogAddProgress(host, { title, labels, openDelay = OPEN
     async finish() {
       if (timer) { clearTimeout(timer); timer = null; }
       ended = true;
+      const hold = () => api.failed || (holdOnWarning && rows.some((r) => r.state === 'warning'));
+      if (!dlg && hold()) build();
       if (!dlg || dlg.closed) return;
       const wait = openedAt + minShown - Date.now();
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));
       if (dlg.closed) return;
       const failed = api.failed;
-      if (!failed) { dlg.destroy(); return; }
-      dlg.finish(tn(failed, '1 von {total} Einträgen mit Fehler beendet.', '{n} von {total} Einträgen mit Fehler beendet.', { total: labels.length }));
+      const warned = holdOnWarning ? rows.filter((r) => r.state === 'warning').length : 0;
+      if (!failed && !warned) { dlg.destroy(); return; }
+      if (!failed) dlg.finish(tn(warned, '1 von {total} Einträgen mit Hinweis beendet.', '{n} von {total} Einträgen mit Hinweis beendet.', { total: labels.length }));
+      else dlg.finish(tn(failed, '1 von {total} Einträgen mit Fehler beendet.', '{n} von {total} Einträgen mit Fehler beendet.', { total: labels.length }));
       await dlg.result;
     },
     destroy() {

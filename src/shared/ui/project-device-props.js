@@ -2,6 +2,7 @@ import { etsVersion } from '../core/format.js';
 import { couplerOf, filterTable } from '../core/filter-table.js';
 import { createFilterTableView } from './filter-table-view.js';
 import { el } from './dom.js';
+import { deviceSearchText } from './device-search-state.js';
 import { createCertificateDialog } from './certificate-dialog.js';
 import { askSecurityNotice } from './security-notice-dialog.js';
 import { secureCommissioningLocked, certificateOf, needsCertificateOnAdd, devicePasswordMask, IP_SECURITY_KEYS } from '../core/device-security.js';
@@ -36,6 +37,8 @@ const UNDO_TUNNEL_LINK = N_('Tunnel {n} mit {ga} verknüpft');
 const UNDO_TUNNEL_LINK_MANY = N_('Tunnel {n} mit {count} Gruppenadressen verknüpft');
 const UNDO_TUNNEL_UNLINK = N_('Tunnel {n} von {ga} getrennt');
 const UNDO_TUNNEL_UNLINK_MANY = N_('Tunnel {n} von {count} Gruppenadressen getrennt');
+const UNDO_TUNNEL_COPY = N_('Assoziationen von Tunnel {n} auf Tunnel {target} kopiert');
+const UNDO_TUNNEL_COPY_MANY = N_('Assoziationen von Tunnel {n} auf {count} Tunnel kopiert');
 const UNDO_GA_TUNNEL_LINK = N_('{ga} mit Tunnel {tunnel} verknüpft');
 const UNDO_GA_TUNNEL_LINK_MANY = N_('{ga} mit {count} Tunneln verknüpft');
 const UNDO_GA_TUNNEL_UNLINK = N_('{ga} von Tunnel {tunnel} getrennt');
@@ -405,6 +408,19 @@ export function createProjectDeviceProps(sh) {
     };
     return changeTunnelGroups(d, changes, label, { view: 'groups', select: { kind: 'ga', ga } }, { kind: 'groupAddress', id: ga, text: gaAddress(d, ga) });
   }
+  function copyTargetsOf(tun) {
+    return tunnelsOf(tun.dv).map((slot, i) => ({ slot, i })).filter(({ slot, i }) => i !== tun.index && slotHasBus(slot))
+      .map(({ slot, i }) => ({ value: String(i), label: slotName(slot, i) }));
+  }
+  function copyTunnelGroups(tun, ids, target) {
+    const { d, dv, index } = tun;
+    const dests = copyTargetsOf(tun).map((x) => Number(x.value)).filter((i) => target === '*' || i === Number(target));
+    const changes = dests.map((i) => ({ dv, index: i, add: ids }));
+    const missing = changes.filter((c) => { const cur = new Set(tunnelsOf(dv)[c.index]?.groups ?? []); return ids.some((g) => !cur.has(g)); });
+    if (!missing.length) { setStatus(t('Nichts zu kopieren: die Assoziationen sind beim Ziel schon vorhanden.')); return false; }
+    const label = (todo) => L(todo.length > 1 ? UNDO_TUNNEL_COPY_MANY : UNDO_TUNNEL_COPY, { n: index + 1, ...(todo.length > 1 ? { count: todo.length } : { target: todo[0].index + 1 }) });
+    return changeTunnelGroups(d, missing, label, { view: 'device', dev: dv.id, kind: 'tunnel', tunnel: index }, { kind: 'device', id: dv.id, text: deviceLabel(dv) });
+  }
   let tunnelAssocsView = null;
   function renderTunnelAssocs(host) {
     const tun = tunnelOf(ctx.S);
@@ -413,10 +429,13 @@ export function createProjectDeviceProps(sh) {
       tunnelAssocsView = { host, view: createTunnelAssocs(host, {
         linkDrag: sh.linkDrag, readonly: () => RO || !!sh.frozen?.(P.active), lock: () => secureLock(tunnelOf(ctx.S)?.d.project, 'busInterfaces'),
         onDropGas: (ids) => { const cur = tunnelOf(ctx.S); if (cur) tunnelGroups(cur, { add: ids }); },
-        onUnlink: (id) => { const cur = tunnelOf(ctx.S); if (cur) tunnelGroups(cur, { remove: [id] }); },
+        onUnlink: (ids) => { const cur = tunnelOf(ctx.S); if (cur) tunnelGroups(cur, { remove: ids }); },
+        tools: document.getElementById('assoc-tools'),
+        targets: () => { const cur = tunnelOf(ctx.S); return cur ? copyTargetsOf(cur) : []; },
+        onCopy: (ids, target) => { const cur = tunnelOf(ctx.S); if (cur) copyTunnelGroups(cur, ids, target); },
       }) };
     }
-    tunnelAssocsView.view.update({ rows: tun ? tunnelAssocRows(tun.d, tun.dv, tun.index) : [], search: ctx.S?.search ?? '', label: tun ? slotName(tunnelsOf(tun.dv)[tun.index], tun.index) : '' });
+    tunnelAssocsView.view.update({ rows: tun ? tunnelAssocRows(tun.d, tun.dv, tun.index) : [], search: deviceSearchText(ctx, 'main', 'assocs'), label: tun ? slotName(tunnelsOf(tun.dv)[tun.index], tun.index) : '' });
   }
 
   const tunnelPasswords = new Map();
@@ -546,5 +565,5 @@ export function createProjectDeviceProps(sh) {
     return renderInfo(tabs, P.infoTab, (k) => { P.infoTab = k; ctx.renderProps(); });
   }
 
-  return { askCertificates, tunnelOf, renderTunnelAssocs, gaTunnels, tunnelGroups, gaAddressText: gaAddress, deviceSettings, deviceIp, tunnelTarget, clearDeviceFocus, tunnelSettings, tunnelComment, deviceComments, deviceInfo };
+  return { askCertificates, tunnelOf, renderTunnelAssocs, gaTunnels, tunnelGroups, copyTunnelGroups, gaAddressText: gaAddress, deviceSettings, deviceIp, tunnelTarget, clearDeviceFocus, tunnelSettings, tunnelComment, deviceComments, deviceInfo };
 }

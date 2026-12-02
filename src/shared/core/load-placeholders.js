@@ -29,6 +29,13 @@ export function appliesSet(raw, issues = []) {
   return set.size ? set : null;
 }
 
+export function appliesToKinds(raw, kinds, issues = []) {
+  const set = appliesSet(raw, issues);
+  if (!set) return true;
+  if (!set.has('full') && set.has('par') && set.has('grp')) return !kinds.includes('full') && kinds.includes('par') && kinds.includes('grp');
+  return kinds.some((k) => set.has(k));
+}
+
 export function placeholderOf(s) {
   const own = (placeholder, skipIf) => ({ placeholder, ...(skipIf ? { skipIf } : {}) });
   if (s.op === 'RelSegment' && s.Size === 2) return own({ kind: 'tableSize', table: TABLE_OF_INDEX[s.LsmIdx] ?? null });

@@ -1,13 +1,12 @@
-.add-dialog .add-dialog-sub { margin: 0 0 12px; color: var(--color-add-sub); line-height: var(--line-height); }
-.add-dialog .add-dialog-sub[hidden] { display: none; }
 .add-dialog-rows { display: flex; flex-direction: column; gap: 6px; }
-.add-dialog-row { display: grid; grid-template-columns: 74px minmax(0, 1fr) 51px; align-items: center; column-gap: 8px; min-height: 24px; }
-.add-dialog-row:has(.add-dialog-usage) { grid-template-columns: 74px minmax(0, 1fr) 140px 51px; }
+.add-dialog-row { display: grid; grid-template-columns: minmax(0, 1fr) 51px; align-items: center; column-gap: 8px; min-height: 24px; }
+.add-dialog-row.has-usage { grid-template-columns: minmax(0, 1fr) 140px 51px; }
 .add-dialog-row.is-paste { grid-template-columns: max-content max-content; justify-content: start; column-gap: 12px; }
 .add-dialog-row.is-paste .add-dialog-label { white-space: nowrap; }
-.add-dialog-row.is-paste .add-dialog-num { width: 40px; padding: 0 9px 0 2px; }
+.add-dialog-row.is-paste .ui-updown { width: 64px; flex: none; }
+.add-dialog .add-dialog-brief { margin: 0 0 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-muted); line-height: var(--line-height); }
+.add-dialog .add-dialog-brief[hidden] { display: none; }
 .add-dialog-row.is-head { min-height: 0; line-height: var(--line-height); }
-.add-dialog-row.is-head:has(.is-usage) { grid-template-columns: 74px minmax(0, 1fr) 140px 51px; }
 .add-dialog-label { color: var(--color-text-tab); }
 .add-dialog-spin { display: inline-flex; align-items: stretch; height: 24px; }
 .add-dialog-num { box-sizing: border-box; width: 48px; height: 24px; padding: 0 10px 0 4px; border: 1px solid var(--color-num-border); background: var(--color-surface);
@@ -21,9 +20,8 @@
 .add-dialog-name:focus, .add-dialog-num:focus { outline: none; border-color: var(--color-accent); }
 .add-dialog-rowbtns { display: inline-flex; gap: 3px; }
 .add-dialog-rowbtn { box-sizing: border-box; width: 24px; height: 24px; padding: 0; border: 1px solid var(--color-border); background: var(--color-ctrl-bg); color: var(--color-text);
-  font: inherit; line-height: 22px; cursor: pointer; }
-.add-dialog-rowbtn:hover:not(:disabled) { background: var(--color-surface-hover); }
-.add-dialog-rowbtn:disabled { border-color: var(--color-add-btn-disabled-border); background: var(--color-spin-disabled-bg); color: var(--color-add-btn-disabled-text); cursor: default; }
+  font: inherit; cursor: pointer; }
+.add-dialog-rowbtn:hover { background: var(--color-surface-hover); }
 .add-dialog-group { box-sizing: border-box; margin: 16px 0 0; padding: 6px 12px 10px; border: 1px solid var(--color-add-group-border); border-radius: 4px; }
 .add-dialog-group[hidden] { display: none; }
 .add-dialog-legend { padding: 0 4px; color: var(--color-text-tab); }
@@ -52,13 +50,16 @@
 dialog.dlg.topology-add { width: min(480px, calc(100vw - 32px)); }
 .topology-add .dlg-foot { padding-right: 20px; }
 .add-dialog-under { margin-left: 6px; font-size: var(--font-size); font-weight: var(--font-weight-normal); color: var(--color-text-muted); }
-.add-dialog-row.has-medium, .add-dialog-row.is-head.has-medium { grid-template-columns: minmax(0, 1fr) 80px 51px; }
-.topology-add .add-dialog-group { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: 20px; row-gap: 2px; padding-bottom: 6px; }
+.add-dialog-row.has-medium { grid-template-columns: minmax(0, 1fr) 80px 51px; }
+.topology-add .add-dialog-group { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: 12px; row-gap: 2px; padding-bottom: 6px; }
+.topology-add .add-dialog-group.is-2x2 { display: grid; grid-template-columns: max-content max-content; justify-content: start; column-gap: 48px; row-gap: 2px; }
+.topology-add .add-dialog-choice[data-mode="offset"] .ui-updown { width: 64px; flex: none; }
 .topology-add .add-dialog-choice { flex: none; white-space: nowrap; }
 .topology-add .add-dialog-legend { white-space: nowrap; }
+.topology-add .ui-updown.ui-address.is-wide { width: 84px; }
 .topology-add .form-select { width: 100%; height: var(--size-text-h); }
-.topology-add .add-dialog-rowbtn { display: inline-flex; align-items: center; justify-content: center; }
-.topology-add .add-dialog-rowbtn .mdi { font-size: 16px; line-height: 1; }
+.add-dialog-rowbtn { display: inline-flex; align-items: center; justify-content: center; }
+.add-dialog-rowbtn .mdi { font-size: 16px; line-height: 1; }
 .topology-add .add-dialog-choice.is-invalid label { color: var(--color-error-border); }
 
 .catalog-add-dialog .add-dialog-row.is-catalog, .catalog-add-dialog .add-dialog-row.is-head.is-catalog { grid-template-columns: 74px 150px minmax(0, 1fr); }

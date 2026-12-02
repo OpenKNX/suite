@@ -6,7 +6,9 @@ import { createHexInput } from '../shared/ui/hex-input.js';
 import { createSerialInput } from '../shared/ui/serial-input.js';
 import { createProjectPrepare } from '../shared/ui/project-prepare.js';
 import { createCatalogRebuildHint } from '../shared/ui/catalog-rebuild-hint.js';
-import { DEVICE_ICON, DEVICE_ICON_PROPS } from '../shared/ui/device-icon.js';
+import { DEVICE_ICON, DEVICE_ICON_PROPS, tunnelIconProps } from '../shared/ui/device-icon.js';
+import { secureBadgeProps } from '../shared/ui/secure-shield.js';
+import { PA_MARK_CLS } from '../shared/ui/project-kit.js';
 import { slotName, slotIconProps } from '../shared/ui/tunnel-slot.js';
 import { createSearchBox } from '../shared/ui/search-box.js';
 import { createGaInput } from '../shared/ui/ga-input.js';
@@ -609,7 +611,7 @@ export const SECTIONS = [
             ...[['radar', 'Enertex KNX IP Secure Router (10.13.4.24:3671 Udp) (Tunnel)', 'Gesicherter Tunnel (KNX IP Secure)'], ['radar', 'MDT KNX IP Interface (10.13.4.101:3671 Udp) (Tunnel)', ''],
               ['radar', 'vEthernet (KNX) (224.0.23.12) (Routing)', 'Gesichertes Routing (Backbone verschlüsselt)']].map(([ic, text, tip]) =>
               el('div', 'tool-menu-item', { role: 'menuitem', ...(tip && { title: tip }) }, el('span', 'tool-menu-icon mdi mdi-' + ic + (tip ? ' has-secure-badge' : '')), el('span', '', { text })))))),
-        sample('Werkzeuge des Speichers in der Pfadzeile (#mem-tools.param-tools: Umschaltknöpfe „Nur geschriebene“ gedrückt, „Markiere Änderung“, Export, Import …)', frame('sg-pad', '',
+        sample('Werkzeuge des Speichers in der Werkzeugleiste (#mem-tools.param-tools: Umschaltknöpfe „Nur geschriebene“ gedrückt, „Markiere Änderung“, Export, Import …)', frame('sg-pad', '',
           el('div', 'device-titlebar', {}, el('span', 'device-title', { text: 'Speicher' }),
             el('span', 'param-tools', {},
               el('button', 'tool-btn is-pressed', { type: 'button', 'aria-pressed': 'true', title: 'Nur die Parameter zeigen, die die Applikation in den Speicher schreibt' }, el('span', 'mdi mdi-pencil'), el('span', '', { text: 'Nur geschriebene' })),
@@ -701,16 +703,16 @@ export const SECTIONS = [
     intro: 'Leiste 31 px #f5f6f7 + Linie #dddddd; aktiver Reiter 28 px #fbfbfb mit Rahmen, unten offen; Symbol 16 px (aktiv #0c4b9d), Zähler-Badge #dddddd.',
     build(body) {
       body.append(
-        sample('Parameter aktiv, „Kanäle“ unter der Maus (keine Hover-Regel – unverändert wie in der ETS6), Badges, Suchfeld rechts', frame('sg-wide', '', deviceTabs('params', { hover: 'channels', search: searchBox('device') }))),
+        sample('Parameter aktiv, „Kanäle“ unter der Maus (keine Hover-Regel – unverändert wie in der ETS6), Badges (das Suchfeld steht seit Issue #81 in der Werkzeugleiste darunter, siehe „Geräteansicht“)', frame('sg-wide', '', deviceTabs('params', { hover: 'channels' }))),
         sample('KOs aktiv im inaktiven Bereich der geteilten Ansicht (is-inactive-area): Symbol grau statt blau', frame('sg-wide', '', deviceTabs('coms', { inactiveArea: true }))),
         sample('Badge leer → ausgeblendet (tab-badge:empty)', frame('sg-wide', '', (() => { const n = deviceTabs('memory'); n.querySelector('.tab-badge').textContent = ''; return n; })())),
-        sample('Geräte-Reiterleiste 650 px (unter der früheren Schwelle von 720 px): die Reiter passen, Beschriftung und Zähler bleiben, Suchfeld schrumpft', frame('', 'width:650px', (() => {
-          const n = deviceTabs('params', { search: searchBox('device') });
+        sample('Geräte-Reiterleiste 650 px (unter der früheren Schwelle von 720 px): die Reiter passen, Beschriftung und Zähler bleiben', frame('', 'width:650px', (() => {
+          const n = deviceTabs('params');
           createTabFit(n);
           return n;
         })())),
-        sample('schmale Geräte-Reiterleiste (420 px, Reiter passen nicht): nur Symbole (Beschriftung und Zähler ausgeblendet), 36 px je Reiter, Name im Tooltip (title), Suchfeld schrumpft bis 60 px', frame('', 'width:420px', (() => {
-          const n = deviceTabs('params', { search: searchBox('device') });
+        sample('schmale Geräte-Reiterleiste (420 px, Reiter passen nicht): nur Symbole (Beschriftung und Zähler ausgeblendet), 36 px je Reiter, Name im Tooltip (title)', frame('', 'width:420px', (() => {
+          const n = deviceTabs('params');
           for (const b of n.querySelectorAll('button[role=tab]')) b.title = b.children[1].textContent;
           createTabFit(n);
           return n;
@@ -726,29 +728,27 @@ export const SECTIONS = [
         })())));
     } },
 
-  { name: 'device-view', group: 'Navigation', title: 'Geräteansicht', css: 'src/shared/design/components/device-view.css', api: 'device-view.js: showDevice, render, renderTitle',
-    intro: 'Fenster aus Reiterleiste, Pfadleiste (40 px + Linie), Arbeitsbereich aus Baum und Inhaltsfläche (.content, Bezugsrahmen der Hervorhebung).',
+  { name: 'device-view', group: 'Navigation', title: 'Geräteansicht', css: 'src/shared/design/components/device-view.css', api: 'device-view.js: showDevice, render, syncSearch',
+    intro: 'Fenster aus Reiterleiste, Werkzeugleiste (33 px = 4 + 24 + 4 + Linie; Knöpfe linksbündig, Suchfeld ganz rechts, höchstens 280 px, schrumpft bis 120 px), Arbeitsbereich aus Baum und Inhaltsfläche (.content, Bezugsrahmen der Hervorhebung).',
     build(body, { ctx }) {
       const tree = el('div', 'tree', { role: 'tree' }, ctx.treeList(ctx.S.pages, describePage(ctx)));
       const content = el('section', 'content', {}, pageOf(ctx, node(ctx, 'PG_B_SET').children));
       const device = el('div', 'device', {},
-        deviceTabs('params', { search: searchBox('device', '') }),
-        el('div', 'device-titlebar', {}, el('div', 'device-title', { text: 'Musterseite › Kanal B: Schalten › Einstellungen' })),
+        deviceTabs('params'),
+        el('div', 'device-titlebar', {}, searchBox('device', '')),
         el('main', 'workspace', {}, el('aside', 'sidebar', {}, tree), el('div', 'device-main', {}, content)));
       const paramTools = () => el('span', 'param-tools', {},
         toolBtn('help-circle', 'Kontexthilfe', 'is-pressed'), toolBtn('marker', 'Änderungen hervorheben'), toolBtn('restore', 'Standardwerte'));
-      const titleBar = (width, tools) => frame('', `width:${width}px`, el('div', 'device-titlebar', {},
-        el('div', 'device-title', { text: 'Musterseite › Kanal B: Schalten › Einstellungen' }), tools));
+      const titleBar = (width, tools) => frame('', `width:${width}px`, el('div', 'device-titlebar', {}, tools, searchBox('device', '')));
       body.append(
-        sample('Geräteansicht (Ausschnitt): Reiter, Pfadleiste, Baum, Parameterseite', frame('sg-wide sg-flex', 'height:330px', device)),
-        sample('Pfadzeile mit Werkzeugen der Parameteransicht (Breite 640 px, ab 580 px mit Text)', titleBar(640, paramTools())),
-        sample('schmale Pfadzeile (420 px, unter 580 px): Werkzeuge nur mit Symbol, der Pfad wird mit … gekürzt', (() => {
+        sample('Geräteansicht (Ausschnitt): Reiter, Werkzeugleiste mit Suchfeld, Baum, Parameterseite', frame('sg-wide sg-flex', 'height:330px', device)),
+        sample('Werkzeugleiste mit Werkzeugen der Parameteransicht und Suchfeld ganz rechts (Breite 640 px, mit Text)', titleBar(640, paramTools())),
+        sample('schmale Werkzeugleiste (420 px): Werkzeuge nur mit Symbol (Text im Tooltip), Suchfeld bis 120 px geschrumpft', (() => {
           const tools = paramTools();
           const titles = ['Kontexthilfe ein-/ausblenden', 'Geänderte Parameter, Seiten und Kommunikationsobjekte gelb hervorheben', 'Alle Parameter auf Standardwerte zurücksetzen'];
           tools.querySelectorAll('.tool-btn').forEach((b, i) => { b.title = titles[i]; });
           return titleBar(420, tools);
         })()),
-        sample('Pfadzeile bei Mehrfachauswahl: gemeinsamer Vorfahre + „ > ...“ (Logik 2 + 3)', frame('', 'width:640px', el('div', 'device-titlebar', {}, el('div', 'device-title', { text: multiDemo().path })))),
         sample('leere Inhaltsfläche (.empty)', frame('sg-wide', '', el('section', 'content', {}, el('p', 'empty', { text: 'Keine Parameterseite.' })))));
     } },
 
@@ -1014,7 +1014,7 @@ export const SECTIONS = [
     } },
 
   { name: 'catalog', group: 'Tabellen', title: 'Katalog', css: 'src/shared/design/components/catalog.css', api: 'catalog-view.js: createCatalogView(host, props) → { load, render, … }',
-    intro: 'Kopf 31 px + Linie, Baum 281 px, Tabellenkopf 24 px (gelb bei Filter), Zeilen 20 px gestreift, Treffer #ffff00; KNX Secure als grünes Schild, sonst grau.',
+    intro: 'Kopf 31 px + Linie, Baum 281 px, Tabellenkopf 24 px (hellblau bei Filter), Zeilen 20 px gestreift, Treffer #9fd3ff; KNX Secure als grünes Schild, sonst grau.',
     build(body) {
       const host = html(`<section class="catalog">
         <div class="cat-top">
@@ -1075,7 +1075,7 @@ export const SECTIONS = [
     } },
 
   { name: 'memory-view', group: 'Bereiche', title: 'Speicher', css: 'src/shared/design/components/memory-view.css', api: 'memory-view.js: renderMemory(host, model, values, state, rerender, { charset, actions, check, tools, search }), memoryCheck(ctx) · reconstruct-check-dialog.js: openReconstructCheckDialog({ result, error, model, values, title }) → { result, element, destroy } · memory-transfer.js: memoryActions(st)',
-    intro: 'Kennzahlen im Kopf, Werkzeuge in der Pfadzeile (Umschaltknöpfe „Nur geschriebene“ und „Markiere Änderung“, keine eigene Suche – es gilt die der Reiterleiste, Speicherabbild „Export“ (einfacher Werkzeugknopf ohne ▾, speichert .okxmem) und „Import …“; kein „.bin speichern“; bricht bei schmalem Bereich um), Hexdump (belegt = bus-50, teilweise heller, Konflikt rot, Auswahl #c3d0dd, Cursor blau) und Tabelle; unter 1300 px Fensterbreite untereinander.',
+    intro: 'Kennzahlen im Kopf, Werkzeuge in der Werkzeugleiste des Bereichs (Umschaltknöpfe „Nur geschriebene“ und „Markiere Änderung“, keine eigene Suche – es gilt das Suchfeld ganz rechts in derselben Leiste, Speicherabbild „Export“ (einfacher Werkzeugknopf ohne ▾, speichert .okxmem) und „Import …“; kein „.bin speichern“; bricht bei schmalem Bereich um), Hexdump (belegt = bus-50, teilweise heller, Konflikt rot, Auswahl #c3d0dd, Cursor blau) und Tabelle; unter 1300 px Fensterbreite untereinander.',
     build(body, { ctx }) {
       const host = el('section', 'content', { style: 'height:440px' });
       const actions = { onExport: () => {}, onImport: () => {}, canImport: true, canExport: true };
@@ -1587,7 +1587,7 @@ export const SECTIONS = [
         sample('Diagnose: „Gruppenmonitor“ mit Werkzeugen', view('stethoscope', 'Diagnose', [{ id: 'groupmonitor', icon: 'format-list-text', title: 'Gruppenmonitor' }], 'groupmonitor', [btn('play', 'Start'), btn('delete-sweep-outline', 'Leeren')]))));
     } },
 
-  { name: 'dpt-input', group: 'Parameterseite', title: 'Wert passend zum Datenpunkttyp', css: 'src/shared/design/components/dpt-input.css', api: 'dpt-input.js: createDptInput({ dpt, values, onEnter }) → { element, update, read(), focus(), destroy() }',
+  { name: 'dpt-input', group: 'Parameterseite', title: 'Wert passend zum Datenpunkttyp', css: 'src/shared/design/components/dpt-input.css', api: 'dpt-input.js: createDptInput({ dpt, values, onEnter, unitInside }) → { element, update, read(), focus(), destroy() }',
     intro: 'Eingabe eines Werts je Datenpunkttyp wie das Feld „Wert“ im Gruppenmonitor der ETS6: Auswahlliste mit den Werttexten der knx_master, Schieberegler für Dimmen, Wochentag + Uhrzeit, Datum, Szene, Farbe (RGB, xyY, RGBW, relative Farbtypen mit Kontrollkästchen „gültig“), Zahl mit Einheit, sonst Hex-Oktette.',
     build(body) {
       const one = (title, dpt, values = null, width = 420) => sample(title, frame('sg-fixed', `width:${width}px;height:40px`, createDptInput({ dpt, values }).element));
@@ -1611,7 +1611,7 @@ export const SECTIONS = [
     } },
 
   { name: 'diagnostics-view', group: 'Bereiche', title: 'Diagnose – Gruppenmonitor, Busmonitor, Linien-Scan (nur Editor)', css: 'src/shared/design/components/diagnostics-view.css', api: 'diagnostics-view.js: createDiagnosticsView(ctx) → { render(host), props(tab), … } · shell.js: Route #/diagnostics[/<bereich>] · api.diagnostics.monitor / .busmonitor (src/editor/server/knxip/bus.js)',
-    intro: 'Eigene Ansicht hinter dem Reiter „Diagnose“ (nur Editor): links das Seitenmenü, rechts Werkzeugleiste (Start/Stopp, Leeren, Projekt für Namen und Datentypen, Filter, Verbindungszustand), Telegrammtabelle wie der Gruppenmonitor der ETS6 (gesendete Telegramme „zum Bus“ abgesetzt) und unten die Sende-Leiste (Gruppenadresse, Datentyp, Wert, Lesen, Schreiben). Ohne Projekt nur Rohdaten. Dazu der Busmonitor (Menü links): alle Rahmen des Busses inkl. Bestätigungen ACK/NAK/BUSY und Fehlerflags, ohne Lesen/Schreiben-Knopf und Sende-Bereich.',
+    intro: 'Eigene Ansicht hinter dem Reiter „Diagnose“ (nur Editor): links das Seitenmenü, rechts Werkzeugleiste (Start/Stopp, Leeren, Projekt für Namen und Datentypen, Filter, Verbindungszustand), Telegrammtabelle wie der Gruppenmonitor der ETS6 (gesendete Telegramme „zum Bus“ abgesetzt) und oben der Sende-Bereich als Liste (je Zeile Gruppenadresse, Datenpunkttyp, Senden (Wert mit Einheit im Rahmen, dahinter der Senden-Knopf; bei 1.x die Wertknöpfe, bei Datentypen mit direkten Werten ein ▾ am Stift), Empfangen (mit dem Lesen-Knopf dahinter), Reihen „+“ und Papierkorb rechtsbündig; Zeilen per „+“ einfügen). Ohne Projekt nur Rohdaten. Dazu der Busmonitor (Menü links): alle Rahmen des Busses inkl. Bestätigungen ACK/NAK/BUSY und Fehlerflags, ohne Sende-Bereich.',
     build(body) {
       const status = { running: true, connected: true, connection: { key: 'tunnel:10.13.4.22:3671', kind: 'tunnel', name: 'OpenKNX: IP-Router (Dev)', ia: '1.0.240' }, error: null };
       const tg = (id, dir, service, src, dst, data, small = false) => ({ id, time: '2026-10-22T14:22:1' + id + '.490Z', dir, kind: dir === 'out' ? 'con' : 'ind', src, dst, group: true,
@@ -1630,7 +1630,7 @@ export const SECTIONS = [
         Object.assign(v.state, { status, telegrams, lastId: 5, polling: true, ...seed }, withProject ? { project: 'p', projectChosen: true } : { project: '' });
         if (withProject) v.state.names = monitorNames(project);
         v.render(host);
-        host.querySelectorAll('[id]:not(#diag-ga):not(#diag-dpt)').forEach((x) => x.removeAttribute('id'));
+        host.querySelectorAll('[id]:not(.diag-ga):not(.diag-dpt)').forEach((x) => x.removeAttribute('id'));
         host.querySelectorAll('label[for]').forEach((x) => x.removeAttribute('for'));
         host.querySelectorAll('[data-section]').forEach((x) => x.removeAttribute('data-section'));
         return host;
@@ -1647,16 +1647,15 @@ export const SECTIONS = [
           monitorProjects: () => [{ id: 'p', name: 'Eigenheim' }], activeProjectId: () => 'p' });
         Object.assign(v.state, { area: 'busmonitor', status, telegrams: busTelegrams, lastId: 6, polling: true, sel: 1, project: 'p', projectChosen: true, names: monitorNames(project) });
         v.render(host);
-        host.querySelectorAll('[id]:not(#diag-ga):not(#diag-dpt)').forEach((x) => x.removeAttribute('id'));
+        host.querySelectorAll('[id]:not(.diag-ga):not(.diag-dpt)').forEach((x) => x.removeAttribute('id'));
         host.querySelectorAll('label[for]').forEach((x) => x.removeAttribute('for'));
         host.querySelectorAll('[data-section]').forEach((x) => x.removeAttribute('data-section'));
         return host;
       };
-      const monBar = (ic, text, cls, bus) => el('div', 'view-frame diag-frame', { style: 'width:760px;height:auto' },
+      const monBar = (ic, text, cls) => el('div', 'view-frame diag-frame', { style: 'width:760px;height:auto' },
         el('div', 'cat-toolbar', {},
           el('button', 'tool-btn', { type: 'button' }, el('span', 'mdi mdi-play'), el('span', '', { text: 'Start' })),
           el('button', 'tool-btn', { type: 'button' }, el('span', 'mdi mdi-delete-outline'), el('span', '', { text: 'Leeren' })),
-          ...(bus ? [] : [el('button', 'tool-btn', { type: 'button' }, el('span', 'mdi mdi-eye-off-outline'), el('span', '', { text: 'Lesen' }))]),
           el('span', 'spacer'),
           el('div', 'search-box', {}, el('input', '', { type: 'text', placeholder: 'Suchen' })),
           el('span', 'tool-sep'),
@@ -1836,8 +1835,8 @@ export const SECTIONS = [
       }
     } },
 
-  { name: 'search-box', group: 'Überlagerungen', title: 'Suchfeld', css: 'src/shared/design/components/search-box.css', api: 'search-box.js: createSearchBox(box, { onChange, value, history, fields, gaStyle }) → { set, update, destroy } · search-builder.js: createSearchBuilder() → { open({ anchor, owner, fields, gaStyle, text, onApply }), close, isOpen, element, destroy }',
-    intro: '192×24 px, Rahmen #cccccc; Lupe 14 px, Text ab 34 px, Löschen-Kreuz 8 px, Dropdown 23 px mit Chevron #5e88be; aktiver Filter: nur das Textfeld gelb.',
+  { name: 'search-box', group: 'Überlagerungen', title: 'Suchfeld', css: 'src/shared/design/components/search-box.css', api: 'search-box.js: createSearchBox(box, { onChange, value, history, theme, themeFields, fields, gaStyle }) → { set, update, destroy } · search-builder.js: createSearchBuilder() → { open({ anchor, owner, fields, gaStyle, text, onApply }), close, isOpen, element, destroy }',
+    intro: '192×24 px, Rahmen #cccccc; Lupe 14 px, Text ab 34 px, Löschen-Kreuz 8 px, Dropdown 23 px mit Chevron #5e88be; aktiver Filter: nur das Textfeld hellblau.',
     build(body) {
       const hover = searchBox('catalog');
       force(hover.querySelector('.search-drop'), 'hover');
@@ -2081,6 +2080,17 @@ export const SECTIONS = [
         d.set(3, { state: 'error', text: 'Fehler: Datei konnte nicht gelesen werden: invalid zip data' });
         d.finish('Import abgeschlossen. 1 überschrieben · 1 übersprungen (bereits identisch vorhanden) · 1 nicht importiert (andere Datei derselben Version vorhanden) · 1 mit Fehler');
       });
+      const checking = shot(files.slice(0, 3), (d) => {
+        d.set(0, { state: 'ok', text: 'Importiert: Dimmermodul 4fach (1 Applikation)' });
+        d.set(1, { state: 'running', progress: 0.25, text: 'Wird geprüft … (Stufe 2 von 4)' });
+        d.set(2, { state: 'cancelled', text: 'Abgebrochen – nicht importiert' });
+      });
+      const held = shot([], (d) => {
+        d.add({ label: 'Dimmermodul 4fach', state: 'ok', text: 'Übernommen' });
+        d.add({ label: 'RaumController', state: 'warning', text: 'Übernommen – Die Applikation enthält Parameter ohne Text.' });
+        d.add({ label: 'Logikmodul', state: 'error', text: 'Die Datei ist keine gültige knxprod.' });
+        d.finish('1 von 3 Einträgen mit Fehler beendet.');
+      }, { title: 'In den Projektkatalog übernehmen', steps: [], log: true, total: 3 });
       const steps = [['upload', 'Datei übertragen'], ['decrypt', 'Entschlüsseln und prüfen'], ['read', 'Projekt lesen'], ['products', 'Produktdaten übernehmen'],
         ['structure', 'Topologie, Gebäude, Gruppenadressen'], ['devices', 'Geräte und Parameterwerte'], ['save', 'Speichern']].map(([id, label]) => ({ id, label }));
       const stepped = shot([], (d) => {
@@ -2144,6 +2154,8 @@ export const SECTIONS = [
       body.append(el('div', 'sg-col', {},
         sample('läuft: 2 von 4 erledigt (importiert, übersprungen), zweite Datei wird hochgeladen (45 %), „Abbrechen“', frame('sg-scrim', '', running)),
         sample('abgeschlossen: übersprungen, Konflikt mit „Trotzdem importieren“, überschrieben, Fehler; „Schließen“', frame('sg-scrim', '', done)),
+        sample('Katalog-Import mit Prüfung im Server: erste Datei importiert, zweite „Wird geprüft … (Stufe 2 von 4)“ mit anteiligem Balken, dritte „Abgebrochen – nicht importiert“', frame('sg-scrim', '', checking)),
+        sample('„In den Projektkatalog übernehmen“ am Ende: Zeile „Übernommen“, gelbe Zeile „Übernommen – <Hinweis>“, Fehlerzeile, Notiz „n von m Einträgen …“, Balken 100 %, „Schließen“', frame('sg-scrim', '', held)),
         sample('Projekt-Import in Schritten: fünf erledigt mit Kurzinfo, „Geräte und Parameterwerte“ läuft (57 von 137), „Speichern“ ausstehend', frame('sg-scrim', '', stepped)),
         sample('Rekonstruktion aus .okxmem (mitlaufend): Schritte und Runden eingerückt, Teilimport als gelber Hinweis mit Zahl, „Übernehmen“ erledigt', frame('sg-scrim', '', logged)),
         sample('Rekonstruktion mit Fehler: „Applikation prüfen“ rot, beide Applikationen, Bericht „Das Gerät wurde nicht verändert.“, „Schließen“', frame('sg-scrim', '', failed)),
@@ -2306,11 +2318,13 @@ export const SECTIONS = [
         sample('Nach „Gruppenadressen lesen“: Abgleich der Tabellen im Gerät mit den Verknüpfungen des Projekts (gleich · fehlt im Gerät · nur im Gerät)', frame('sg-scrim', '', shot({ info: { ...info, groups }, project }, '3 Gruppenadressen und 2 Verknüpfungen im Gerät')))));
     } },
 
-  { name: 'add-dialog', group: 'Überlagerungen', title: 'Hinzufügen-Dialog', css: 'src/shared/design/components/add-dialog.css', api: 'add-dialog.js: createAddDialog(host, { title, sub, rows: [{ count, name }], max, address, paste, onClose }) → { result, element, update, destroy } · askAdd(props) → Promise ({ rows, mode?, start? } | { count, mode, start, offset } | null)',
-    intro: 'Hinzufügen-Dialog auf dem Dialog-Gerüst (Größe M, 560 px; Titel „Licht schalten hinzufügen“ im Kopf, Unterzeile „nach „Wohnen““ erste Zeile im Inhalt): Zeilen als Raster aus Anzahl (Zahlfeld mit Spinner, 74), Name (flexibel), optional Nutzung (140, nur Räume) und „+“/„−“ (51), optional die Gruppe „Adresse erzeugen“ (volle Breite, 4-px-Ecken: Auffüllen · Anhängen · Starte mit) für Gruppenadressen. Variante `paste` („Inhalte einfügen“, GA-16): statt der Reihen „Anzahl Objekte“ (Zahlfeld mit Spinner, ab 1), in „Adresse erzeugen“ zusätzlich „Versatz“ (Zahlfeld, auch negativ, bis zur Wahl gesperrt). Fußleiste „OK“/„Abbrechen“, ✕ im Kopf. Nur Editor (Projekte).',
+  { name: 'add-dialog', group: 'Überlagerungen', title: 'Hinzufügen-Dialog', css: 'src/shared/design/components/add-dialog.css', api: 'add-dialog.js: createAddDialog(host, { title, under, rows: [{ name, usage?, medium? }], placeholder, usages?, medias?, numbers?, paste?, brief?, max, onClose }) → { result, element, update, destroy } · askAdd(props) → Promise ({ rows: [{ name, usage?, medium?, number? }], mode?, start? } | { count, mode, start, offset, numbers } | null) · topology-add-dialog.js: askTopologyAdd(…) (Hülle mit Spalte „Medientyp“)',
+    intro: 'Hinzufügen-Dialog nach dem Vorbild „Linien hinzufügen“ (PFA-14, EINST-14) für alle Orte, auf dem Dialog-Gerüst (Größe M, 480 px): Titel einzeilig „<Art> hinzufügen“ mit gedämpftem „unter <Ziel>“, keine Unterzeile. Zeilen als Raster aus Name (flexibel, Platzhalter = Standardname), optional Nutzung (140, nur Räume) bzw. Medientyp (80) und „+“ + Papierkorb (51) am Zeilenende; jede Zeile ist genau ein Element, keine Spalte „Anzahl“. Optional die Gruppe „Adresse erzeugen“ (Auffüllen · Anhängen · Starte mit [Adressfeld], fester Teil grau, Eingabe wählt „Starte mit“, Live-Prüfung: Feld bzw. Option rot, OK gesperrt). Variante `paste` („Inhalte einfügen“, GA-16): statt der Zeilen „Anzahl der Kopien“ (Zahlfeld mit Spinner, ab 1), die Kurzbeschreibung der Inhalte als gedämpfte Zeile, in „Adresse erzeugen“ zusätzlich „Versatz“ (Zahlfeld, auch negativ). Fußleiste „OK“/„Abbrechen“, ✕ im Kopf. Nur Editor (Projekte).',
     build(body) {
-      const shot = (props) => {
+      const gaNumbers = { min: 0, max: 255, taken: new Set([1, 2, 3]), prefix: '1/2/', label: (n) => `1/2/${n}`, wide: true };
+      const shot = (props, drive) => {
         const d = createAddDialog(document.body, props);
+        drive?.(d.element);
         const copy = d.element.cloneNode(true);
         const live = d.element.querySelectorAll('input');
         copy.querySelectorAll('input').forEach((inp, i) => { inp.value = live[i].value; if (live[i].checked) inp.setAttribute('checked', ''); inp.checked = live[i].checked; });
@@ -2345,10 +2359,11 @@ export const SECTIONS = [
       body.append(el('div', 'sg-col', {},
         sample('Geräte hinzufügen aus dem Katalog (START-19, Größe L): Produktliste „Name (Bestellnummer)“ über der zweizeiligen Tabelle Anzahl 74 | Sicht 150 | Ziel (Rest), Klapplisten wie im Eigenschaften-Panel, Fußleiste „Hinzufügen“/„Abbrechen“', frame('sg-scrim', '', cshot({ products: cProducts, views: cViews, view: 'topology', value: 'line:1.1', count: 2, targetsOf: (v) => cTargets[v] }))),
         sample('Sicht ohne Ziel (Gewerke ohne Gewerk): Ziel gesperrt, Hinweis darunter, „Hinzufügen“ gesperrt', frame('sg-scrim', '', cshot({ products: [cProducts[0]], views: cViews, view: 'trades', value: null, count: 1, targetsOf: (v) => cTargets[v] }))),
-        sample('Ohne „Adresse erzeugen“ (eine Zeile: „−“ gesperrt): Funktion „Licht schalten“ nach „Wohnen“', frame('sg-scrim', '', shot({ title: 'Licht schalten hinzufügen', sub: 'nach „Wohnen“', rows: [{ count: 1, name: 'Licht schalten' }] }))),
-        sample('Mit „Adresse erzeugen“ und zwei Zeilen („−“ frei): „Auffüllen (erste freie)“ gewählt, Zahlfeld „Starte mit“ gesperrt', frame('sg-scrim', '', shot({ title: 'Gruppenadressen hinzufügen', sub: 'nach „Licht schalten“', address: true, rows: [{ count: 1, name: 'Schalten' }, { count: 2, name: 'Status' }] }))),
-        sample('Variante „Inhalte einfügen“ (paste): „Anzahl Objekte“ statt der Reihen, graue Unterzeile mit Kurzbeschreibung, „Adresse erzeugen“ mit vierter Wahl „Versatz“ (Zahlfeld gesperrt, bis gewählt)', frame('sg-scrim', '', shot({ title: 'Inhalte einfügen', sub: '2 Gruppenadressen „Schalten“, „Status“', paste: true, max: 255, startMax: 2047 }))),
-        sample('Räume hinzufügen mit Spalte „Nutzung“ (140): Name flexibel, Klappliste mit Rahmen und Chevron wie im Eigenschaften-Panel, „+“/„−“', frame('sg-scrim', '', shot({ title: 'Räume hinzufügen', sub: 'nach „Erdgeschoss“', rows: [{ count: 1, name: 'Wohnzimmer', usage: 'livingroom' }, { count: 2, name: 'Zimmer', usage: '' }],
+        sample('Ohne „Adresse erzeugen“ (eine Zeile: Papierkorb ausgeblendet): Funktion „Licht schalten“ unter „Wohnen“, Platzhalter = Standardname', frame('sg-scrim', '', shot({ title: 'Licht schalten hinzufügen', under: 'unter „Wohnen“', placeholder: 'Licht schalten', rows: [{ name: '' }] }))),
+        sample('Gruppenadressen unter Mittelgruppe 1/2, zwei Zeilen (Papierkorb sichtbar), „Auffüllen (erste freie)“ gewählt; fester Teil „1/2/“ grau im Adressfeld', frame('sg-scrim', '', shot({ title: 'Gruppenadressen hinzufügen', under: 'unter „1/2 Beleuchtung“', placeholder: 'Neue Gruppenadresse', rows: [{ name: 'Schalten' }, { name: 'Status' }], numbers: gaNumbers }))),
+        sample('Gruppenadressen: Fehlerfall – „Starte mit 1“ ist vergeben: nur das Adressfeld rot (Tooltip), OK gesperrt', frame('sg-scrim', '', shot({ title: 'Gruppenadressen hinzufügen', under: 'unter „1/2 Beleuchtung“', placeholder: 'Neue Gruppenadresse', rows: [{ name: '' }], numbers: gaNumbers }, (d) => { const i = d.querySelector('.ui-address input'); i.value = '1'; i.dispatchEvent(new Event('input', { bubbles: true })); }))),
+        sample('Variante „Inhalte einfügen“ (paste): „Anzahl der Kopien“ statt der Zeilen, Kurzbeschreibung gedämpft darüber, „Adresse erzeugen“ mit vierter Wahl „Versatz“', frame('sg-scrim', '', shot({ title: 'Inhalte einfügen', under: 'unter „1/2 Beleuchtung“', brief: '2 Gruppenadressen „Schalten“, „Status“', paste: true, max: 99, numbers: { ...gaNumbers, sources: [1, 2] } }))),
+        sample('Räume hinzufügen mit Spalte „Nutzung“ (140): Name flexibel, Klappliste mit Rahmen und Chevron wie im Eigenschaften-Panel, Papierkorb und „+“', frame('sg-scrim', '', shot({ title: 'Räume hinzufügen', under: 'unter „Erdgeschoss“', placeholder: 'Raum', rows: [{ name: 'Wohnzimmer', usage: 'livingroom' }, { name: 'Zimmer', usage: '' }],
           usages: [{ value: '', label: '-' }, { value: 'livingroom', label: 'Wohnzimmer' }, { value: 'kitchen', label: 'Küche' }] }))),
         sample('Topologie anlegen: Linien unter Bereich 1, zwei Zeilen, „Auffüllen (erste freie)“ – Titel einzeilig mit gedämpftem „unter 1.0“, Papierkorb nur ab der zweiten Zeile', frame('sg-scrim', '', tshot({ kind: 'line', title: 'Linien hinzufügen', under: 'unter 1.0', medias: ['TP', 'RF'], defaultMedium: 'TP', prefix: '1.', taken: new Set([1, 2]), label: (n) => `Linie 1.${n}` }, (d) => { d.querySelector('[data-row="add"]').click(); d.querySelectorAll('.add-dialog-name')[1].value = 'Außen'; }))),
         sample('Topologie anlegen: Bereiche unter dem Backbone, „Starte mit 5“ (Adressfeld „[5].0“)', frame('sg-scrim', '', tshot({ kind: 'area', title: 'Bereiche hinzufügen', under: 'unter Backbone', medias: ['TP', 'RF', 'IP'], defaultMedium: 'TP', suffix: '.0', taken: new Set([1, 2]), label: (n) => `Bereich ${n}` }, (d) => { const i = d.querySelector('.ui-address input'); i.value = '5'; i.dispatchEvent(new Event('input', { bubbles: true })); }))),
@@ -2491,11 +2506,10 @@ export const SECTIONS = [
       wins.push(createProjectWindow(tables, { panel: 'topology', devices, deviceSel: 'd1', tree: { nodes, selected: 'line:1.1', expanded: new Set(['line:1.0', 'line:1.1']) } }));
       const catalog = el('div', 'sg-flex', { style: 'height:200px' });
       const entries = [
-        { id: 'e1', name: 'Dimmermodul 4fach', version: '1.2', manufacturer: 'OpenKNX', file: 'dimmer.knxprod', source: 'globaler Katalog', used: '1 Gerät', usedBy: 1, global: 'Ja', inGlobal: true, replace: { reason: 'Ersetzen: Wird von 1 Gerät verwendet …' }, removeReason: 'Entfernen: Wird von 1 Gerät verwendet …' },
-        { id: 'e2', name: 'Logikmodul', version: '4.3', manufacturer: 'OpenKNX', file: 'logik.knxprod', source: 'Datei', used: 'ungenutzt', usedBy: 0, global: 'Nein', inGlobal: false, replace: { pid: 'g2' } },
+        { id: 'e1', name: 'Dimmermodul 4fach', version: '1.2', manufacturer: 'OpenKNX', file: 'dimmer.knxprod', source: 'globaler Katalog', used: '1 Gerät', usedBy: 1, global: 'Ja', inGlobal: true, removeReason: 'Entfernen: Wird von 1 Gerät verwendet …' },
+        { id: 'e2', name: 'Logikmodul', version: '4.3', manufacturer: 'OpenKNX', file: 'logik.knxprod', source: 'Datei', used: 'ungenutzt', usedBy: 0, global: 'Nein', inGlobal: false },
       ];
-      const pcatNodes = [{ key: 'pcat', label: 'Projektkatalog', icon: 'package-variant-closed', iconCls: 'is-pcat', count: 2, kids: [{ key: 'pcat:OpenKNX', label: 'OpenKNX', icon: 'factory', iconCls: 'is-pcat', count: 2 }] }];
-      wins.push(createProjectWindow(catalog, { panel: 'catalog', entries, entrySel: 'e2', tree: { nodes: pcatNodes, selected: 'pcat' } }));
+      wins.push(createProjectWindow(catalog, { panel: 'catalog', entries, entrySel: 'e2', tree: { nodes: [] } }));
       tables.querySelector('.project-devices-list').classList.add('is-drop-target');
       const lineRows = [
         { key: '1.1', address: '1.1', name: 'Außenlinie', description: 'Garten und Garage', medium: 'TP', devices: 12 },
@@ -2562,7 +2576,7 @@ export const SECTIONS = [
         tree: { nodes: bB.treeNodes(bD), selected: 'space:eg', expanded: new Set(['haus', 'eg', 'technik'].map((k) => `space:${k}`)) },
       }));
       const narrowCatalog = el('div', 'sg-flex', { style: 'height:160px' });
-      wins.push(createProjectWindow(narrowCatalog, { panel: 'catalog', readonly: true, entries, entrySel: 'e2', tree: { nodes: pcatNodes, selected: 'pcat' } }));
+      wins.push(createProjectWindow(narrowCatalog, { panel: 'catalog', readonly: true, entries, entrySel: 'e2', tree: { nodes: [] } }));
       const funcWin = el('div', 'sg-flex', { style: 'height:150px' });
       wins.push(createProjectWindow(funcWin, {
         panel: 'buildings', center: 'funcs', funcSel: 'f1',
@@ -2630,7 +2644,10 @@ export const SECTIONS = [
         { key: 'line:1.0', label: '1.0 TP Hauptlinie', icon: 'lan', iconCls: 'is-tp', drop: true, kids: [
           { key: 'line:1.1', label: '1.1 TP Linie', icon: 'lan', iconCls: 'is-tp', drop: true, kids: [
             { key: 'dev:d1', label: '1.1.1 Dimmaktor Flur', ...DEVICE_ICON_PROPS, drag: 'd1', kids: pages },
-            { key: 'dev:d2', label: '1.1.2 Logikmodul', ...DEVICE_ICON_PROPS, drag: 'd2', kids: [{ key: 'page:d2:a', label: 'Allgemein' }] }] },
+            { key: 'dev:d2', label: '1.1.2 Logikmodul', ...DEVICE_ICON_PROPS, drag: 'd2', kids: [{ key: 'page:d2:a', label: 'Allgemein' }] },
+            { key: 'dev:d4', label: '1.1.3 IP-Router', title: '1.1.3 IP-Router\nbelegt zusätzlich 2 Adressen: 1.1.240–1.1.241', icon: DEVICE_ICON_PROPS.icon, iconCls: `${DEVICE_ICON_PROPS.iconCls} ${PA_MARK_CLS}`, drag: 'd4', kids: [
+              { key: 'tunnel:d4:0', label: '1.1.240 Tunnel 1', ...tunnelIconProps(false) }, { key: 'tunnel:d4:1', label: '1.1.241 Tunnel 2', ...tunnelIconProps(false) }] },
+            { key: 'dev:d5', label: '1.1.4 IP-Router (gesichert)', title: '1.1.4 IP-Router (gesichert)\nbelegt zusätzlich 2 Adressen: 1.1.242–1.1.243', ...secureBadgeProps({ icon: DEVICE_ICON_PROPS.icon, iconCls: `${DEVICE_ICON_PROPS.iconCls} ${PA_MARK_CLS}` }), drag: 'd5' }] },
           { key: 'line:1.2', label: '1.2 Linie (IP)', icon: 'lan', iconCls: 'is-ip', drop: true }] },
       ];
       nodes[1] = { key: 'line:0.0', label: '0.0 IP Backbone', icon: 'lan', iconCls: 'is-ip', drop: true, kids: [nodes[1]] };
@@ -2934,7 +2951,7 @@ export const SECTIONS = [
         sample('„Weitere Farben …“ aufgeklappt: Fläche Sättigung × Helligkeit, Farbtonleiste, Vorschau neu/alt und R/G/B des vorhandenen Farbwählers; freie Farbe ohne Häkchen', popupFrame('#123456', more, 620))));
       return () => { for (const x of shots) x(); };
     } },
-  { name: 'ga-input', group: 'Projekte (Editor)', title: 'Gruppenadress-Eingabefeld', css: 'src/shared/design/components/ga-input.css', api: 'ga-input.js: createGaInput({ style, value, max, onInput }) → { element, getValue(), setValue(v), focus(), select(), setReadOnly(bool), setInvalid(bool), destroy() } · link-dialog.js (Adressfeld mit layout)',
+  { name: 'ga-input', group: 'Projekte (Editor)', title: 'Gruppenadress-Eingabefeld', css: 'src/shared/design/components/ga-input.css', api: 'ga-input.js: createGaInput({ style, value, max, onInput, drop }) → { element, getValue(), setValue(v), focus(), select(), setReadOnly(bool), setInvalid(bool), destroy() } · link-dialog.js (Adressfeld mit layout)',
     intro: 'Eingabe einer Gruppenadresse in Teilfeldern mit festem „/“ (GA-3.13–3.15): dreistufig H/M/U, zweistufig H/U, frei eine Zahl. Nur Ziffern; Tab, „/“ und „.“ springen weiter, ein volles Teilfeld springt selbst, Rücktaste im leeren Feld zurück, Einfügen („1/2/5“) verteilt. Höhe 40 px, Rahmen --color-border, Fokus --color-accent, ungültig --color-error-border auf --color-error-bg.',
     build(body) {
       const field = (opts, setup) => {
@@ -3044,5 +3061,15 @@ export const SECTIONS = [
         sample('CSV: Klapplisten „Namen“ und „Adresse“ untereinander, Trennzeichen, Kopfzeilen-Kästchen', frame('sg-scrim', 'width:592px', shot({ format: 'csv', header: true, separator: ';' }))),
         sample('OpenKNX TSV: Zeichensatz fest UTF-8 und gesperrt (ausgegraut), Dateiname openknx_ga.tsv', frame('sg-scrim', 'width:592px', shot({ format: 'tsv' }))),
         sample('Umfang: zwei ausgewählte Elemente', frame('sg-scrim', 'width:592px', shot({ format: 'xml' }, { selection: ['a', 'b'] })))));
+    } },
+
+  { name: 'overlay-scrollbar', group: 'Bereiche', title: 'Scrollbalken als Linie über dem Inhalt (BED-41)', css: 'src/shared/design/components/overlay-scrollbar.css', api: 'overlay-scrollbar.js: installOverlayScrollbars() – einmal je Werkzeug beim Start; Ausnahme: Attribut data-no-overlay-scrollbar',
+    intro: 'Einheitlicher, schlanker Scrollbalken für jedes scrollbare Feld: eine 4 px breite Linie über dem Inhalt, ohne Bahn und Pfeile, nimmt keinen Platz. Sie erscheint bei Mausbewegung im Feld und beim Rollen, wird unter der Maus 6 px breit und dunkler und ist ziehbar; ein Klick in die Bahn blättert eine Seite. Kein eigener Code je Feld: main.js ruft installOverlayScrollbars() auf, alle Felder dieser Seite zeigen die Linie.',
+    build(body) {
+      const rows = (n) => Array.from({ length: n }, (_, i) => el('div', '', { style: 'padding:4px 8px' }, `Zeile ${i + 1}`));
+      body.append(
+        row(
+          sample('Senkrecht: Liste mit Überlauf (Maus darüber bewegen oder rollen)', el('div', '', { style: 'width:240px;height:120px;overflow:auto;border:1px solid var(--color-border)' }, ...rows(30))),
+          sample('Waagerecht und senkrecht: beide Linien, die Ecke bleibt frei', el('div', '', { style: 'width:240px;height:120px;overflow:auto;border:1px solid var(--color-border)' }, el('div', '', { style: 'width:480px' }, ...rows(30))))));
     } },
 ];

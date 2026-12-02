@@ -13,7 +13,7 @@ import { developerModeOn, fallBackFromMemory } from '../platform/developer-mode.
 import { highlightOn } from './highlight-layer.js';
 import { modelStatusNote, idleNote, markAssignNote, syncAssignStatus } from './model-notes.js';
 import { ensureUiSelect } from './ui-select.js';
-import { deviceSearchSpec } from './device-search-fields.js';
+import { hasDeviceSearch, deviceSearchText, deviceSearchSpecFor } from './device-search-state.js';
 import { centerRow } from './reveal-row.js';
 import { createTabScroll, ownTabScroll, tabScrollKey } from './view-scroll.js';
 
@@ -78,8 +78,7 @@ export function createDeviceView(ctx) {
     ctx.layoutProject?.();
     syncDeviceTools();
     guardMemoryTab();
-    document.querySelectorAll('.device-tabs button').forEach((x) => x.classList.toggle('active', x.dataset.tab === ctx.S.tab));
-    ctx.deviceSearch.set(ctx.S.search);
+    document.querySelectorAll('.device-tabs button[data-tab]').forEach((x) => x.classList.toggle('active', x.dataset.tab === ctx.S.tab));
     ctx.renderTabs();
     if (ctx.S.model) {
       if (ctx.S.saveBlocked) { delete ctx.S.openMark; saveWarning(); }
@@ -186,6 +185,7 @@ export function createDeviceView(ctx) {
     setTimeout(() => {
       if (!ctx.S || areaView(area)?.areaFocus?.kind !== 'param') return;
       if (document.querySelector(POPUP_OPEN)) return;
+      if (e.target.isConnected === false) return;
       const a = document.activeElement;
       if (a && a !== document.body && inKeep(a, area)) return;
       clearParamFocus(area);
@@ -234,7 +234,7 @@ export function createDeviceView(ctx) {
     const on = developerModeOn(ctx);
     const changed = fallBackFromMemory(ctx.S, on);
     fallBackFromMemory(ctx.S.split, on);
-    if (changed && mainShown()) document.querySelectorAll('.device-tabs button').forEach((x) => x.classList.toggle('active', x.dataset.tab === ctx.S.tab));
+    if (changed && mainShown()) document.querySelectorAll('.device-tabs button[data-tab]').forEach((x) => x.classList.toggle('active', x.dataset.tab === ctx.S.tab));
   }
 
   function renderTitle() {
@@ -274,7 +274,11 @@ export function createDeviceView(ctx) {
     const bar = document.querySelector('#device > .device-titlebar');
     if (!bar) return null;
     let mt = bar.querySelector('#mem-tools');
-    if (!mt) { mt = el('span', 'param-tools', { id: 'mem-tools', hidden: '' }); bar.append(mt); }
+    if (!mt) {
+      mt = el('span', 'param-tools', { id: 'mem-tools', hidden: '' });
+      const box = bar.querySelector(':scope > .search-box');
+      if (box) box.before(mt); else bar.append(mt);
+    }
     return mt;
   }
 
@@ -284,12 +288,14 @@ export function createDeviceView(ctx) {
     if (ctx.S.tab !== 'memory') releaseMemory(host);
     const mt = memoryTools();
     if (mt && ctx.S.tab !== 'memory') mt.hidden = true;
+    const at = $('#assoc-tools');
+    if (at && ctx.S.tab !== 'assocs') at.hidden = true;
     if (ctx.S.tab === 'assocs') ctx.renderTunnelAssocs?.(host);
     else if (ctx.S.tab === 'params') ctx.renderParamsContent(host, 'main');
     else if (ctx.S.tab === 'coms') ctx.renderComsContent();
     else if (ctx.S.tab === 'memory') {
       ctx.followParamMemory?.(ctx.S.mem);
-      renderMemory(host, ctx.S.model, ctx.S.values, ctx.S.mem, () => render(true), { charset: deviceCharset(ctx), actions: ctx.memoryActions?.(ctx.S), check: memoryCheck(ctx), tools: mt, search: ctx.S.search ?? '' });
+      renderMemory(host, ctx.S.model, ctx.S.values, ctx.S.mem, () => render(true), { charset: deviceCharset(ctx), actions: ctx.memoryActions?.(ctx.S), check: memoryCheck(ctx), tools: mt, search: deviceSearchText(ctx, 'main', 'memory') });
     } else ctx.renderChannelsContent();
   }
 
@@ -320,20 +326,37 @@ export function createDeviceView(ctx) {
       if (ctx.S.tab === 'assocs' || ctx.S.tabBeforeTunnel !== undefined) ctx.S.tab = ctx.S.tabBeforeTunnel ?? 'params';
       delete ctx.S.tabBeforeTunnel;
     }
-    document.querySelectorAll('.device-tabs button').forEach((x) => x.classList.toggle('active', x.dataset.tab === ctx.S.tab));
+    document.querySelectorAll('.device-tabs button[data-tab]').forEach((x) => x.classList.toggle('active', x.dataset.tab === ctx.S.tab));
   }
 
   let searchSig = null;
+  let searchShown = '';
+  let searchTab = null;
   function syncSearch() {
     const box = ctx.deviceSearch;
     if (!box?.update) return;
-    const kind = { coms: 'coms', params: 'pages', channels: 'channels', assocs: 'channels', memory: 'memory' }[ctx.S.tab];
-    const pl = ctx.projectLinks?.() ?? null;
-    const gaStyle = pl?.gaStyle;
-    const sig = `${kind}|${pl ? 1 : 0}|${gaStyle ?? ''}`;
-    if (sig === searchSig) return;
-    searchSig = sig;
-    box.update({ ...deviceSearchSpec(kind, { project: !!pl }), gaStyle });
+    const tab = ctx.S.tab;
+    const on = hasDeviceSearch(tab);
+    const switched = searchTab !== (on ? tab : null);
+    searchTab = on ? tab : null;
+    const host = document.getElementById('device-searchbox');
+    if (host && host.hidden === on) host.hidden = !on;
+    if (!on) return;
+    const spec = deviceSearchSpecFor(ctx, tab, 'main');
+    const sig = `${tab}|${spec.fields.map((f) => f.key).join(',')}|${spec.gaStyle ?? ''}`;
+    if (sig !== searchSig) { searchSig = sig; box.update(spec); }
+    const want = deviceSearchText(ctx, 'main', tab);
+    if (switched || want !== searchShown) { searchShown = want; box.set?.(want); }
+  }
+  function onSearchInput(v) {
+    if (!searchTab) return;
+    searchShown = v;
+    ctx.deviceSearchText?.set('main', searchTab, v);
+    const st = mainState();
+    if (!st?.model) return;
+    const prev = ctx.S;
+    ctx.S = st;
+    try { render(true, 'main', 'main'); } finally { ctx.S = prev; }
   }
 
   function tabScrollMemo(st, area = 'main') {
@@ -392,7 +415,7 @@ export function createDeviceView(ctx) {
     ctx.renderHelpPane();
     sidebar().hidden = !HAS_TREE.has(ctx.S.tab);
     const title = $('#device-title');
-    (title.closest('.device-titlebar') ?? title).hidden = !splitShown() && (ctx.S.tab === 'channels' || ctx.S.tab === 'assocs');
+    (title.closest('.device-titlebar') ?? title).hidden = ctx.S.tab === 'channels';
     syncParamTools();
     fitTitlebar();
     $('#badge-channels').textContent = String(ctx.buildChannels().length);
@@ -410,5 +433,5 @@ export function createDeviceView(ctx) {
   }
 
   const syncAssignNote = () => syncAssignStatus(ctx.S, ctx.setStatus);
-  return { tabScrollMemo, syncAssignNote, showDevice, guardMemoryTab, syncTunnelTabs, syncSearch, syncDeviceTools, renderTitle, titleOf, syncToolsOf, syncParamTools, mainState, render, renderMainContent, mainShown, splitShown, areaHosts, areaView, activeArea, activeView, setActiveArea, syncFocus, noteAreaContext, contentFocus, paramLeave, paramPointerAway };
+  return { tabScrollMemo, syncAssignNote, showDevice, guardMemoryTab, syncTunnelTabs, syncSearch, onSearchInput, syncDeviceTools, renderTitle, titleOf, syncToolsOf, syncParamTools, mainState, render, renderMainContent, mainShown, splitShown, areaHosts, areaView, activeArea, activeView, setActiveArea, syncFocus, noteAreaContext, contentFocus, paramLeave, paramPointerAway };
 }

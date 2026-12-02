@@ -59,6 +59,7 @@ export function createProjectMenu(sh) {
   const readGaValues = (...a) => sh.readGaValues(...a);
   const writeGaValues = (...a) => sh.writeGaValues(...a);
   const removeGasHere = (...a) => sh.removeGasHere(...a);
+  const renameGasHere = (...a) => sh.renameGasHere(...a);
   const removeGaHere = (...a) => sh.removeGaHere(...a);
   const removeLine = (...a) => sh.removeLine(...a);
   const addSegment = (...a) => sh.addSegment(...a);
@@ -121,7 +122,7 @@ export function createProjectMenu(sh) {
     if (G.legacyFree(d)) return [];
     const off = ids.length ? '' : t('Keine Gruppenadresse in der Auswahl');
     const lock = (it) => (off ? { ...it, disabled: true, title: off } : it);
-    const items = [...gaProgramItems(d, ids, node), ...gaClipItems(d, off), lock({ action: removeAction, icon: 'close', label: t('Gruppenadressen löschen') }), ...(G.readItems(d).length ? [{ separator: true }] : []), ...G.readItems(d).map(lock), ...G.writeItems(d, ids).map(lock), ...gaTransferItems(d, { off })];
+    const items = [...gaProgramItems(d, ids, node), ...gaClipItems(d, off), ...(ids.length > 1 ? [lock({ action: 'ga-rename-many', icon: 'find-replace', label: t('Mehrfach umbenennen …') })] : []), lock({ action: removeAction, icon: 'close', label: t('Gruppenadressen löschen') }), ...(G.readItems(d).length ? [{ separator: true }] : []), ...G.readItems(d).map(lock), ...G.writeItems(d, ids).map(lock), ...gaTransferItems(d, { off })];
     return keys ? items : noShortcut(items);
   }
   function gaTargetDevs(d, ids, node = null) {
@@ -163,7 +164,7 @@ export function createProjectMenu(sh) {
     const rename = renameItem();
     const remove = (title) => ({ action: 'remove', icon: 'close', label: t('Löschen'), title });
     if (n.key === 'none') return [add('add')];
-    if (n.key === 'pcat' || n.key.startsWith('pcat:')) return [add('add')];
+    if (n.key === 'pcat') return [add('add')];
     const [kind, a] = n.key.split(':');
     if (kind === 'dev') return devicesMenu(d, programTargets(d, a), { node: n });
     if (kind === 'co' && n.dragCom) {
@@ -228,6 +229,7 @@ export function createProjectMenu(sh) {
     }
     if (isProgramAction(action)) await runProgram(d, null, action, o, gaTargetDevs(d, ft.ids));
     else if (action === 'copy-ga' || action === 'cut-ga') copyGas(d, ft.ids, action === 'cut-ga');
+    else if (action === 'ga-rename-many') await renameGasHere(d, ft.ids);
     else if (action === 'readvalue') await readGaValues(d, ft.ids);
     else if (action.startsWith('writevalue:')) await writeGaValues(d, ft.ids, action.slice('writevalue:'.length));
     else if (action === 'remove-targets') { if (ft.ids.length > 1) await removeGasHere(d, ft.ids); else if (ft.ids.length) await removeGaHere(d, ft.ids[0]); }
@@ -428,6 +430,7 @@ export function createProjectMenu(sh) {
     if (isProgramAction(action) && n.key.startsWith('dev:')) { await runProgram(d, n.key.slice(4), action, o); return; }
     if (action === 'duplicate' && n.key.startsWith('dev:')) { await duplicateDevice(d, n.key.slice(4)); return; }
     if (RO || frozen) { if (action === 'open' && n.key.startsWith('dev:')) nav(d, { kind: 'dev', dev: n.key.slice(4) }); return; }
+    if (action === 'ga-rename-many' && d.panel === 'groups' && G.selOf(n.key)?.kind === 'ga') { await renameGasHere(d, markedGaIds(d, G.selOf(n.key).ga)); return; }
     if (isProgramAction(action) && d.panel === 'groups' && G.selOf(n.key)?.kind === 'ga') { await runProgram(d, null, action, o, gaTargetDevs(d, markedGaIds(d, G.selOf(n.key).ga), n)); return; }
     { const ft = folderTargets(d, n); if (ft && (await onFolderTargets(d, ft, action, o))) return; }
     if (n.key === 'search' || isFolderKey(n.key)) { await SF.onMenu(d, n, action, d.panel); return; }
@@ -447,7 +450,7 @@ export function createProjectMenu(sh) {
     if (action === 'untrade' && n.trade && n.key.startsWith('dev:')) { if (await F.removeDeviceTrade(rootOf(d), n.trade, n.key.slice(4))) { renderWindow(d); ctx.renderProps(); } return; }
     const gsel = d.panel === 'groups' ? G.selOf(n.key) : null;
     if (gsel) { await onGaMenu(d, gsel, action, o); return; }
-    if (n.key === 'pcat' || n.key.startsWith('pcat:')) { if (action === 'add') openCatalog(d); return; }
+    if (n.key === 'pcat') { if (action === 'add') openCatalog(d); return; }
     if (n.key.startsWith('co:') && n.dragCom) {
       const root = rootOf(d);
       const dv = root.project.devices.find((v) => v.id === n.dragCom.dev);

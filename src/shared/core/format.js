@@ -89,13 +89,45 @@ export const checkboxChecked = (val) => String(val ?? '').trim() !== '' && Numbe
 export const checkboxOn = (type) => (type?.signed && !(type.min > -1) ? '-1' : '1');
 
 const HEX_COLOR = /^#?[0-9a-f]{6}(?:[0-9a-f]{2})?$/i;
+const ETS_COLOR = /^[0-9A-F]{6}$/;
 const DEC_COLOR = /^\d{1,3}(?:[ ,;]+\d{1,3}){2,3}$/;
+
+const INT_COLOR = /^[+-]?\d{1,10}$/;
+
+const argbParts = (s) => {
+  if (!INT_COLOR.test(s)) return [];
+  const n = Number(s);
+  if (!Number.isSafeInteger(n) || n < -2147483648 || n > 4294967295) return [];
+  const u = n >>> 0;
+  return [(u >>> 16) & 255, (u >>> 8) & 255, u & 255];
+};
 
 export function colorParts(val) {
   const s = String(val ?? '').trim();
   if (HEX_COLOR.test(s)) return s.replace('#', '').match(/../g).map((h) => parseInt(h, 16));
-  return DEC_COLOR.test(s) ? s.split(/[ ,;]+/).map((x) => Math.min(255, Number(x))) : [];
+  return DEC_COLOR.test(s) ? s.split(/[ ,;]+/).map((x) => Math.min(255, Number(x))) : argbParts(s);
 }
+
+export const colorHexText = (val) => { const s = typeof val === 'string' ? val.trim() : ''; return HEX_COLOR.test(s) ? s.replace('#', '').toUpperCase() : null; };
+
+export function colorToArgb(val) {
+  const p = colorParts(val);
+  return p.length >= 3 ? (0xFF000000 | (p[0] << 16) | (p[1] << 8) | p[2]) | 0 : null;
+}
+
+export function argbToHex(n) {
+  if (typeof n !== 'number' || !Number.isInteger(n) || n < -2147483648 || n > 4294967295) return null;
+  return (n >>> 0 & 0xFFFFFF).toString(16).padStart(6, '0').toUpperCase();
+}
+
+export function colorRepair(val) {
+  const s = String(val ?? '').trim();
+  if (ETS_COLOR.test(s)) return null;
+  const p = colorParts(s);
+  return p.length >= 3 ? hex2(p.slice(0, 3)).toUpperCase() : null;
+}
+
+export const colorRepairCandidate = (v) => /^\s*(?:-\d{1,10}|#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?|[0-9A-Fa-f]{8}|(?=[0-9A-F]*[a-f])[0-9A-Fa-f]{6})\s*$/.test(String(v ?? ''));
 const hex2 = (nums) => nums.map((x) => x.toString(16).padStart(2, '0')).join('');
 
 export const isHsv = (space) => /^hsv$/i.test(String(space ?? '').trim());
@@ -117,11 +149,10 @@ export function parseColor(val) {
   return { rgb: `#${hex2([r, g, b])}`, w };
 }
 
-export function colorValue(prev, rgb, w = null) {
+export function colorValue(prev, rgb) {
   const nums = String(rgb).replace('#', '').match(/../g).map((h) => parseInt(h, 16));
-  if (w !== null && w !== undefined) nums.push(w);
   const old = colorParts(prev);
-  if (old.length === nums.length && old.every((x, i) => x === nums[i])) return prev;
+  if (ETS_COLOR.test(String(prev ?? '')) && old.length === 3 && old.every((x, i) => x === nums[i])) return prev;
   return hex2(nums).toUpperCase();
 }
 

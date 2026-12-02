@@ -537,14 +537,43 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
           return r.ok ? await r.json() : [];
         } catch { return []; }
       },
-      async import(files, { overwrite = false, onProgress } = {}) {
+      async import(files, { overwrite = false, onProgress, onStatus, signal, pollMs = POLL_MS } = {}) {
         const fd = new FormData();
         for (const f of files) fd.append('file', f);
         if (overwrite) fd.append('overwrite', '1');
+        fd.append('async', '1');
         const r = await req('POST', 'catalog', { body: fd, ...(onProgress && { onUploadProgress: onProgress }) });
-        const res = await r.json();
+        let res = await r.json();
         if (Array.isArray(res)) return res;
-        return [{ ok: false, file: files.map((x) => x.name).join(', '), error: res?.error ?? t('Server-Antwort {status}', { status: r.status }) }];
+        const names = files.map((x) => x.name).join(', ');
+        const failed = (data, status) => [{ ok: false, file: names, error: data?.error ?? t('Server-Antwort {status}', { status }) }];
+        if (!res?.id || !res.state) return failed(res, r.status);
+        const jobPath = `catalog/import/jobs/${enc(res.id)}`;
+        const onAbort = () => { req('DELETE', jobPath).catch(() => { }); };
+        if (signal?.aborted) onAbort(); else signal?.addEventListener('abort', onAbort, { once: true });
+        try {
+          let failures = 0;
+          for (;;) {
+            try { onStatus?.(res); } catch { }
+            if (res.state === 'done') return Array.isArray(res.results) ? res.results : failed(res, 200);
+            if (res.state === 'error' || res.state === 'cancelled') return failed(res, res.status ?? 500);
+            await new Promise((resolve) => setTimeout(resolve, pollMs));
+            let next = null;
+            let rr;
+            try { rr = await req('GET', jobPath, { background: true }); next = await rr.json(); } catch (e) {
+              if (++failures > POLL_RETRIES) throw e;
+              continue;
+            }
+            if (!rr.ok) {
+              if (rr.status === 404 || ++failures > POLL_RETRIES) return failed(next, rr.status);
+              continue;
+            }
+            failures = 0;
+            res = next;
+          }
+        } finally {
+          signal?.removeEventListener('abort', onAbort);
+        }
       },
       async file(pid) {
         const r = await req('GET', `catalog/${enc(pid)}/file`);

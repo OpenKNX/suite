@@ -30,6 +30,8 @@ th.pin .mdi { display: block; width: var(--size-icon); height: var(--size-icon);
 .col-table .group-head .group-count { margin-left: 0; }
 .col-table thead th { height: var(--size-col-head-h); padding: 0 var(--space-col-cell-pad-r) 0 var(--space-col-cell-pad-x); background: var(--color-surface-raised); border-bottom: 1px solid var(--color-col-head-line); box-shadow: inset -1px 0 var(--color-col-separator); cursor: default; user-select: none; }
 .col-table :is(thead th, tbody td):is(.lead, .pin, .fixed, .flag) { padding-left: var(--space-col-icon-pad); padding-right: var(--space-col-icon-pad-r); }
+.col-table.is-filtered thead th { background: var(--color-search-head); }
+.col-table mark { background: var(--color-search-hit); color: inherit; padding: 0; }
 .col-table thead th.fill { box-shadow: none; }
 .col-table thead th[data-key] { cursor: pointer; }
 .col-table thead th.flag, .col-table tbody td.flag { text-align: center; }
@@ -47,6 +49,8 @@ thead th.drop-after { box-shadow: inset -2px 0 var(--color-accent); }
 .col-menu-check.is-on { background: var(--color-menu-check-bg); border: 1px solid var(--color-menu-check-border); }
 .col-menu-check .mdi { font-size: var(--font-size-m); line-height: 14px; color: var(--color-text); }
 .col-menu-text { margin-left: 13px; line-height: var(--line-height); }
+.col-menu-key { flex: none; margin-left: auto; padding-left: 16px; color: var(--color-text-muted); font-size: var(--font-size-menu-key); }
+.col-menu-key .tip-keychip { margin-left: 0; padding: 0; border: 0; border-radius: 0; background: none; color: inherit; }
 .col-menu-virtual { flex: none; margin-left: auto; padding-left: 8px; font-size: var(--font-size-m); line-height: 14px; color: var(--color-text-muted); }
 .col-menu-sep { height: 1px; margin: 3px 0 3px 34px; background: var(--color-border-tab); }
 

@@ -119,3 +119,7 @@ export function dptFitsBits(dpt, bits, bitsById = new Map()) {
   const own = gaBitsOf(dpt, bitsById);
   return !known(own) || own === bits;
 }
+
+export function gaSizeBits(linkedBits, dpt, bitsById = new Map()) {
+  return Number.isFinite(linkedBits) && linkedBits > 0 ? linkedBits : gaBitsOf(dpt, bitsById);
+}

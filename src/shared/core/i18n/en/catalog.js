@@ -96,6 +96,9 @@ export default {
   'Datei': 'File',
   'Größe': 'Size',
 
+  'Die laufende Prüfung wird beendet, bereits importierte Dateien bleiben im Katalog.': 'The running check is being stopped; files already imported stay in the catalog.',
+  'Wird geprüft …': 'Checking …',
+  'Wird geprüft … (Stufe {x} von {y})': 'Checking … (stage {x} of {y})',
   'Wartet': 'Waiting',
   'Wird verarbeitet …': 'Processing …',
   'Konflikt': 'Conflict',

@@ -179,6 +179,7 @@ button.devices-state.is-running { color: var(--color-accent); }
 .devices-frame { flex: 1; display: flex; min-width: 0; min-height: 0; }
 .devices-main { flex: 1; }
 .device-tabs.devices-list-tabs button[role=tab].active { background: var(--color-surface-chrome); }
+.device-tabs.devices-list-tabs > .search-box { flex: 0 1 auto; min-width: 60px; align-self: flex-start; margin-top: var(--size-bar-inset); }
 .devices-props { width: 320px; }
 .devices-props .devices-none { color: var(--color-text-muted); }
 .devices-props .props-actions { margin: 10px 0 0; }

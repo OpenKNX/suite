@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { N_ } from '../bridge/editor-core.mjs';
 import { createClock, createDummy } from '../device/device.mjs';
-import { profileOf, maxApduOf } from '../device/profiles.mjs';
+import { profileOf, maxApduOf, absentObjectsProblem } from '../device/profiles.mjs';
 import { COUPLER_TYPE_NAMES } from '../device/profiles-coupler.mjs';
 import { startSim } from './start-sim.mjs';
 import { loadConfig as loadLegacyConfig } from './legacy-config.mjs';
@@ -76,6 +76,11 @@ const hardwareTypeOf = (info) => info?.hardwareType || info?.appHardwareType?.()
 export function makeDummy(entry, { clock, coupler = false, dummy: extra = {} }) {
   const info = entry.info ?? null;
   const profile = profileOf(entry.mask, { style: entry.style ?? undefined, ipObject: info?.ipEnabled === true, extObjects: info?.extendedPropertyServices === true });
+  const absent = entry.switches?.absentObjects;
+  const absentProblem = absent?.length ? absentObjectsProblem(profile, absent) : null;
+  if (absentProblem?.code === 'mask') throw new ProductError(N_('Der Schalter absentObjects gilt nur für Geräte der Maske 07B0 (die Maske {mask} verlangt ihre Objekte)'), { mask: entry.mask.toString(16).toUpperCase().padStart(4, '0') });
+  if (absentProblem?.code === 'device') throw new ProductError(N_('Der Schalter absentObjects kann das Device Object (Index 0) nicht weglassen'), {});
+  if (absentProblem) throw new ProductError(N_('Der Schalter absentObjects nennt Objektindizes, die das Gerät nicht führt: {indices}'), { indices: (absentProblem.indices ?? []).join(', ') });
   const secure = secureOptionsOf(info, profile);
   const apduLimit = maxApduOf(profile);
   const opts = {
@@ -95,6 +100,7 @@ export function makeDummy(entry, { clock, coupler = false, dummy: extra = {} }) 
     ...(coupler && entry.rfTranslation ? { rfTranslation: entry.rfTranslation } : {}),
     ...(info?.hasIndividualAddress === false ? { passive: true } : {}),
     ...(entry.switches ?? {}),
+    ...(entry.faults ? { faults: { ...extra.faults, ...entry.faults } } : {}),
     ...(entry.functionTest ? { functionTest: true } : {}),
   };
   if (entry.preload !== 'loaded') return createDummy(profile, opts);

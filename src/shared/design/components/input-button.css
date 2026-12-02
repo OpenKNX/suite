@@ -14,18 +14,18 @@
 .date-picker-input::placeholder, .color-picker-input::placeholder { color: var(--color-form-placeholder); font-style: italic; opacity: 1; }
 .date-picker-input:disabled, .color-picker-input:disabled { background: transparent; color: var(--color-field-text); }
 
-.date-picker-button, .color-picker-button, .search-drop {
+.date-picker-button, .color-picker-button, .search-drop, .ga-input-drop {
   flex: none; display: flex; align-items: center; justify-content: center; box-sizing: border-box; width: var(--size-field-btn-w); height: 100%;
   margin: 0; padding: 0; border: 0; border-left: 1px solid var(--color-border); background: transparent; cursor: pointer;
   color: var(--color-text-muted); font-size: var(--size-icon);
 }
-.date-picker-button:hover:not(:disabled), .color-picker-button:hover:not(:disabled), .search-drop:hover:not(:disabled) {
+.date-picker-button:hover:not(:disabled), .color-picker-button:hover:not(:disabled), .search-drop:hover:not(:disabled), .ga-input-drop:hover:not(:disabled) {
   background: var(--color-surface-hover); border-left-color: var(--color-border-hover); color: var(--color-text);
 }
-.date-picker.is-open .date-picker-button, .color-picker.is-open .color-picker-button {
+.date-picker.is-open .date-picker-button, .color-picker.is-open .color-picker-button, .ga-input.is-open .ga-input-drop {
   background: var(--color-surface-pressed); border-left-color: var(--color-border-hover); color: var(--color-text);
 }
-.date-picker-button:disabled, .color-picker-button:disabled, .search-drop:disabled { cursor: default; }
+.date-picker-button:disabled, .color-picker-button:disabled, .search-drop:disabled, .ga-input-drop:disabled { cursor: default; }
 .color-picker-button:focus-visible { outline: 1px solid var(--color-accent); outline-offset: -2px; }
 
 .date-picker.is-disabled::after, .color-picker.is-disabled::after { content: ""; position: absolute; inset: 0; z-index: 2; background: var(--color-field-disabled); }

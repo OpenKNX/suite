@@ -1,16 +1,10 @@
 import { ETS_CHARSET_IDS } from './charset.js';
-import { SPACE_USAGE_OF, isSpaceUsageRef } from './knxproj-read.js';
+import { SPACE_USAGE_OF, ETS_USAGE_TAG, isSpaceUsageRef } from './knxproj-read.js';
 import { COMPLETION_STATUS, LOADED_FLAGS } from './project-info.js';
 
 export const MEDIUM_REF = { TP: 'MT-0', PL: 'MT-1', RF: 'MT-2', IP: 'MT-5' };
 export const SPACE_TYPE = { building: 'Building', buildingPart: 'BuildingPart', floor: 'Floor', room: 'Room', stairway: 'Stairway', corridor: 'Corridor', cabinet: 'DistributionBoard' };
-export const ETS_USAGE = {
-  storeroom: 'storeRoom', dressingroom: 'dressingRoom', bathroom: 'bathroom', balcony: 'balcony', meetingroom: 'meetingRoom', office: 'office',
-  hall: 'hall', entrance: 'entrance', diningroom: 'diningRoom', fitness: 'fitness', corridor: 'hallway', garage: 'garage', garden: 'garden',
-  utility: 'utilityRoom', hometheater: 'homeTheater', nursery: 'nursery', kitchen: 'kitchen', mediaroom: 'mediaRoom', parking: 'parking',
-  pool: 'pool', bedroom: 'bedroom', technical: 'technical', terrace: 'terrace', toilet: 'toilet', staircase: 'staircase', wellness: 'wellness',
-  livingroom: 'livingRoom',
-};
+export const ETS_USAGE = Object.fromEntries(Object.entries(ETS_USAGE_TAG).map(([su, tag]) => [SPACE_USAGE_OF[su], tag]));
 export const SPACE_USAGE_ID = Object.fromEntries(Object.entries(SPACE_USAGE_OF).map(([id, key]) => [key, id]));
 
 export function etsUsage(key, { style = 'tag', spaceUsages = null, maxSu = null, tags = !maxSu } = {}) {

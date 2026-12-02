@@ -107,7 +107,7 @@ export function createProjectHash(sh) {
     if (isDevSel(sel)) return panel === 'topology' ? '/view/topology' : '';
     return panel !== 'buildings' ? `/view/${panel}` : '';
   };
-  const VIEW_KEYS = PANELS.map((x) => x.value);
+  const VIEW_KEYS = [...PANELS.map((x) => x.value), 'products'];
   const viewFits = (sel, view) => VIEW_KEYS.includes(view) && (!RO || RO_PANELS.some((x) => x.value === view))
     && (derivedPanel(sel) ? derivedPanel(sel) === view : isDevSel(sel) ? ['buildings', 'topology'].includes(view) : true);
   const lowerPart = (d) => {

@@ -1,7 +1,7 @@
 import { createSendQueue } from './scan-transport.js';
 import { createBroadcast } from './mgmt-broadcast.js';
-import { createDeviceSession, ProgModeError, PROG_TIMING, RF_MULTI_MODE, RF_BIDIR_TIMEOUT, setRfBidirTimeout, readProgMode, writeProgMode, switchProgModeOff, unloadProgModeAccess, readSerialProp } from './prog-mode.js';
-import { progModeAccess } from './line-scan.js';
+import { createDeviceSession, ProgModeError, PROG_TIMING, RF_MULTI_MODE, RF_BIDIR_TIMEOUT, setRfBidirTimeout, readProgMode, writeProgMode, switchProgModeOff, readSerialProp } from './prog-mode.js';
+import { switchProgModeAccess } from './line-scan.js';
 import { serialBytes } from './mgmt-frames.js';
 import { defaultSleep as pause } from './abort.js';
 import { hexText as hex } from './hex.js';
@@ -102,9 +102,9 @@ async function finish(ctx, ia, { restart, onState, progModeOff = false, masterRe
     }
     let access = null;
     if (progModeOff) {
-      access = progModeAccess(mask);
+      access = switchProgModeAccess(mask);
       if (access) {
-        const cur = await readProgMode(session, access);
+        const cur = await readProgMode(session, access, mask);
         if (cur.on) await writeProgMode(session, access, false, cur);
       }
     }
@@ -167,7 +167,7 @@ async function prepareUnload(ctx, ia, { serial = null, onState }) {
     try {
       await s.open();
       const mask = await s.deviceDescriptor();
-      if (!unloadProgModeAccess(mask)) return { mask, serial, progModeOff: false, reason: 'unsupported' };
+      if (!switchProgModeAccess(mask)) return { mask, serial, progModeOff: false, reason: 'unsupported' };
       let sn = serial;
       if (!sn) {
         sn = NO_SERIAL_PROPERTY.has(mask) ? null : await readSerialProp(s);
@@ -609,12 +609,12 @@ async function setProgModeAt(ctx, ia, on) {
   try {
     await s.open();
     const mask = await s.deviceDescriptor();
-    const access = progModeAccess(mask);
+    const access = switchProgModeAccess(mask);
     if (!access) throw new IaProgramError('progModeUnsupported', { ia, mask });
-    const cur = await readProgMode(s, access);
+    const cur = await readProgMode(s, access, mask);
     if (cur.on !== on) {
       await writeProgMode(s, access, on, cur);
-      if ((await readProgMode(s, access)).on !== on) throw new IaProgramError('progModeNotSet', { ia, on });
+      if ((await readProgMode(s, access, mask)).on !== on) throw new IaProgramError('progModeNotSet', { ia, on });
     }
     return { mask, access };
   } finally { await s.close().catch(() => {}); }
@@ -631,11 +631,11 @@ export async function overwriteIa({ link, oldIa, ia, signal, timing, sleep, onSt
       onState({ phase: 'probing', ia: oldIa });
       const old = await probe(ctx, oldIa);
       if (!old.occupied) throw new IaProgramError('oldIaNoReply', { oldIa });
-      if (!progModeAccess(old.mask)) throw new IaProgramError('progModeUnsupported', { ia: oldIa, mask: old.mask });
+      if (!switchProgModeAccess(old.mask)) throw new IaProgramError('progModeUnsupported', { ia: oldIa, mask: old.mask });
       if (oldIa === ia) {
         const { mask, restarted, linkLost } = await finish(ctx, ia, { restart, onState });
         onState({ phase: 'done', ia });
-        return { via: 'overwrite', oldIa, ia, previousIa: oldIa, written: false, mask, access: progModeAccess(mask), restarted, ...(linkLost && { linkLost: true }), progModeOff: true };
+        return { via: 'overwrite', oldIa, ia, previousIa: oldIa, written: false, mask, access: switchProgModeAccess(mask), restarted, ...(linkLost && { linkLost: true }), progModeOff: true };
       }
       onState({ phase: 'probing', ia });
       if ((await probe(ctx, ia)).occupied) throw new IaProgramError('iaOccupied', { ia });

@@ -6,3 +6,7 @@ export class ConvertError extends Error {
     this.details = details;
   }
 }
+
+export function withApplication(e, file, application) {
+  return new ConvertError(e.code, `Datei ${file}, Applikation ${application ?? '?'}: ${e.message}`, { ...e.details, file, application: application ?? null, reason: e.message });
+}

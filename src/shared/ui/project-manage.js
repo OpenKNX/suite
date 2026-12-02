@@ -6,7 +6,7 @@ import { prepareCover, CoverError, COVER_ACCEPT } from './cover-image.js';
 import { createProjectTransfer, isLocked } from './project-transfer.js';
 import { createProjectSnapshots, reasonText } from './project-snapshots.js';
 import { schemaText } from './project-tags.js';
-import { etsCaps, etsClassOf, nextSchema, schemaChoiceLabel, ETS5_SCHEMA, ETS6_SCHEMA, PROJECT_NAME_MAX, SCHEMA_CHAIN } from '../core/schema-caps.js';
+import { etsCaps, etsClassOf, upgradeTarget, schemaChoiceLabel, ETS5_SCHEMA, ETS6_SCHEMA, NEW_PROJECT_SCHEMAS, PROJECT_NAME_MAX } from '../core/schema-caps.js';
 import { t, tn, locale } from './i18n.js';
 import { createImportDialog } from './import-dialog.js';
 import { commentPlain, commentText } from '../core/rtf.js';
@@ -41,7 +41,7 @@ export function createProjectManage(sh) {
       ? createProjectTransfer({
         api, setStatus, ask, mode: 'open',
         onImported: async (p) => {
-          if (!P.open.some((o) => o.id === p.id)) { P.open.push({ id: p.id, name: p.name }); sh.views?.dropPoint?.(); }
+          if (!P.open.some((o) => o.id === p.id)) { P.open.push({ id: p.id, name: p.name }); }
           ctx.renderTabs();
         },
         onOpen: (id) => { location.hash = openHashOf(id); },
@@ -176,30 +176,24 @@ export function createProjectManage(sh) {
     const prj = P.projects.find((x) => x.id === id) ?? P.open.find((x) => x.id === id) ?? P.data.get(id)?.project;
     const name = prj?.name ?? id;
     const from = Number.isInteger(prj?.etsSchema) ? prj.etsSchema : null;
-    const next = from === null ? null : nextSchema(from);
-    if (next === null) { setStatus(t('Das Projekt hat schon das höchste Schema.'), 'hint'); return; }
-    const targets = SCHEMA_CHAIN.filter((n) => n > from);
-    const newsOf = (to) => {
-      const classChange = from <= ETS5_SCHEMA && to > ETS5_SCHEMA;
-      if (classChange) return t('Die Linien bekommen Segmente. Neue Raumnutzungen und der Projekt-Typ werden freigegeben.');
-      if (to === ETS6_SCHEMA) return t('Neue Raumnutzungen, der Funktionstyp „Steckdose schalten“ und Nutzungs-Tags werden freigegeben.');
-      if (to > ETS5_SCHEMA) return t('Neue Raumnutzungen werden freigegeben.');
-      return t('Das Projekt wird in ein höheres Schema der ETS5 umgeschrieben.');
-    };
-    const noteOf = (v) => {
-      const to = Number(v.to);
-      const classChange = from <= ETS5_SCHEMA && to > ETS5_SCHEMA;
-      return { text: [newsOf(to), ...(classChange ? [t('Das Projekt wird danach ein ETS6-Projekt und lässt sich nicht mehr in der ETS5 öffnen.')] : [])].join(' '), warn: classChange };
-    };
+    const to = from === null ? null : upgradeTarget(from);
+    if (to === null) { setStatus(t('Das Projekt hat schon das höchste Schema.'), 'hint'); return; }
+    const classChange = from <= ETS5_SCHEMA && to > ETS5_SCHEMA;
+    const news = classChange
+      ? t('Die Linien bekommen Segmente. Neue Raumnutzungen und der Projekt-Typ werden freigegeben.')
+      : to === ETS6_SCHEMA ? t('Neue Raumnutzungen, der Funktionstyp „Steckdose schalten“ und Nutzungs-Tags werden freigegeben.')
+        : to > ETS5_SCHEMA ? t('Neue Raumnutzungen werden freigegeben.') : t('Das Projekt wird in ein höheres Schema der ETS5 umgeschrieben.');
     const text = [
-      t('Projekt „{name}“ hat Schema {from}. Bis zu welchem Schema soll es angehoben werden?', { name, from }),
+      t('Projekt „{name}“ hat Schema {from} und wird auf {target} angehoben.', { name, from, target: schemaChoiceLabel(to, t) }),
+      news,
+      ...(classChange ? [t('Das Projekt wird danach ein ETS6-Projekt und lässt sich nicht mehr in der ETS5 öffnen.')] : []),
       t('Die Projektdateien und alle Produktdaten des Projektkatalogs werden umgeschrieben; die Signatur kommt extern wie bisher.'),
       t('Vorher wird automatisch ein Checkpoint angelegt; über „Sicherungen …“ und „Zurücksetzen …“ kommt das Projekt auf Schema {schema} zurück.', { schema: from }),
     ].join(' ');
-    const v = await askForm({ title: t('Schema anheben'), icon: 'alert-outline', okLabel: t('Anheben'), safeCancel: true, text, note: noteOf,
-      fields: [{ key: 'to', label: t('Anheben auf'), type: 'select', value: String(next), options: targets.map((n) => ({ value: String(n), label: schemaChoiceLabel(n, t) })) }] });
+    const v = await askForm({ title: t('Schema anheben'), icon: 'alert-outline', okLabel: t('Anheben'), safeCancel: true, text,
+      note: { text: t('Das Anheben bildet die Umwandlung der ETS nach. Es ist nicht garantiert, dass das Projekt danach in jedem Punkt identisch arbeitet. Wenn Sie eine ETS6 haben (auch die Demo), heben Sie das Projekt besser dort an: in der ETS6 importieren, exportieren und danach hier importieren.'), warn: true },
+      fields: [] });
     if (!v) return;
-    const to = Number(v.to);
     const stepList = [
       { id: 'master', label: t('Stammdaten für Schema {to} laden', { to }) },
       { id: 'raw', label: t('Projektdateien umwandeln') },
@@ -263,7 +257,8 @@ export function createProjectManage(sh) {
       setStatus(done);
     }
     if (ctx.view === 'projects') P.home?.update({ projects: P.projects, selected: P.homeSel, open: openIds() });
-    if (d && isActive(id)) { try { renderWindow(d); ctx.catalog.render(); syncTakeButton(); } catch { } }
+    if (d && !failed) { try { await reloadProject(id); } catch { } }
+    else if (d && isActive(id)) { try { renderWindow(d); ctx.catalog.render(); syncTakeButton(); } catch { } }
     ctx.renderProps();
   }
   async function reloadProject(id) {
@@ -330,7 +325,7 @@ export function createProjectManage(sh) {
     const v = await askForm({ title: t('Neues Projekt'), icon: 'plus-box-outline', okLabel: t('Anlegen'),
       fields: [{ key: 'name', label: t('Name'), value: t('Neues Projekt'), required: true, maxLength: PROJECT_NAME_MAX }, { key: 'description', label: t('Beschreibung'), multiline: true },
         { key: 'etsSchema', label: t('ETS-Version'), type: 'select', value: String(ETS6_SCHEMA),
-          options: [...SCHEMA_CHAIN].reverse().map((n) => ({ value: String(n), label: schemaChoiceLabel(n, t) })) }] });
+          options: NEW_PROJECT_SCHEMAS.map((n) => ({ value: String(n), label: schemaChoiceLabel(n, t) })) }] });
     if (!v) return;
     try {
       const p = await api.projects.create({ name: v.name, description: v.description, etsSchema: Number(v.etsSchema), ...settingCharset() });

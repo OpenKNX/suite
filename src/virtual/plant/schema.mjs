@@ -23,8 +23,8 @@ const IFACES_KEYS = ['id', 'kind', 'line', 'segment', 'ia', 'serial', 'tunnels',
 const PRODUCTS_KEYS = ['manifest', 'comment'];
 const INTERFACE_KEYS = ['host', 'port', 'line', 'ia', 'tunnels', 'maxApdu', 'name', 'comment'];
 const LINE_KEYS = ['id', 'segments', 'medium', 'media', 'domain', 'comment'];
-const COUPLER_KEYS = ['id', 'kind', 'mask', 'product', 'ia', 'serial', 'fdsk', 'tunnels', 'endpoint', 'preload', 'gas', 'segments', 'line', 'style', 'couplerType', 'maxApdu', 'cell', 'rfTranslation', 'comment'];
-const DEVICE_KEYS = ['id', 'line', 'segment', 'mask', 'product', 'serial', 'fdsk', 'ia', 'projectIa', 'preload', 'tunnels', 'endpoint', 'maxApdu', 'unidirectional', 'functionTest', 'retransmitter', 'cell', 'serialTable', 'groupAddressing', 'switches', 'comment'];
+const COUPLER_KEYS = ['id', 'kind', 'mask', 'product', 'ia', 'serial', 'fdsk', 'tunnels', 'endpoint', 'preload', 'gas', 'segments', 'line', 'style', 'couplerType', 'maxApdu', 'cell', 'rfTranslation', 'faults', 'comment'];
+const DEVICE_KEYS = ['id', 'line', 'segment', 'mask', 'product', 'serial', 'fdsk', 'ia', 'projectIa', 'preload', 'tunnels', 'endpoint', 'maxApdu', 'unidirectional', 'functionTest', 'retransmitter', 'cell', 'serialTable', 'groupAddressing', 'switches', 'faults', 'comment'];
 const RF_TRANSLATION_KEYS = ['number', 'entries', 'comment'];
 const RF_ENTRY_KEYS = ['serial', 'bank', 'index', 'comment'];
 export const GROUP_ADDRESSING = ['domain', 'serial'];
@@ -120,10 +120,45 @@ function serialTableField(obj, base, e) {
   return ok ? out : undefined;
 }
 
-const SWITCH_KEYS = ['heapBase', 'mcbCtlValid', 'mcbCrcInvalid', 'mcbWrite', 'mcbRegion', 'allocBase', 'mcbAccess', 'mcbExtra'];
+const SWITCH_KEYS = ['heapBase', 'mcbCtlValid', 'mcbCrcInvalid', 'mcbWrite', 'mcbRegion', 'allocBase', 'mcbAccess', 'mcbExtra', 'absentObjects'];
 const SWITCH_ADDR_MAX = 0xffffff;
 const SWITCH_REGION_MAX = 0x1000000;
 const isOctets = (v) => Array.isArray(v) && v.every((b) => isInt(b, 0, 255));
+
+export const FAULTS_LIMITS = { swallowFrom: 65535, swallowCount: 255, disconnectAfter: 65535, replyDelayMs: 60000 };
+const FAULTS_KEYS = ['swallow', 'disconnectAfter', 'replyDelayMs'];
+
+export function faultsField(obj, base, e) {
+  const v = obj.faults;
+  if (v === undefined || v === null) return null;
+  const path = `${base}.faults`;
+  if (!isObject(v)) { e(path, N_('Muss ein Objekt sein')); return undefined; }
+  unknownKeys(v, FAULTS_KEYS, path, e);
+  const out = {};
+  let ok = true;
+  const bad = (p, min, max) => { e(p, N_('Muss eine ganze Zahl von {min} bis {max} sein'), { min, max }); ok = false; };
+  const scalar = (key, min, max) => {
+    if (v[key] === undefined || v[key] === null) return;
+    if (isInt(v[key], min, max)) out[key] = v[key]; else bad(`${path}.${key}`, min, max);
+  };
+  if (v.swallow !== undefined && v.swallow !== null) {
+    const p = `${path}.swallow`;
+    if (!isObject(v.swallow)) { e(p, N_('Muss ein Objekt sein')); ok = false; } else {
+      unknownKeys(v.swallow, ['from', 'count'], p, e);
+      const from = v.swallow.from;
+      const count = v.swallow.count;
+      const fromOk = isInt(from, 1, FAULTS_LIMITS.swallowFrom);
+      const countOk = isInt(count, 1, FAULTS_LIMITS.swallowCount);
+      if (!fromOk) bad(`${p}.from`, 1, FAULTS_LIMITS.swallowFrom);
+      if (!countOk) bad(`${p}.count`, 1, FAULTS_LIMITS.swallowCount);
+      if (fromOk && countOk) out.swallow = { from, count };
+    }
+  }
+  scalar('disconnectAfter', 0, FAULTS_LIMITS.disconnectAfter);
+  scalar('replyDelayMs', 1, FAULTS_LIMITS.replyDelayMs);
+  if (!ok) return undefined;
+  return Object.keys(out).length ? out : null;
+}
 
 function switchesField(obj, base, e) {
   const v = obj.switches;
@@ -140,6 +175,15 @@ function switchesField(obj, base, e) {
   };
   scalar('heapBase', 0, SWITCH_ADDR_MAX); scalar('mcbCtlValid', 0, 255); scalar('mcbCrcInvalid', 0, 0xffff);
   if (v.mcbWrite !== undefined && v.mcbWrite !== null) { if (typeof v.mcbWrite === 'boolean') out.mcbWrite = v.mcbWrite; else bad(`${path}.mcbWrite`, N_('Muss true oder false sein')); }
+  if (v.absentObjects !== undefined && v.absentObjects !== null) {
+    const p = `${path}.absentObjects`;
+    if (!Array.isArray(v.absentObjects)) bad(p, N_('Muss eine Liste sein'));
+    else {
+      const list = [];
+      v.absentObjects.forEach((x, i) => { if (isInt(x, 1, 255)) { if (!list.includes(x)) list.push(x); } else bad(`${p}[${i}]`, N_('Muss eine ganze Zahl von {min} bis {max} sein'), { min: 1, max: 255 }); });
+      out.absentObjects = list;
+    }
+  }
   const perLsm = (key, each) => {
     const m = v[key];
     if (m === undefined || m === null) return;
@@ -402,10 +446,11 @@ function parseCouplers(raw, e) {
       else gas = c.gas.map((g, k) => { try { return parseGa(g); } catch { e(`${base}.gas[${k}]`, N_('Ungültige Gruppenadresse „{value}“'), { value: String(g) }); return 0; } });
     }
     const isRouter = kind === 'ipRouter';
+    const faults = faultsField(c, base, e);
     return {
       id: idField(c, base, e, null), kind, mask: maskField(c, 'mask', base, e), product: productField(c, base, e), ia, serial: serialField(c, base, e), fdsk: fdskField(c, base, e),
       style: enumField(c, 'style', STYLES, base, e, null), couplerType: enumField(c, 'couplerType', COUPLER_TYPES_CONFIG, base, e, null), preload: enumField(c, 'preload', PRELOADS, base, e, 'factory'), gas, segments,
-      line: lineField(c, 'line', base, e), endpoint, maxApdu: legacyEndpointApdu(apduField(c, base, e), c.endpoint), ...optCells(c, base, e),
+      line: lineField(c, 'line', base, e), endpoint, maxApdu: legacyEndpointApdu(apduField(c, base, e), c.endpoint), ...optCells(c, base, e), ...(faults ? { faults } : {}),
       ...optTranslation(c, base, e),
       tunnelsGiven: c.tunnels !== undefined && c.tunnels !== null,
       tunnelIas: ia === undefined ? null : tunnelField(c, base, e, (n) => routerTunnelIas(ia ?? 0, n), isRouter ? 4 : 0),
@@ -437,10 +482,11 @@ function parseDevices(raw, e) {
     if (d.retransmitter !== undefined && d.retransmitter !== null) { if (typeof d.retransmitter === 'boolean') retransmitter = d.retransmitter; else e(`${base}.retransmitter`, N_('Muss true oder false sein')); }
     const serialTable = serialTableField(d, base, e);
     const switches = switchesField(d, base, e);
+    const faults = faultsField(d, base, e);
     const groupAddressing = enumField(d, 'groupAddressing', GROUP_ADDRESSING, base, e, null);
     return {
       unidirectional, ...(retransmitter !== null ? { retransmitter } : {}), ...optCells(d, base, e), ...(functionTest ? { functionTest } : {}),
-      ...(serialTable ? { serialTable } : {}), ...(switches ? { switches } : {}), ...(groupAddressing ? { groupAddressing } : {}),
+      ...(serialTable ? { serialTable } : {}), ...(switches ? { switches } : {}), ...(faults ? { faults } : {}), ...(groupAddressing ? { groupAddressing } : {}),
       id: idField(d, base, e, null), line: lineField(d, 'line', base, e, { required: true }), segment, mask, product, serial: serialField(d, base, e), fdsk: fdskField(d, base, e),
       maxApdu: legacyEndpointApdu(apduField(d, base, e), d.endpoint), ia: iaField(d, 'ia', base, e, { allowNull: true }), projectIa: iaField(d, 'projectIa', base, e, { allowNull: true }), preload: enumField(d, 'preload', PRELOADS, base, e, 'factory'),
       endpoint: parseEndpoint(d.endpoint, base, e), tunnelsGiven: d.tunnels !== undefined && d.tunnels !== null,

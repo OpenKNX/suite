@@ -2,7 +2,7 @@ import { N_ } from './i18n.js';
 
 export const MASTER_MAX_BYTES = 5 * 1024 * 1024;
 export const MASTER_TIMEOUT_MS = 15000;
-export const MASTER_SCHEMAS = Object.freeze([11, 12, 13, 14, 20, 21, 22, 23]);
+export const MASTER_SCHEMAS = Object.freeze([10, 12, 13, 14, 20, 21, 22, 23]);
 export const masterUrl = (schema) => `https://update.knx.org/data/XML/project-${Number(schema)}/knx_master.xml`;
 
 const HEAD = 6000;

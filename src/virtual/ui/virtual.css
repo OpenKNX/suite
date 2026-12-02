@@ -99,6 +99,11 @@
 .virtual-props .virtual-prop-error { min-height: 0; }
 .virtual-props .virtual-prop-check { display: inline-flex; align-items: flex-start; gap: 6px; cursor: pointer; }
 .virtual-props .virtual-prop-check .ui-checkbox { flex: none; margin-top: 2px; }
+.virtual-props .virtual-fault-dd { grid-column: 1 / -1; }
+.virtual-props .virtual-fault-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.virtual-props .virtual-fault-value { display: inline-flex; align-items: center; gap: 4px; }
+.virtual-props .virtual-fault-input { width: 64px; }
+.virtual-props .virtual-fault-input:disabled { opacity: .5; }
 .virtual-props .virtual-prop-with-warn { display: flex; align-items: center; gap: 4px; }
 .virtual-props .virtual-prop-copy { display: flex; align-items: center; gap: 4px; }
 .virtual-props .virtual-fdsk, .virtual-props .virtual-cert { font-family: var(--font-family-mono); }

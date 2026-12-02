@@ -27,6 +27,7 @@ export function parseQuery(text, fields = []) {
   const n = s.length;
   const terms = [];
   const errors = [];
+  const unknown = [];
   const clauses = [];
   let joinOr = false;
   const add = (term) => {
@@ -46,6 +47,7 @@ export function parseQuery(text, fields = []) {
     let field = null;
     const m = /^([^\s:"/&|]+):/.exec(s.slice(i, i + 64));
     if (m && names.has(m[1].toLowerCase())) { field = names.get(m[1].toLowerCase()); i += m[0].length; }
+    else if (m && /^\p{L}/u.test(m[1])) unknown.push(m[1].toLowerCase());
     if (i >= n || isSpace(s[i]) || isOp(s, i)) continue;
     let value;
     let regex = false;
@@ -73,7 +75,7 @@ export function parseQuery(text, fields = []) {
     const term = { field, neg, kind: /[/.]/.test(value) ? 'addr' : 'text', value, re: null, raw };
     add(term);
   }
-  return { terms, clauses, errors };
+  return { terms, clauses, errors, unknown };
 }
 
 const isDigit = (code) => code >= 48 && code <= 57;

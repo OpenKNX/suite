@@ -69,7 +69,7 @@ const byLabel = NATURAL_BASE.compare;
 const statusOptions = () => COMPLETION_STATUS.map((o) => ({ value: o.value, label: t(o.label) }));
 
 export function createProjectFunctions(deps) {
-  const { api, setStatus, ask, askForm, askAdd, openLinkDialog, refresh, YES_NO_SAFE, deviceNode, deviceLabel, gaFind, gaRow, gaChoices, gaChain, gaTwoLevel, readonly = false } = deps;
+  const { api, setStatus, ask, askForm, askAdd, openLinkDialog, refresh, YES_NO_SAFE, deviceNode, deviceLabel, gaFind, gaTarget, gaRow, gaChoices, gaChain, gaTwoLevel, readonly = false } = deps;
   const renderSettings = deps.renderSettings ?? renderSettingsPlain;
   const openChannelDialog = deps.openChannelDialog ?? openFunctionChannelDialog;
 
@@ -246,26 +246,23 @@ export function createProjectFunctions(deps) {
   async function addFunctions(d, spaceId, type) {
     const sp = findSpace(buildings(d), spaceId)?.space;
     if (!sp || !functionType(type)) return null;
-    const v = await askAdd({ title: t('{type} hinzufügen', { type: t(functionType(type).label) }), sub: t('nach „{target}“', { target: sname(sp) }), max: 99 });
+    const v = await askAdd({ title: t('{type} hinzufügen', { type: t(functionType(type).label) }), under: t('unter „{target}“', { target: sname(sp) }), rows: [{ name: '' }], placeholder: t(functionType(type).label) });
     if (!v) return null;
     let last = null;
     let n = 0;
     const errors = [];
-    const total = v.rows.reduce((sum, row) => sum + row.count, 0);
-    const named = v.rows.find((row) => row.count > 0)?.name;
+    const total = v.rows.length;
+    const named = v.rows[0]?.name;
     await projectOp(api, {
       label: total === 1 ? (named ? L(N_('Funktion „{name}“ angelegt'), { name: named }) : L(STEP_FUNC_ADDED, { type: t(functionType(type).label) })) : L(STEP_FUNC_ADDED_MANY, { n: total }),
       jump: created('func', { view: 'buildings', parent: stepSel.space(spaceId) }),
     }, async () => {
       for (const row of v.rows) {
-        for (let i = 0; i < row.count; i++) {
-          try {
-            const f = await api.projects.functions.add(d.id, spaceId, { type, ...(row.name && { name: row.name }), groupAddresses: true });
-            last = f.id;
-            n++;
-          } catch (e) { errors.push(e.message); break; }
-        }
-        if (errors.length) break;
+        try {
+          const f = await api.projects.functions.add(d.id, spaceId, { type, ...(row.name && { name: row.name }), groupAddresses: true });
+          last = f.id;
+          n++;
+        } catch (e) { errors.push(e.message); break; }
       }
     });
     try { await refresh(d); } catch { }
@@ -278,18 +275,23 @@ export function createProjectFunctions(deps) {
   async function addGroupAddresses(d, fnId) {
     const hit = funcOf(d, fnId);
     if (!hit) return false;
-    const v = await askAdd({ title: t('Gruppenadressen hinzufügen'), sub: t('nach „{target}“', { target: fname(hit.func) }), address: true, startMax: gaTwoLevel(d) ? 2047 : 255 });
+    const first = (hit.func.groupAddresses ?? []).map((r) => r.ga).find((id) => gaFind(d, id)?.level === 'ga');
+    const tg = gaTarget(d, first ?? null);
+    const two = gaTwoLevel(d);
+    const prefix = tg ? `${tg.prefix}/` : two ? '0/' : '0/0/';
+    const v = await askAdd({
+      title: t('Gruppenadressen hinzufügen'), under: t('unter „{target}“', { target: fname(hit.func) }), rows: [{ name: '' }], placeholder: t('Neue Gruppenadresse'),
+      numbers: { min: !tg || tg.zero ? 1 : 0, max: tg ? tg.max : two ? 2047 : 255, taken: tg ? tg.used : new Set(), prefix, label: (n) => `${prefix}${n}`, wide: true },
+    });
     if (!v) return false;
     let n = 0;
     const errors = [];
-    const total = v.rows.reduce((sum, row) => sum + row.count, 0);
+    const total = v.rows.length;
     await projectOp(api, { label: total === 1 ? L(STEP_FUNC_GA_ADDED, { name: fname(hit.func) }) : L(STEP_FUNC_GAS_ADDED, { n: total, name: fname(hit.func) }), object: { kind: 'function', id: fnId, text: fname(hit.func) } }, async () => {
-      for (const row of v.rows) {
-        try {
-          const r = await api.projects.functions.addGroupAddress(d.id, fnId, { create: { names: Array(row.count).fill(row.name), mode: v.mode, ...(v.mode === 'start' && { start: v.start }) } });
-          n += r.createdGroupAddresses?.length ?? row.count;
-        } catch (e) { errors.push(e.message); break; }
-      }
+      try {
+        const r = await api.projects.functions.addGroupAddress(d.id, fnId, { create: { names: v.rows.map((row) => row.name), mode: v.mode, ...(v.mode === 'start' && { start: v.start }) } });
+        n += r.createdGroupAddresses?.length ?? total;
+      } catch (e) { errors.push(e.message); }
     });
     try { await refresh(d); } catch { }
     d.expanded.add(`func:${fnId}`);
@@ -462,21 +464,18 @@ export function createProjectFunctions(deps) {
     const par = parent ? tradeOf(d, parent)?.trade : null;
     if (parent && !par) return null;
     const target = par ? tname(par) : t(TRADES_ROOT_LABEL);
-    const v = await askAdd({ title: t('Gewerke hinzufügen'), sub: t('nach „{target}“', { target }), max: 99 });
+    const v = await askAdd({ title: t('Gewerke hinzufügen'), under: t('unter „{target}“', { target }), rows: [{ name: '' }], placeholder: t('Neues Gewerk') });
     if (!v) return null;
     let last = null;
     let n = 0;
     const errors = [];
-    const total = v.rows.reduce((sum, row) => sum + row.count, 0);
+    const total = v.rows.length;
     await projectOp(api, {
       label: total === 1 ? L(STEP_TRADE_ADDED) : L(STEP_TRADE_ADDED_MANY, { n: total }),
       jump: created('trade', { view: 'buildings', parent: parent ? stepSel.trade(parent) : { kind: 'trades' } }),
     }, async () => {
       for (const row of v.rows) {
-        for (let i = 0; i < row.count; i++) {
-          try { last = (await api.projects.trades.add(d.id, { parent, ...(row.name && { name: row.name }) })).id; n++; } catch (e) { errors.push(e.message); break; }
-        }
-        if (errors.length) break;
+        try { last = (await api.projects.trades.add(d.id, { parent, ...(row.name && { name: row.name }) })).id; n++; } catch (e) { errors.push(e.message); break; }
       }
     });
     try { await refresh(d); } catch { }

@@ -1,6 +1,7 @@
 import { el } from './dom.js';
 import { t, uiLang } from './i18n.js';
 import { viewStorage } from '../platform/view-storage.js';
+import { createContextMenu } from './context-menu.js';
 
 const TYPE_ICON = { full: 'arrow-down-bold', partial: 'arrow-down-bold-outline', ia: 'identifier', iaFull: 'download-multiple', unload: 'arrow-up-bold', factory: 'factory', restart: 'restart', online: 'swap-vertical-bold', info: 'information-outline' };
 const STATUS_ICON = { running: 'progress-download', ask: 'gesture-tap-button', error: 'alert-circle', queued: 'timer-sand-empty' };
@@ -20,6 +21,7 @@ export function createOpsPanel(host, props) {
   const root = el('div', 'ops-panel');
   host.append(root);
   const ac = new AbortController();
+  const menu = createContextMenu();
   let off = null;
   let serialAll = false;
   const knownErrors = new Set();
@@ -73,7 +75,15 @@ export function createOpsPanel(host, props) {
     b.addEventListener('click', () => p.ops.open?.(r.key), { signal: ac.signal });
     return b;
   };
-  const openOnDblClick = (e, r) => { if (r.canOpen) e.addEventListener('dblclick', (ev) => { if (!ev.target.closest?.('input, label')) p.ops.open?.(r.key); }, { signal: ac.signal }); };
+  const openOnDblClick = (e, r) => {
+    if (!r.canOpen) return;
+    e.addEventListener('dblclick', (ev) => { if (!ev.target.closest?.('input, label')) p.ops.open?.(r.key); }, { signal: ac.signal });
+    e.addEventListener('contextmenu', (ev) => {
+      if (ev.target.closest?.('input, label')) return;
+      ev.preventDefault();
+      menu.open([{ action: 'open', icon: 'open-in-new', label: t('Ergebnis öffnen'), gesture: 'dblclick' }], ev.clientX, ev.clientY, () => { if (alive) p.ops.open?.(r.key); }, { target: ev.target });
+    }, { signal: ac.signal });
+  };
 
   function jobCard(r) {
     const cancel = r.status === 'error'
@@ -259,6 +269,7 @@ export function createOpsPanel(host, props) {
     destroy() {
       if (!alive) return;
       alive = false;
+      menu.destroy();
       ac.abort();
       clearInterval(tick);
       ro?.disconnect();

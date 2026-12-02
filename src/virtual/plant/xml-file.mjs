@@ -101,6 +101,7 @@ function switchesEls(v) {
   if (!isObj(v)) return [];
   const kidsOf = (key, make) => (isObj(v[key]) ? Object.entries(v[key]).flatMap(([lsm, x]) => make(lsm, x)) : []);
   return [el('switches', { heapBase: sc(v.heapBase), mcbCtlValid: sc(v.mcbCtlValid), mcbCrcInvalid: sc(v.mcbCrcInvalid), mcbWrite: sc(v.mcbWrite) }, [
+    ...(Array.isArray(v.absentObjects) ? v.absentObjects.map((i) => el('absentObject', { index: sc(i) })) : []),
     ...kidsOf('mcbRegion', (lsm, x) => [el('mcbRegion', { lsm, size: sc(x?.size), tail: octetsText(x?.tail) })]),
     ...kidsOf('allocBase', (lsm, x) => [el('allocBase', { lsm, address: sc(x) })]),
     ...kidsOf('mcbAccess', (lsm, x) => [el('mcbAccess', { lsm, access: sc(x) })]),
@@ -113,6 +114,8 @@ function switchesRaw(e) {
   const o = {};
   for (const k of ['heapBase', 'mcbCtlValid', 'mcbCrcInvalid']) put(o, k, t.attrs[k] !== undefined ? int(t.attrs[k]) : undefined);
   if (t.attrs.mcbWrite !== undefined) o.mcbWrite = t.attrs.mcbWrite === 'true' ? true : t.attrs.mcbWrite === 'false' ? false : t.attrs.mcbWrite;
+  const absent = kids(t, 'absentObject');
+  if (absent.length) o.absentObjects = absent.map((x) => (x.attrs.index !== undefined ? int(x.attrs.index) : undefined));
   const map = (name, make) => { const list = kids(t, name); if (list.length) { o[name] = {}; for (const x of list) make(o[name], x.attrs.lsm ?? '', x); } };
   map('mcbRegion', (m, lsm, x) => { m[lsm] = {}; put(m[lsm], 'size', x.attrs.size !== undefined ? int(x.attrs.size) : undefined); put(m[lsm], 'tail', octetsRaw(x.attrs.tail)); });
   map('allocBase', (m, lsm, x) => { m[lsm] = x.attrs.address !== undefined ? int(x.attrs.address) : undefined; });
@@ -123,6 +126,20 @@ function switchesRaw(e) {
     for (const k of ['access', 'crcCtl', 'at']) put(y, k, x.attrs[k] !== undefined ? int(x.attrs[k]) : undefined);
     (m[lsm] ??= []).push(y);
   });
+  return o;
+}
+function faultsEls(v) {
+  if (!isObj(v) || !Object.keys(v).length) return [];
+  const sw = isObj(v.swallow) ? [el('swallow', { from: sc(v.swallow.from), count: sc(v.swallow.count) })] : [];
+  return [el('faults', { disconnectAfter: sc(v.disconnectAfter), replyDelayMs: sc(v.replyDelayMs) }, sw)];
+}
+function faultsRaw(e) {
+  const t = kid(e, 'faults');
+  if (!t) return undefined;
+  const o = {};
+  for (const k of ['disconnectAfter', 'replyDelayMs']) put(o, k, t.attrs[k] !== undefined ? int(t.attrs[k]) : undefined);
+  const sw = kid(t, 'swallow');
+  if (sw) { o.swallow = {}; for (const k of ['from', 'count']) put(o.swallow, k, sw.attrs[k] !== undefined ? int(sw.attrs[k]) : undefined); }
   return o;
 }
 function rfTranslationEls(v) {
@@ -185,14 +202,14 @@ export function plantXml({ raw, records = new Map() }) {
     return el('coupler', {
       id: sc(c.id), kind: sc(c.kind), mask: sc(maskText(c.mask)), product: p.attr, ia: sc(c.ia), serial: sc(c.serial), fdsk: sc(c.fdsk), tunnels: t.attr, preload: sc(c.preload), style: sc(c.style), couplerType: sc(c.couplerType), line: sc(c.line), maxApdu: sc(c.maxApdu),
       segments: Array.isArray(c.segments) ? c.segments.join(',') : undefined, cell: cl.attr,
-    }, [...commentEl(c), ...p.children, ...e, ...t.children, ...(c.gas ?? []).map((g) => el('ga', {}, [], String(g))), ...cl.children, ...rfTranslationEls(c.rfTranslation), ...stateOf(c)]);
+    }, [...commentEl(c), ...p.children, ...e, ...t.children, ...(c.gas ?? []).map((g) => el('ga', {}, [], String(g))), ...cl.children, ...rfTranslationEls(c.rfTranslation), ...faultsEls(c.faults), ...stateOf(c)]);
   })));
   root.children.push(el('devices', {}, (raw.devices ?? []).map((d) => {
     const p = productParts(d.product);
     const t = tunnelsOf(d.tunnels);
     const cl = cellParts(d.cell);
     return el('device', { id: sc(d.id), line: sc(d.line), segment: sc(d.segment), mask: sc(maskText(d.mask)), product: p.attr, serial: sc(d.serial), fdsk: sc(d.fdsk), ia: sc(d.ia), projectIa: sc(d.projectIa), tunnels: t.attr, preload: sc(d.preload), maxApdu: sc(d.maxApdu), unidirectional: sc(d.unidirectional), functionTest: sc(d.functionTest), retransmitter: sc(d.retransmitter), cell: cl.attr, groupAddressing: sc(d.groupAddressing) },
-      [...commentEl(d), ...p.children, ...endpointEls(d.endpoint), ...t.children, ...cl.children, ...serialTableEls(d.serialTable), ...switchesEls(d.switches), ...stateOf(d)]);
+      [...commentEl(d), ...p.children, ...endpointEls(d.endpoint), ...t.children, ...cl.children, ...serialTableEls(d.serialTable), ...switchesEls(d.switches), ...faultsEls(d.faults), ...stateOf(d)]);
   })));
   if (Array.isArray(raw.interfaces) && raw.interfaces.length) {
     root.children.push(el('interfaces', {}, raw.interfaces.map((x) => {
@@ -331,6 +348,7 @@ export function parsePlantXml(text) {
     put(o, 'maxApdu', c.attrs.maxApdu !== undefined ? int(c.attrs.maxApdu) : undefined);
     put(o, 'cell', cellRaw(c));
     put(o, 'rfTranslation', rfTranslationRaw(c));
+    put(o, 'faults', faultsRaw(c));
     put(o, 'comment', textOf(c, 'comment'));
     state(c.attrs.serial, c.attrs.id, kid(c, 'state'));
     return o;
@@ -356,6 +374,7 @@ export function parsePlantXml(text) {
     put(o, 'cell', cellRaw(d));
     put(o, 'serialTable', serialTableRaw(d));
     put(o, 'switches', switchesRaw(d));
+    put(o, 'faults', faultsRaw(d));
     put(o, 'groupAddressing', d.attrs.groupAddressing);
     put(o, 'comment', textOf(d, 'comment'));
     state(d.attrs.serial, d.attrs.id, kid(d, 'state'));

@@ -89,7 +89,7 @@ export function createComFactsRenew(ctx) {
     timer.unref?.();
   }
 
-  function refreshFacts(prj, ids = null) {
+  function refreshFacts(prj, ids = null, { markOnly = false } = {}) {
     if (typeof prj !== 'string') return;
     try {
       const had = ctx.openProjects?.has(prj);
@@ -97,6 +97,7 @@ export function createComFactsRenew(ctx) {
         for (const id of ids ?? background(() => readProjectShared(prj).devices).filter((d) => d.appId).map((d) => d.id)) markFacts(prj, id);
       } finally { if (!had) ctx.openProjects?.delete(prj); }
     } catch { }
+    if (markOnly) return;
     const job = pending.get(prj) ?? { all: false, ids: new Set() };
     if (ids === null) job.all = true;
     else for (const id of ids) job.ids.add(id);

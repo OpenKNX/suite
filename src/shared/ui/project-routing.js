@@ -352,7 +352,7 @@ export function createProjectRouting(sh) {
       if (part?.pageName !== undefined && part.force) part.force.found = byName;
       if (part && (applyDevicePart(st, part, st.model.segments) || byName)) {
         st.active = 'main';
-        document.querySelectorAll('.device-tabs button').forEach((x) => x.classList.toggle('active', x.dataset.tab === st.tab));
+        document.querySelectorAll('.device-tabs button[data-tab]').forEach((x) => x.classList.toggle('active', x.dataset.tab === st.tab));
         withState(st, () => ctx.render(false, 'main', 'main'));
         if (ctx.S === st) ctx.renderProps();
       }

@@ -35,9 +35,7 @@ export function valueForRef(model, values, ref, value) {
     case 'color': {
       const h = v.replace('#', '');
       if (!/^[0-9a-f]{6}([0-9a-f]{2})?$/i.test(h)) return v;
-      const rgbw = /RGBW/i.test(ty.space || '');
-      if (rgbw) return h.length === 8 ? h : `${h}${String(values?.[ref] ?? '').replace('#', '').slice(6, 8) || '00'}`;
-      return h.length === 8 ? (/^00$/i.test(h.slice(6)) ? h.slice(0, 6) : null) : h;
+      return h.slice(0, 6).toUpperCase();
     }
     default: return v;
   }
@@ -103,7 +101,7 @@ export function summaryOf(values, refs, model = null, valuesList = null) {
     const v = at(i);
     if (v === first) return true;
     const ty = model?.types?.[model.params?.[r]?.type];
-    if (ty?.kind === 'color') return String(v).replace('#', '').toLowerCase() === String(first).replace('#', '').toLowerCase();
+    if (ty?.kind === 'color') return String(v).replace('#', '').toLowerCase().slice(0, 6) === String(first).replace('#', '').toLowerCase().slice(0, 6);
     return !!ty && sameParamValue(ty, v, first);
   };
   return { mixed: refs.some((r, i) => !same(r, i)), value: first };

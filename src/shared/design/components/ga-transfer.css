@@ -29,3 +29,8 @@
 .ga-import-grid tr.is-ignored td { color: var(--color-text-disabled); }
 .ga-import-grid tr.is-skipped td { color: var(--color-text-muted); }
 .ga-import-grid .form-check { margin: 0; }
+
+.ga-replace-table { flex: 1 1 auto; min-height: 160px; max-height: 60vh; overflow: auto; border: 1px solid var(--color-line); background: var(--color-surface); }
+.ga-replace-dialog .form-main { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+.ga-replace-grid tr.is-ignored td { color: var(--color-text-disabled); }
+.ga-replace-hit { background: var(--color-highlight); }

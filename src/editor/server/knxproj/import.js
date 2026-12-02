@@ -17,13 +17,13 @@ import { importDeviceValues, importDeviceLinks, paramLabel } from '../../../shar
 import { deviceModelOf } from '../../../shared/core/knxproj-device-model.js';
 import { createInstanceCache } from '../../../shared/core/instances.js';
 import { N_ } from '../../../shared/core/i18n.js';
+import { ETS5_SCHEMA, ETS6_SCHEMA, upgradeTarget } from '../../../shared/core/schema-caps.js';
 import { UNSUPPORTED_MEDIUM, unsupportedMedia, unsupportedMediaList } from '../../../shared/core/topology-media.js';
 import { effectiveCharset, charsetLabel } from '../../../shared/core/charset.js';
 import { projectEtsApps } from '../../../shared/core/etsapp.js';
 import { nodeCodec } from './codec.js';
 import { retitleXmlBytes } from './retitle.js';
 import { dropHistoryEntries } from '../../core/knxproj-history.js';
-import { dropComInstanceTexts } from '../../core/knxproj-ko-text.js';
 import { checkProductData, hasProjectSignature } from '../../../shared/core/product-check.js';
 import { checkModuleInstances } from '../../core/module-instances.js';
 import { fullValues } from '../../../shared/core/upgrade.js';
@@ -48,12 +48,6 @@ const dropHistoryEntriesBytes = (bytes) => {
   const { text, removed } = dropHistoryEntries(bytes.toString('utf8'));
   return removed ? Buffer.from(text, 'utf8') : bytes;
 };
-const dropComInstanceTextsBytes = (bytes) => {
-  if (!bytes.includes('ComObjectInstanceRef')) return bytes;
-  const { text, attrs } = dropComInstanceTexts(bytes.toString('utf8'));
-  return attrs ? Buffer.from(text, 'utf8') : bytes;
-};
-const dropKoTexts = (name, bytes, schema) => (/^\d+\.xml$/.test(name) && Number(schema) >= 21 ? dropComInstanceTextsBytes(bytes) : bytes);
 const writeFile = (stage, sub, name, data) => !!safePath(path.join(stage.rawDir, sub), name) && stage.writeRaw(`${sub}/${name.replace(/\\/g, '/')}`, data);
 
 function openOrExplain(buffer, password) {
@@ -78,7 +72,7 @@ export function appNameOf(container, file) {
   }
 }
 
-export async function importKnxproj({ projects, buffer, upload, password, fileName = 'projekt.knxproj', log = () => {}, progress = () => {}, signal, mode, target, allowSameId = false, factsGuard, allowUnsupportedMedia = false, adoptMaster = true } = {}) {
+export async function importKnxproj({ projects, buffer, upload, password, fileName = 'projekt.knxproj', log = () => {}, progress = () => {}, signal, mode, target, allowSameId = false, factsGuard, allowUnsupportedMedia = false, adoptMaster = true, raiseOld = false, t } = {}) {
   if (!buffer?.length && !upload?.size) throw new StoreError(400, 'Keine Datei empfangen.');
   const started = Date.now();
   const mem = (what) => { const m = process.memoryUsage(); log(`${fileName}: ${what} – rss ${Math.round(m.rss / 1048576)} MiB, heap ${Math.round(m.heapUsed / 1048576)} MiB`); };
@@ -93,10 +87,26 @@ export async function importKnxproj({ projects, buffer, upload, password, fileNa
     log(`${fileName}: Projekt importiert – ${prep.counts.devices} Geräte, ${prep.counts.groupAddresses} Gruppenadressen, ${prep.counts.applications} Applikationen (${Date.now() - started} ms)`);
     mem('Import beendet');
     if (adoptMaster && prep.masterData) projects.adoptMaster?.(prep.masterData, { log });
-    return { project: result, report: prep.report };
+    const project = raiseOld ? await raiseImported(projects, result, prep.report, { t, log }) : result;
+    return { project, report: prep.report };
   } catch (e) {
     stage.abort();
     throw e;
+  }
+}
+
+async function raiseImported(projects, result, report, { t, log }) {
+  const from = result?.etsSchema;
+  const to = upgradeTarget(from);
+  if (to === null || from === ETS5_SCHEMA || from === ETS6_SCHEMA || !result?.id) return result;
+  try {
+    await projects.upgradeSchema(result.id, { to, t, checkpoint: false });
+    report.infos.push({ code: 'schemaRaised', text: N_('Das Projekt wurde beim Import von Schema {from} auf {to} angehoben. Das Anheben bildet die Umwandlung der ETS nach; dass das Projekt in jedem Punkt identisch arbeitet, ist nicht garantiert. Mit einer ETS (auch Demo) angehoben ist vorzuziehen.'), params: { from, to } });
+    return await projects.getProject(result.id);
+  } catch (e) {
+    log(`Anheben beim Import nicht möglich: ${e?.message ?? e}`);
+    report.warnings.push({ code: 'schemaRaiseFailed', text: N_('Das Projekt konnte beim Import nicht von Schema {from} auf {to} angehoben werden ({reason}) – es bleibt in Schema {from}; „Schema anheben“ holt das nach.'), params: { from, to, reason: e instanceof StoreError ? e.message : String(e?.message ?? e) } });
+    return result;
   }
 }
 
@@ -326,7 +336,6 @@ async function prepareFrom({ projects, buffer: given, source, upload, password, 
     for (const name of etsProject.files) {
       let data = etsProject.read(name);
       if (name === 'project.xml') data = dropHistoryEntriesBytes(data);
-      data = dropKoTexts(name, data, model.schema?.version);
       const ok = writeFile(stage, 'project', name, data);
       if (!ok) warn('unsafeName', N_('Eintrag „{entry}“ hat einen ungültigen Namen – nicht übernommen.'), { entry: name });
       manifest.push({ name, in: ok ? 'project' : null, of: etsProject.id, ...(ok && { sha256: sha256Of(data) }), ...(isCp437Name(etsProject.entry(name)) && { cp437: true }) });
@@ -381,7 +390,7 @@ async function prepareFrom({ projects, buffer: given, source, upload, password, 
       const fromId = model.projectId ?? etsProject.id;
       for (const name of etsProject.files) {
         if (name !== 'project.xml' && !/^\d+\.xml$/.test(name)) continue;
-        const bytes = retitleXmlBytes(name === 'project.xml' ? dropHistoryEntriesBytes(etsProject.read(name)) : dropKoTexts(name, etsProject.read(name), model.schema?.version), { from: fromId, to: copy.etsProjectId, name: copy.name, guid: copy.guid, at: now });
+        const bytes = retitleXmlBytes(name === 'project.xml' ? dropHistoryEntriesBytes(etsProject.read(name)) : etsProject.read(name), { from: fromId, to: copy.etsProjectId, name: copy.name, guid: copy.guid, at: now });
         stage.writeRaw(`project/${name}`, bytes);
         const rec = manifest.find((m) => m.in === 'project' && m.of && m.name === name);
         if (rec) rec.sha256 = crypto.createHash('sha256').update(bytes).digest('hex');

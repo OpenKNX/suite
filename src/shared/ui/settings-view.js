@@ -148,6 +148,8 @@ export function renderSettingsView(host, ctx) {
     ctx.config?.features?.onlineCatalog && ctx.config.api?.productSearch
       ? { id: 'third-party', icon: 'puzzle-outline', title: t('Drittanbieter-Werkzeuge'), build: () => [renderThirdPartySection(ctx, { sectionHead, saveSettings, loadSettings })] } : null,
     ctx.config?.features?.diagnostics
+      ? { id: 'programming', icon: 'chip', title: t('Programmierung'), build: () => [renderProgrammingSection(ctx, { sectionHead })] } : null,
+    ctx.config?.features?.diagnostics
       ? { id: 'diagnostics', icon: 'stethoscope', title: t('Diagnose'), build: () => [renderDiagnosticsSection(ctx), ...(ctx.config.api?.diagnostics?.telegramLog ? [renderTelegramLogSection(ctx)] : [])] } : null,
     ctx.config?.features?.projects && ctx.config.api?.backups
       ? { id: 'backup', icon: 'backup-restore', title: t('Sicherung'), build: () => renderBackupSections(ctx) } : null,
@@ -168,12 +170,15 @@ export function renderSettingsView(host, ctx) {
     ctx.settingsArea = id;
     content.dataset.area = id;
     content.replaceChildren(...areas.find((x) => x.id === id).build());
+    const cur = areas.find((x) => x.id === id);
+    frame.toolbar.replaceChildren(el('button', 'active', { role: 'tab', type: 'button', tabindex: '-1', 'aria-selected': 'true', title: cur.title }, el('span', `mdi mdi-${cur.icon}`), el('span', '', { text: cur.title }), el('span', 'tab-badge')));
     ctx.settingsAreaTitle = () => areas.find((x) => x.id === id).title;
     ctx.renderSettingsContext?.();
   };
   const frame = createViewFrame({ icon: 'cog-outline', title: t('Einstellungen'), items: areas, selected: ctx.settingsArea,
     onSelect: (id) => { show(id); ctx.navigateArea?.('settings', id); }, cls: 'settings-frame' });
   frame.toolbar.classList.add('split-tabs');
+  frame.toolbar.setAttribute('role', 'tablist');
   frame.main.append(el('div', 'settings-page', {}, content));
   frames.get(host)?.destroy();
   frames.set(host, { destroy() { master?.destroy(); master = null; frame.destroy(); } });
@@ -295,6 +300,24 @@ function renderDiagnosticsSection(ctx) {
       el('label', 'project-setting-label', { for: 'settings-diag-maxTelegrams', text: t('Höchstzahl Telegramme je Monitor') }),
       el('div', 'settings-number', {}, spin.element),
       el('p', 'settings-hint', { text: t('Gruppen- und Busmonitor halten ihre Telegramme in einem Ringpuffer: ist er voll, fallen die ältesten heraus. Die Zahl gilt für jeden Monitor, im Server und in der Anzeige, und wirkt sofort; beim Verkleinern bleiben die neuesten. 100.000 Telegramme belegen im Server rund 5 MiB, in der Anzeige (Browser) rund 25 MiB, im Busmonitor rund 45 MiB.') })));
+}
+
+function renderProgrammingSection(ctx, { sectionHead }) {
+  const stored = () => loadSettings().tablesAllDevices === true;
+  const box = el('input', 'project-check', { id: 'settings-tables-all-devices', type: 'checkbox', ...NO_AUTOFILL });
+  box.checked = stored();
+  box.addEventListener('change', () => {
+    const on = box.checked;
+    saveSettings({ tablesAllDevices: on ? true : null }, (ok, failText) => {
+      if (ctx.setStatus) ctx.setStatus(ok ? (on ? t('Adress- und Assoziationstabelle werden bei allen Geräten optimiert geschrieben.') : t('Adress- und Assoziationstabelle werden nur bei OpenKNX-Geräten optimiert geschrieben.')) : failText, !ok);
+      if (!ok) box.checked = stored();
+    });
+  });
+  return el('section', 'settings-section settings-programming', { 'data-section': 'programming' },
+    sectionHead('chip', t('Programmierung')),
+    el('div', 'project-setting is-check', {},
+      el('label', 'project-check-row', { for: 'settings-tables-all-devices' }, box, el('span', '', { text: t('Adress- und Assoziationstabelle bei allen Geräten optimiert schreiben') })),
+      el('p', 'settings-hint', { text: t('Beim Teilladen lässt der Editor die Adress- und Assoziationstabelle aus, wenn sie unverändert ist, oder schreibt nur die Änderungen – sofern die Ladeprozedur des Geräts es erlaubt, sonst ganz. Ohne das Häkchen gilt das nur für OpenKNX-Geräte. Nicht jedes Gerät ist dafür geprüft; die Bedingungen der Ladeprozedur gelten weiter.') })));
 }
 
 function renderTelegramLogSection(ctx) {

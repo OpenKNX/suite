@@ -10,7 +10,7 @@ import { isProductSearchToken } from '../../../shared/core/product-search-token.
 import { createNodeLanguageStore } from '../../../shared/server/ui-language.js';
 import { dataLayout } from '../../../shared/repo/data-layout.mjs';
 
-export const SETTING_KEYS = ['charset', 'backup', 'diagnostics', 'telegramLog', 'askDeviceCertificate', 'developerMode', 'showWelcome', 'idleLockMinutes', 'apduLimit239', 'productSearchToken'];
+export const SETTING_KEYS = ['charset', 'backup', 'diagnostics', 'telegramLog', 'askDeviceCertificate', 'developerMode', 'showWelcome', 'idleLockMinutes', 'apduLimit239', 'productSearchToken', 'tablesAllDevices'];
 const VALID = {
   charset: (v) => isSettingCharset(v),
   backup: (v) => isBackupPatch(v),
@@ -22,6 +22,7 @@ const VALID = {
   idleLockMinutes: (v) => isIdleLockMinutes(v),
   apduLimit239: (v) => typeof v === 'boolean',
   productSearchToken: (v) => isProductSearchToken(v),
+  tablesAllDevices: (v) => typeof v === 'boolean',
 };
 
 const now = () => new Date().toISOString();

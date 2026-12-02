@@ -5,7 +5,7 @@ import { createLsmSet, LSM_STATE } from './lsm.mjs';
 import { createRecorder, describeService } from './log.mjs';
 import { createWriteLog, describeWrite } from './write-log.mjs';
 import { createTransport } from './transport.mjs';
-import { PDT } from './profiles.mjs';
+import { PDT, withoutObjects } from './profiles.mjs';
 import { OBJECT_TYPE, lteObject } from './profile-parts.mjs';
 import { couplerProfile } from './profiles-coupler.mjs';
 import { createCouplerCore } from './coupler.mjs';
@@ -55,6 +55,7 @@ export function createDummy(profile, opts = {}) {
     const proxy = !!profile.coupler.proxy || (typeof opts.secure === 'object' && opts.secure !== null && opts.secure.proxyGroupKeys > 0);
     if (style !== profile.coupler.style || segment !== !!profile.coupler.segment || proxy !== !!profile.coupler.proxy) profile = couplerProfile(profile.mask, style, { segment, proxy, layout: profile.coupler.layout ?? null });
   }
+  if (opts.absentObjects?.length) profile = withoutObjects(profile, opts.absentObjects);
   const clock = opts.clock ?? createClock();
   const T = resolveTiming(opts, profile);
   const sw = resolveSwitches(profile, opts);
@@ -495,9 +496,10 @@ export function createDummy(profile, opts = {}) {
     if (!sw.memoryExtended || a.length !== 5) return null;
     const n = a[1];
     const addr = (a[2] << 16) | (a[3] << 8) | a[4];
-    const code = n < 1 || n > 250 ? 0xff : n > maxApdu - sw.memExLimit ? 0xf4 : { void: 0xfd, level: 0xfc, ro: 0xfb, ok: 0 }[check(addr, n, 'read')];
+    const user = userMem && inUserMem(addr, n);
+    const code = n < 1 || n > 250 ? 0xff : n > maxApdu - sw.memExLimit ? 0xf4 : user ? (can(sw.levels.memRead) ? 0 : 0xfc) : { void: 0xfd, level: 0xfc, ro: 0xfb, ok: 0 }[check(addr, n, 'read')];
     if (code) return R(0x1fe, [code, a[2], a[3], a[4]]);
-    return R(0x1fe, [0x00, a[2], a[3], a[4], ...readMem(addr, n)]);
+    return R(0x1fe, [0x00, a[2], a[3], a[4], ...(user ? userMem.subarray(addr, addr + n) : readMem(addr, n))]);
   }
   function memExWrite(a) {
     if (!sw.memoryExtended || a.length < 5) return null;
@@ -505,9 +507,11 @@ export function createDummy(profile, opts = {}) {
     const addr = (a[2] << 16) | (a[3] << 8) | a[4];
     const data = a.subarray(5);
     if (n < 1 || data.length !== n) return null;
-    const code = n > maxApdu - sw.memExLimit ? 0xf4 : { void: 0xfd, level: 0xfc, ro: 0xfb, ok: 0 }[check(addr, n, 'write')];
+    const user = userMem && inUserMem(addr, n);
+    const code = n > maxApdu - sw.memExLimit ? 0xf4 : user ? (can(sw.levels.memWrite) ? 0 : 0xfc) : { void: 0xfd, level: 0xfc, ro: 0xfb, ok: 0 }[check(addr, n, 'write')];
     if (code) return R(0x1fc, [code, a[2], a[3], a[4]]);
-    const w = applyWrite(addr, data);
+    let w = { delayMs: 0 };
+    if (user) userMem.set(data, addr); else w = applyWrite(addr, data);
     const crc = crc16Ccitt(a.subarray(1), sw.crcInit);
     const reply = sw.memExtWriteCrc ? [0x01, a[2], a[3], a[4], crc >> 8, crc & 0xff] : [0x00, a[2], a[3], a[4]];
     return { replies: [{ apci: 0x1fc, bytes: reply }], delayMs: w.delayMs };
@@ -935,6 +939,7 @@ export function createDummy(profile, opts = {}) {
   };
   dev.transport = createTransport(dev, { emit: (cemi, o) => dev.port?.emit(cemi, o) });
   dev.receive = (cemi) => dev.transport.receive(cemi);
+  dev.setStoerungen = (f) => dev.transport.setStoerungen(f);
   dev.wantsGroup = (ga) => {
     if (!dev.powered || dev.offline) return false;
     const t = readTables(dev).addressTable;

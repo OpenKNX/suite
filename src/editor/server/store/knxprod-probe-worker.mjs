@@ -1,0 +1,29 @@
+import { Buffer } from 'node:buffer';
+import { parentPort } from 'node:worker_threads';
+import { convertProducts } from '../../../shared/knx-convert/src/index.js';
+import { convertKnxprodBuffer } from './knxprod-schema.js';
+import { runLiftJob, transferOf } from './knxprod-lift-jobs.js';
+
+parentPort.on('message', ({ id, buffer, to, job }) => {
+  let out;
+  if (job) {
+    try { out = { id, result: runLiftJob(job) }; } catch (e) {
+      out = { id, error: { name: e?.name ?? 'Error', code: e?.code ?? null, message: String(e?.message ?? e), details: e?.details ?? null } };
+    }
+    try { parentPort.postMessage(out, transferOf(out.result)); } catch (e) { parentPort.postMessage({ id, error: { name: 'Error', code: out.error?.code ?? null, message: String(out.error?.message ?? e?.message ?? e), details: null } }); }
+    return;
+  }
+  try {
+    try { let first = null; convertProducts({ files: {}, to, options: { onProgress: (p) => { first ??= p; } } }); if (first) parentPort.postMessage({ id, progress: first }); } catch { }
+    const { buffer: _eingang, ...result } = convertKnxprodBuffer(Buffer.from(buffer), to, {
+      probeOnly: true,
+      onProgress: (progress) => parentPort.postMessage({ id, progress }),
+    });
+    out = { id, result };
+  } catch (e) {
+    out = { id, error: { name: e?.name ?? 'Error', code: e?.code ?? null, message: String(e?.message ?? e), details: e?.details ?? null } };
+  }
+  try { parentPort.postMessage(out); } catch (e) {
+    parentPort.postMessage({ id, error: { name: 'Error', code: out.error?.code ?? null, message: String(out.error?.message ?? e?.message ?? e), details: null } });
+  }
+});

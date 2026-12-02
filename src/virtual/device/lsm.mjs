@@ -208,6 +208,8 @@ export function createLsmSet({ profile, sw, T, clock, mem, onChange, setId }) {
     exportState: () => Object.fromEntries([...lsms].map(([id, l]) => [id, clone({ state: l.state, error: l.error, loads: l.loads, segments: l.segments, task: l.task, alloc: l.alloc, reserve: l.reserve, mcb: l.mcb })])),
     restoreState(data, { dryRun = false } = {}) {
       if (!isObj(data)) throw new TypeError('LSM-Zustand: Objekt erwartet');
+      const dropped = new Set((spec?.removed ?? []).map(String));
+      if (dropped.size) data = Object.fromEntries(Object.entries(data).filter(([k]) => !dropped.has(k)));
       const have = [...lsms.keys()].map(String).sort();
       const got = Object.keys(data).sort();
       const later = new Set((spec?.addedLater ?? []).map(String));

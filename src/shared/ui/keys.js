@@ -119,10 +119,11 @@ export function formatShortcut(spec) {
   return [...modText, ...keys.map(keyText)].join('+');
 }
 
-const GESTURES = { click: N_('Klick'), dblclick: N_('Doppelklick'), middleclick: N_('Mittelklick'), drag: N_('Ziehen') };
+const GESTURES = { click: N_('Klick'), dblclick: N_('Doppelklick'), touch: N_('Touch'), dbltouch: N_('Doppel-Touch'), middleclick: N_('Mittelklick'), drag: N_('Ziehen') };
 const GESTURE_ICONS = {
-  click: 'mdi-mouse-left-click-outline', dblclick: 'mdi-cursor-default-click', middleclick: 'mdi-mouse-scroll-wheel', drag: 'mdi-cursor-move',
+  click: 'mdi-mouse-left-click-outline', dblclick: 'mdi-mouse-left-click-outline', middleclick: 'mdi-mouse-scroll-wheel', drag: 'mdi-cursor-move',
 };
+export const touchGesture = (spec) => ({ click: 'touch', dblclick: 'dbltouch' })[String(spec).toLowerCase()];
 export const gestureIcon = (spec) => GESTURE_ICONS[String(spec).toLowerCase().split('+').filter(Boolean).at(-1)];
 export function formatGesture(spec) {
   const parts = String(spec).toLowerCase().split('+').filter(Boolean);

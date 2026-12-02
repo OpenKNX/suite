@@ -7,7 +7,7 @@ function partsOf(style, max) {
   return [{ max: 31, label: t('Hauptgruppe') }, { max: 7, label: t('Mittelgruppe') }, { max: max ?? 255, label: t('Untergruppe') }];
 }
 
-export function createGaInput({ style = 'ThreeLevel', value = '', max, onInput } = {}) {
+export function createGaInput({ style = 'ThreeLevel', value = '', max, onInput, drop } = {}) {
   const parts = partsOf(style, max).map((p) => ({ ...p, digits: String(p.max).length }));
   const root = el('span', 'ga-input', { role: 'group', 'data-style': style });
   const inputs = parts.map((p) => el('input', 'ga-input-part', {
@@ -18,6 +18,15 @@ export function createGaInput({ style = 'ThreeLevel', value = '', max, onInput }
     if (i) root.append(el('span', 'ga-input-sep', { text: '/', 'aria-hidden': 'true' }));
     root.append(inp);
   });
+
+  let dropBtn = null;
+  if (drop) {
+    dropBtn = el('button', 'ga-input-drop', { type: 'button', tabindex: '-1', title: drop.title ?? '', 'aria-label': drop.title ?? '', 'aria-haspopup': 'listbox', 'aria-expanded': 'false' },
+      el('span', 'mdi mdi-chevron-down', { 'aria-hidden': 'true' }));
+    dropBtn.addEventListener('click', () => drop.onClick?.());
+    root.classList.add('has-drop');
+    root.append(dropBtn);
+  }
 
   const emit = () => onInput?.(getValue());
   function getValue() {
@@ -74,6 +83,7 @@ export function createGaInput({ style = 'ThreeLevel', value = '', max, onInput }
   root.addEventListener('mousedown', (e) => {
     if (e.target instanceof HTMLInputElement) return;
     e.preventDefault();
+    if (dropBtn?.contains(e.target)) return;
     focusEdge();
   });
 
@@ -94,6 +104,8 @@ export function createGaInput({ style = 'ThreeLevel', value = '', max, onInput }
     focusEdge,
     setReadOnly(on) { for (const inp of inputs) inp.readOnly = !!on; root.classList.toggle('is-readonly', !!on); },
     setInvalid(on) { root.classList.toggle('is-invalid', !!on); },
+    setDropOpen(on) { if (!dropBtn) return; root.classList.toggle('is-open', !!on); dropBtn.setAttribute('aria-expanded', on ? 'true' : 'false'); },
+    setDropDisabled(on) { if (dropBtn) dropBtn.disabled = !!on; },
     destroy() { root.remove(); },
   };
 }

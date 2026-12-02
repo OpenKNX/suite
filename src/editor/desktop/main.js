@@ -16,6 +16,7 @@ import { attachZoom, loadZoom } from '../../shared/desktop-kit/zoom.mjs';
 const version = typeof OPENKNX_VERSION === 'string' ? OPENKNX_VERSION : app.getVersion();
 const buildTime = typeof OPENKNX_BUILD_TIME === 'string' ? OPENKNX_BUILD_TIME : null;
 const calcChild = path.join(app.isPackaged ? process.resourcesPath : path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'payload'), 'calc-child.cjs');
+const probeWorker = path.join(app.isPackaged ? process.resourcesPath : path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'payload'), 'knxprod-probe-worker.mjs');
 const calcSpawn = createUtilityCalcSpawn({ utilityProcess, scriptPath: calcChild });
 const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
 const paths = desktopPaths(process.env);
@@ -91,7 +92,7 @@ function run() {
     if (process.platform === 'darwin') Menu.setApplicationMenu(Menu.buildFromTemplate(macMenuTemplate(desktopI18n(paths.root).t, app.name, menuZoom)));
     else Menu.setApplicationMenu(null);
     try {
-      server = await startOnFreePort({ port: preferredPort(process.env), dataDir: paths.root, ui: { kind: 'build', dir: publicDir }, version, buildTime, localOnly: true, token, calcSpawn, log });
+      server = await startOnFreePort({ port: preferredPort(process.env), dataDir: paths.root, ui: { kind: 'build', dir: publicDir }, version, buildTime, localOnly: true, token, calcSpawn, probeWorker, log });
     } catch (e) {
       log('Start fehlgeschlagen:', e);
       dialog.showErrorBox(APP_NAME, startupErrorText(desktopI18n(paths.root).t, e, paths.log));

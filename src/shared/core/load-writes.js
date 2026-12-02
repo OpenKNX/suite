@@ -54,9 +54,8 @@ export function staticLoadSteps(model, { mask, hasAp2 = null } = {}) {
   const steps = [];
   if (style === 'ProductProcedure') {
     const own = frags.filter((f) => f.merge === null || f.merge === undefined);
-    const mine = own.length ? own : frags;
-    if (!mine.length) return null;
-    for (const f of mine) flatten(f.steps, steps, state);
+    if (!own.length) return null;
+    flatten(own[0].steps, steps, state);
     return { steps, incomplete: state.incomplete, sub: 'all' };
   }
   const entry = MASTER_LOAD[masterLoadKey(mask, model?.options)];
@@ -64,7 +63,7 @@ export function staticLoadSteps(model, { mask, hasAp2 = null } = {}) {
   const sub = hasAp2 === false && entry.ap1 ? 'ap1' : 'all';
   for (const s of entry[sub]) {
     if (s.op !== 'Merge') { steps.push({ ...s, ...placeholderOf(s) }); continue; }
-    if (style === 'MergedProcedure') for (const f of frags) if (f.merge === s.MergeId) flatten(f.steps, steps, state);
+    if (style === 'MergedProcedure') { const f = frags.find((x) => x.merge === s.MergeId); if (f) flatten(f.steps, steps, state); }
   }
   return { steps, incomplete: state.incomplete, sub };
 }

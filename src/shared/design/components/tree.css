@@ -11,6 +11,7 @@
 .tree-icon--empty { display: none; }
 .tree-node--top > .tree-item .tree-icon--empty + .tree-label { margin-left: 17px; }
 .tree-label { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.tree-label mark { background: var(--color-search-hit); color: inherit; padding: 0; }
 .tree-count { margin-left: auto; padding-left: 8px; color: var(--color-text-muted); font-size: var(--font-size-xs); }
 
 .tree-toggle.mdi { display: flex; align-items: center; justify-content: center; font-size: var(--font-size); line-height: var(--size-tree-toggle); color: var(--color-toggle); }

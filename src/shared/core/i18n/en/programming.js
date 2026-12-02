@@ -199,6 +199,7 @@ export default {
   'Das Gerät hat die Anfrage abgelehnt.': 'The device rejected the request.',
   'Es läuft bereits ein anderer Vorgang auf der Schnittstelle.': 'Another operation is already running on the interface.',
   'Die Verbindung zum Gerät wurde beendet, bevor die Programmierung abgeschlossen war.': 'The connection to the device was closed before programming was completed.',
+  'Die Ladeprozedur der Applikation (ProductProcedure) enthält nur Einschübe mit MergeId, aber keinen eigenen Ablauf – es wurde nichts an das Gerät gesendet.': 'The load procedure of the application (ProductProcedure) contains only inserts with a MergeId but no procedure of its own – nothing was sent to the device.',
   'Beim Zugriff auf den Bus ist ein Fehler aufgetreten.': 'An error occurred while accessing the bus.',
   'Beim Zugriff auf den Bus ist ein Fehler aufgetreten: {message}': 'An error occurred while accessing the bus: {message}',
   'Meldung der Applikation: {message}': 'Message of the application: {message}',

@@ -55,7 +55,7 @@ export function lifecycleRoutes({ app, json, P, projects, catalog, upload, diskU
       if (!release) throw new StoreError(409, 'Es laufen bereits zwei Importe – bitte warten, bis einer fertig ist.', { code: 'importBusy' });
       let done;
       try {
-        done = await importKnxproj({ projects, ...sourceOf(req.file), password, fileName, t: req.t, log: (m) => console.log(m), ...importChoice(req.body) });
+        done = await importKnxproj({ projects, ...sourceOf(req.file), password, fileName, t: req.t, raiseOld: true, log: (m) => console.log(m), ...importChoice(req.body) });
       } finally { release(); }
       res.status(201).json({ project: done.project, report: translateReport(done.report, req.t) });
     } catch (e) {
@@ -76,7 +76,7 @@ export function lifecycleRoutes({ app, json, P, projects, catalog, upload, diskU
       const choice = importChoice(req.body);
       const release = imports.acquire();
       if (!release) throw new StoreError(409, 'Es laufen bereits zwei Importe – bitte warten, bis einer fertig ist.', { code: 'importBusy' });
-      const job = importJobs.start(({ progress, signal }) => importKnxproj({ projects, ...source, password, fileName, t, progress, signal, log: (m) => console.log(m), ...choice })
+      const job = importJobs.start(({ progress, signal }) => importKnxproj({ projects, ...source, password, fileName, t, raiseOld: true, progress, signal, log: (m) => console.log(m), ...choice })
         .catch((e) => { if (!(e instanceof StoreError)) console.error(e); throw e; })
         .finally(() => { release(); source.upload?.remove(); }));
       started = true;

@@ -76,7 +76,7 @@ export function createPane({ side, title, columns = { size: true, date: false },
       setWidth: (c) => { colEls.get(c.key).style.width = `${st.widths[c.key]}px`; fitWidth(); },
       resetWidth: (c) => { colEls.get(c.key).style.width = `${c.w}px`; fitWidth(); },
       onChange: draw,
-      onSort: (c) => { st.sort = { key: c.key, dir: st.sort?.key === c.key ? -st.sort.dir : 1 }; st.save(); draw(); },
+      onSort: (c, dir) => { st.sort = { key: c.key, dir: dir ?? (st.sort?.key === c.key ? -st.sort.dir : 1) }; st.save(); draw(); },
     });
     table.append(el('colgroup', '', {}, ...colEls.values(), el('col')), thead, el('tbody', '', {}, ...rows.map((r) => r(cols))));
     return table;

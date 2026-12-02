@@ -66,6 +66,7 @@ export function createUiSelect(host, props = {}) {
   field.setAttribute('role', 'combobox');
   field.setAttribute('aria-haspopup', 'listbox');
   field.setAttribute('aria-expanded', 'false');
+  const anchor = () => p.anchor ?? field;
   const text = el('span', 'ui-sel-text');
   const sizer = el('span', 'ui-sel-sizer', { 'aria-hidden': 'true' });
   field.replaceChildren(el('span', 'ui-sel-body', {}, text, sizer));
@@ -93,7 +94,7 @@ export function createUiSelect(host, props = {}) {
     opts = (list ?? []).map(normalize);
     let at = opts.findIndex((o) => o.selected);
     if (at < 0 && keep && index >= 0) at = opts.findIndex((o) => o.value === before);
-    if (at < 0 && !p.placeholder) at = opts.findIndex(selectable);
+    if (at < 0 && !p.placeholder && !p.anchor) at = opts.findIndex(selectable);
     index = at;
     let longest = '';
     for (const o of opts) if (!o.hidden && o.label.length > longest.length) longest = o.label;
@@ -164,15 +165,15 @@ export function createUiSelect(host, props = {}) {
   field.addEventListener('blur', (e) => { if (pop && !pop.input && !pop.box.contains(e.relatedTarget)) close(false); });
 
   function open({ query = '' } = {}) {
-    if (!alive || pop || disabled || !field.isConnected || !opts.some((o) => !o.hidden)) return;
+    if (!alive || pop || disabled || !anchor().isConnected || !(p.anchor || opts.some((o) => !o.hidden))) return;
     nameFromLabel();
     const labelId = field.getAttribute('aria-labelledby') || undefined;
     const labelText = labelId ? undefined : (field.getAttribute('aria-label') || undefined);
     const id = `uis${++SEQ.n}`;
-    const search = wantsSearch();
+    const search = p.anchor ? true : wantsSearch();
     const ac = new AbortController();
     const list = el('div', 'ui-sel-list', { id: `${id}-list`, role: 'listbox', 'aria-labelledby': labelId, 'aria-label': labelText });
-    const box = el('div', `ui-sel-pop${search ? ' has-search' : ''}`, { id: `${id}-pop` });
+    const box = el('div', `ui-sel-pop${search ? ' has-search' : ''}${p.popCls ? ` ${p.popCls}` : ''}`, { id: `${id}-pop` });
     let input = null;
     if (search) {
       input = el('input', 'ui-sel-search-input', { type: 'text', spellcheck: 'false', autocomplete: 'off', role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': 'true', 'aria-controls': list.id,
@@ -181,7 +182,7 @@ export function createUiSelect(host, props = {}) {
     }
     box.append(list);
     pop = { box, list, input, id, rows: [], shown: [], act: -1, ac, frame: 0, rect: '', query: '', typed: '', timer: 0 };
-    const parent = field.closest('dialog[open]') ?? field.ownerDocument.body;
+    const parent = anchor().closest('dialog[open]') ?? field.ownerDocument.body;
     parent.append(box);
     box.addEventListener('mousedown', (e) => { if (e.target !== input) e.preventDefault(); });
     list.addEventListener('pointermove', (e) => {
@@ -197,7 +198,7 @@ export function createUiSelect(host, props = {}) {
       pop.query = query;
       input.addEventListener('input', (e) => { e.stopPropagation(); pop.query = input.value; renderList(); place(); });
       input.addEventListener('keydown', (e) => onKey(e, true));
-      input.addEventListener('blur', (e) => { if (pop?.input === input && e.relatedTarget !== field && !box.contains(e.relatedTarget)) queueMicrotask(() => { if (pop?.box === box) close(false); }); });
+      input.addEventListener('blur', (e) => { if (pop?.input === input && e.relatedTarget !== field && !anchor().contains(e.relatedTarget) && !box.contains(e.relatedTarget)) queueMicrotask(() => { if (pop?.box === box) close(false); }); });
     }
     renderList(index);
     field.setAttribute('aria-expanded', 'true');
@@ -206,13 +207,13 @@ export function createUiSelect(host, props = {}) {
     place();
     scrollToActive();
     const o = { signal: ac.signal, capture: true };
-    document.addEventListener('pointerdown', (e) => { if (!box.contains(e.target) && !field.contains(e.target)) close(true); }, o);
+    document.addEventListener('pointerdown', (e) => { if (!box.contains(e.target) && !field.contains(e.target) && !anchor().contains(e.target)) close(true); }, o);
     window.addEventListener('blur', () => close(false), { signal: ac.signal });
     window.addEventListener('resize', place, { signal: ac.signal });
     document.addEventListener('scroll', (e) => { if (!box.contains(e.target)) place(); }, o);
     const follow = () => {
       if (!pop || pop.box !== box) return;
-      if (!field.isConnected) { close(false); return; }
+      if (!anchor().isConnected) { close(false); return; }
       place();
       pop.frame = globalThis.requestAnimationFrame?.(follow) ?? 0;
     };
@@ -234,19 +235,21 @@ export function createUiSelect(host, props = {}) {
     field.removeAttribute('aria-controls');
     field.removeAttribute('aria-activedescendant');
     field.classList.remove('is-open');
-    if ((refocus || hadFocus) && field.isConnected) field.focus({ preventScroll: true });
+    p.onClose?.();
+    if ((refocus || hadFocus) && p.anchor) { if (anchor().isConnected) p.onRefocus?.(); } else if ((refocus || hadFocus) && field.isConnected) field.focus({ preventScroll: true });
   }
 
   function renderList(keepAt) {
     const { list, id } = pop;
-    const terms = queryTerms(pop.query);
+    const pred = p.filter ? p.filter(pop.query) : null;
+    const terms = pred ? [] : queryTerms(pop.query);
     const rows = [];
     const shown = [];
     const nodes = [];
     let group = '';
     opts.forEach((o, i) => {
       if (o.hidden) return;
-      if (terms.length && !matchesQuery(`${o.label} ${o.search}`, terms)) return;
+      if (pred ? !pred(o) : terms.length && !matchesQuery(`${o.label} ${o.search}`, terms)) return;
       if (o.group && o.group !== group) nodes.push(el('div', 'ui-sel-group', { role: 'presentation', text: o.group }));
       group = o.group;
       const on = i === index;
@@ -262,7 +265,7 @@ export function createUiSelect(host, props = {}) {
       shown.push(i);
       nodes.push(row);
     });
-    if (!shown.length) nodes.push(el('div', 'ui-sel-empty', { role: 'presentation', text: t('Keine Treffer') }));
+    if (!shown.length) nodes.push(el('div', 'ui-sel-empty', { role: 'presentation', text: p.emptyText?.(pop.query) ?? t('Keine Treffer') }));
     list.replaceChildren(...nodes);
     pop.rows = rows;
     pop.shown = shown;
@@ -299,11 +302,11 @@ export function createUiSelect(host, props = {}) {
   function place() {
     if (!pop) return;
     const { box, list } = pop;
-    const r = field.getBoundingClientRect();
+    const r = anchor().getBoundingClientRect();
     const sig = `${r.left}|${r.top}|${r.width}|${r.height}|${innerWidth}|${innerHeight}|${pop.shown.length}`;
     if (sig === pop.rect) return;
     pop.rect = sig;
-    box.style.minWidth = `${Math.ceil(r.width)}px`;
+    box.style.minWidth = `${Math.ceil(Math.max(r.width, p.popMinWidth ?? 0))}px`;
     list.style.maxHeight = '';
     const rowH = list.querySelector('.ui-sel-item')?.offsetHeight || ROW_H;
     const cap = MAX_ROWS * rowH;
@@ -322,6 +325,7 @@ export function createUiSelect(host, props = {}) {
 
   function pick(i) {
     if (!pop || i < 0 || !opts[i] || opts[i].disabled) return;
+    if (p.anchor) { const value = opts[i].value; close(true); p.onChange?.(value); return; }
     const changed = i !== index;
     close(true);
     if (!changed) return;
@@ -366,7 +370,12 @@ export function createUiSelect(host, props = {}) {
     if (k === 'PageDown') { stop(); let i = pop.act; for (let n = pageRows(); n > 0; n--) i = neighbour(i, 1); setActive(i); return; }
     if (k === 'PageUp') { stop(); let i = pop.act; for (let n = pageRows(); n > 0; n--) i = neighbour(i, -1); setActive(i); return; }
     if ((k === 'Home' || k === 'End') && (!inSearch || e.ctrlKey)) { stop(); setActive(edge(k === 'Home' ? -1 : 1)); return; }
-    if (k === 'Enter') { stop(); if (pop.act >= 0) pick(pop.act); return; }
+    if (k === 'Enter') {
+      stop();
+      if (pop.act >= 0) pick(pop.act);
+      else if (p.onSubmit && p.onSubmit(pop.query)) close(true);
+      return;
+    }
     if (inSearch) return;
     if (k === ' ' && !pop.typed) { stop(); if (pop.act >= 0) pick(pop.act); return; }
     if (k.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) { stop(); typeAhead(k); }

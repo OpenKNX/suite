@@ -26,7 +26,7 @@ import { COMPLETION_STATUS, PROJECT_TYPES } from '../core/project-info.js';
 import { setTip } from './tooltip.js';
 import { setImageSrc } from '../platform/api-client.js';
 import { scaleCover } from '../core/cover-scale.js';
-import { nextSchema, etsClassOf } from '../core/schema-caps.js';
+import { upgradeTarget, etsClassOf } from '../core/schema-caps.js';
 import { tagBars, schemaBadge, schemaOfNamespace, etsOfNamespace, allTags, keyOf } from './project-tags.js';
 import { viewStorage } from '../platform/view-storage.js';
 import { createToolbarFit } from './toolbar-fit.js';
@@ -103,7 +103,7 @@ export function createProjectHome(host, props) {
   const toolbar = el('div', 'cat-toolbar home-toolbar', {}, newBtn, importBtn, exportBtn, shareBtn, el('span', 'spacer'), tagBox, sortBox, searchHost, fileInput);
   [newBtn.dataset.fitPrio, importBtn.dataset.fitPrio, exportBtn.dataset.fitPrio, shareBtn.dataset.fitPrio] = ['3', '2', '1', '0'];
   const toolFit = createToolbarFit(toolbar);
-  const search = createSearchBox(searchHost, { fields: HOME_FIELDS, builder: false, named: false, onChange: (v, query) => { filter = query ?? compileQuery(v, HOME_FIELDS, HOME_OPTIONS); renderTiles(); } });
+  const search = createSearchBox(searchHost, { theme: 'startseite', fields: HOME_FIELDS, builder: false, named: false, onChange: (v, query) => { filter = query ?? compileQuery(v, HOME_FIELDS, HOME_OPTIONS); renderTiles(); } });
   const tiles = el('div', 'home-tiles', { role: 'listbox', 'aria-label': t('Projekte') });
   const empty = el('p', 'empty-hint home-empty');
   const archiveTiles = el('div', 'home-tiles home-archive-tiles', { role: 'listbox', 'aria-label': t('Archiv') });
@@ -179,7 +179,7 @@ export function createProjectHome(host, props) {
     if (p.onSnapshotCreate) item('content-save-outline', N_('Sicherung erstellen …'), () => p.onSnapshotCreate(id));
     if (p.onSnapshots) item('history', N_('Sicherungen …'), () => p.onSnapshots(id));
     const cur = p.projects.find((x) => x.id === id);
-    if (p.onUpgradeSchema && Number.isInteger(cur?.etsSchema) && nextSchema(cur.etsSchema) !== null && !cur.locked && !cur.archived) item('arrow-up-bold-circle-outline', N_('Schema anheben …'), () => p.onUpgradeSchema(id));
+    if (p.onUpgradeSchema && Number.isInteger(cur?.etsSchema) && upgradeTarget(cur.etsSchema) !== null && !cur.locked && !cur.archived) item('arrow-up-bold-circle-outline', N_('Schema anheben …'), () => p.onUpgradeSchema(id));
     if (p.onPassword) {
       if (p.projects.find((x) => x.id === id)?.encrypted) {
         item('lock-reset', N_('Passwort ändern …'), () => p.onPassword(id, 'change'));

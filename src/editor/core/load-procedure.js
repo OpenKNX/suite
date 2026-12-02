@@ -3,7 +3,7 @@ import { findMask, selectConfig, findProcedure } from './load-master.js';
 import { testMatches, initialValues } from '../../shared/core/logic.js';
 import { walkSteps, applyBaseAttrs } from '../../shared/core/load-steps.js';
 import { activeWhenIds, moduleOrder, cmpModuleOrder } from '../../shared/core/knxproj-write-helpers.js';
-import { TABLE_OF_INDEX, appliesSet, placeholderOf } from '../../shared/core/load-placeholders.js';
+import { TABLE_OF_INDEX, appliesSet, appliesToKinds, placeholderOf } from '../../shared/core/load-placeholders.js';
 import { openKnxMaker } from '../../shared/core/meta.js';
 
 export const PROCEDURE_SUBS = Object.freeze(['all', 'par', 'grp', 'par,grp', 'cfg', 'ap1']);
@@ -53,9 +53,9 @@ export function resolveProcedure(model, master, { type = 'Load', sub = 'all', ac
   if (style === 'ProductProcedure' && type === 'Load') {
     if (want === 'cfg' || want === 'ap1') return fail('noProcedure', { ...base, reason: 'productSub' });
     const own = all.filter((f) => f.merge === null);
-    if (all.length && !own.length) issues.push({ code: 'productWithoutPlainProcedure' });
-    const mine = own.length ? own : all;
-    if (!mine.length) return fail('noLoadProcedures', base);
+    if (!own.length) return fail('noLoadProcedures', { ...base, ...(all.length ? { reason: 'mergeOnly', merges: all.map((f) => f.merge) } : {}) });
+    const mine = own.slice(0, 1);
+    if (own.length > 1) issues.push({ code: 'productProceduresIgnored', count: own.length - 1 });
     let explicit = false;
     for (const f of mine) walkSteps(f.steps, (s) => { if (s.op !== 'choose' && appliesSet(s.AppliesTo, []) !== null) explicit = true; });
     if (PARTIAL.has(want) && !explicit) { subUsed = 'all'; fallback = { requested: sub, used: 'all', reason: 'noAppliesTo' }; }
@@ -209,12 +209,13 @@ function expand(steps, origin, ctx, out, inst = null) {
       continue;
     }
     if (!s.unknown) {
-      const set = appliesSet(s.AppliesTo, ctx.issues);
-      if (set && !ctx.K.some((k) => set.has(k))) continue;
+      if (!appliesToKinds(s.AppliesTo, ctx.K, ctx.issues)) continue;
     }
     if (s.op === 'Merge' && !s.unknown) {
       if (origin.kind !== 'master') { expandModuleMerge(s, origin, ctx, out); continue; }
-      const mine = ctx.frags.filter((f) => f.merge === s.MergeId);
+      const all = ctx.frags.filter((f) => f.merge === s.MergeId);
+      const mine = all.filter((f, i) => all.findIndex((g) => (g.program ?? 1) === (f.program ?? 1)) === i);
+      if (mine.length < all.length) ctx.issues.push({ code: 'mergeFragmentsIgnored', mergeId: s.MergeId, count: all.length - mine.length });
       ctx.merged.push({ mergeId: s.MergeId, fragments: mine.length });
       for (const f of mine) { ctx.used.add(f); expand(f.steps, { kind: 'merge', merge: s.MergeId, ...(f.program === 2 ? { program: 2 } : {}) }, ctx, out); }
       continue;

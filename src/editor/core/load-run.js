@@ -13,6 +13,7 @@ import { crc16Mcb, mcbFromProperty } from '../../shared/core/knxproj-loaded-imag
 import { lcConfigAppCode, lcConfigAppScratch, LC_APP_MARKS, LC_APP_LCMODE, LC_APP_CODE_ADDRESS } from '../../shared/core/lc-config-app.js';
 import { mappedTableSize, overlayParamBits } from '../../shared/core/load-overwrite.js';
 import { SYSTEM_B_OBJECT_INDEX } from '../../shared/core/load-writes.js';
+import { procedureSteps } from './procedure-log.js';
 
 export const RUN_TIMING = Object.freeze({ factor: 1, pollMs: 1000, lsmTimeoutMs: 30000, lsmReadDelayMs: 100, lsmStaleMs: 20000, lsmStaleFastMs: 200, lsmStaleFastUntilMs: 2000 });
 export const ETS_ERROR = Object.freeze({ readProtected: 0xc0042b07, writeProtected: 0xc0042b08, verifyFailed: 0xc0042b09, notAvailable: 0xc0042b28 });
@@ -510,10 +511,9 @@ export function planProcedure(steps, { image = null, tables = null, values = {},
     if (!table || !tablePlaceholder(tables, { kind, table })) return null;
     return segments.some((x) => x.kind === 'RelativeSegment' && x.lsm === idx && x.bytes) ? null : { kind, table };
   };
-  const limitOf = (s, n) => (s.tableLimit && Number.isInteger(s.Size) ? Math.min(n, s.Size) : n);
   const entries = steps.map((s0, index) => {
     const tph = productTable(s0);
-    let s = tph ? { ...s0, placeholder: tph, tableLimit: true } : s0;
+    let s = tph ? { ...s0, placeholder: tph } : s0;
     const e = { index, step: s, op: s.op, skip: null, data: null, size: null, expected: null, mask: null, auto: null, runs: null };
     const ph = s.placeholder;
     if (s.skipIf?.kind === 'filterTableUse' && filterUse !== null && filterUse === s.skipIf.equals) { e.skip = 'filterTableUse'; return e; }
@@ -537,7 +537,7 @@ export function planProcedure(steps, { image = null, tables = null, values = {},
         break;
       }
       case 'RelSegment': {
-        if (ph?.kind === 'tableSize') e.size = limitOf(s, needValue(index, s.op, 'tableSize', tablePlaceholder(tables, ph)?.size ?? null));
+        if (ph?.kind === 'tableSize') e.size = needValue(index, s.op, 'tableSize', tablePlaceholder(tables, ph)?.size ?? null);
         else e.size = s.Size;
         break;
       }
@@ -590,7 +590,10 @@ export function planProcedure(steps, { image = null, tables = null, values = {},
         } else if (ph?.kind === 'tableData') {
           const d = tablePlaceholder(tables, ph)?.data;
           e.data = needValue(index, s.op, 'tableData', d ?? null).subarray(offset);
-          e.data = e.data.subarray(0, limitOf(s, e.data.length));
+          if (tph) {
+            const range = fillRangeBefore(steps, index);
+            if (range) e.masked = { offset, active: null, range: { ...range, to: Number.MAX_SAFE_INTEGER } };
+          }
         } else if (s.InlineData !== undefined) {
           e.data = trimInline(inline(s, index), s, index);
         } else if (s.Size === 0) {
@@ -799,8 +802,26 @@ function workState(c) {
   return { done, total: k.total };
 }
 
+const NO_BUS_OPS = new Set(['Connect', 'Disconnect', 'Delay', 'SetControlVariable', 'MapError', 'ProgressText', 'DeclarePropDesc', 'ClearCachedObjectTypes', 'Merge']);
+export const stepNeedsConnection = (op) => !NO_BUS_OPS.has(op);
+function connectionGap(session, c) {
+  const conn = session.conn ?? {};
+  if (session.canReconnect?.() === true) return null;
+  if (!conn.opened && !conn.closed) return 'never';
+  if (conn.closed && conn.closedBy !== 'device' && !c.restarted) return 'closed';
+  return null;
+}
+
+function reportProcedure(c, emit, phase) {
+  const entries = c.plan.entries;
+  const changed = phase === 'plan' || phase === 'prefer' || phase === 'full' ? entries : entries.filter((e) => (e.skip ?? null) !== (c.shownSkip?.get(e.index) ?? null));
+  c.shownSkip = new Map(entries.map((e) => [e.index, e.skip ?? null]));
+  if (!changed.length) return;
+  emit({ kind: 'procedure', phase, steps: procedureSteps(changed) });
+}
+
 export async function runProcedure(steps, session, options = {}) {
-  const { image = null, tables = null, values = {}, secure = false, signal = null, progress = () => {}, expect = {}, wayApdu = null, differential = true, verifyMode = 'auto', authorize = 'auto', beforeConnect = null, m112ControlLength = null, lsmVia = 'auto', sleep = defaultSleep, part = null, readDiff = false, loadedImage = null, prefer = null } = options;
+  const { image = null, tables = null, values = {}, secure = false, signal = null, progress = () => {}, expect = {}, wayApdu = null, differential = true, verifyMode = 'auto', authorize = 'auto', beforeConnect = null, m112ControlLength = null, lsmVia = 'auto', sleep = defaultSleep, part = null, readDiff = false, loadedImage = null, prefer = null, toFull = null, tablePolicy = null } = options;
   const T = { ...RUN_TIMING, ...(options.timing ?? {}) };
   const propertyTypes = expect.propertyTypes ?? null;
   const sec = expect.secure ? options.secureRun ?? null : null;
@@ -809,16 +830,18 @@ export async function runProcedure(steps, session, options = {}) {
   const identity = expect.identityPlaces ? { places: expect.identityPlaces } : null;
   const plan = planProcedure(steps, { image, tables, values, secure, secureConnection: !!sec, part, propertyTypes, identity });
   const planArgs = { image, tables, values, secure, secureConnection: !!sec, part, propertyTypes, identity };
+  const planned = plan.entries.map((x) => x.step);
   const expectMask = maskNumber(expect.mask);
   const wait = (ms) => sleep(Math.max(0, Math.round(ms * T.factor)), c.signal);
   const c = {
-    session, T, wait, signal, plan, tables, beforeConnect: typeof beforeConnect === 'function' ? beforeConnect : null, assocFormat: null, assocAsked: false, values, m112ControlLength, lsmVia, verifyAuto: verifyMode !== false, memExt: expect.memoryExt === true, part, readDiff: readDiff === true, loadedImage, prefer, planArgs, preferState: null, work: null, workBase: 0, workRatio: 0, inner: 0, family: null, mask: null, way: null,
+    session, T, wait, signal, plan, tables, beforeConnect: typeof beforeConnect === 'function' ? beforeConnect : null, assocFormat: null, assocAsked: false, values, m112ControlLength, lsmVia, verifyAuto: verifyMode !== false, memExt: expect.memoryExt === true, part, readDiff: readDiff === true, loadedImage, prefer, toFull: part && !prefer && typeof toFull === 'function' ? toFull : null, tableSkip: new Set(tablePolicy?.skipUnchanged ?? []), tableDelta: [...(tablePolicy?.delta ?? [])], toFullDone: false, fullRewritten: new Set(), planArgs, preferState: null, work: null, workBase: 0, workRatio: 0, inner: 0, family: null, mask: null, way: null,
     vars: { EnableSegmentWrite: plan.autoSegmentWrite },
-    located: new Map(), objCache: newObjectCache(), preLocated: false, extDesc: new Map(), pdtCache: new Map(), propTypes: propertyTypes, propExt: expect.propertyExt === true, errorMap: [], diffObjects: new Set(), saved: new Map(), mcbBefore: new Map(), mcbPre: new Map(), mcbStamp: new Map(), koBase: new Map(), koRewritten: new Set(), koObjects: koDiffObjects(steps, !!prefer), koForeign: koForeignObjects(steps, !!prefer), baseSame: new Map(), fillObjects: new Set(), written: new Map(), touched: new Set(),
+    located: new Map(), objCache: newObjectCache(), preLocated: false, extDesc: new Map(), pdtCache: new Map(), propTypes: propertyTypes, propExt: expect.propertyExt === true, errorMap: [], diffObjects: new Set(), saved: new Map(), mcbBefore: new Map(), mcbPre: new Map(), mcbStamp: new Map(), koBase: new Map(), koRewritten: new Set(), koObjects: koDiffObjects(planned, tablePolicy?.delta), stampObjects: stampDiffObjects(planned, !!prefer), baseSame: new Map(), fillObjects: new Set(), written: new Map(), touched: new Set(), preStamp: new Map(), allocMode: new Map(), unchanged: new Set(), unchangedRewritten: new Set(),
     sec, apduRetryPossible: options.apduRetryPossible !== false, deviceApdu: options.deviceApdu ?? null, apduDevice: null, apduAssumed: null, images: [], ignored: [], issues: [...plan.issues], bytes: 0, wrote: false, unloaded: false, lsmSeen: new Map(), completedLsm: new Set(), restarted: false, executed: 0, skipped: 0, current: null,
   };
   const emit = (e) => { try { progress({ ...e, count: plan.entries.length, bytes: { done: c.bytes, total: plan.plannedBytes }, work: workState(c) }); } catch { } };
   c.handlerOpts = { expect, expectMask, wayApdu, differential, verifyMode, authorize, m112ControlLength, emit };
+  reportProcedure(c, emit, 'plan');
   try {
     if (expectMask !== null) familyChecks(c, expectMask, expect);
     if (expect.securityCheck === true && !sec && !plan.entries.every((x) => x.skip)) await verifySecurityMode(c);
@@ -829,6 +852,7 @@ export async function runProcedure(steps, session, options = {}) {
 
   const result = (extra = {}) => ({
     ...(c.restartPending ? { restartPending: c.restartPending } : {}),
+    ...(c.toFullDone ? { partialToFull: true } : {}),
     ok: !extra.aborted, aborted: false, unloaded: c.unloaded, wrote: c.wrote, steps: c.executed, skipped: c.skipped, bytes: c.bytes, mask: c.mask, family: c.family, restarted: c.restarted, linkLost: c.linkLost === true, downloadCounter: c.downloadCounter ?? null, serial: c.serial ?? null, assocFormat: c.assocFormat,
     apdu: { way: normalizeApdu(wayApdu), device: c.apduDevice ?? null, used: session.maxApdu?.() ?? null },
     connected: session.conn.opened && !session.isClosed(), images: c.images, ignored: c.ignored, issues: c.issues, ...extra,
@@ -836,7 +860,7 @@ export async function runProcedure(steps, session, options = {}) {
 
   for (let k = 0; k < plan.entries.length; k++) {
     const entry = plan.entries[k];
-    if (signal?.aborted) return abortResult(c, result);
+    if (signal?.aborted && plan.entries.slice(k).some((x) => !x.skip && !NO_DEVICE_OPS.has(x.op))) return abortResult(c, result);
     c.current = entry;
     c.inner = 0;
     if (entry.skip) {
@@ -845,6 +869,20 @@ export async function runProcedure(steps, session, options = {}) {
       continue;
     }
     emit({ kind: 'step', index: entry.index, op: entry.op, state: 'start' });
+    if (stepNeedsConnection(entry.op)) {
+      const gap = connectionGap(session, c);
+      if (gap) {
+        c.issues.push({ code: 'implicitConnect', index: entry.index, op: entry.op });
+        try { await HANDLERS.Connect(c, { index: entry.index, op: 'Connect', step: { op: 'Connect', origin: { kind: 'inserted' } } }, c.handlerOpts); } catch (raw) {
+          const err = withApduUnknown(c, wrapError(raw));
+          if (err?.name === 'AbortError') return abortResult(c, result, true);
+          Object.assign(err, { stepIndex: entry.index, op: 'Connect', implicit: true, wrote: c.wrote, unloaded: c.unloaded, deviceUnloaded: c.unloaded && deviceIsUnloaded(c), lsmUnloaded: lsmUnloadedOf(c), restarted: c.restarted === true, issues: c.issues });
+          throw err;
+        }
+        reportProcedure(c, emit, c.swapped ? c.swapPhase ?? 'prefer' : 'connect');
+        if (c.swapped) { c.swapped = false; k = plan.entries.findIndex((x) => x.op === 'Connect'); continue; }
+      }
+    }
     if (!c.preLocated && FIRST_WRITE_OPS.has(entry.op)) {
       c.preLocated = true;
       let needing = entry;
@@ -870,11 +908,13 @@ export async function runProcedure(steps, session, options = {}) {
     } catch (raw) {
       const err = withApduUnknown(c, wrapError(raw));
       if (err?.name === 'AbortError') return abortResult(c, result, true);
-      const handled = handleStepError(c, entry, err);
+      const at = err?.judgedAt ?? null;
+      const handled = at ? err : handleStepError(c, entry, err);
       if (handled !== true) {
         await cleanupAfterError(c, handled);
-        handled.stepIndex = entry.index;
-        handled.op = entry.op;
+        handled.stepIndex = at?.index ?? entry.index;
+        handled.op = at?.op ?? entry.op;
+        delete handled.judgedAt;
         handled.wrote = c.wrote;
         handled.unloaded = c.unloaded;
         handled.deviceUnloaded = c.unloaded && deviceIsUnloaded(c);
@@ -884,6 +924,7 @@ export async function runProcedure(steps, session, options = {}) {
         throw handled;
       }
     }
+    if (entry.op === 'Connect') reportProcedure(c, emit, c.swapped ? c.swapPhase ?? 'prefer' : 'connect');
     if (c.swapped) { c.swapped = false; k = Math.max(k, plan.entries.findIndex((x) => x.op === 'Connect')); }
     c.executed++;
     c.workBase += workOf(c).weight[Math.min(entry.index, workOf(c).weight.length - 1)];
@@ -902,8 +943,8 @@ function restartLostToSecuredTunnel(c, e, err) {
   return true;
 }
 
-function handleStepError(c, entry, err) {
-  const j = judgeStepError(entry, err, c.errorMap);
+function handleStepError(c, entry, err, errorMap = c.errorMap) {
+  const j = judgeStepError(entry, err, errorMap);
   if (j.by === 'onError') { c.ignored.push({ index: entry.index, op: entry.op, code: err.code, by: 'onError' }); return true; }
   if (j.by === 'mapError') { c.ignored.push({ index: entry.index, op: entry.op, code: err.code, by: 'mapError', mapped: j.mapped }); return true; }
   return decorateStepError(err, j);
@@ -1151,7 +1192,7 @@ async function lsmEvent(c, lsm, record, wanted) {
 
 function splitSpace(address, length, space, wide = false) {
   const end = address + length;
-  if (wide && space !== 'user') {
+  if (wide) {
     if (end > MEMORY_EXT_END || address < 0) fail('addressRange', { address, size: length });
     return [{ space: 'mem', address, from: 0, to: length }];
   }
@@ -1234,9 +1275,9 @@ async function writeBytes(c, entry, address, data, { verify, space, emit, total 
 }
 
 function shortMemoryRetry(c, space, err) {
-  if (space !== 'mem' || c.memShort || c.signal?.aborted) return false;
+  if ((space !== 'mem' && space !== 'user') || c.memShort || c.signal?.aborted) return false;
   if (!(err instanceof ProgModeError) || (err.code !== 'noReply' && err.code !== 'closed')) return false;
-  if (c.session.limits().write.mem <= MEMORY_SERVICE_LIMIT) return false;
+  if (c.session.limits().write[space] <= (space === 'user' ? MEMORY_SERVICE_LIMIT - 1 : MEMORY_SERVICE_LIMIT)) return false;
   return !c.session.isClosed() || c.session.canReconnect?.() === true;
 }
 
@@ -1363,33 +1404,43 @@ const deviceUsedAfter = (c, e) => c.plan.entries.some((x) => x.index > (e?.index
 
 const ASSOC_PID = 23;
 const ASSOC_PDT_FORMAT = Object.freeze({ 0x12: 0, 0x14: 1 });
+const ASSOC_OBJECT = () => indexOfType('systemB', 2) ?? 2;
+const writesAssoc = (entries) => entries.some((e) => !e.skip && e.step.placeholder?.table === 'association');
+async function assocDescOf(c) {
+  if (c.assocDesc !== undefined) return c.assocDesc;
+  let desc = null;
+  try { desc = await c.session.propDescription(ASSOC_PID, ASSOC_OBJECT()); } catch (err) {
+    if (c.session.isClosed() || !(err instanceof ProgModeError) || err.code !== 'noReply') throw err;
+  }
+  c.assocDesc = desc;
+  return desc;
+}
+function judgeAssocFormat(desc, tables) {
+  const object = ASSOC_OBJECT();
+  if (!desc) return { problem: { code: 'assocFormatUnknown', params: { object, pid: ASSOC_PID } } };
+  const format = ASSOC_PDT_FORMAT[desc.pdt];
+  if (format === undefined) return { problem: { code: 'assocFormatUnsupported', params: { object, pid: ASSOC_PID, pdt: desc.pdt } } };
+  const alt = tables?.associationFormats?.[format];
+  if (!alt) return { problem: { code: 'assocFormatRange', params: { format } } };
+  return { format, alt };
+}
 async function chooseAssocFormat(c) {
   if (c.assocAsked) return;
   c.assocAsked = true;
-  const writes = c.plan.entries.some((e) => !e.skip && e.step.placeholder?.table === 'association');
-  const object = indexOfType('systemB', 2) ?? 2;
-  const problem = (code, params) => {
-    if (writes) fail(code, params);
-    c.issues.push({ code, ...params });
-  };
-  let desc = null;
-  try { desc = await c.session.propDescription(ASSOC_PID, object); } catch (err) {
-    if (c.session.isClosed() || !(err instanceof ProgModeError) || err.code !== 'noReply') throw err;
+  const j = judgeAssocFormat(await assocDescOf(c), c.tables);
+  if (j.problem) {
+    if (writesAssoc(c.plan.entries)) fail(j.problem.code, j.problem.params);
+    c.issues.push({ code: j.problem.code, ...j.problem.params });
+    return;
   }
-  if (!desc) return problem('assocFormatUnknown', { object, pid: ASSOC_PID });
-  const format = ASSOC_PDT_FORMAT[desc.pdt];
-  if (format === undefined) return problem('assocFormatUnsupported', { object, pid: ASSOC_PID, pdt: desc.pdt });
-  const alt = c.tables.associationFormats[format];
-  if (!alt) return problem('assocFormatRange', { format });
+  const { format, alt } = j;
   c.assocFormat = format;
   for (const e of c.plan.entries) {
     const ph = e.step.placeholder;
     if (e.skip || ph?.table !== 'association') continue;
-    const limit = (n) => (e.step.tableLimit && Number.isInteger(e.step.Size) ? Math.min(n, e.step.Size) : n);
-    if (e.op === 'RelSegment' && ph.kind === 'tableSize') e.size = limit(alt.size);
+    if (e.op === 'RelSegment' && ph.kind === 'tableSize') e.size = alt.size;
     else if (e.op === 'WriteRelMem' && ph.kind === 'tableData') {
-      const rest = alt.bytes.subarray(e.step.Offset ?? 0);
-      const data = rest.subarray(0, limit(rest.length));
+      const data = alt.bytes.subarray(e.step.Offset ?? 0);
       c.plan.plannedBytes += data.length - e.data.length;
       e.data = data;
       c.work = null;
@@ -1593,8 +1644,17 @@ async function loadImagePropAll(c, e) {
   const object = indexOf(c, e);
   if (s.PropId === PID.mcb) {
     const mcb = await readMcbStep(c, s, object);
-    if (!mcb) { c.issues.push({ code: 'noMcb', index: e.index, object }); return; }
     const w = c.written.get(object);
+    if (w && c.unchanged.has(object) && !c.unchangedRewritten.has(object)) {
+      const expected = crc16Mcb(w.data);
+      if (!(mcb && mcb.length === 1 && mcb[0].size === w.data.length && mcb[0].crc === expected)) {
+        c.unchangedRewritten.add(object);
+        c.issues.push({ code: 'unchangedRewrite', index: e.index, object, expected, found: mcb ? mcb.map((x) => x.crc) : null });
+        await rewriteObject(c, object, { whole: true });
+        return loadImagePropAll(c, e);
+      }
+    }
+    if (!mcb) { c.issues.push({ code: 'noMcb', index: e.index, object }); return; }
     const rec1 = { object, pid: s.PropId, mcb, bytes: Uint8Array.from(mcb.flatMap((x) => [...u32(x.size), x.ctl, x.access, ...u16(x.crc)])) };
     const wider = w && mcb.length === 1 && mcb[0].size > Math.max(c.allocSize?.get(object) ?? 0, w.data.length);
     if (w) {
@@ -1608,13 +1668,27 @@ async function loadImagePropAll(c, e) {
       rec1.crcExpected = crc16Mcb(w.data);
       rec1.crcOk = mcb.length === 1 && mcb[0].size === w.data.length && mcb[0].crc === rec1.crcExpected;
       if (!rec1.crcOk && mcb.length > 1) rec1.crcOk = true;
+      const exactMcb = mcb.length === 1 && mcb[0].size === w.data.length && (mcb[0].ctl & 1) === 0;
+      if (!rec1.crcOk && c.unchangedRewritten.has(object) && exactMcb) {
+        c.issues.push({ code: 'crcMismatch', index: e.index, object, expected: rec1.crcExpected, found: mcb[0].crc });
+        c.unloaded = true;
+        fail('crcMismatch', { object, expected: rec1.crcExpected, found: mcb[0].crc });
+      }
       if (!rec1.crcOk && c.diffObjects.has(object) && c.koObjects.has(object) && !c.koRewritten.has(object)) {
         c.issues.push({ code: 'openknxKoRewrite', index: e.index, object, expected: rec1.crcExpected, found: mcb[0]?.crc ?? null });
         await rewriteKoTable(c, object);
         return loadImagePropAll(c, e);
       }
+      const exactFull = c.toFullDone && mcb.length === 1 && mcb[0].size === w.data.length && (mcb[0].ctl & 1) === 0;
+      if (!rec1.crcOk && exactFull && !c.fullRewritten.has(object)) {
+        c.fullRewritten.add(object);
+        c.issues.push({ code: 'partialToFullRewrite', index: e.index, object, expected: rec1.crcExpected, found: mcb[0].crc });
+        await rewriteObject(c, object, { whole: true });
+        return loadImagePropAll(c, e);
+      }
       if (!rec1.crcOk) c.issues.push({ code: 'crcMismatch', index: e.index, object, expected: rec1.crcExpected, found: mcb[0]?.crc ?? null });
-      const checkable = !c.koRewritten.has(object) || !c.koForeign.has(object) || (mcb.length === 1 && mcb[0].size === w.data.length && (mcb[0].ctl & 1) === 0);
+      if (!rec1.crcOk && exactFull) { c.unloaded = true; fail('crcMismatch', { object, expected: rec1.crcExpected, found: mcb[0].crc }); }
+      const checkable = !c.koRewritten.has(object) || exactMcb;
       if (!rec1.crcOk && c.diffObjects.has(object) && checkable) { c.unloaded = true; fail('crcMismatch', { object, expected: rec1.crcExpected, found: mcb[0]?.crc ?? null }); }
     }
     c.images.push(rec1);
@@ -1839,6 +1913,7 @@ async function afterConnect(c, o) {
     if (c.family === 'm112') await preferCheck(c);
     if (c.family === 'systemB' || c.family === 'm112') await preferStamp(c);
     if (c.family === 'systemB') await partialImageStamp(c);
+    if (c.family === 'systemB') await switchPartialToFull(c);
   } else {
     await memoryChecks();
     await checkManufacturer();
@@ -1911,6 +1986,7 @@ const HANDLERS = {
     await lsmEvent(c, lsm, rec(EV.alc, 0x0b, ...u32(e.size), s.Mode ?? 0, s.Fill ?? 0), [LSM.loading]);
     for (const k of fillKeys(c, e)) { if ((s.Mode ?? 0) === 1) c.fillObjects.add(k); else c.fillObjects.delete(k); }
     (c.allocSize ??= new Map()).set(lsm, e.size);
+    c.allocMode.set(lsm, s.Mode ?? 0);
   },
   async TaskSegment(c, e, o) {
     const lsm = lsmKey(c, e);
@@ -1971,6 +2047,13 @@ const HANDLERS = {
     const offset = s.Offset ?? 0;
     const before = c.mcbBefore.get(object);
     const filled = c.fillObjects.has(String(object)) || c.fillObjects.has(objectKey(s));
+    if (e.whole === true) {
+      noteLoadWay(c, e, object, 'full', { reason: 'rewrite', alloc: c.allocSize?.get(object) ?? null });
+      c.unloaded = true;
+      await writeData(c, e, base + offset, e.data, { verify: verifyOf(c, s), space: null, emit: o.emit });
+      c.written.set(object, { offset, data: e.data });
+      return;
+    }
     if (e.preDiff === true) {
       c.unloaded = true;
       await writeData(c, e, base + offset, e.data, { verify: verifyOf(c, s), space: null, emit: o.emit, noDiff: true });
@@ -1980,22 +2063,51 @@ const HANDLERS = {
       if (objectKnownWhole(c, e, filled)) c.diffObjects.add(object);
       return;
     }
+    if (unchangedObject(c, e, o, object, base, filled, offset)) {
+      c.written.set(object, { offset, data: e.data });
+      c.unchanged.add(object);
+      c.skipped++;
+      c.issues.push({ code: 'objectUnchanged', index: e.index, object, size: e.data.length });
+      noteLoadWay(c, e, object, 'skip', { reason: 'unchanged' });
+      return;
+    }
     const why1 = {};
     const may = mayDifferential(o, c, s, object);
     let known = !filled && c.part && offset === 0 && before && before.state === LSM.loaded && may ? knownDiff(c, object, before, e, why1) : null;
     let koTable = false;
-    if (!known && !filled && c.part && offset === 0 && s.placeholder?.kind === 'tableData' && s.placeholder.table === 'groupObject' && c.koObjects.has(object) && c.mcbStamp.has(object) && !c.koRewritten.has(object)) {
+    let stampDiff = false;
+    if (!known && !filled && c.part && offset === 0 && o.differential === true && s.dataFrom === 'image' && s.placeholder === undefined && c.stampObjects.has(object)) {
+      why1.stamp = true;
+      const stamp = c.mcbStamp.get(object);
       const was = c.koBase.get(object);
-      if (!Number.isInteger(was) || was === 0 || was !== base) c.issues.push({ code: 'openknxKoMoved', object, before: Number.isInteger(was) ? was : null, after: base });
+      if (!stamp) why1.reason = 'noMcb';
+      else if (!Number.isInteger(was) || was === 0 || was !== base) {
+        why1.reason = Number.isInteger(was) && was !== 0 ? 'baseMoved' : 'noBase';
+        c.issues.push({ code: 'stampMoved', object, before: Number.isInteger(was) ? was : null, after: base });
+      } else if (!stamp.entries.length || stamp.entries.some((x) => (x.ctl & 1) !== 0)) why1.reason = 'crcNotValid';
+      else {
+        known = knownDiff(c, object, stamp, e, why1);
+        stampDiff = !!known;
+      }
+      if (!known) c.issues.push({ code: 'stampFull', object, reason: why1.reason ?? 'stampMismatch' });
+    }
+    if (!known && !filled && c.part && offset === 0 && s.placeholder?.kind === 'tableData' && c.koObjects.has(object) && c.mcbStamp.has(object) && !c.koRewritten.has(object) && (object === 3 || (c.allocMode.get(object) === 0 && mcbFollows(c, e, object)))) {
+      const was = c.koBase.get(object);
+      why1.stamp = true;
+      if (!Number.isInteger(was) || was === 0 || was !== base) { why1.reason = Number.isInteger(was) && was !== 0 ? 'baseMoved' : 'noBase'; c.issues.push({ code: 'openknxKoMoved', object, before: Number.isInteger(was) ? was : null, after: base }); }
       else {
         const why = {};
-        if (c.koForeign.has(object) && !foreignStampOk(c, object, c.mcbStamp.get(object), e.data.length)) why.reason = 'crcNotVerifiable';
-        else known = knownDiff(c, object, c.mcbStamp.get(object), e, why);
+        known = knownDiff(c, object, c.mcbStamp.get(object), e, why);
+        if (known && !koStampOk(c, object, c.mcbStamp.get(object), e.data.length)) { known = null; why.reason = 'crcNotVerifiable'; }
         koTable = !!known;
         if (known) c.issues.push({ code: 'openknxKoDiff', object });
-        else c.issues.push({ code: 'openknxKoFull', object, reason: why.reason ?? 'stampMismatch' });
+        else { why1.reason = why.reason ?? 'stampMismatch'; c.issues.push({ code: 'openknxKoFull', object, reason: why1.reason }); }
       }
-    } else if (!known && !filled && c.part && offset === 0 && s.placeholder?.kind === 'tableData' && s.placeholder.table === 'groupObject' && c.koObjects.has(object) && !c.mcbStamp.has(object) && !c.koRewritten.has(object)) {
+    } else if (!known && !filled && c.part && offset === 0 && s.placeholder?.kind === 'tableData' && (object === 1 || object === 2) && c.koObjects.has(object) && c.mcbStamp.has(object) && !c.koRewritten.has(object)) {
+      why1.stamp = true; why1.reason = mcbFollows(c, e, object) ? 'noAllocKeep' : 'noMcbAfter';
+      c.issues.push({ code: 'openknxKoFull', object, reason: why1.reason });
+    } else if (!known && !filled && c.part && offset === 0 && s.placeholder?.kind === 'tableData' && c.koObjects.has(object) && !c.mcbStamp.has(object) && !c.koRewritten.has(object)) {
+      why1.stamp = true; why1.reason = 'noMcb';
       c.issues.push({ code: 'openknxKoFull', object, reason: 'noMcb' });
     }
     if (known) {
@@ -2003,9 +2115,10 @@ const HANDLERS = {
       const d = await writeKnownDiff(c, e, base, known.spans, o);
       c.written.set(object, { offset, data: e.data });
       c.issues.push({ code: 'loadedImageDiff', index: e.index, object, size: e.data.length, written: d });
-      noteLoadWay(c, e, object, 'diff', { spans: known.spans.length, written: d, exact: known.exact ? 'yes' : 'no', table: koTable ? 'yes' : null });
+      noteLoadWay(c, e, object, 'diff', { spans: known.spans.length, written: d, exact: known.exact ? 'yes' : 'no', table: koTable ? 'yes' : null, ...(stampDiff ? { stamp: 'yes' } : {}) });
       const size = c.allocSize?.get(object) ?? e.data.length;
-      if (known.exact && (koTable || (size === e.data.length && before.entries.length === 1 && before.entries[0].size === e.data.length))) c.diffObjects.add(object);
+      const ref = stampDiff ? c.mcbStamp.get(object) : before;
+      if (known.exact && (koTable || (size === e.data.length && ref.entries.length === 1 && ref.entries[0].size === e.data.length))) c.diffObjects.add(object);
       if (!known.exact) (c.partialOnly ??= new Set()).add(object); else c.partialOnly?.delete(object);
       return;
     }
@@ -2029,7 +2142,7 @@ const HANDLERS = {
       (c.partialOnly ??= new Set()).add(object);
       return;
     }
-    noteLoadWay(c, e, object, 'full', { reason, alloc: c.allocSize?.get(object) ?? null, ko: s.placeholder?.kind === 'tableData' && s.placeholder.table === 'groupObject' ? 'yes' : null });
+    noteLoadWay(c, e, object, 'full', { reason, alloc: c.allocSize?.get(object) ?? null, ko: s.placeholder?.kind === 'tableData' && (s.placeholder.table === 'groupObject' || c.koObjects.has(object)) ? 'yes' : null });
     c.unloaded = true;
     await writeData(c, e, base + offset, e.data, { verify: verifyOf(c, s), space: null, emit: o.emit });
     c.written.set(object, { offset, data: e.data });
@@ -2440,16 +2553,93 @@ async function partialImageStamp(c) {
     if (t?.index === undefined && t?.lsm === undefined) continue;
     const object = indexOf(c, e);
     if (c.mcbPre.has(object)) continue;
+    if ((object === 1 || object === 2) && !c.tableSkip.has(object) && !c.tableDelta.includes(object)) continue;
     try {
       const mcb = await readMcbStep(c, s, object);
       if (mcb) c.mcbPre.set(object, { entries: mcb, start: s.StartElement ?? 1 });
-      if (mcb && c.koObjects.has(object) && (s.StartElement ?? 1) === 1) {
+      if (mcb && !c.unloaded && !c.wrote && !c.preStamp.has(object) && (s.StartElement ?? 1) === 1) c.preStamp.set(object, { entries: mcb });
+      const table = c.plan.entries.some((x) => !x.skip && x.op === 'WriteRelMem' && x.step.placeholder?.kind === 'tableData' && (x.step.object?.index ?? x.step.ObjIdx) === object);
+      const allowed = (object !== 1 && object !== 2) || c.tableSkip.has(object);
+      if (mcb && table && allowed && !c.unloaded && !c.wrote && !c.koBase.has(object) && !c.koObjects.has(object) && (s.StartElement ?? 1) === 1) await readBaseBefore(c, object);
+      if (mcb && (c.koObjects.has(object) || c.stampObjects.has(object)) && (s.StartElement ?? 1) === 1) {
         c.mcbStamp.set(object, { entries: mcb, state: LSM.loaded });
-        let b = null;
-        try { b = await c.session.readProp(PID.base, object); } catch (err) { if (c.session.isClosed() || !(err instanceof ProgModeError && err.code === 'noReply')) throw err; }
-        c.koBase.set(object, b && b.length >= 2 ? b.reduce((n, x) => n * 256 + x, 0) : null);
+        await readBaseBefore(c, object);
       }
     } catch (err) { if (c.session.isClosed() || !(err instanceof ProgModeError && err.code === 'noReply')) throw err; }
+  }
+}
+function unchangedObject(c, e, o, object, base, filled, offset) {
+  if (!c.part || filled || offset !== 0 || o.differential !== true || !e.data?.length || c.unchangedRewritten.has(object)) return false;
+  if ((object === 1 || object === 2) && !c.tableSkip.has(object)) return false;
+  if (!mcbFollows(c, e, object)) return false;
+  const pre = c.preStamp.get(object);
+  const one = pre?.entries?.length === 1 ? pre.entries[0] : null;
+  if (!one || (one.ctl & 1) !== 0 || one.size !== e.data.length) return false;
+  if (c.allocMode.get(object) !== 0) return false;
+  if (e.step.placeholder?.kind === 'tableData') {
+    const was = c.koBase.get(object);
+    if (!Number.isInteger(was) || was === 0 || was !== base) return false;
+  }
+  return one.crc === crc16Mcb(e.data);
+}
+function mcbFollows(c, e, object) {
+  return c.plan.entries.some((x) => !x.skip && x.index > e.index && x.op === 'LoadImageProp' && x.step.PropId === PID.mcb && !x.locate && !x.search && (x.step.object?.index ?? x.step.ObjIdx) === object);
+}
+async function readBaseBefore(c, object) {
+  let b = null;
+  try { b = await c.session.readProp(PID.base, object); } catch (err) { if (c.session.isClosed() || !(err instanceof ProgModeError && err.code === 'noReply')) throw err; }
+  c.koBase.set(object, b && b.length >= 2 ? b.reduce((n, x) => n * 256 + x, 0) : null);
+}
+async function switchPartialToFull(c) {
+  if (c.toFullChecked) return;
+  c.toFullChecked = true;
+  if (!c.part || !c.toFull || c.toFullDone || c.prefer || !c.loadedImage || c.wrote || c.unloaded) return;
+  let hit = null;
+  for (const [object, stamp] of c.mcbStamp) {
+    if (object === 1 || object === 2) continue;
+    if (!stamp.entries?.length || stamp.entries.some((x) => (x.ctl & 1) !== 0)) continue;
+    const w = c.plan.entries.find((x) => !x.skip && x.op === 'WriteRelMem' && (x.step.Offset ?? 0) === 0 && x.data && (x.step.object?.index ?? x.step.ObjIdx) === object);
+    const why = {};
+    knownDiff(c, object, stamp, w ?? { data: new Uint8Array(0) }, why);
+    if (why.reason === 'stampMismatch') { hit = object; break; }
+  }
+  if (hit === null) return;
+  let alt;
+  let args;
+  try {
+    const full = c.toFull();
+    if (!full?.steps?.length) throw new Error('noSteps');
+    args = { ...c.planArgs, image: full.image ?? null, tables: full.tables ?? null, values: full.values ?? {}, part: full.part ?? null };
+    alt = planProcedure(c.sec ? withRealSecureSteps(full.steps, c.sec, fail) : full.steps, args);
+    familyChecks({ ...c, plan: alt }, c.mask, c.handlerOpts.expect);
+  } catch (err) {
+    c.issues.push({ code: 'partialToFullUnavailable', object: hit, reason: err?.code ?? 'plan' });
+    return;
+  }
+  c.issues.push({ code: 'partialToFull', object: hit, reason: 'stampMismatch' });
+  if (args.tables?.associationFormats && writesAssoc(alt.entries)) {
+    const j = judgeAssocFormat(await assocDescOf(c), args.tables);
+    if (j.problem) fail(j.problem.code, j.problem.params);
+  }
+  const seen = new Set(c.issues.map((i) => JSON.stringify(i)));
+  for (const i of alt.issues ?? []) if (!seen.has(JSON.stringify(i))) c.issues.push(i);
+  c.part = args.part;
+  c.planArgs = args;
+  c.tables = args.tables;
+  c.values = args.values;
+  Object.assign(c.plan, alt);
+  c.vars.EnableSegmentWrite = alt.autoSegmentWrite;
+  const planned = alt.entries.map((x) => x.step);
+  c.koObjects = koDiffObjects(planned, c.tableDelta);
+  c.stampObjects = stampDiffObjects(planned, false);
+  c.work = null;
+  c.swapped = true;
+  c.swapPhase = 'full';
+  c.toFullDone = true;
+  if (c.tables?.associationFormats) {
+    c.assocAsked = false;
+    c.assocFormat = null;
+    await chooseAssocFormat(c);
   }
 }
 const PRE_STALE_OPS = new Set(['Unload', 'Load', 'LoadCompleted', 'AbsSegment', 'RelSegment', 'TaskSegment', 'MaxLength', 'TaskPtr', 'WriteMem', 'WriteRelMem', 'WriteProp', 'ReadWriteProp', 'InvokeFunctionProp', 'MasterReset', 'Restart']);
@@ -2608,7 +2798,7 @@ export function knownDiff(c, object, before, e, why = null) {
 function noteLoadWay(c, e, object, way, fields = {}) {
   try {
     const list = (x) => (Array.isArray(x) && x.length ? x.map((y) => `${Number.isFinite(y.size) ? y.size.toString(16).toUpperCase() : '-'}:${Number(y.crc).toString(16).toUpperCase().padStart(4, '0')}`).join(',') : null);
-    const before = c.mcbBefore.get(object);
+    const before = c.mcbBefore.get(object) ?? (c.stampObjects?.has(object) ? c.mcbStamp.get(object) : undefined);
     const sums = c.loadedImage?.checkSums?.find((x) => x.obj === object)?.entries;
     const extra = { ...fields };
     if (way === 'full' || way === 'diff' || way === 'params') { extra.expected = list(sums); extra.found = list(before?.entries); extra.lsm = before?.state ?? null; }
@@ -2619,6 +2809,7 @@ function partFullReason(c, filled, offset, before, may, o, s, why1) {
   if (!c.part) return 'notPartial';
   if (filled) return 'fill';
   if (offset !== 0) return 'offset';
+  if (why1.stamp) return why1.reason ?? 'stampMismatch';
   if (!before) return c.loadedImage ? 'noMcbBefore' : 'noStand';
   if (before.state !== LSM.loaded) return 'lsmNotLoaded';
   if (!may) return !o.differential ? 'noDifferential' : s.dataFrom !== 'image' ? 'notImageData' : s.placeholder !== undefined ? 'table' : 'baseMoved';
@@ -2650,30 +2841,66 @@ async function writeKnownDiff(c, e, base, spans, o) {
 
 async function rewriteKoTable(c, object) {
   c.koRewritten.add(object);
+  await rewriteObject(c, object, { whole: true });
+}
+async function rewriteObject(c, object, { whole = false } = {}) {
   c.partialOnly?.delete(object);
   const mine = (x) => { const t = x.step.object ?? x.step.target; return t && (t.index ?? t.lsm) === object; };
-  const list = c.plan.entries.filter((x) => !x.skip && ['Unload', 'Load', 'RelSegment', 'WriteRelMem', 'LoadCompleted'].includes(x.op) && mine(x));
-  for (const x of list) await HANDLERS[x.op](c, x, c.handlerOpts);
+  let list = c.plan.entries.filter((x) => !x.skip && ['Unload', 'Load', 'RelSegment', 'WriteRelMem', 'LoadCompleted'].includes(x.op) && mine(x));
+  if (whole) {
+    const all = c.plan.entries;
+    const from = all.findIndex((x) => !x.skip && x.op === 'Unload' && mine(x));
+    const to = all.findLastIndex((x) => !x.skip && x.op === 'LoadCompleted' && mine(x));
+    if (from >= 0 && to > from) list = all.slice(from, to + 1).filter((x) => !x.skip && mine(x) && !(x.op === 'LoadImageProp' && x.step.PropId === PID.mcb));
+  }
+  for (const x of list) {
+    const e = whole && x.op === 'WriteRelMem' ? { ...x, runs: null, masked: undefined, whole: true } : x;
+    if (e !== x) c.plan.plannedBytes += runBytes(null, x.data?.length ?? 0) - runBytes(x.runs, x.data?.length ?? 0);
+    try { await HANDLERS[x.op](c, e, c.handlerOpts); } catch (raw) {
+      const err = withApduUnknown(c, wrapError(raw));
+      if (err?.name === 'AbortError') throw err;
+      const handled = handleStepError(c, x, err, errorMapBefore(c.plan.entries, x));
+      if (handled === true) continue;
+      handled.judgedAt = { index: x.index, op: x.op };
+      throw handled;
+    }
+  }
 }
 
-function koDiffObjects(steps, prefer = false) {
+function koDiffObjects(steps, delta = []) {
   const out = new Set();
-  const table = (steps ?? []).some((s) => s?.placeholder?.kind === 'tableData' && s.placeholder.table === 'groupObject');
-  for (const s of steps ?? []) {
-    if (s?.op !== 'LoadImageProp' || s.PropId !== PID.mcb) continue;
-    const i = s.object?.index ?? s.ObjIdx;
-    if (Number.isInteger(i) && (s.inserted === 'openknxKoImage' || (i === 3 && table && !prefer))) out.add(i);
+  const list = steps ?? [];
+  for (const obj of [3, ...(delta ?? []).filter((o) => o === 1 || o === 2)]) {
+    const name = TABLE_OF_INDEX[obj];
+    if (!list.some((s) => s?.placeholder?.kind === 'tableData' && s.placeholder.table === name)) continue;
+    if (list.some((s) => s?.op === 'LoadImageProp' && s.PropId === PID.mcb && (s.object?.index ?? s.ObjIdx) === obj)) out.add(obj);
   }
   return out;
 }
 
-function koForeignObjects(steps, prefer = false) {
-  const all = koDiffObjects(steps, prefer);
-  const inserted = new Set((steps ?? []).filter((s) => s?.inserted === 'openknxKoImage' && s.op === 'LoadImageProp').map((s) => s.object?.index ?? s.ObjIdx));
-  return new Set([...all].filter((o) => !inserted.has(o)));
+export function stampDiffObjects(steps, prefer = false) {
+  const out = new Set();
+  if (prefer) return out;
+  const idx = (s) => s?.object?.index ?? s?.target?.lsm ?? s?.ObjIdx;
+  const list = steps ?? [];
+  const withBase = new Set();
+  for (const s of list) {
+    if (!['LoadImageProp', 'CompareProp'].includes(s?.op) || s.PropId !== PID.base) continue;
+    const i = idx(s);
+    const type = s.object?.type ?? s.target?.objectType ?? s.ObjType;
+    if (Number.isInteger(i)) withBase.add(i);
+    else if (Number.isInteger(type) && Number.isInteger(SYSTEM_B_OBJECT_INDEX[type])) withBase.add(SYSTEM_B_OBJECT_INDEX[type]);
+    else return out;
+  }
+  const withMcb = new Set(list.filter((s) => s?.op === 'LoadImageProp' && s.PropId === PID.mcb).map(idx));
+  for (const s of list) {
+    const i = idx(s);
+    if (s?.op === 'WriteRelMem' && s.dataFrom === 'image' && s.placeholder === undefined && s.InlineData === undefined && Number.isInteger(i) && withMcb.has(i) && !withBase.has(i)) out.add(i);
+  }
+  return out;
 }
 
-function foreignStampOk(c, object, stamp, length) {
+function koStampOk(c, object, stamp, length) {
   const entries = stamp?.entries ?? [];
   if (entries.length !== 1 || entries[0].size !== length || (entries[0].ctl & 1) !== 0) return false;
   const val = new Int16Array(length).fill(-1);

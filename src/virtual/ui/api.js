@@ -215,6 +215,7 @@ export function createApi({ auth = createAuth() } = {}) {
     unloadAll: async (keys) => (await request('POST', `${API}unload`, keys ? { keys } : undefined)).devices,
     changeIa: async (sn, ia) => (await request('PUT', `${dev(sn)}/ia`, { ia })).device,
     changeMaxApdu: async (sn, body) => (await request('PUT', `${dev(sn)}/max-apdu`, body)).device,
+    changeFaults: async (sn, faults) => (await request('PUT', `${dev(sn)}/faults`, { faults })).device,
     move: async (sn, target) => (await request('POST', `${dev(sn)}/move`, target)).device,
     power: async (sn, on) => (await request('POST', `${dev(sn)}/power`, { on: !!on })).device,
 

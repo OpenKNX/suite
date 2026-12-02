@@ -170,7 +170,7 @@ export function createTopologyTree(host, props) {
     const tip = n.title ?? n.label;
     const toggle = (!isRoot || n.collapsible) && kids.length ? el('span', `topology-toggle mdi ${open ? 'mdi-chevron-down' : 'mdi-chevron-right'}`) : null;
     const r = el('div', 'topology-row' + (isRoot ? ' is-root' : '') + (isRoot && (n.collapsible || n.indent) ? ' is-collapsible' : '') + (on ? ' is-selected' : '') + (n.drop ? ' is-drop' : ''),
-      { role: 'treeitem', id: `${uid}-${rowNo++}`, 'aria-selected': String(on), 'aria-level': String(depth + 1), 'data-key': n.key, style: `--depth:${depth + sh}`, title: tip == null ? tip : keepSpaces(tip), 'aria-expanded': kids.length ? String(open) : false },
+      { role: 'treeitem', id: `${uid}-${rowNo++}`, 'aria-selected': String(on), 'aria-level': String(depth + 1), 'data-key': n.key, style: `--depth:${depth + sh}`, title: tip == null ? tip : String(tip).split(/\r?\n/).map(keepSpaces).join('\n'), 'aria-expanded': kids.length ? String(open) : false },
       toggle,
       n.iconNode ?? el('span', `topology-icon mdi mdi-${n.icon ?? 'circle-small'} ${n.iconCls ?? ''}`.trim()),
       n.count !== undefined ? el('span', 'topology-count', { text: String(n.count) }) : null,

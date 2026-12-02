@@ -18,6 +18,7 @@ const COLOUR_KIND = { 242: 'xyy', 243: 'xyytrans', 249: 'cttrans', 250: 'ctcontr
 
 export function dptInputKind(dpt, values = null) {
   const p = dptParse(dpt);
+  if (p && p[0] === 1 && dptCodable(dpt)) return values?.length ? 'list' : 'bit';
   if (!p || p.length === 1 || !dptCodable(dpt)) return 'hex';
   const [main, sub] = p;
   if (values?.length) return 'list';
@@ -39,6 +40,24 @@ export function dptInputKind(dpt, values = null) {
   if (main === 16 || main === 24 || main === 28) return 'text';
   if ([5, 6, 7, 8, 9, 12, 13, 14, 20, 23, 29].includes(main)) return 'number';
   return 'hex';
+}
+
+export function dptValueChars(dpt, values = null) {
+  const kind = dptInputKind(dpt, values);
+  const info = dptInfo(dpt);
+  let n = null;
+  if (kind === 'number') {
+    const [lo, hi] = [info?.min, info?.max];
+    if (Number.isFinite(lo) && Number.isFinite(hi)) {
+      const digits = (x) => String(Math.trunc(Math.abs(x))).length;
+      const dec = info.resolution > 0 && info.resolution < 1 ? (String(info.resolution).split('.')[1] ?? '').length : info.format === 'U8' && hi < 255 && !info.resolution ? 1 : 0;
+      n = Math.max(digits(lo), digits(hi)) + (lo < 0 ? 1 : 0) + (dec ? dec + 1 : 0);
+    } else n = 14;
+    if (info?.unit) n += info.unit.length + (info.unit === '%' ? 0 : 1);
+  } else if (kind === 'char') n = 1;
+  else if (kind === 'text') n = 14;
+  else if (kind === 'hex') { const bytes = info?.bits ? Math.ceil(info.bits / 8) : 4; n = bytes * 3 - 1; }
+  return n === null ? null : Math.max(4, n);
 }
 
 const num = (v) => {
@@ -64,8 +83,8 @@ export function weekdayOf(year, month, day) {
   return d.getUTCDay() || 7;
 }
 
-export function createDptInput({ dpt, values = null, onEnter = null } = {}) {
-  let props = { dpt, values, onEnter };
+export function createDptInput({ dpt, values = null, onEnter = null, unitInside = false } = {}) {
+  let props = { dpt, values, onEnter, unitInside };
   let picker = null;
   let flagsMenu = null;
   let hexField = null;
@@ -78,8 +97,8 @@ export function createDptInput({ dpt, values = null, onEnter = null } = {}) {
     i.addEventListener('keydown', (e) => { if (e.key === 'Enter') props.onEnter?.(); });
     return i;
   };
-  const spinField = (cls, { min = null, max = null, step = 1, integer = true, value = '', title } = {}) => {
-    const sp = numberSpinner({ commitDelay: 0, value, min, max, step, integer, title, boxClass: 'dpt-spin', inputClass: `dpt-field dpt-num ${cls}`, attrs: { spellcheck: 'false', ...NO_AUTOFILL } });
+  const spinField = (cls, { min = null, max = null, step = 1, integer = true, value = '', title, extra = null } = {}) => {
+    const sp = numberSpinner({ commitDelay: 0, value, min, max, step, integer, title, extra, boxClass: extra ? 'dpt-spin dpt-has-unit' : 'dpt-spin', inputClass: `dpt-field dpt-num ${cls}`, attrs: { spellcheck: 'false', ...NO_AUTOFILL } });
     sp.input.addEventListener('keydown', (e) => { if (e.key === 'Enter') props.onEnter?.(); });
     sp.input.spinBox = sp.element;
     return sp.input;
@@ -87,11 +106,15 @@ export function createDptInput({ dpt, values = null, onEnter = null } = {}) {
   const numberField = (cls, min, max, value) => spinField(cls, { min, max, value: String(value) });
   const select = (cls, options) => uiSelect(`tool-select dpt-select ${cls}`.trim(), {}, options.map(([v, text]) => ({ value: String(v), label: text })));
   const unit = (text) => (text ? el('span', 'dpt-unit', { text }) : null);
+  const fixedUnit = (text) => (text ? el('span', 'dpt-unit dpt-unit-fixed', { text }) : null);
+  const focusOnClick = (node, field) => node?.addEventListener('mousedown', (e) => { e.preventDefault(); field.focus(); field.setSelectionRange?.(field.value.length, field.value.length); });
   const intOr = (x, err) => (Number.isInteger(x) ? x : err);
   const decField = (label, cls, attrs, unitText) => {
     const max = attrs.max === undefined ? null : Number(attrs.max);
-    const field = spinField(cls, { min: attrs.min === undefined ? null : Number(attrs.min), max, step: max !== null && max <= 1 ? 0.1 : 1, integer: attrs.step === '1', value: attrs.value });
-    return { nodes: [label ? el('span', 'dpt-label', { text: label }) : null, field.spinBox, unit(unitText)], field };
+    const inside = props.unitInside ? fixedUnit(unitText) : null;
+    const field = spinField(cls, { min: attrs.min === undefined ? null : Number(attrs.min), max, step: max !== null && max <= 1 ? 0.1 : 1, integer: attrs.step === '1', value: attrs.value, extra: inside });
+    focusOnClick(inside, field);
+    return { nodes: [label ? el('span', 'dpt-label', { text: label }) : null, field.spinBox, inside ? null : unit(unitText)], field };
   };
   const part = (checkable, items) => {
     const cb = checkable ? el('input', 'dpt-valid', { type: 'checkbox', checked: true, title: t('Wert gültig (wird vom Empfänger ausgewertet)') }) : null;
@@ -131,6 +154,7 @@ export function createDptInput({ dpt, values = null, onEnter = null } = {}) {
     const info = dptInfo(id);
     const kind = dptInputKind(id, vals);
     element.dataset.kind = kind;
+    element.classList.toggle('dpt-unit-inside', !!props.unitInside);
     let kids = [];
     if (kind === 'list') {
       const s = select('', vals.map((v) => [v.value, v.text || String(v.value)]));
@@ -329,7 +353,11 @@ export function createDptInput({ dpt, values = null, onEnter = null } = {}) {
       const hi = Number.isFinite(info?.max) ? info.max : null;
       const start = lo !== null && lo > 0 ? lo : hi !== null && hi < 0 ? hi : 0;
       const f = input('dpt-number', { value: String(start), ...(lo !== null && hi !== null ? { title: t('Bereich: {min} … {max}', { min: lo, max: hi }) } : {}) });
-      kids = [f, unit(info?.unit)];
+      if (props.unitInside && info?.unit) {
+        const u = fixedUnit(info.unit);
+        focusOnClick(u, f);
+        kids = [el('span', 'dpt-unit-box', {}, f, u)];
+      } else kids = [f, unit(info?.unit)];
       read = () => { const v = num(f.value); return v === null ? { error: t('Bitte eine Zahl eingeben.') } : { value: v }; };
     } else {
       const bits = info?.bits ?? null;

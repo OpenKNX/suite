@@ -6,23 +6,25 @@ import { statusTextKey } from '../../shared/core/bus-status-text.js';
 import { createColumnTable, columnState } from '../../shared/ui/column-table.js';
 import { dsec, emptyNote } from '../../shared/ui/props-panel.js';
 import { createViewFrame } from '../../shared/ui/side-nav.js';
-import { uiSelect } from '../../shared/ui/ui-select.js';
+import { uiSelect, createUiSelect } from '../../shared/ui/ui-select.js';
+import { createGaInput } from '../../shared/ui/ga-input.js';
 import { createSearchBox } from '../../shared/ui/search-box.js';
+import { createContextMenu } from '../../shared/ui/context-menu.js';
 import { suggestFilter, SUGGEST_GA_FIELDS } from '../../shared/ui/dialog-search.js';
 import { compileQuery } from '../../shared/core/search-query.js';
 import { GROUP_FIELDS, BUS_FIELDS } from '../../shared/ui/monitor-search-fields.js';
 import { createMonitorConnectionSelect } from './monitor-connection-select.js';
 import { createToolMenu } from '../../shared/ui/tool-menu.js';
-import { createSplitButton } from '../../shared/ui/split-button.js';
-import { createDptInput, weekdayOf } from './dpt-input.js';
+import { createDptInput, dptValueChars, weekdayOf } from './dpt-input.js';
 import { createDimKeys, dimKind } from './dim-keys.js';
+import { directValues } from '../../shared/ui/dpt-direct-values.js';
 import { dptCodable } from '../core/dpt-codec.js';
 import { openWriteValueDialog } from './write-value-dialog.js';
 import { isLocked } from '../../shared/ui/project-transfer.js';
 import { iaText } from '../../shared/core/knxip.js';
 import { parseGroupAddress } from '../../shared/core/cemi.js';
 import { encodeDpt } from '../core/dpt-codec.js';
-import { normalizeDpt, specDpts, dptInfo, koSizeOf } from '../../shared/core/dpt-spec.js';
+import { normalizeDpt, specDpts, dptInfo, koSizeOf, dptFitsBits, gaSizeBits } from '../../shared/core/dpt-spec.js';
 import { monitorNames, gaAddressText, telegramValue, telegramInfo, dptLabel, rawText, dateTimeFlags } from '../core/group-monitor.js';
 import { recentGas, rememberGa, suggestItems } from './recent-gas.js';
 import { createLastValues } from './last-values.js';
@@ -46,6 +48,7 @@ import { handleSecureError, isSecureAccessCode } from '../../shared/ui/secure-ac
 import { askBackboneKey, backboneProblemText, closeBackboneKeyPrompt } from '../../shared/ui/backbone-key-prompt.js';
 
 const POLL_MS = 1000;
+const rowSeq = { n: 0 };
 const SEARCH_BUDGET_MS = 1500;
 const SEARCH_CHECK_EVERY = 64;
 const SEARCH_ABORT = { abort: 'search' };
@@ -59,7 +62,7 @@ const DEFAULT_SORT = { key: 'id', dir: -1 };
 const COLLATOR = new Intl.Collator('de', { numeric: true });
 const PROJECT_ICON = 'home-city-outline';
 const NO_PROJECT_ICON = 'file-hidden';
-const DEFAULT_DPT ='DPT-1';
+const DEFAULT_DPT = 'DPST-1-1';
 const SERVICE_TEXT = { write: 'GroupValue_Write', read: 'GroupValue_Read', response: 'GroupValue_Response' };
 const PRIO_TEXT = { system: N_('System'), normal: N_('Normal'), urgent: N_('Hoch'), low: N_('Niedrig') };
 const DIR_TEXT = { in: N_('vom Bus'), out: N_('zum Bus') };
@@ -132,6 +135,10 @@ const busColumns = () => [
   { key: 'ts', title: t('Zeitstempel'), hidden: true, sample: '65535' }, { key: 'frame', title: t('Rahmen'), hidden: true, grow: 1, sample: 'bc 11 fc 0e 07 e1 00 80 0c' },
 ];
 
+const monitorSearchColumns = () => ({
+  id: 'nr', time: 'zeit', dir: 'richtung', flags: 'flags', prio: 'prio', src: ['pa', 'quelle'], srcName: 'name', dst: (r) => (r?.tg?.group ? 'ga' : 'pa'), dstName: 'name',
+  func: 'funktion', part: 'teil', hops: 'hops', type: 'typ', dpt: 'dpt', info: 'wert', ack: 'ack', ts: 'ts', frame: 'rahmen',
+});
 const nonEmpty = (...a) => { const o = a.filter((x) => x !== '' && x !== undefined && x !== null); return o.length ? o : undefined; };
 function fieldValue(key, c, tg) {
   switch (key) {
@@ -257,11 +264,11 @@ export function createDiagnosticsView(ctx) {
   const st = {
     host: null, table: null, timer: null, polling: false, inflight: null, pollAgain: false, gen: 0, telegrams: createRing(DEFAULT_MAX_TELEGRAMS), lastId: 0, status: null, error: '', errSeen: undefined, toggle: null, sel: null, marks: null, anchor: null, filter: '', compiled: null, costly: null, costlyShown: false,
     project: undefined, projectChosen: false, names: monitorNames(null), projectDpts: null, area: 'groupmonitor',
-    busy: false, search: null, prjTools: null, prjMenu: null, showSend: false, sendMode: 'read', send: { ga: '', dpt: DEFAULT_DPT }, dptInput: null, dim: null, dimGa: 0, groups: null,
+    busy: false, search: null, prjTools: null, prjMenu: null, sendRows: null, sendFocus: null, recv: new Map(), gaLen: null,
     frame: null, saved: {}, namesVer: 0, rows: null, win: null, match: null, filtering: false, hits: null, shown: 0, rowH: null, headH: null, scrollFrame: 0, filterTimer: null, order: createLiveOrder(),
   };
-  const menu = createToolMenu();
   const exportMenu = createToolMenu();
+  const directMenu = createToolMenu();
   const isBus = () => st.area === 'busmonitor';
   const isScan = () => st.area === 'linescan' || st.area === 'device';
   const alertBox = (text) => ask(text, { title: t('Gerät'), icon: 'alert-circle-outline', buttons: [{ label: t('OK'), value: true, primary: true }] });
@@ -341,9 +348,10 @@ export function createDiagnosticsView(ctx) {
     if (!keep) {
       st.names = monitorNames(null);
       st.projectDpts = null;
+      st.gaLen = null;
       st.namesVer++;
       searchStyle();
-      menu.close();
+      for (const r of st.sendRows ?? []) r.gaPick?.close();
       renderDptSelect();
       refreshView(true);
       ctx.renderProps?.();
@@ -358,6 +366,7 @@ export function createDiagnosticsView(ctx) {
         st.projectDpts = dpts;
         st.namesVer++;
         searchStyle();
+        loadGaLengths(prj, req);
       };
       try { await load(); } catch (e) {
         let err = e;
@@ -375,10 +384,17 @@ export function createDiagnosticsView(ctx) {
       }
     }
     if (st.projectReq !== req) return;
-    menu.close();
+    for (const r of st.sendRows ?? []) { r.gaPick?.close(); followGa(r); }
     renderDptSelect();
     refreshView(!keep);
     ctx.renderProps?.();
+  }
+  function loadGaLengths(prj, req) {
+    Promise.resolve().then(() => ctx.config.api.projects.groupAddresses?.lengths?.(prj)).then((res) => res ?? null, () => null).then((lengths) => {
+      if (st.projectReq !== req) return;
+      st.gaLen = lengths;
+      renderDptSelect();
+    });
   }
   function refreshView(rebuild) {
     if (isScan() && rebuild && st.host?.isConnected) render(st.host, { refresh: false });
@@ -431,12 +447,13 @@ export function createDiagnosticsView(ctx) {
       const last = r.telegrams?.length ? r.telegrams[r.telegrams.length - 1].id : null;
       const status = statusOf(r);
       const changed = fresh.length || JSON.stringify(status) !== JSON.stringify(st.status) || reset;
-      if (reset) st.telegrams.clear();
+      if (reset) { st.telegrams.clear(); if (!isBus()) st.recv.clear(); }
       if (Number.isInteger(r.capacity) && r.capacity !== st.telegrams.capacity) st.telegrams.resize(r.capacity);
       st.status = status;
       noteStatus(status.error);
       st.lastId = r.more && last !== null ? last : r.lastId;
-      for (const x of fresh) st.telegrams.push(x);
+      for (const x of fresh) { st.telegrams.push(x); if (!isBus()) noteRecv(x); }
+      if (!isBus() && !status.running) st.recv.clear();
       if (changed) redraw('live');
       if (r.more) { if (shown()) st.timer = setTimeout(poll, 0); else st.polling = false; return; }
     } catch (e) { if (st.area !== area) return; noteError(e?.message ?? String(e)); }
@@ -497,7 +514,7 @@ export function createDiagnosticsView(ctx) {
   }
   const start = () => act(() => api().start());
   const stop = () => act(() => api().stop());
-  const clear = () => act(async () => { const s = await api().clear(); st.telegrams.clear(); st.match = null; resetSelection(); ctx.renderProps?.(); return s; });
+  const clear = () => act(async () => { const s = await api().clear(); st.telegrams.clear(); if (!isBus()) st.recv.clear(); st.match = null; resetSelection(); ctx.renderProps?.(); return s; });
 
   function refuse(text) { ctx.setStatus?.(text, 'hint'); }
   function fail(e) { const text = e?.message ?? String(e); ctx.setStatus?.(text, e instanceof Error ? e : true); }
@@ -507,39 +524,50 @@ export function createDiagnosticsView(ctx) {
     const ok = style === 'TwoLevel' ? /^\d+\/\d+$/.test(v) : style === 'Free' ? /^\d+$/.test(v) : /^\d+\/\d+\/\d+$/.test(v);
     return ok ? parseGroupAddress(v) : null;
   }
-  const refuseGa = () => refuse(st.project ? t('Bitte eine Gruppenadresse des Projekts wählen.') : t('Bitte eine gültige Gruppenadresse eingeben (z. B. 1/2/3).'));
-  async function send(service) {
-    const ga = gaOf(st.send.ga);
+  const refuseGa = () => refuse(t('Bitte eine gültige Gruppenadresse eingeben (z. B. 1/2/3).'));
+  const sendTarget = () => (st.sendFocus && ensureSendRows().includes(st.sendFocus) ? st.sendFocus : ensureSendRows()[0]);
+  async function send(service, r = sendTarget()) {
+    const ga = gaOf(r.ga);
     if (!ga) return refuseGa();
     let body = { ga, service, ...(st.project && { project: st.project }) };
     if (service === 'write') {
-      const w = writeData(st.send.dpt, st.dptInput?.read());
+      const w = writeData(r.dpt, r.dptInput?.read());
       if (w.error) return refuse(w.error);
       body = { ...body, data: w.data, small: w.small };
     }
+    return transmit(body, ga);
+  }
+  async function transmit(body, ga) {
     st.busy = true;
     redrawSend();
     try {
       await api().send(body);
-      if (st.project) rememberGa(st.project, ga);
+      rememberGa(st.project, ga);
     } catch (e) { fail(e); }
     st.busy = false;
     redrawSend();
     poll();
     return undefined;
   }
+  async function sendDirect(r, e) {
+    const ga = gaOf(r.ga);
+    if (!ga) return refuseGa();
+    const w = Number.isInteger(e.raw) ? { data: [e.raw], small: true } : quickData(r.dpt, e);
+    if (w.error) return refuse(w.error);
+    return transmit({ ga, service: 'write', data: w.data, small: w.small, ...(st.project && { project: st.project }) }, ga);
+  }
 
   async function dimSend(raw, ga) {
     try {
       await api().send({ ga, service: 'write', data: [raw], small: true, ...(st.project && { project: st.project }) });
-      if (st.project) rememberGa(st.project, ga);
+      rememberGa(st.project, ga);
       return true;
     } catch (e) { fail(e); return false; } finally { poll(); }
   }
-  function dimPress(raw) {
-    const ga = gaOf(st.send.ga);
+  function dimPress(raw, r) {
+    const ga = gaOf(r.ga);
     if (!ga) { refuseGa(); return false; }
-    st.dimGa = ga;
+    r.dimGa = ga;
     return dimSend(raw, ga);
   }
 
@@ -563,21 +591,24 @@ export function createDiagnosticsView(ctx) {
     return { year: y, month: now.getMonth() + 1, day: now.getDate(), dayOfWeek, hour: now.getHours(), minute: now.getMinutes(), second: now.getSeconds(),
       flags: { fault: false, noYear: false, noDate: false, noDayOfWeek: false, noTime: false, summerTime: now.getTimezoneOffset() < standard, noWorkingDay: false, workingDay: dayOfWeek <= 5, clockQuality: false } };
   }
+  function quickData(dptId, quick) {
+    const dpt = normalizeDpt(dptId);
+    let input = { value: quick.value };
+    if (quick.now && normalizeDpt(dpt, 'number')?.startsWith('19.')) input = { value: systemClockNow() };
+    else if (quick.now) {
+      const probe = createDptInput({ dpt });
+      const day = probe.element.querySelector('.dpt-day');
+      if (day) { const n = new Date(); day.value = String(weekdayOf(n.getFullYear(), n.getMonth() + 1, n.getDate())); }
+      input = probe.read();
+      probe.destroy();
+    }
+    return writeData(dpt, input);
+  }
   async function writeValues(prj, gas, opts = {}) {
     let w;
     if (Number.isInteger(opts.raw) && opts.raw >= 0 && opts.raw <= 0x3f) w = { data: [opts.raw], small: true };
     else if (opts.quick) {
-      const dpt = normalizeDpt(opts.dpt);
-      let input = { value: opts.quick.value };
-      if (opts.quick.now && normalizeDpt(dpt, 'number')?.startsWith('19.')) input = { value: systemClockNow() };
-      else if (opts.quick.now) {
-        const probe = createDptInput({ dpt });
-        const day = probe.element.querySelector('.dpt-day');
-        if (day) { const n = new Date(); day.value = String(weekdayOf(n.getFullYear(), n.getMonth() + 1, n.getDate())); }
-        input = probe.read();
-        probe.destroy();
-      }
-      w = writeData(dpt, input);
+      w = quickData(opts.dpt, opts.quick);
       if (w.error) { refuse(w.error); return 0; }
     }
     else {
@@ -634,14 +665,30 @@ export function createDiagnosticsView(ctx) {
     return true;
   }
 
-  function takeGa(text) {
-    st.send.ga = text;
-    const gaField = q('#diag-ga');
-    if (gaField) gaField.value = text;
-    const n = parseGroupAddress(text);
-    const dpt = n !== null ? st.names.gas.get(n)?.dpt : null;
-    if (dpt) { st.send.dpt = normalizeDpt(dpt) ?? DEFAULT_DPT; renderDptSelect(); }
+  function gaEntry(r) {
+    const n = gaOf(r.ga);
+    return n === null ? undefined : st.names.gas.get(n);
+  }
+  function takeGa(text, r = sendTarget()) {
+    r.ga = text;
+    r.gaInput?.setValue(text);
+    const g = gaEntry(r);
+    r.gaKey = g?.id ?? '';
+    if (g?.dpt) r.dpt = normalizeDpt(g.dpt) ?? DEFAULT_DPT;
+    renderDptSelect(r);
     redrawSend();
+  }
+  function onGaInput(r, value) {
+    r.ga = value;
+    if (followGa(r)) renderDptSelect(r);
+    redrawSend();
+  }
+  function followGa(r) {
+    const g = gaEntry(r);
+    if ((g?.id ?? '') === r.gaKey) return false;
+    r.gaKey = g?.id ?? '';
+    if (g?.dpt) r.dpt = normalizeDpt(g.dpt) ?? DEFAULT_DPT;
+    return true;
   }
 
   const indexOfId = (id) => st.telegrams.indexWhere((x) => x.id >= id);
@@ -779,36 +826,51 @@ export function createDiagnosticsView(ctx) {
     q('[data-action="clear"]').disabled = !st.telegrams.length;
     const exp = q('[data-action="export"]');
     if (exp) exp.disabled = !st.telegrams.length;
-    const box = q('.diag-sendbox');
-    if (box) {
-      st.groups?.update({ on: st.showSend, dir: st.sendMode });
-      box.hidden = !st.showSend;
-      box.dataset.mode = st.sendMode;
-      for (const x of st.host.querySelectorAll('[data-send-mode]')) x.hidden = x.dataset.sendMode !== st.sendMode;
-    }
     redrawCount();
   }
 
   function redrawCount() {
     const out = q('.diag-count');
     if (!out) return;
-    const shownCount = st.telegrams.length;
-    const total = Math.max(st.status?.received ?? shownCount, shownCount);
-    const hits = shownCount && st.hits != null ? st.hits : null;
-    const n = total, shown = shownCount;
-    out.textContent = hits != null
-      ? (total > shownCount ? t('Nachrichtenzähler {n} ({shown} angezeigt, {hits} gefiltert)', { n, shown, hits }) : t('Nachrichtenzähler {n} ({hits} gefiltert)', { n, hits }))
-      : total > shownCount ? t('Nachrichtenzähler {n} ({shown} angezeigt)', { n, shown }) : t('Nachrichtenzähler {n}', { n: shownCount });
+    const buffer = st.telegrams.length;
+    const n = Math.max(st.status?.received ?? buffer, buffer);
+    const hits = buffer && st.hits != null ? st.hits : null;
+    const over = n > buffer;
+    if (hits != null) {
+      const shown = hits, filtered = buffer - hits;
+      out.textContent = over
+        ? t('Nachrichtenzähler: {n} ({buffer} im Puffer, {shown} angezeigt, {filtered} gefiltert)', { n, buffer, shown, filtered })
+        : t('Nachrichtenzähler: {n} ({shown} angezeigt, {filtered} gefiltert)', { n, shown, filtered });
+    } else {
+      out.textContent = over ? t('Nachrichtenzähler: {n} ({buffer} im Puffer)', { n, buffer }) : t('Nachrichtenzähler: {n}', { n });
+    }
   }
 
+  function recvText(r) {
+    if (!st.status?.running) return '';
+    const n = gaOf(r.ga);
+    const tg = n === null ? null : st.recv.get(n);
+    return tg ? telegramValue(tg, r.dpt, dptValues(r.dpt), uiLang()).text : '';
+  }
+  function noteRecv(x) {
+    if (x.group && !x.broadcast && (x.service === 'write' || x.service === 'response') && !secureHidden(x)) st.recv.set(x.dst, x);
+  }
+  const sendOff = (r) => st.busy || !st.status?.connected || gaOf(r.ga) === null;
   function redrawSend() {
-    if (!st.host?.isConnected || !q('.diag-sendbox')) return;
-    const off = st.busy || !st.status?.connected || gaOf(st.send.ga) === null;
-    q('[data-action="write"]').disabled = off;
-    q('[data-action="read"]').disabled = off;
-    for (const b of st.dim?.keys.querySelectorAll('button') ?? []) b.disabled = !st.status?.connected;
-    const gaInput = q('#diag-ga');
-    if (gaInput) gaInput.placeholder = st.project ? t('aus dem Projekt wählen') : '1/2/3';
+    if (!st.host?.isConnected || !q('.diag-sendlist')) return;
+    const listed = gaListItems().length;
+    for (const r of st.sendRows ?? []) {
+      syncGaStyle(r);
+      r.gaInput?.setDropDisabled(!listed);
+      const off = sendOff(r);
+      r.write.disabled = off;
+      r.read.disabled = off;
+      r.drop.disabled = off;
+      for (const b of r.bits.querySelectorAll('button')) b.disabled = off;
+      for (const b of r.dim?.keys.querySelectorAll('button') ?? []) b.disabled = !st.status?.connected;
+      const text = recvText(r);
+      if (r.recv.value !== text) r.recv.value = text;
+    }
   }
 
   function redrawTable(mode = 'rebuild') {
@@ -849,6 +911,7 @@ export function createDiagnosticsView(ctx) {
       box.replaceChildren();
       st.table = createColumnTable(box, {
         storeKey: storeKey(), cls: 'data-table project-devices-table diag-table', columns: columnsNow(), items, lead: true, fitCells: true, presorted: true,
+        search: st.filtering ? { query: queryNow().query, fields: monitorSearchColumns() } : null,
         value: () => '',
         defaultSort: DEFAULT_SORT, onChange: () => redrawTable(),
         row: (r) => {
@@ -912,6 +975,14 @@ export function createDiagnosticsView(ctx) {
     const tg = st.telegrams.at(indexOfId(id));
     if (tg?.id === id && tg.group && !isBus()) takeGa(gaAddressText(tg.dst, st.names.style));
   }
+  function rowMenu(id, e) {
+    const tg = st.telegrams.at(indexOfId(id));
+    if (tg?.id !== id || !tg.group || isBus()) return;
+    e.preventDefault();
+    st.rowMenu ??= createContextMenu();
+    st.rowMenu.open([{ action: 'take-ga', icon: 'arrow-down-bold-outline', label: t('Ins Sendefeld übernehmen'), gesture: 'click' }], e.clientX, e.clientY,
+      (a) => { if (a === 'take-ga') takeGa(gaAddressText(tg.dst, st.names.style)); }, { target: e.target });
+  }
   function resetSelection() {
     st.muteSel = true;
     try { st.selection?.clear(); } finally { st.muteSel = false; }
@@ -919,7 +990,7 @@ export function createDiagnosticsView(ctx) {
   }
   function createSelection(box) {
     st.selection?.destroy();
-    st.selection = createTableSelection(box, { attr: 'data-telegram', parseId: Number, order: shownIds, keys: false, onChange: selectionChanged, onActivate: (id) => plainChosen(id) });
+    st.selection = createTableSelection(box, { attr: 'data-telegram', parseId: Number, order: shownIds, keys: false, onChange: selectionChanged, onActivate: (id) => plainChosen(id), onContextMenu: rowMenu });
     const ids = st.marks ? [...st.marks] : st.sel !== null ? [st.sel] : [];
     st.muteSel = true;
     try { st.selection.set({ ids, anchor: st.anchor, active: ids.length ? st.sel : null }); } finally { st.muteSel = false; }
@@ -1019,19 +1090,51 @@ export function createDiagnosticsView(ctx) {
 
   const dptValues = (id) => (st.projectDpts ?? []).find((d) => d.id === id)?.values ?? null;
 
-  function renderDptSelect() {
-    const sel = q('#diag-dpt');
+  function renderDptSelect(r) {
+    if (!r) { for (const x of st.sendRows ?? []) renderDptSelect(x); return; }
+    const sel = r.dptSel;
     if (!sel) return;
-    const choices = dptChoices(st.projectDpts);
-    if (!choices.some((c) => c.id === st.send.dpt)) st.send.dpt = DEFAULT_DPT;
+    const g = gaEntry(r);
+    const bitsById = new Map((st.projectDpts ?? []).map((d) => [d.id, d.bits]));
+    const bits = g ? gaSizeBits(st.gaLen?.[g.id], g.dpt, bitsById) : null;
+    const choices = dptChoices(st.projectDpts).filter((c) => dptFitsBits(c.id, bits, bitsById));
+    if (!choices.some((c) => c.id === r.dpt)) r.dpt = choices.find((c) => c.id === DEFAULT_DPT)?.id ?? choices[0]?.id ?? DEFAULT_DPT;
+    r.dptLabels = new Map(choices.map((c) => [c.id, c.label]));
     sel.setOptions(choices.map((c) => ({ value: c.id, label: c.label })));
-    sel.value = st.send.dpt;
-    st.dptInput?.update({ dpt: st.send.dpt, values: dptValues(st.send.dpt) });
-    layoutSend();
+    sel.value = r.dpt;
+    r.dptInput?.update({ dpt: r.dpt, values: dptValues(r.dpt) });
+    layoutSend(r);
   }
-  function layoutSend() {
-    const kind = st.dim?.update(st.send.dpt) ?? null;
-    q('.diag-sendbox')?.classList.toggle('is-dim', !!kind);
+  function layoutSend(r) {
+    const kind = r.dim?.update(r.dpt) ?? null;
+    r.node?.classList.toggle('is-dim', !!kind);
+    layoutDirect(r, kind);
+    if (r.dptSel) r.dptSel.title = r.dptLabels?.get(r.dpt) ?? '';
+    const chars = dptValueChars(r.dpt, dptValues(r.dpt));
+    if (chars === null) r.node?.style.removeProperty('--diag-value-w'); else r.node?.style.setProperty('--diag-value-w', `calc(${chars}ch + 16px)`);
+  }
+
+  function layoutDirect(r, dim) {
+    const values = dptValues(r.dpt);
+    const texts = [0, 1].map((n) => (values ?? []).find((x) => Number(x.value) === n)?.text || String(n));
+    let list = dim ? null : directValues(r.dpt, texts, values, { codable: dptCodable(r.dpt) });
+    if (list?.some((v) => v.hold)) list = null;
+    const bit = list?.length === 2 && list[0].raw === 0 && list[1].raw === 1;
+    r.direct = list && !bit ? list : null;
+    r.node?.classList.toggle('is-bit', !!bit);
+    r.sendBtn?.classList.toggle('diag-split', !!r.direct);
+    if (r.drop) r.drop.hidden = !r.direct;
+    if (!r.bits) return;
+    const sig = bit ? list.map((v) => v.label).join('') : '';
+    if (r.bitsSig === sig) return;
+    r.bitsSig = sig;
+    const off = sendOff(r);
+    r.bits.replaceChildren(...(bit ? list.map((v) => {
+      const b = el('button', 'msg-btn', { type: 'button', 'data-raw': String(v.raw), title: t('Senden: {wert}', { wert: v.label }), text: v.label });
+      b.disabled = off;
+      b.addEventListener('click', () => sendDirect(r, v));
+      return b;
+    }) : []));
   }
 
   function redraw(mode = 'rebuild') {
@@ -1089,21 +1192,10 @@ export function createDiagnosticsView(ctx) {
       exportMenu.open({ items: [{ kind: 'csv', label: t('CSV'), icon: 'file-delimited-outline' }, { kind: 'ets', label: t('ETS6-XML'), icon: 'file-code-outline' }],
         anchor: exp, owner: exp, focus: e.detail === 0, onPick: exportAs });
     });
-    st.groups?.destroy();
-    st.groups = isBus() ? null : createSplitButton({
-      modeText: true, dropTitle: t('Ansicht wählen'), on: st.showSend, dir: st.sendMode, dirOf: (d) => (d === 'write' ? 'write' : 'read'),
-      modes: [{ kind: 'off', label: N_('Aus'), icon: 'eye-off-outline' }, { kind: 'read', label: N_('Lesen'), icon: 'download-outline' }, { kind: 'write', label: N_('Schreiben'), icon: 'upload-outline' }],
-      titles: { write: t('Bereich zum Schreiben einblenden'), read: t('Bereich zum Lesen einblenden') },
-      offTitles: { write: N_('Bereich zum Schreiben ausblenden'), read: N_('Bereich zum Lesen ausblenden') },
-      onToggle: () => { st.showSend = !st.showSend; redrawBar(); },
-      onPick: (mode) => { if (mode === 'off') st.showSend = false; else { st.showSend = true; st.sendMode = mode; } redrawBar(); redrawSend(); },
-    });
-    const groups = st.groups?.element ?? null;
-    if (groups) groups.dataset.action = 'groups';
     const search = el('div', 'search-box', {}, el('input', '', { type: 'text', id: 'diag-filter', placeholder: t('Suchen'), spellcheck: 'false', ...NO_AUTOFILL }));
     st.search?.destroy();
     st.costlyShown = false;
-    st.search = createSearchBox(search, { value: st.filter, history: false, fields: fieldsNow(), gaStyle: st.names.style, onChange: (v, query) => {
+    st.search = createSearchBox(search, { theme: 'diagnose', themeFields: [...BUS_FIELDS, ...GROUP_FIELDS.filter((g) => !BUS_FIELDS.some((b) => b.key === g.key))], value: st.filter, fields: fieldsNow(), gaStyle: st.names.style, onChange: (v, query) => {
       st.filter = v;
       if (query) st.compiled = { text: normText(), area: st.area, style: st.names.style, query };
       clearTimeout(st.filterTimer);
@@ -1121,47 +1213,132 @@ export function createDiagnosticsView(ctx) {
       onError: (msg) => failNow(msg), shown: () => shown(),
       onManage: () => { ctx.settingsArea = 'connections'; if (location.hash === '#/settings/connections') ctx.route(); else location.hash = '#/settings/connections'; },
     });
-    return [st.toggle.element, clr, exp, ...(groups ? [groups] : []),
+    return [st.toggle.element, clr, exp,
       el('span', 'spacer'), search, el('span', 'tool-sep'), connHost];
   }
 
-  function suggestGa(input) {
-    if (!st.project || !st.names.gas.size) { menu.close(); return; }
-    const hit = suggestFilter(input.value, SUGGEST_GA_FIELDS, st.names.style);
-    const matches = (n) => { const g = st.names.gas.get(n); const addr = gaAddressText(n, st.names.style); return hit((k) => (k === 'ga' ? addr : g.name || undefined)); };
-    const items = suggestItems({ gas: st.names.gas, recent: recentGas(st.project), visible: matches }).map((x) => {
-      if (x.separator) return x;
+  const gaListItems = () => suggestItems({ gas: st.names.gas, recent: recentGas(st.project) });
+  function openGaList(r) {
+    if (!r.gaPick) return;
+    const items = gaListItems();
+    if (!items.length) return;
+    const split = items.some((x) => x.separator);
+    let recent = true;
+    const options = [];
+    for (const x of items) {
+      if (x.separator) { recent = false; continue; }
       const addr = gaAddressText(x.ga, st.names.style);
-      return { kind: addr, label: `${addr} ${st.names.gas.get(x.ga).name ?? ''}`.trim(), icon: x.recent ? 'history' : 'link-variant' };
-    });
-    if (!items.some((x) => !x.separator)) { menu.close(); return; }
-    menu.open({ items, anchor: input, owner: input, cls: 'diag-ga-menu', minWidth: input.getBoundingClientRect().width, onPick: (kind) => { takeGa(kind); input.dataset.picked = '1'; input.focus(); delete input.dataset.picked; } });
+      options.push({ value: addr, label: `${addr} ${st.names.gas.get(x.ga)?.name ?? ''}`.trim(), ...(split && { group: recent ? t('Zuletzt benutzt') : t('Alle Gruppenadressen') }) });
+    }
+    r.gaRecent = new Set(items.filter((x) => x.recent).map((x) => gaAddressText(x.ga, st.names.style)));
+    r.gaPick.setOptions(options);
+    r.gaPick.open();
+  }
+  const gaFilter = (r) => (query) => {
+    if (query.trim() === '') return (o) => r.gaRecent?.has(o.value) ?? false;
+    const hit = suggestFilter(query, SUGGEST_GA_FIELDS, st.names.style);
+    return (o) => hit((k) => (k === 'ga' ? o.value : st.names.gas.get(parseGroupAddress(o.value))?.name || undefined));
+  };
+  const submitGa = (r) => (query) => {
+    const n = gaOf(query);
+    if (n === null) return false;
+    takeGa(gaAddressText(n, st.project ? st.names.style : 'ThreeLevel'), r);
+    return true;
+  };
+  function makeGaField(r, style, text) {
+    r.gaPick?.destroy();
+    const ga = createGaInput({ style, value: text, onInput: (v) => onGaInput(r, v), drop: { title: t('Liste öffnen'), onClick: () => { if (r.gaPick.isOpen()) r.gaPick.close(); else openGaList(r); } } });
+    r.gaInput = ga;
+    r.gaStyle = style;
+    r.ga = ga.getValue();
+    ga.element.id = `diag-ga-${r.id}`;
+    ga.element.classList.add('diag-ga');
+    ga.element.setAttribute('aria-labelledby', 'diag-head-ga');
+    r.gaPick = createUiSelect(null, { anchor: ga.element, attrs: { 'aria-label': t('Gruppenadresse') }, filter: gaFilter(r), popCls: 'diag-ga-pop', popMinWidth: 280,
+      onSubmit: submitGa(r), emptyText: (q) => (q.trim() === '' ? t('Suchbegriff eingeben') : t('Keine Treffer')), onChange: (addr) => takeGa(addr, r), onRefocus: () => ga.focusEdge(),
+      onOpen: () => ga.setDropOpen(true), onClose: () => ga.setDropOpen(false) });
+    ga.setDropDisabled(!gaListItems().length);
+    ga.element.addEventListener('keydown', (e) => { if (e.key === 'ArrowDown' && !e.defaultPrevented && !r.gaPick.isOpen()) { e.preventDefault(); openGaList(r); } });
+    return ga.element;
+  }
+  function syncGaStyle(r) {
+    const style = st.project ? st.names.style : 'ThreeLevel';
+    const field = r.gaInput?.element;
+    if (!field || r.gaStyle === style) return;
+    const n = parseGroupAddress(r.ga);
+    field.replaceWith(makeGaField(r, style, n !== null ? gaAddressText(n, style) : ''));
+    r.gaKey = gaEntry(r)?.id ?? '';
+    renderDptSelect(r);
   }
 
+  const iconButton = (action, icon, title) => el('button', 'msg-btn diag-icon-btn', { type: 'button', 'data-action': action, title, 'aria-label': title }, el('span', `mdi ${icon}`, { 'aria-hidden': 'true' }));
+  const ensureSendRows = () => (st.sendRows ??= [newSendRow()]);
+  function newSendRow() {
+    const r = { id: ++rowSeq.n, ga: '', dpt: DEFAULT_DPT, gaKey: '', gaRecent: null, gaStyle: null, gaInput: null, gaPick: null, dimGa: 0 };
+    const ga = makeGaField(r, st.project ? st.names.style : 'ThreeLevel', '');
+    r.dptSel = uiSelect('tool-select diag-dpt', { id: `diag-dpt-${r.id}`, 'aria-labelledby': 'diag-head-dpt' });
+    r.dptSel.addEventListener('change', () => { r.dpt = r.dptSel.value; r.dptInput?.update({ dpt: r.dpt, values: dptValues(r.dpt) }); layoutSend(r); redrawSend(); });
+    r.dptInput = createDptInput({ dpt: r.dpt, values: dptValues(r.dpt), onEnter: () => send('write', r), unitInside: true });
+    r.dim = createDimKeys({ dpt: r.dpt, id: `diag-${r.id}`, press: (raw) => dimPress(raw, r), release: (raw) => dimSend(raw, r.dimGa) });
+    r.write = iconButton('write', 'mdi-pencil-outline', t('Senden: GroupValue_Write mit dem Wert'));
+    r.write.addEventListener('click', () => send('write', r));
+    r.read = iconButton('read', 'mdi-eye-outline', t('Lesen: GroupValue_Read an die Gruppenadresse'));
+    r.read.addEventListener('click', () => send('read', r));
+    r.recv = el('input', 'dpt-field diag-recv', { type: 'text', readonly: true, 'aria-labelledby': 'diag-head-recv', title: t('Zuletzt empfangener Wert dieser Gruppenadresse'), ...NO_AUTOFILL });
+    const add = el('button', 'add-dialog-rowbtn', { type: 'button', title: t('Zeile darunter einfügen'), 'aria-label': t('Zeile darunter einfügen'), 'data-row': 'add' }, el('span', 'mdi mdi-plus', { 'aria-hidden': 'true' }));
+    add.addEventListener('click', () => insertSendRow(r));
+    r.remove = el('button', 'add-dialog-rowbtn', { type: 'button', title: t('Zeile entfernen'), 'aria-label': t('Zeile entfernen'), 'data-row': 'remove' }, el('span', 'mdi mdi-delete-outline', { 'aria-hidden': 'true' }));
+    r.remove.addEventListener('click', () => removeSendRow(r));
+    r.bits = el('span', 'diag-direct', { 'data-send-kind': 'bit' });
+    r.drop = el('button', 'msg-btn diag-drop-btn', { type: 'button', title: t('Wert direkt senden'), 'aria-label': t('Wert direkt senden'), 'aria-haspopup': 'menu', 'aria-expanded': 'false', hidden: true }, el('span', 'mdi mdi-chevron-down', { 'aria-hidden': 'true' }));
+    r.drop.addEventListener('click', (e) => {
+      if (directMenu.isOpen(r.drop)) { directMenu.close(); return; }
+      const items = r.direct.map((v, i) => ({ kind: String(i), label: v.label, icon: 'pencil-outline' }));
+      directMenu.open({ items, anchor: r.sendBtn, owner: r.drop, focus: e.detail === 0, onPick: (kind) => { sendDirect(r, r.direct[Number(kind)]); } });
+    });
+    r.sendBtn = el('span', 'diag-sendbtn', {}, r.write, r.drop);
+    r.node = el('div', `diag-sendrow${dimKind(r.dpt) ? ' is-dim' : ''}`, {},
+      el('span', '', {}, ga), el('span', 'diag-dpt-box', {}, r.dptSel),
+      el('span', 'diag-cell', {}, el('span', 'diag-value-box', { 'data-send-kind': 'plain' }, r.dptInput.element), el('span', 'diag-dim-box', { 'data-send-kind': 'dim' }, r.dim.select, r.dim.keys), r.bits, r.sendBtn),
+      el('span', 'diag-cell', {}, r.recv, r.read),
+      el('span'), el('span', 'add-dialog-rowbtns', {}, add, r.remove));
+    r.node.addEventListener('focusin', () => { st.sendFocus = r; });
+    renderDptSelect(r);
+    return r;
+  }
+  function syncRowButtons() {
+    const rows = st.sendRows ?? [];
+    for (const r of rows) r.remove.style.visibility = rows.length < 2 ? 'hidden' : '';
+  }
+  function insertSendRow(after) {
+    const rows = ensureSendRows();
+    const r = newSendRow();
+    rows.splice(rows.indexOf(after) + 1, 0, r);
+    after.node.after(r.node);
+    syncRowButtons();
+    redrawSend();
+    r.gaInput?.focusEdge();
+  }
+  function removeSendRow(r) {
+    const rows = ensureSendRows();
+    if (rows.length < 2) return;
+    const i = rows.indexOf(r);
+    if (i < 0) return;
+    rows.splice(i, 1);
+    if (st.sendFocus === r) st.sendFocus = null;
+    r.node.remove();
+    destroySendRow(r);
+    syncRowButtons();
+    (rows[Math.min(i, rows.length - 1)].gaInput)?.focusEdge();
+  }
+  function destroySendRow(r) { if (directMenu?.isOpen(r.drop)) directMenu.close(); r.dim?.destroy(); r.gaPick?.destroy(); }
+
   function buildSendBox() {
-    const ga = el('input', 'diag-input diag-ga', { type: 'text', id: 'diag-ga', value: st.send.ga, spellcheck: 'false', 'aria-autocomplete': 'list', ...NO_AUTOFILL });
-    ga.addEventListener('focus', () => { if (!ga.dataset.picked) suggestGa(ga); });
-    ga.addEventListener('click', () => { if (!menu.isOpen(ga)) suggestGa(ga); });
-    ga.addEventListener('input', () => { st.send.ga = ga.value; suggestGa(ga); redrawSend(); });
-    ga.addEventListener('change', () => takeGa(ga.value.trim()));
-    const dpt = uiSelect('tool-select diag-dpt', { id: 'diag-dpt' });
-    dpt.addEventListener('change', () => { st.send.dpt = dpt.value; st.dptInput?.update({ dpt: dpt.value, values: dptValues(dpt.value) }); layoutSend(); redrawSend(); });
-    st.dptInput?.destroy();
-    st.dptInput = createDptInput({ dpt: st.send.dpt, values: dptValues(st.send.dpt), onEnter: () => send('write') });
-    st.dim?.destroy();
-    st.dim = createDimKeys({ dpt: st.send.dpt, id: 'diag', press: dimPress, release: (raw) => dimSend(raw, st.dimGa) });
-    const write = el('button', 'msg-btn diag-send-btn', { type: 'button', 'data-action': 'write', title: t('GroupValue_Write mit dem Wert an die Gruppenadresse senden'), text: t('Schreiben') });
-    write.addEventListener('click', () => send('write'));
-    const read = el('button', 'msg-btn diag-send-btn', { type: 'button', 'data-action': 'read', title: t('GroupValue_Read an die Gruppenadresse senden'), text: t('Lesen') });
-    read.addEventListener('click', () => send('read'));
-    const label = (forId, text, mode) => el('label', 'diag-field-label', { for: forId, text, ...(mode && { 'data-send-mode': mode }) });
-    const kind = (k, node) => { node.dataset.sendKind = k; return node; };
-    const box = el('div', `diag-sendbox${dimKind(st.send.dpt) ? ' is-dim' : ''}`, {},
-      label('diag-ga', t('Gruppenadresse')), ga,
-      label('diag-dpt', t('Datenpunkttyp'), 'write'), el('span', 'diag-dpt-box', { 'data-send-mode': 'write' }, dpt),
-      kind('plain', el('span', 'diag-field-label', { text: t('Wert'), 'data-send-mode': 'write' })), kind('plain', el('span', 'diag-value-box', { 'data-send-mode': 'write' }, st.dptInput.element)),
-      kind('dim', label('diag-step', t('Schrittweite'), 'write')), kind('dim', el('span', 'diag-dim-box', { 'data-send-mode': 'write' }, st.dim.select, st.dim.keys)),
-      el('span', 'diag-send-buttons', {}, kind('plain', el('span', '', { 'data-send-mode': 'write' }, write)), el('span', '', { 'data-send-mode': 'read' }, read)));
+    const rows = ensureSendRows();
+    const head = el('div', 'diag-sendrow diag-sendhead', {}, ...[['ga', t('Gruppenadresse')], ['dpt', t('Datenpunkttyp')], ['val', t('Senden')], ['recv', t('Empfangen')], ['', ''], ['rows', t('Reihen')]]
+      .map(([k, text]) => el('span', '', { ...(k && { id: `diag-head-${k}` }), text })));
+    const box = el('div', 'diag-sendlist', {}, head, ...rows.map((r) => r.node));
+    syncRowButtons();
     return box;
   }
 
@@ -1195,7 +1372,6 @@ export function createDiagnosticsView(ctx) {
     }
     showTools(true);
     if (isScan()) { scanView().mount(frame.element); redrawProjects(); if (refresh && st.project) useProject(st.project, { keep: true }); return; }
-    if (!isBus()) renderDptSelect();
     redraw();
     if (refresh && st.project && (st.names.gas.size || st.names.devices.size)) useProject(st.project, { keep: true });
     if (!st.polling) poll();
@@ -1337,7 +1513,7 @@ export function createDiagnosticsView(ctx) {
     ctx.renderProps?.();
     ctx.navigateArea?.('diagnostics', 'device', address);
   }
-  function destroy() { clearTimeout(st.navTimer); st.selection?.destroy(); st.selection = null; exportMenu.destroy(); st.connSel?.destroy(); pageLife.abort(); st.dim?.destroy(); blink.leave(); blink.destroy(); page.destroy(); scan.destroy(); closeBackboneKeyPrompt(); clearBackboneStatus(); }
+  function destroy() { clearTimeout(st.navTimer); st.selection?.destroy(); st.selection = null; st.rowMenu?.destroy(); st.rowMenu = null; exportMenu.destroy(); directMenu.destroy(); st.connSel?.destroy(); pageLife.abort(); for (const r of st.sendRows ?? []) destroySendRow(r); blink.leave(); blink.destroy(); page.destroy(); scan.destroy(); closeBackboneKeyPrompt(); clearBackboneStatus(); }
 
   return { render, props, showTools, areaTitle, switchArea, state: st, poll, start, stop, clear, send, readValues, writeValues, dptCodable, setProject: useProject, syncProjects, lastValues, scan, device: page, blink,
     openDevice, setDeviceAddress: (pa) => page.setAddress(pa), deviceAddress: () => page.address(), destroy };

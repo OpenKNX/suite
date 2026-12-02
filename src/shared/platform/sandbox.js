@@ -1,12 +1,12 @@
 import { N_, format, uiLangOf } from '../core/i18n.js';
 import { SANDBOX_WORKER_SOURCE } from './sandbox-worker.js';
-import { MAX_VALUE_LENGTH, acceptValue, scriptValue, inlineJob, jobKey, parseOutputs, outputError, sameOutput, compileInline, outputRangeProblem } from '../core/calc/inline.js';
+import { MAX_VALUE_LENGTH, acceptValue, acceptParamValue, scriptValue, inlineJob, jobKey, parseOutputs, outputError, sameOutput, compileInline, outputRangeProblem } from '../core/calc/inline.js';
 import { planCalcs, calcSnapshot, changedSince, hasRunnableCalcs } from '../core/calc/plan.js';
 import { prepareRecalc, planRecalc } from '../core/upgrade.js';
 import { initialValues } from '../core/logic.js';
 import * as VBS from '../core/calc/vbs.js';
 
-export { MAX_VALUE_LENGTH, acceptValue };
+export { MAX_VALUE_LENGTH, acceptValue, acceptParamValue };
 
 export const sandboxOptions = { timeout: 3000, startTimeout: 30000 };
 const MAX_ERROR_LENGTH = 500;
@@ -178,7 +178,7 @@ async function runOne(model, values, calc, dir, setRef, lang, strict = false) {
     const out = res.output && typeof res.output === 'object' && !Array.isArray(res.output) ? res.output : {};
     for (const p of to) {
       if (!Object.hasOwn(out, p.alias)) continue;
-      const nv = acceptValue(out[p.alias]);
+      const nv = acceptParamValue(model, p.ref, out[p.alias]);
       if (nv === null) { console.warn(`Berechnung ${calc.name} (${t.fn}): Wert für „${p.alias}“ verworfen (nur Zahl oder Text bis ${MAX_VALUE_LENGTH} Zeichen)`); fail(`Wert für „${p.alias}“ ungültig (nicht endlich oder zu lang)`); continue; }
       const bad = strict ? rangeProblem(model, p.ref, nv) : '';
       if (bad) fail(bad);
@@ -192,7 +192,7 @@ async function runOne(model, values, calc, dir, setRef, lang, strict = false) {
   try { list = await execInline(job, lang); }
   catch (e) { console.warn(`Berechnung ${calc.name} (${dir.toUpperCase()}):`, e?.message ?? e); fail(String(e?.message ?? e)); return changed; }
   job.outRefs.forEach((ref, i) => {
-    const nv = acceptValue(list[i]);
+    const nv = acceptParamValue(model, ref, list[i]);
     if (nv === null) { console.warn(`Berechnung ${calc.name} (${dir.toUpperCase()}): Wert für „${job.outs[i]}“ verworfen (nur Zahl oder Text bis ${MAX_VALUE_LENGTH} Zeichen)`); fail(`Wert für „${job.outs[i]}“ ungültig (nicht endlich oder zu lang)`); return; }
     const bad = strict ? rangeProblem(model, ref, nv) : '';
     if (bad) fail(bad);
@@ -305,7 +305,7 @@ export function acceptHandlerOutput(model, values, output) {
   const seen = new Set();
   const out = [];
   cr.forEach((ref, i) => {
-    const nv = typeof ref === 'string' && Object.hasOwn(model.params, ref) && !seen.has(ref) ? acceptValue(cv[i]) : null;
+    const nv = typeof ref === 'string' && Object.hasOwn(model.params, ref) && !seen.has(ref) ? acceptParamValue(model, ref, cv[i]) : null;
     if (nv === null) { console.warn('Skript der Applikation: Wert des Handlers verworfen (fremde oder doppelte Referenz, ungültiger Wert)'); return; }
     seen.add(ref);
     if (values[ref] !== nv) out.push([ref, nv]);

@@ -1,18 +1,83 @@
 import { parseXml, child, writeXml } from '../xml.js';
-import { schemaOfXml, bumpNamespace, setToolHead } from '../schema.js';
+import { schemaOfXml } from '../schema.js';
 import { setRoot, emptyReport } from './step20to21.js';
-import { headOf, unchanged, walk } from './legacy.js';
+import { headOf, unchanged, walk, rewriteProduct } from './legacy.js';
+import { hardwareAndCatalog } from './step11to12.js';
 
 const FROM = 12;
 const TO = 13;
 const PUID_GONE = ['BinaryData', 'ParameterInstanceRef', 'ComObjectInstanceRef'];
 
+const NS_FROM = 'http://knx.org/xml/project/12';
+const NS_TO = 'http://knx.org/xml/project/13';
+const EMPTY_VALUE_APPS = [['M-0001', 32515, 1, null], ['M-0001', 32778, 1, null], ['M-0029', 57344, 16, 'M-0001'], ['M-004C', 24705, 1, 'M-0001']];
+const BROKEN_APPS = [['M-0001', 32778, 1, null]];
+const EMPTY_SCRIPT_VBS = 'REM\\n';
+const EMPTY_SCRIPT_OTHER = '//\\n';
+
+const kidsOf = (e, name) => (e ? e.children.filter((c) => c.name === name) : []);
+const childOf = (e, name) => e?.children.find((c) => c.name === name);
+const isTrue = (v) => v === '1' || String(v ?? '').toLowerCase() === 'true';
+const blank = (s) => !/[^ \t\r\n]/.test(s);
+const appKey = (manu, app) => [manu.attrs.RefId, Number(app.attrs.ApplicationNumber), Number(app.attrs.ApplicationVersion), app.attrs.OriginalManufacturer ?? null];
+const listed = (list, key) => list.some((k) => k.every((v, i) => v === key[i]));
+
+function deviceCompare(app, rep) {
+  if (!isTrue(app.attrs.PreEts4Style) && !isTrue(app.attrs.ConvertedFromPreEts4Data)) return;
+  const statics = childOf(app, 'Static');
+  if (!statics) return;
+  const i = statics.children.findIndex((c) => c.name === 'DeviceCompare');
+  if (i >= 0) { statics.children.splice(i, 1); rep.drop('DeviceCompare', ''); }
+  const options = childOf(statics, 'Options');
+  for (const a of ['Reconstructable', 'Comparable']) if (options?.attrs[a] !== undefined) { delete options.attrs[a]; rep.drop('Options', a); }
+}
+
+function parameterValues(manu, app) {
+  const key = appKey(manu, app);
+  const statics = childOf(app, 'Static');
+  if (listed(EMPTY_VALUE_APPS, key) && statics) {
+    const byId = new Map(kidsOf(childOf(statics, 'ParameterTypes'), 'ParameterType').map((t) => [t.attrs.Id, t]));
+    const parameters = childOf(statics, 'Parameters');
+    if (parameters) {
+      walk(parameters, (p) => {
+        if (p.name !== 'Parameter' || p.attrs.Value !== '') return;
+        const first = byId.get(p.attrs.ParameterType)?.children[0];
+        p.attrs.Value = first?.name === 'TypeNumber' ? first.attrs.minInclusive ?? '' : '';
+      });
+    }
+  }
+  if (listed(BROKEN_APPS, key)) app.attrs.Broken = 'true';
+}
+
+function emptyTransformations(app) {
+  for (const calc of kidsOf(childOf(childOf(app, 'Static'), 'ParameterCalculations'), 'ParameterCalculation')) {
+    for (const t of calc.children) {
+      if (t.name !== 'RLTransformation' && t.name !== 'LRTransformation') continue;
+      if (t.children.length || (typeof t.text === 'string' && !blank(t.text)) || t.texts?.some((x) => !blank(x.text))) continue;
+      const vbs = calc.attrs.Language === undefined || calc.attrs.Language === 'VBScript';
+      delete t.texts;
+      t.text = vbs ? EMPTY_SCRIPT_VBS : EMPTY_SCRIPT_OTHER;
+    }
+  }
+}
+
 function product(text, ctx = {}) {
-  if (schemaOfXml(text) !== FROM) return unchanged(text);
-  let out = bumpNamespace(text, TO);
-  const head = headOf(ctx);
-  if (head) out = setToolHead(out, head);
-  return { text: out, changed: true, report: emptyReport() };
+  return rewriteProduct(text, ctx, {
+    from: FROM, to: TO,
+    edit(knx, rep) {
+      walk(knx, (e) => {
+        for (const [k, v] of Object.entries(e.attrs)) if (v.includes(NS_FROM)) e.attrs[k] = v.replaceAll(NS_FROM, NS_TO);
+        if (typeof e.text === 'string' && e.text.includes(NS_FROM)) e.text = e.text.replaceAll(NS_FROM, NS_TO);
+        for (const t of e.texts ?? []) if (t.text.includes(NS_FROM)) t.text = t.text.replaceAll(NS_FROM, NS_TO);
+      });
+      walk(knx, (e) => { if (!e.children.length && typeof e.text === 'string' && blank(e.text)) delete e.text; });
+      for (const manu of kidsOf(childOf(knx, 'ManufacturerData'), 'Manufacturer')) {
+        const app = kidsOf(childOf(manu, 'ApplicationPrograms'), 'ApplicationProgram')[0];
+        if (app) { deviceCompare(app, rep); parameterValues(manu, app); emptyTransformations(app); }
+        hardwareAndCatalog(manu, rep);
+      }
+    },
+  });
 }
 
 function project(text, ctx = {}) {

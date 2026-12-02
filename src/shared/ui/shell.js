@@ -10,6 +10,7 @@ import { renderSettingsView } from './settings-view.js';
 import { createStartView } from './start-view.js';
 import { createTabScroller } from './tab-scroller.js';
 import { t } from './i18n.js';
+import { createContextMenu } from './context-menu.js';
 import { parseViewHash, viewHash, diagKeyOf, diagIdOf, devicePart, parseCatalogTail, applyDevicePart } from './routes.js';
 import { createNavControl, replaceUrl } from './nav-control.js';
 import { viewStorage } from '../platform/view-storage.js';
@@ -127,7 +128,7 @@ export function createShell(ctx) {
     const before = st.model ? apply() : { main: false, split: false };
     if (shown) {
       if (before.main || before.split) {
-        if (before.main) document.querySelectorAll('.device-tabs button').forEach((x) => x.classList.toggle('active', x.dataset.tab === st.tab));
+        if (before.main) document.querySelectorAll('.device-tabs button[data-tab]').forEach((x) => x.classList.toggle('active', x.dataset.tab === st.tab));
         ctx.render(false, before.main ? 'main' : 'split', before.main && before.split ? null : before.main ? 'main' : 'split');
         ctx.renderProps?.();
       }
@@ -253,6 +254,7 @@ export function createShell(ctx) {
 
   let scroller = null;
   let scrollerHost = null;
+  let devTabMenu = null;
 
   function moveTab(from, to, before) {
     if (from.group !== to.group || from.id === to.id) return;
@@ -290,7 +292,11 @@ export function createShell(ctx) {
         const title = deviceTitle(st, t);
         return tab({ key: `dev:${d.key}`, icon: 'network-outline', title, active: ctx.view === 'device' && ctx.S === st,
           onClick: () => { location.hash = ctx.deviceHash(st) ?? d.lastHash ?? `#/p/${st.pid}/${encodeURIComponent(st.appId)}`; },
-          onClose: () => closeTab(d.key), drag: { group: 'dev', id: d.key } });
+          onClose: () => closeTab(d.key), drag: { group: 'dev', id: d.key },
+          onMenu: (e, node) => {
+            devTabMenu ??= createContextMenu();
+            devTabMenu.open([{ action: 'close', icon: 'tab-remove', label: t('Schließen'), gesture: 'middleclick' }], e.clientX, e.clientY, (action) => { if (action === 'close') closeTab(d.key); }, { target: node });
+          } });
       })];
     const settings = tab({ key: 'settings', icon: 'cog-outline', title: t('Einstellungen'), active: ctx.view === 'settings', cls: 'is-settings', onClick: () => { location.hash = viewHash('settings', ctx.settingsArea); } });
     const diag = ctx.diagnostics ? tab({ key: 'diagnostics', icon: 'stethoscope', title: t('Diagnose'), active: ctx.view === 'diagnostics', cls: 'is-diagnostics', onClick: () => { location.hash = diagHash(); } }) : null;
@@ -388,6 +394,7 @@ export function createShell(ctx) {
     $('#catalog').hidden = true;
     showDeviceTools(false);
     $('#toolbar-context').textContent = t('Start');
+    showToolbarContext();
     document.title = ctx.config.name;
     ctx.layoutProject?.();
     startView.render(host);
@@ -398,16 +405,23 @@ export function createShell(ctx) {
   function renderSettingsContext() {
     if (ctx.view !== 'settings') return;
     $('#toolbar-context').textContent = t('Einstellungen');
+    $('#toolbar-context').hidden = true;
+    const sep = document.querySelector('.shell-toolbar .tool-sep');
+    if (sep) sep.hidden = true;
     const path = $('#toolbar-path');
-    if (!path) return;
-    path.textContent = ctx.settingsAreaTitle?.() ?? '';
-    path.hidden = !path.textContent;
+    if (path) path.hidden = true;
   }
+  const showToolbarContext = () => {
+    $('#toolbar-context').hidden = false;
+    const sep = document.querySelector('.shell-toolbar .tool-sep');
+    if (sep) sep.hidden = false;
+  };
   ctx.renderSettingsContext = renderSettingsContext;
 
   function renderDiagnosticsContext() {
     if (ctx.view !== 'diagnostics') return;
     $('#toolbar-context').textContent = t('Diagnose');
+    showToolbarContext();
     const path = $('#toolbar-path');
     if (!path) return;
     path.textContent = ctx.diagnostics.areaTitle?.() ?? '';
@@ -418,6 +432,7 @@ export function createShell(ctx) {
   function renderCatalogContext() {
     if (ctx.view !== 'catalog') return;
     $('#toolbar-context').textContent = t('Katalog');
+    showToolbarContext();
     const path = $('#toolbar-path');
     if (!path) return;
     const parts = ctx.catalog.nodePath?.() ?? [];

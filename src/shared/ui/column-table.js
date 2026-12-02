@@ -5,6 +5,8 @@ import { setTip } from './tooltip.js';
 import { NATURAL } from './collator.js';
 import { viewStorage } from '../platform/view-storage.js';
 import { fitColumns, truncateText } from './column-fit.js';
+import { appendOperation } from './key-chips.js';
+import { markedText, markTextNodes, markable } from './search-highlight.js';
 
 const MIN_W = 12;
 
@@ -197,14 +199,15 @@ function restoreRow(table, mem, host) {
   host.focus({ preventScroll: true });
 }
 
-function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = false, value = null, defaultSort = null, grouping = null, onChange, scope = '', fitCells = false, presorted = false, emptyKeys = null, virtual = false, host = null, orderRuns = null, sessionSort = false, fit = false, fitMemo = null }) {
+function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = false, value = null, defaultSort = null, grouping = null, onChange, scope = '', fitCells = false, presorted = false, emptyKeys = null, virtual = false, host = null, orderRuns = null, sessionSort = false, fit = false, fitMemo = null, search = null }) {
   const st = columnState(storeKey, columns, defaultSort, null, sessionSort);
   const byKey = new Map(columns.map((c) => [c.key, c]));
   const pinned = columns.filter((c) => c.pinned);
   const visible = [...pinned, ...st.order.filter((k) => !st.hidden.has(k) && !emptyKeys?.has(k)).map((k) => byKey.get(k))];
   const pinW = Object.fromEntries(columns.filter((c) => c.pinned || c.fixedWidth).map((c) => [c.key, (c.width ?? PIN_W) - ICON_PAD]));
 
-  const table = el('table', `${cls} col-table`.trim(), { 'data-cols': storeKey });
+  const searching = !!search && !!search.query && !search.query.empty;
+  const table = el('table', `${cls} col-table${searching ? ' is-filtered' : ''}`.trim(), { 'data-cols': storeKey });
   const rules = createWidthRules();
   table.widthRules = rules;
   const sel = `${scope ? `${scope} ` : ''}table[data-cols="${storeKey}"]`;
@@ -460,10 +463,21 @@ function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = fals
   const raf = requestAnimationFrame(measure);
   if (fit) globalThis.document?.fonts?.ready?.then?.(() => { if (dead || !measured) return; gen++; refit(); });
 
-  const cell = (tag, c, content, attrs = {}) => {
+  const markOf = (c, item) => {
+    if (!searching) return null;
+    let f = search.fields?.[c.key];
+    if (typeof f === 'function') f = f(item);
+    if (f && typeof f === 'object' && !Array.isArray(f)) return markable(search.query, f.field) ? { query: search.query, field: f.field, sep: f.sep ?? null } : null;
+    return markable(search.query, f) ? { query: search.query, field: f, sep: null } : null;
+  };
+  const cell = (tag, c, content, attrs = {}, item = undefined) => {
     const v = el('div', 'cv');
-    if (content instanceof Node) v.append(content);
-    else if (content !== undefined && content !== null) v.textContent = singleLine(content);
+    const mark = tag === 'td' ? markOf(c, item) : null;
+    if (content instanceof Node) { v.append(content); if (mark) markTextNodes(v, mark); }
+    else if (content !== undefined && content !== null) {
+      const frag = mark ? markedText(content, mark) : null;
+      if (frag) v.append(frag); else v.textContent = singleLine(content);
+    }
     const shrink = isShrink(c);
     const td = el(tag, `c-${c.key} ${c.cls ?? ''}${c.pinned ? ' pin' : c.fixedWidth ? ' fixed' : ''}${shrink ? ' is-shrink' : ''}`.trim(), attrs, v);
     if (shrink && tag === 'td') remember(v, td, content);
@@ -509,7 +523,7 @@ function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = fals
     setWidth: relayout,
     resetWidth: onChange,
     onChange,
-    onSort: value && ((c) => { st.sort = { key: c.key, dir: st.sort?.key === c.key ? -st.sort.dir : 1 }; st.save(); onChange(); }),
+    onSort: value && ((c, dir) => { st.sort = { key: c.key, dir: dir ?? (st.sort?.key === c.key ? -st.sort.dir : 1) }; st.save(); onChange(); }),
     gripless: fit ? () => true : null,
     fitContent: { cell: (th) => th.querySelector('.cv') ?? th, prepare: () => virt.swapIn(300) },
     dropped: fit ? () => new Set(drop) : null,
@@ -561,7 +575,7 @@ function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = fals
       rowIdx.set(tr, base + k++);
       if (lead) tr.append(el('td', 'lead', {}, icon));
       for (const c of visible) {
-        const td = cell('td', c, cells[c.key]);
+        const td = cell('td', c, cells[c.key], {}, it);
         if (changed?.has(c.key)) td.classList.add('is-changed');
         tr.append(td);
       }
@@ -814,8 +828,22 @@ export function wireColumns(thead, st, columns, { width, setWidth, resetWidth, o
       st.save();
       onChange();
     }, extras?.() ?? [], () => { menu = null; }, e.target?.closest?.('dialog[open]') ?? document.body,
-    typeof st.reset === 'function' ? { disabled: st.isDefault(), onClick: resetAndFit } : null, dropped?.() ?? null, fitKeys().length ? { onClick: fitNow } : null);
+    typeof st.reset === 'function' ? { disabled: st.isDefault(), onClick: resetAndFit } : null, dropped?.() ?? null, fitKeys().length ? { onClick: fitNow } : null,
+    headItems(byKey.get(e.target?.closest?.('th[data-key]')?.dataset.key)));
   });
+  function headItems(c) {
+    if (!c) return [];
+    const out = [];
+    if (onSort) {
+      const cur = st.sort?.key === c.key ? st.sort.dir : 0;
+      out.push({ label: t('Aufsteigend sortieren'), on: cur > 0, gesture: 'click', onClick: () => onSort(c, 1) },
+        { label: t('Absteigend sortieren'), on: cur < 0, gesture: 'click', onClick: () => onSort(c, -1) });
+    }
+    if (!c.pinned && !c.fixedWidth && !gripless?.(c)) {
+      out.push({ label: t('Spaltenbreite zurücksetzen'), gesture: 'dblclick', onClick: () => { delete st.widths[c.key]; st.fitted = false; st.save(); resetWidth(c); } });
+    }
+    return out;
+  }
   function fitKeys() {
     if (fitContent === false) return [];
     return [...thead.querySelectorAll('th[data-key]')].map((th) => byKey.get(th.dataset.key))
@@ -945,7 +973,7 @@ function contentWidths(thead, keys, { cell = (th) => th, prepare = null } = {}) 
 
 const MENU_OPEN_EVENT = 'openknx:col-menu-open';
 
-function openColumnMenu(x, y, cols, hidden, onToggle, extras = [], onClose, host = document.body, reset = null, dropped = null, fit = null) {
+function openColumnMenu(x, y, cols, hidden, onToggle, extras = [], onClose, host = document.body, reset = null, dropped = null, fit = null, headItems = []) {
   document.dispatchEvent(new CustomEvent(MENU_OPEN_EVENT));
   const ac = new AbortController();
   const opts = (capture) => ({ signal: ac.signal, capture });
@@ -966,6 +994,15 @@ function openColumnMenu(x, y, cols, hidden, onToggle, extras = [], onClose, host
     item.addEventListener('click', () => { close(); onClick(); });
     menu.append(item);
   };
+  for (const hi of headItems) {
+    const item = el('div', 'col-menu-item', { role: 'menuitem' },
+      el('span', `col-menu-check${hi.on ? ' is-on' : ''}`, {}, hi.on ? el('span', 'mdi mdi-check') : null),
+      el('span', 'col-menu-text', { text: hi.label }),
+      appendOperation(document, el('span', 'col-menu-key'), { gesture: hi.gesture, icon: false }));
+    item.addEventListener('click', () => { close(); hi.onClick(); });
+    menu.append(item);
+  }
+  if (headItems.length) menu.append(el('div', 'col-menu-sep', { role: 'separator' }));
   for (const ex of extras) entry(ex.label, ex.on, ex.onClick);
   if (extras.length) menu.append(el('div', 'col-menu-sep', { role: 'separator' }));
   for (const c of cols) entry(c.title, !hidden.has(c.key), () => onToggle(c.key), !hidden.has(c.key) && !!dropped?.has(c.key));

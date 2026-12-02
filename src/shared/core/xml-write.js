@@ -3,7 +3,8 @@ import { child } from './xml.js';
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\n': '&#xA;', '\r': '&#xD;', '\t': '&#x9;' };
 const INVALID_XML = /[\x00-\x08\x0B\x0C\x0E-\x1F￾￿]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 const validXml = (v) => String(v).replace(INVALID_XML, '');
-export const escapeAttr = (v) => validXml(v).replace(/[&<>"\n\r\t]/g, (c) => ESC[c]);
+const PLAIN_ATTR = /^[ !#-%'-;=?-~]*$/;
+export const escapeAttr = (v) => (typeof v === 'string' && PLAIN_ATTR.test(v) ? v : validXml(v).replace(/[&<>"\n\r\t]/g, (c) => ESC[c]));
 
 const TEXT_ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '\r': '&#xD;' };
 export const escapeText = (v) => validXml(v).replace(/[&<>\r]/g, (c) => TEXT_ESC[c]);

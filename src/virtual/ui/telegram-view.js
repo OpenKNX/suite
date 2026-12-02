@@ -191,6 +191,11 @@ function columnsFor(kind, hidden) {
   return hidden.length ? all.map((c) => (hidden.includes(c.key) ? { ...c, hidden: true } : c)) : all;
 }
 
+const TELEGRAM_SEARCH_COLUMNS = {
+  seq: 'nr', time: 'zeit', line: 'linie', prio: 'prio', src: ['pa', 'quelle'], dst: (raw) => (raw?.dstType === 'group' ? 'ga' : 'pa'),
+  hops: 'hops', flags: 'flags', transport: 'wert', service: 'typ', info: 'wert', value: 'wert', hex: 'rahmen',
+};
+
 const cellsOf = (raw, buses) => { const tg = plainView(raw); return {
   secure: secureCell(raw), seq: String(tg.seq), time: timeText(tg.time), line: buses.get(tg.line) ?? tg.line, frame: `L_Data.${tg.frame}`, prio: prioText(tg.prio), src: tg.src, dst: tg.dst, dstType: dstTypeText(tg.dstType),
   hops: String(tg.hops), flags: flagsText(tg), transport: transportText(tg), service: tg.service ?? '', info: infoCell(tg), value: valueText(tg), hex: hexText(tg.hex),
@@ -235,8 +240,10 @@ export function createTelegramView({ host, api, store, kind = 'all', storeKey, e
   const searchHost = el('div', 'search-box', {}, el('input', '', { type: 'text', id: `virtual-filter-${storeKey}`, placeholder: t('Suchen'), spellcheck: 'false', autocomplete: 'off' }));
   const search = createSearchBox(searchHost, { value: '', history: false, fields, onChange: (v, q) => {
     query = v.trim() && q && !q.error ? q : null;
+    table?.update({ search: tableSearch(), items: query ? feed.st.items.filter(matches) : feed.st.items });
     schedule();
   } });
+  const tableSearch = () => (query ? { query, fields: TELEGRAM_SEARCH_COLUMNS } : null);
   const matches = (tg) => !query || query.match((key) => searchValue(key, tg, names.get(tg.line)));
 
   const tools = [];
@@ -264,9 +271,10 @@ export function createTelegramView({ host, api, store, kind = 'all', storeKey, e
   const busNames = () => new Map(store.state.lines.map((b) => [b.id, busShort(b)]));
   names = busNames();
 
-  const table = createColumnTable(scroll, {
+  let table = null;
+  table = createColumnTable(scroll, {
     storeKey: `openknx.cols.virtual.${storeKey}`, cls: 'data-table project-devices-table diag-table', columns: columnsFor(kind, hiddenColumns), items: [], fitCells: true,
-    onChange: () => table.update({ items: query ? feed.st.items.filter(matches) : feed.st.items }),
+    onChange: () => table.update({ search: tableSearch(), items: query ? feed.st.items.filter(matches) : feed.st.items }),
     row: (tg) => {
       const tr = el('tr', '', { 'data-seq': String(tg.seq) });
       tr.addEventListener('click', () => { for (const x of scroll.querySelectorAll('tr.selected')) x.classList.remove('selected'); tr.classList.add('selected'); });

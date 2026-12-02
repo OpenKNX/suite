@@ -5,7 +5,6 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import express from 'express';
 import multer from 'multer';
-import { importErrorText, checkProductFileName } from '../../shared/core/knxprod.js';
 import { createCatalog } from './store/catalog.js';
 import { attachmentHeader } from '../../shared/core/download.js';
 import { routingSecuredBySearch, routingInterfaces, CONNECTION_AUTO, KNXIP_MULTICAST } from '../../shared/core/knxip.js';
@@ -14,7 +13,8 @@ import { createProjects, StoreError } from './store/projects.js';
 import { createSettingsStore } from './store/settings.js';
 import { createSearchFolderStore } from './store/search-folders.js';
 import { createI18n, uiLangOfHeaders, N_ } from '../../shared/core/i18n.js';
-import { translateProductCheck } from './knxproj/check.js';
+import { createProbePool } from './store/knxprod-probe.js';
+import { catalogImportRoutes } from './routes/catalog-import.js';
 import { createImportJobs } from '../../shared/core/import-jobs.js';
 import { pageCsp } from '../../shared/server/csp.js';
 import { hostAllowed } from '../../shared/server/access/host-guard.js';
@@ -148,7 +148,7 @@ function limitedUpload(m, total = UPLOAD_TOTAL_MAX) {
   return { single: (name) => wrap(m.single(name)), array: (name, max) => wrap(m.array(name, max)) };
 }
 
-export function createServer({ dataDir, ui = { kind: 'none' }, discovery = createDiscovery(), localOnly = false, token, browserToken, allowedHosts = parseAllowedHosts(), about = {}, dev = false, onlineFetch = globalThis.fetch, openknxFetch = onlineFetch, productSearchFetch = onlineFetch, productSearchBaseUrl, productSearchSleep, onlineSearchTimeoutMs, password = '', authNow, trustProxy = false, behindGateway = false, publicPort = '', gatewaySecret = '', masterFetch = process.env.OPENKNX_MASTER_FETCH === 'off' ? null : globalThis.fetch, kdf, timing, makerIconsFetch = onlineFetch, makerIconsUrl, editLockNow, calcSpawn, log = null }) {
+export function createServer({ dataDir, ui = { kind: 'none' }, discovery = createDiscovery(), localOnly = false, token, browserToken, allowedHosts = parseAllowedHosts(), about = {}, dev = false, onlineFetch = globalThis.fetch, openknxFetch = onlineFetch, productSearchFetch = onlineFetch, productSearchBaseUrl, productSearchSleep, onlineSearchTimeoutMs, password = '', authNow, trustProxy = false, behindGateway = false, publicPort = '', gatewaySecret = '', masterFetch = process.env.OPENKNX_MASTER_FETCH === 'off' ? null : globalThis.fetch, kdf, timing, makerIconsFetch = onlineFetch, makerIconsUrl, editLockNow, calcSpawn, probeWorker, probePoolSize, probeTimeoutMs, log = null }) {
   const stateStore = createStateStore({ dataDir });
   const catalog = createCatalog({ dataDir, stateStore });
   const settings = createSettingsStore({ dataDir });
@@ -162,7 +162,7 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
     ...(timing?.stall ?? {}),
   });
   const searchFolders = createSearchFolderStore({ dataDir });
-  const projects = createProjects({ dataDir, catalog, backup: () => settings.getSettingsStrict().backup, masterFetch, kdf, calcSpawn, ...(editLockNow && { now: editLockNow }) });
+  const projects = createProjects({ dataDir, catalog, backup: () => settings.getSettingsStrict().backup, masterFetch, kdf, calcSpawn, ...(probeWorker && { liftWorker: probeWorker }), ...(editLockNow && { now: editLockNow }) });
   const importJobs = createImportJobs({ newId: () => crypto.randomBytes(12).toString('base64url') });
   const serverId = crypto.randomBytes(9).toString('base64url');
   const passwordJobs = createImportJobs({ newId: () => crypto.randomBytes(12).toString('base64url') });
@@ -212,33 +212,8 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
 
   app.get('/api/catalog', (req, res) => res.json(catalog.listProducts()));
 
-  app.post('/api/catalog', upload.array('file', 50), (req, res) => {
-    if (!req.files?.length) return res.status(400).json({ error: req.t('Keine Datei empfangen.') });
-    const overwrite = req.body?.overwrite === '1';
-    const results = [];
-    let storeFailure = null;
-    for (const f of req.files) {
-      const name = Buffer.from(f.originalname, 'latin1').toString('utf8');
-      try {
-        const t0 = Date.now();
-        checkProductFileName(name);
-        const { entry, isNew, conflict, superseded, replaced, check } = catalog.addProduct(f.buffer, name, { overwrite });
-        console.log(`${name}: ${conflict ? 'gleiche Version vorhanden (Rückfrage)' : superseded ? 'bereits ersetzt' : replaced?.length ? 'ersetzt' : isNew ? 'neu' : 'überschrieben'} (${Date.now() - t0} ms)`);
-        if (!conflict && !superseded) projects.adoptKnxprodMaster(f.buffer);
-        results.push(conflict ? { ok: false, conflict, file: name } : superseded ? { ok: false, superseded, file: name } : { ok: true, isNew, entry, replaced, ...(check && { report: translateProductCheck(check, req.t) }) });
-      } catch (e) {
-        if (e instanceof StoreError) {
-          storeFailure ??= e;
-          results.push({ ok: false, file: name, error: e.translate(req.t), ...e.extra });
-          continue;
-        }
-        if (e.code === 'NO_APPLICATION' || e.code === 'ZIP_FILE' || e.code === 'CORRUPT' || e.code === 'SCHEMA_OLD') console.log(`${name}: ${e.message}`);
-        else console.error(name, e);
-        results.push({ ok: false, file: name, error: importErrorText(e, req.t), ...(e.code === 'NO_APPLICATION' && { reason: e.code, products: e.products }) });
-      }
-    }
-    res.status(results.some((r) => r.ok || r.conflict || r.superseded) ? 200 : storeFailure ? storeFailure.status : 422).json(results);
-  });
+  const probePool = createProbePool({ ...(probeWorker && { workerFile: probeWorker }), ...(probePoolSize && { size: probePoolSize }), ...(probeTimeoutMs && { timeoutMs: probeTimeoutMs }) });
+  const catalogImport = catalogImportRoutes(app, { catalog, projects, upload, probePool, newId: () => crypto.randomBytes(12).toString('base64url'), serverId });
 
   app.get('/api/catalog/:pid/hardware', (req, res) => {
     const parsed = catalog.getProduct(req.params.pid);
@@ -497,7 +472,7 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
       return { address: d.address, mask };
     },
     program, programHooks: {
-      targets: ({ project, kind, devices, mode, oldIas, batch }) => buildProgramTargets({ projects, project, devices, kind, mode, oldIas, official: (schema) => projects.masterSource.official(schema),
+      targets: ({ project, kind, devices, mode, oldIas, batch }) => buildProgramTargets({ projects, project, devices, kind, mode, oldIas, tablesAllDevices: settings.getSettings().tablesAllDevices === true, official: (schema) => projects.masterSource.official(schema),
         local: ({ address } = {}) => localOfTarget(program.plannedTarget({ project, address, batch })) }),
       onDevice: ({ project, keepIa }) => afterDevice({ projects, project, keepIa }),
       written: (prj, dev) => writtenView(projects.getImage(prj, dev)),
@@ -529,6 +504,8 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
   };
   app.locals.searchFolders = searchFolders;
   app.locals.importJobs = importJobs;
+  app.locals.catalogImportJobs = catalogImport.jobs;
+  app.locals.probePool = probePool;
   app.locals.exportJobs = exportJobs;
   app.locals.passwordJobs = passwordJobs;
   app.locals.restoreJobs = restoreJobs;

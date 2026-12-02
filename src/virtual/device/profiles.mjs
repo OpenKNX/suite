@@ -170,6 +170,29 @@ function bcu1WithExtObjects() {
   };
   return bcu1Ext;
 }
+export function absentObjectsProblem(profile, list) {
+  if (!Array.isArray(list) || !list.every((i) => Number.isInteger(i) && i >= 0 && i <= 255)) return { code: 'list' };
+  if (!list.length) return null;
+  if (profile.coupler || profile.mask !== 0x07b0) return { code: 'mask' };
+  if (list.includes(0)) return { code: 'device' };
+  const have = new Set(profile.objects.map((o) => o.index));
+  const unknown = list.filter((i) => !have.has(i));
+  if (unknown.length) return { code: 'unknown', indices: unknown };
+  return null;
+}
+
+export function withoutObjects(profile, list) {
+  const problem = absentObjectsProblem(profile, list);
+  if (problem) throw new RangeError(`absentObjects: ${problem.code}${problem.indices ? ` ${problem.indices.join(',')}` : ''}`);
+  if (!list.length) return profile;
+  const gone = new Set(list);
+  return {
+    ...profile,
+    objects: profile.objects.filter((o) => !gone.has(o.index)),
+    lsm: profile.lsm ? { ...profile.lsm, ids: profile.lsm.ids.filter((d) => !gone.has(d.id)), removed: [...gone] } : profile.lsm,
+  };
+}
+
 export function profileOf(mask, { style = null, layout = null, ipObject = false, extObjects = false } = {}) {
   if (extObjects && mask === 0x0012 && layout === null) return bcu1WithExtObjects();
   if (ipObject && mask === 0x07b0 && layout === null) return systemBWithIpObject();

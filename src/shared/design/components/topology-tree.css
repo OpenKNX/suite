@@ -31,14 +31,27 @@
   -webkit-mask: radial-gradient(ellipse var(--size-secure-badge-cut-rx) var(--size-secure-badge-cut-ry) at calc(100% - var(--space-secure-badge-cut-x)) calc(100% - var(--space-secure-badge-cut-y)), transparent 98%, currentColor 100%);
           mask: radial-gradient(ellipse var(--size-secure-badge-cut-rx) var(--size-secure-badge-cut-ry) at calc(100% - var(--space-secure-badge-cut-x)) calc(100% - var(--space-secure-badge-cut-y)), transparent 98%, currentColor 100%);
 }
+.has-pa-mark { position: relative; background: linear-gradient(var(--color-pa-mark), var(--color-pa-mark)) right top / var(--size-pa-mark) var(--size-pa-mark) no-repeat; }
+.has-pa-mark::before {
+  -webkit-mask: conic-gradient(at calc(100% - var(--size-pa-mark-cut)) var(--size-pa-mark-cut), transparent 0 90deg, currentColor 90deg);
+          mask: conic-gradient(at calc(100% - var(--size-pa-mark-cut)) var(--size-pa-mark-cut), transparent 0 90deg, currentColor 90deg);
+}
+.has-secure-badge.has-pa-mark::before {
+  -webkit-mask: radial-gradient(ellipse var(--size-secure-badge-cut-rx) var(--size-secure-badge-cut-ry) at calc(100% - var(--space-secure-badge-cut-x)) calc(100% - var(--space-secure-badge-cut-y)), transparent 98%, currentColor 100%),
+                conic-gradient(at calc(100% - var(--size-pa-mark-cut)) var(--size-pa-mark-cut), transparent 0 90deg, currentColor 90deg);
+  -webkit-mask-composite: source-in;
+          mask: radial-gradient(ellipse var(--size-secure-badge-cut-rx) var(--size-secure-badge-cut-ry) at calc(100% - var(--space-secure-badge-cut-x)) calc(100% - var(--space-secure-badge-cut-y)), transparent 98%, currentColor 100%),
+                conic-gradient(at calc(100% - var(--size-pa-mark-cut)) var(--size-pa-mark-cut), transparent 0 90deg, currentColor 90deg);
+          mask-composite: intersect;
+}
 .topology-icon.is-tunnel { color: var(--color-icon-tunnel); }
 .topology-count { flex: none; box-sizing: border-box; min-width: var(--size-topology-count); height: var(--size-topology-count); padding: 0 4px; margin-right: var(--size-topology-gap); border-radius: 2px; background: var(--color-border-tab); line-height: var(--size-topology-count); text-align: center; }
 .topology-badge { flex: none; margin-left: 4px; font-size: var(--size-topology-badge); line-height: var(--size-icon); color: var(--color-favorite); }
 .topology-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: var(--size-icon); white-space: pre; }
 .topology-tree:focus { outline: none; }
 .topology-row[draggable=true] { cursor: default; }
-.topology-menu { position: fixed; z-index: 200; min-width: 180px; padding: 2px 0; background: var(--color-surface-chrome); border: 1px solid var(--color-border-tab); box-shadow: 1px 1px 2px var(--color-shadow-menu); color: var(--color-text); user-select: none; }
-.topology-menu-item { display: flex; align-items: center; gap: 8px; height: var(--size-col-menu-item-h); padding: 0 24px 0 6px; cursor: default; white-space: nowrap; }
+.topology-menu { position: fixed; z-index: 200; min-width: 180px; padding: 2px 0; background: var(--color-surface-chrome); border: 1px solid var(--color-border-tab); box-shadow: 1px 1px 2px var(--color-shadow-menu); color: var(--color-text-menu); user-select: none; }
+.topology-menu-item { display: flex; align-items: center; gap: 8px; height: var(--size-col-menu-item-h); padding: 0 22px 0 6px; cursor: default; white-space: nowrap; }
 .topology-menu-item:hover, .topology-menu-item.is-active { background: var(--color-surface-hover); }
 .topology-menu-item.is-pressed { background: var(--color-accent); color: var(--color-text-inverse); }
 .topology-menu-item.is-disabled { color: var(--color-text-disabled); }
@@ -74,11 +87,19 @@
 .mdi.is-trade, .col-table td.lead .mdi.is-trade { color: var(--color-trade); }
 
 .topology-menu-label { flex: 1; }
-.topology-menu-key { margin-left: 16px; margin-right: -16px; color: var(--color-text-muted); }
+.topology-menu-key { margin-left: 16px; margin-right: -10px; color: var(--color-text-muted); font-size: var(--font-size-menu-key); }
+.topology-menu-key.alternate { display: inline-grid; justify-items: end; }
+.topology-menu-key-alt { grid-area: 1 / 1; display: inline-flex; align-items: center; white-space: nowrap; animation: topology-menu-alt 4s linear infinite; }
+.topology-menu-key-alt + .topology-menu-key-alt { animation-delay: -2s; }
+@keyframes topology-menu-alt { 0%, 40% { opacity: 1; } 50%, 90% { opacity: 0; } 100% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .topology-menu-key-alt { animation: none; }
+  .topology-menu-key-alt + .topology-menu-key-alt { display: none; }
+}
 .topology-menu-key + .topology-menu-arrow, .topology-menu-key + .topology-menu-badge { margin-left: 0; }
 .topology-menu-key:has(+ .topology-menu-arrow), .topology-menu-key:has(+ .topology-menu-badge) { margin-right: 0; }
 .topology-menu-item.is-disabled .topology-menu-key { color: var(--color-text-disabled); }
-.topology-menu-key .tip-keychip { margin-left: 0; padding: 0 4px; }
+.topology-menu-key .tip-keychip { margin-left: 0; padding: 0; border: 0; border-radius: 0; background: none; color: inherit; }
 .topology-menu-item.is-disabled .topology-menu-key .tip-keychip { color: var(--color-text-disabled); }
 .topology-menu-arrow { margin-right: -16px; font-size: var(--size-icon); }
 .topology-menu-badge { margin-right: -16px; font-size: var(--size-icon); color: var(--color-text-muted); }

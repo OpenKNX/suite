@@ -26,7 +26,7 @@ import { parseAppProgramId } from '../core/etsapp-match.js';
 import { withModuleInstance } from '../core/knxproj-write.js';
 import { comRef, comName, comFunctionText } from '../core/com-settings.js';
 import { objectSizeBits } from '../core/dpt.js';
-import { BUILDING_SELS, GROUP_SELS, deviceIconFor, lineIconFor, rootOf, segmentIcon, topoLabel } from './project-kit.js';
+import { BUILDING_SELS, GROUP_SELS, deviceTreeIconFor, deviceTreeTitle, lineIconFor, rootOf, segmentIcon, topoLabel } from './project-kit.js';
 
 export function createProjectTreeData(sh) {
   const { ctx, api, P, RO, setStatus, tabKey } = sh;
@@ -342,7 +342,8 @@ export function createProjectTreeData(sh) {
   const deviceNode = (dv) => {
     const d = P.data.get(P.active);
     if (d) (d.koSigs ??= new Map()).set(dv.id, koSignature(koEntriesOf(d, dv)));
-    return { key: `dev:${dv.id}`, label: deviceLabel(dv), ...deviceIconFor(dv, appSecureOf(d, dv)), drag: dv.id, kids: [...tunnelNodes(dv, appSecureOf(d, dv)), ...comNodes(dv)] };
+    const label = deviceLabel(dv), title = deviceTreeTitle(dv, label);
+    return { key: `dev:${dv.id}`, label, ...(title && { title }), ...deviceTreeIconFor(dv, appSecureOf(d, dv)), drag: dv.id, kids: [...tunnelNodes(dv, appSecureOf(d, dv)), ...comNodes(dv)] };
   };
 
   let downloadMemo = new WeakMap();
@@ -414,7 +415,7 @@ export function createProjectTreeData(sh) {
     renderSettings: sh.renderSettings,
     api, setStatus, ask, askForm, askAdd, openLinkDialog, YES_NO_SAFE: YES_NO_SAFE(), readonly: RO,
     deviceNode, deviceLabel,
-    gaFind: (d, id) => G.find(d, id), gaRow: (d, id) => G.rowOf(d, id), gaChoices: (d, accept) => G.choices(d, accept), gaChain: (d, create) => G.addChain(d, create), gaTwoLevel: (d) => G.twoLevel(d),
+    gaFind: (d, id) => G.find(d, id), gaTarget: (d, id) => { const h = (id ? G.holderOf(d, id) : null) ?? G.firstHolder(d); return h ? G.targetOf(d, h) : null; }, gaRow: (d, id) => G.rowOf(d, id), gaChoices: (d, accept) => G.choices(d, accept), gaChain: (d, create) => G.addChain(d, create), gaTwoLevel: (d) => G.twoLevel(d),
     refresh: (d) => refresh(d),
   });
   const assocGa = (d) => (d.sel.kind === 'ga' && inGroups(d) ? d.sel.ga : d.sel.kind === 'fga' && d.panel === 'buildings' ? d.sel.ga : null);

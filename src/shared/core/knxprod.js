@@ -208,7 +208,7 @@ function checkProductFileName(name) {
 }
 
 function importErrorMessage(e) {
-  if (e?.code === 'NO_APPLICATION' || e?.code === 'LEGACY_VD' || e?.code === 'ZIP_FILE' || e?.code === 'CORRUPT' || e?.code === 'SCHEMA_OLD') return { text: e.text ?? String(e.message), params: e.params ?? null };
+  if (e?.code === 'NO_APPLICATION' || e?.code === 'LEGACY_VD' || e?.code === 'ZIP_FILE' || e?.code === 'CORRUPT' || e?.code === 'SCHEMA_OLD' || e?.code === 'PRODUCT_LIFT' || e?.code === 'PRODUCT_BLOCKED') return { text: e.text ?? String(e.message), params: e.params ?? null };
   const detail = typeof e?.text === 'string' ? { text: e.text, params: e.params ?? null } : String(e?.message ?? e);
   return { text: N_('Datei konnte nicht gelesen werden: {detail}'), params: { detail } };
 }

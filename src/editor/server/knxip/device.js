@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { createImportJobs } from '../../../shared/core/import-jobs.js';
-import { scanLine, progModeAccess, parseAddress } from '../../../shared/core/line-scan.js';
+import { scanLine, switchProgModeAccess, parseAddress } from '../../../shared/core/line-scan.js';
 import { blinkProgMode, setProgMode as setProgModeOnce, createDeviceSession, PROG_TIMING, isSecureError } from '../../../shared/core/prog-mode.js';
 import { readCurrentIp } from '../../core/ip-read.js';
 import { readDeviceImage } from '../../core/device-read.js';
@@ -70,7 +70,7 @@ export function createDeviceService({ bus, busmonitor = null, timing = {}, newId
     const d = r.found[0];
     const reachable = d.state === 'read';
     if (reachable && d.mask === 0xffff && !secure) throw new DeviceError(409, 'secureUnsupported');
-    return { address, reachable, mask: d.mask, manufacturer: d.manufacturer, serial: d.serial, access: d.mask === null ? null : progModeAccess(d.mask),
+    return { address, reachable, mask: d.mask, manufacturer: d.manufacturer, serial: d.serial, access: d.mask === null ? null : switchProgModeAccess(d.mask),
       progMode: d.progMode, loadState: d.loadState, loadSource: d.loadSource ?? null, runState: d.runState, systemState: d.systemState ?? null, memoryApp: d.memoryApp ?? null, error: d.error,
       conflict: d.conflict ?? null, progModeDevices: r.progModeDevices ?? [],
       ...(application && { application: d.application ?? null, orderInfo: d.orderInfo ?? null, hardwareType: d.hardwareType ?? null }) };

@@ -23,6 +23,10 @@
       {
         "from": "payload/calc-child.cjs",
         "to": "calc-child.cjs"
+      },
+      {
+        "from": "payload/knxprod-probe-worker.mjs",
+        "to": "knxprod-probe-worker.mjs"
       }
     ],
     "electronFuses": {

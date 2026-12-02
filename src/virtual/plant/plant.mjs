@@ -414,6 +414,7 @@ export async function createPlant(source, {
     const apduPath = apduPathOf(info);
     return {
       maxApdu: info.dummy.maxApdu, maxApduMax: apduMax, maxApduSet: entry.maxApdu ?? null, maxApduPath: apduPath.path, maxApduLimiter: apduPath.limiter,
+      faults: entry.faults ?? null,
       apduSecureWarning: apduSecureWarningOf(entry, apduPath),
       ...productView(entry), hardware: hardwareView(entry), application: applicationOf(info).view,
       id: info.id, key: info.serial, serial: entry.serial ?? null, serialText: entry.serial ? serialText(entry.serial) : null, kind: info.kind, mask: hex4(entry.mask), product: entry.info?.source === 'imported' ? entry.info.key : entry.product?.key ?? (entry.product?.file ? entry.product.file : null), appId: info.product,
@@ -855,6 +856,28 @@ export async function createPlant(source, {
     });
   }
 
+  function changeFaults(key, faults) {
+    return queue(async () => {
+      const info = infoOf(key);
+      const list = info.kind === 'coupler' ? 'couplers' : 'devices';
+      const index = config[list].findIndex((x) => keyOf(x) === info.serial);
+      const candidate = structuredClone(raw);
+      const rawEntry = candidate[list][index];
+      pinSerial(rawEntry, info.entry);
+      if (faults === null || faults === undefined) delete rawEntry.faults; else rawEntry.faults = faults;
+      const { config: next, errors } = check(candidate);
+      if (errors.length) throw new ConfigError(errors, { file: cfgFile });
+      if (next[list][index].faults) rawEntry.faults = structuredClone(next[list][index].faults); else delete rawEntry.faults;
+      await writeConfig({ ...raw, [list]: candidate[list] });
+      raw[list] = candidate[list];
+      config = next;
+      for (const i of infos.values()) i.entry = [...next.devices, ...next.couplers].find((x) => keyOf(x) === i.serial) ?? i.entry;
+      info.dummy.setStoerungen(next[list][index].faults ?? {});
+      emit({ type: 'faults', key: info.serial });
+      return describe(info);
+    });
+  }
+
   function setSendLimit(on) {
     return queue(async () => {
       if (typeof on !== 'boolean') throw new PlantError(N_('Die Sendegrenze muss true oder false sein (Standard true)'));
@@ -1187,7 +1210,7 @@ export async function createPlant(source, {
       const info = [...infos.values()].find((i) => i.dummy === c.dev);
       return info ? { key: info.serial, id: info.id, ia: iaText(c.ia), kind: c.kind } : null;
     }).filter(Boolean),
-    addDevice, removeDevice, addCoupler, removeCoupler, removeLine, changeIa, changeSerial, changeFdsk, changeMaxApdu, move, factoryReset, unload, power, progButton, restart,
+    addDevice, removeDevice, addCoupler, removeCoupler, removeLine, changeIa, changeSerial, changeFdsk, changeMaxApdu, changeFaults, move, factoryReset, unload, power, progButton, restart,
     products: registry, imported: store, buses, onTelegram,
     warnings: () => [...(checkConfig(structuredClone(raw), { products: registry, baseDir: p.baseDir, tolerate: 'all' }).warnings ?? []).map((w) => ({ ...w })), ],
     removeImportedFile: (sha8) => queue(async () => {

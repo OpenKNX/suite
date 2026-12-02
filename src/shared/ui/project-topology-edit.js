@@ -145,7 +145,8 @@ export function createProjectTopologyEdit(sh) {
 
   function openCatalog(x) {
     const d = rootOf(x);
-    if (d.lowerOpen && d.lower.panel === 'products') { renderWindow(d); syncLayout(); return; }
+    if (d.panel === 'products' || (d.lowerOpen && d.lower.panel === 'products')) { renderWindow(d); syncLayout(); return; }
+    if (x.isLower && x.panel === 'catalog') { sh.setPanel(x, 'products'); savePanes(d); renderWindow(d); syncLayout(); ctx.renderProps(); return; }
     setLower(d, 'products');
   }
 

@@ -10,6 +10,12 @@ import { visibleComs, fullValues, comRefMapper } from './upgrade.js';
 import { el } from './xml-write.js';
 import { child, kids } from './xml.js';
 
+function valuesFor(ctx, m, dev) {
+  const stored = ctx.states.get(dev.id) ?? dev;
+  let hit = ctx.valuesOf.get(stored);
+  if (!hit || hit.m !== m) { hit = { m, cur: fullValues(m, ctx.states.get(dev.id) ?? {}) }; ctx.valuesOf.set(stored, hit); }
+  return hit.cur;
+}
 export function comRefFor(ctx, m, appId, key, values) {
   const { visibleOf, firstRefOf } = ctx;
   if (!visibleOf.has(values)) visibleOf.set(values, visibleComs(m, values));
@@ -46,7 +52,7 @@ export function setComLinks(ctx, c, list) {
 }
 
 export function writeAllLinks(ctx, dev, dEl, desired, before) {
-  const { states, B, model, warn, connectorStyle, puid12, detach, ensureChild, modelOf } = ctx;
+  const { B, model, warn, connectorStyle, puid12, detach, ensureChild, modelOf } = ctx;
   const old = child(dEl, 'ComObjectInstanceRefs');
   const overrides = old && before ? comOverridesOf(old) : [];
   const rawLinks = old && before
@@ -54,7 +60,7 @@ export function writeAllLinks(ctx, dev, dEl, desired, before) {
     : [];
   if (old) detach(old);
   const m = modelOf(dev);
-  const cur = m ? fullValues(m, states.get(dev.id) ?? {}) : null;
+  const cur = m ? valuesFor(ctx, m, dev) : null;
   const extras = new Map();
   const extraLinks = new Map();
   let mapper = null;
@@ -143,38 +149,49 @@ export function dropInstanceComRefs(ctx, dEl, ids) {
 }
 
 const cut255 = (s) => (s.length > 255 ? [...s].slice(0, 255).join('') : s);
+const MODULE_REF = /^MD-\d+_M-\d+_MI-/;
 export function syncDerivedComTexts(ctx, dev, dEl, { fresh = false } = {}) {
   const { ets5, states, modelOf, puid12, detach, ensureChild } = ctx;
-  if (ets5 && !fresh && !states.has(dev.id)) return;
+  if (!fresh && !states.has(dev.id)) return;
   const cois = child(dEl, 'ComObjectInstanceRefs');
   const derived = new Map();
-  const m = ets5 && dev.appId ? modelOf(dev) : null;
-  if (ets5 && !m) return;
-  if (m) {
-    const cur = fullValues(m, states.get(dev.id) ?? {});
-    for (const { refs } of visibleComs(m, cur).values()) {
-      for (const id of refs) {
-        const c = m.coms?.[id];
-        if (!c?.tpr) continue;
-        const a = {};
+  const m = dev.appId ? modelOf(dev) : null;
+  if (!m) return;
+  const cur = valuesFor(ctx, m, dev);
+  if (!ctx.visibleOf.has(cur)) ctx.visibleOf.set(cur, visibleComs(m, cur));
+  for (const { refs } of ctx.visibleOf.get(cur).values()) {
+    for (const id of refs) {
+      const c = m.coms?.[id];
+      if (!c) continue;
+      const a = {};
+      if (ets5) {
+        if (!c.tpr) continue;
         if (c.text?.includes('{{')) a.Text = cut255(comName(m, cur, c));
         if (c.fn?.includes('{{')) a.FunctionText = cut255(comFunctionText(m, cur, c));
-        if (Object.keys(a).length) derived.set(unpadIds(id.slice(dev.appId.length + 1)), a);
+      } else {
+        a.Text = comName(m, cur, c);
+        a.FunctionText = comFunctionText(m, cur, c);
       }
+      if (Object.keys(a).length) derived.set(unpadIds(id.slice(dev.appId.length + 1)), a);
     }
   }
-  if (!cois && !derived.size) return;
+  if (!cois && (!ets5 || !derived.size)) return;
   const box = cois ?? ensureChild(dEl, 'ComObjectInstanceRefs');
   const seen = new Set();
   for (const c of kids(box, 'ComObjectInstanceRef')) {
     const ref = unpadIds(splitComObjectRef(c.attrs.RefId).ref);
-    const rest = Object.fromEntries(Object.entries(c.attrs).filter(([k]) => !COM_DERIVED_ATTRS.includes(k)));
     const mine = !seen.has(ref) ? derived.get(ref) : null;
     seen.add(ref);
-    const want = { ...rest, ...mine };
+    let want;
+    if (ets5) {
+      want = { ...Object.fromEntries(Object.entries(c.attrs).filter(([k]) => !COM_DERIVED_ATTRS.includes(k))), ...mine };
+    } else {
+      want = { ...c.attrs };
+      if (!MODULE_REF.test(c.attrs.RefId ?? '')) for (const k of COM_DERIVED_ATTRS) if (want[k] !== undefined && (want[k] === '' || want[k] === derived.get(ref)?.[k])) delete want[k];
+    }
     if (Object.keys(want).length !== Object.keys(c.attrs).length || Object.entries(want).some(([k, v]) => c.attrs[k] !== v)) c.attrs = orderComAttrs(want);
   }
-  for (const [ref, a] of derived) if (!seen.has(ref)) box.children.push(el('ComObjectInstanceRef', puid12(orderComAttrs({ RefId: withModuleInstance(ref), ...a }))));
+  if (ets5) for (const [ref, a] of derived) if (!seen.has(ref)) box.children.push(el('ComObjectInstanceRef', puid12(orderComAttrs({ RefId: withModuleInstance(ref), ...a }))));
   box.children = box.children.filter((c) => !(c.name === 'ComObjectInstanceRef' && !c.children.length && Object.keys(c.attrs).every((k) => k === 'RefId')));
   if (!box.children.length) detach(box);
 }
@@ -213,7 +230,7 @@ export function mergeComSettings(ctx, dev, dEl) {
 }
 
 export function mergeLinks(ctx, dev, dEl, desired, base) {
-  const { states, B, warn, puid12, detach, ensureChild, modelOf } = ctx;
+  const { B, warn, puid12, detach, ensureChild, modelOf } = ctx;
   const keys = new Set([...desired.keys(), ...base.keys()]);
   const diff = [...keys].filter((k) => !sameList(desired.get(k) ?? [], base.get(k) ?? []));
   if (!diff.length) return false;
@@ -241,7 +258,7 @@ export function mergeLinks(ctx, dev, dEl, desired, base) {
     }
     if (!all.length) continue;
     if (!m) { warn('modelMissing', N_('Gerät „{device}“: Applikation nicht lesbar – Verknüpfungen nicht exportiert.'), { device: label(dev) }); continue; }
-    cur ??= fullValues(m, states.get(dev.id) ?? {});
+    cur ??= valuesFor(ctx, m, dev);
     const ref = comRefFor(ctx, m, dev.appId, key, cur);
     if (!ref) { warn('comMissing', N_('Gerät „{device}“: Verknüpfung eines Kommunikationsobjekts, das es in der Applikation nicht gibt – nicht exportiert.'), { device: label(dev) }); continue; }
     const c = el('ComObjectInstanceRef', puid12({ RefId: ref }));

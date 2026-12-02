@@ -8,18 +8,20 @@ const keyPart = (key, root = 'all', first = SEP) => (key.startsWith(root + first
 
 const pathUnder = (path, prefix) => !prefix || (path.join(SEP) + SEP).startsWith(prefix + SEP);
 
-function buildCatalogTree(paths, keyOf = (p) => pathKey(p)) {
+function buildCatalogTree(paths, keyOf = (p) => pathKey(p), extra = []) {
   const root = { count: 0, kids: new Map() };
-  for (const path of paths) {
-    if (!path?.length) continue;
-    root.count++;
+  const add = (path, counted) => {
+    if (!path?.length) return;
+    if (counted) root.count++;
     let node = root;
     path.forEach((part, i) => {
       if (!node.kids.has(part)) node.kids.set(part, { key: keyOf(path.slice(0, i + 1)), title: part, path: path.slice(0, i + 1), count: 0, kids: new Map() });
       node = node.kids.get(part);
-      node.count++;
+      if (counted) node.count++;
     });
-  }
+  };
+  for (const path of paths) add(path, true);
+  for (const path of extra) add(path, false);
   const finish = (node, depth) => ({
     ...node,
     kids: [...node.kids.values()]
@@ -31,10 +33,4 @@ function buildCatalogTree(paths, keyOf = (p) => pathKey(p)) {
   return done;
 }
 
-function hasTreePath(tree, prefix) {
-  if (!prefix) return true;
-  const walk = (kids) => kids.some((k) => k.path.join(SEP) === prefix || (k.kids.length && prefix.startsWith(k.path.join(SEP) + SEP) && walk(k.kids)));
-  return walk(tree.kids);
-}
-
-export { SEP, pathKey, keyPart, pathUnder, buildCatalogTree, hasTreePath };
+export { SEP, pathKey, keyPart, pathUnder, buildCatalogTree };

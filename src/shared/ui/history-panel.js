@@ -4,11 +4,16 @@ import { t } from './i18n.js';
 import { setTip } from './tooltip.js';
 import { N_ } from '../core/i18n.js';
 import { formatShortcut, hasModifier } from './keys.js';
+import { createContextMenu } from './context-menu.js';
 
 const TIP_UNDO = N_('Rückgängig ({key})');
 const TIP_REDO = N_('Wiederholen ({key})');
 const TIP_BASE = N_('Geöffneter Stand – Klick macht alles rückgängig');
 const TIP_JUMP = N_('Zur Stelle des Schritts springen (auch Doppelklick auf die Zeile)');
+const MENU_BACK = N_('Bis hierher zurücknehmen');
+const MENU_FORWARD = N_('Bis hierher wiederholen');
+const MENU_BASE = N_('Alles zurücknehmen');
+const MENU_JUMP = N_('Zum Objekt springen');
 const TIP_LOCK = N_('Gesperrt: Die Stelle wurde inzwischen anders geändert. Ein weiterer Versuch verwirft den Schritt.');
 
 const KEYS = {
@@ -64,6 +69,7 @@ export function createHistoryPanel(host, props) {
   let shownKey = null;
   const state = createTableState({ emptyCls: 'hist-empty', emptyTag: 'div', delay: LOAD_DELAY_MS });
   const ac = new AbortController();
+  const menu = createContextMenu();
   const uid = Math.random().toString(36).slice(2, 8);
   const root = el('div', 'hist-panel');
   host.replaceChildren(root);
@@ -188,6 +194,23 @@ export function createHistoryPanel(host, props) {
     cancelClick();
     if (jumpable(i)) p.onJump(i);
   });
+  root.addEventListener('contextmenu', (e) => {
+    const { tg, list } = view();
+    if (!tg || !list?.steps.length || tg.key !== shownKey) return;
+    const b = e.target.closest?.('.h-row');
+    if (!b) return;
+    const i = Number(b.dataset.i);
+    const entry = i >= 0 ? list.steps[i] : null;
+    const items = [];
+    if (!tg.readonly) {
+      const isCur = i === list.current - 1;
+      items.push({ action: 'goto', icon: i < 0 || entry?.done ? 'undo' : 'redo', label: t(i < 0 ? MENU_BASE : entry.done ? MENU_BACK : MENU_FORWARD), disabled: locked(tg) || isCur, shortcut: 'enter', gesture: 'click' });
+    }
+    if (jumpable(i)) items.push({ action: 'jump', icon: 'crosshairs-gps', label: t(MENU_JUMP), shortcut: 'shift+enter', gesture: 'dblclick' });
+    if (!items.length) return;
+    e.preventDefault();
+    menu.open(items, e.clientX, e.clientY, (a) => { if (!alive) return; if (a === 'goto') goto(i); else if (a === 'jump') p.onJump?.(i); }, { target: b });
+  });
   root.addEventListener('keydown', (e) => {
     const box = e.target.closest?.('.hist-box');
     if (!box || hasModifier(e)) return;
@@ -220,7 +243,8 @@ export function createHistoryPanel(host, props) {
   if (typeof MutationObserver === 'function' && document.body) {
     const mo = new MutationObserver(() => render());
     mo.observe(document.body, { attributes: true, subtree: true, attributeFilter: ['open'] });
-    const mc = new MutationObserver(() => render());
+    const isTip = (n) => n.nodeType === 1 && n.getAttribute?.('role') === 'tooltip';
+    const mc = new MutationObserver((recs) => { if (recs.some((r) => [...r.addedNodes, ...r.removedNodes].some((n) => !isTip(n)))) render(); });
     mc.observe(document.body, { childList: true });
     observers.push(mo, mc);
   }
@@ -238,6 +262,7 @@ export function createHistoryPanel(host, props) {
       if (!alive) return;
       alive = false;
       cancelClick();
+      menu.destroy();
       ac.abort();
       offHistory();
       state.destroy();

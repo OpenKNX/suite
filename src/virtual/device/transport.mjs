@@ -14,7 +14,7 @@ export function createTransport(dev, { emit }) {
   const l2Queue = [];
   let l2Busy = false;
   let chain = Promise.resolve();
-  const used = { dropFirst: false, nakked: false, answered: false, replyDropped: new Set(), nakSeen: new Set(), ackDropped: new Set(), data: 0 };
+  const used = { dropFirst: false, nakked: false, answered: false, replyDropped: new Set(), nakSeen: new Set(), ackDropped: new Set(), data: 0, writes: 0 };
 
   const frame = (dst, tpci, apdu = [], group = false, hops = dev.hopCount(), system = false) => Uint8Array.from([0x29, 0, (apdu.length > 15 ? 0x30 : 0xb0) & (system ? ~0x10 : 0xff), (group ? 0x80 : 0) | ((hops & 7) << 4), dev.ia >> 8, dev.ia & 0xff, dst >> 8, dst & 0xff, apdu.length, tpci, ...apdu]);
   const ctrl = (dst, tpci) => frame(dst, tpci);
@@ -32,7 +32,7 @@ export function createTransport(dev, { emit }) {
     return r.how ? sc()?.seal({ dst, mode, tpdu, how: r.how }) ?? null : tpdu;
   }
 
-  function send(cemi, { lose = false, delay = 0, side = null } = {}) {
+  function send(cemi, { lose = false, delay = 0, side = null, guard = null } = {}) {
     const entry = dev.log.add('tx', cemi, { device: dev.label(), dropped: lose || undefined });
     if (lose) return entry;
     const o = side ? { side } : undefined;
@@ -44,9 +44,10 @@ export function createTransport(dev, { emit }) {
       dev.log.add('tx', again, { device: dev.label(), repeat: i });
       out.push(again);
     }
-    if (out.length === 1) { if (delay > 0) clock.later(() => emit(cemi, o), delay); else emit(cemi, o); return entry; }
+    const later = (fn) => clock.later(() => { if (!guard || guard()) fn(); }, delay);
+    if (out.length === 1) { if (delay > 0) later(() => emit(cemi, o)); else emit(cemi, o); return entry; }
     const group = { out, o };
-    if (delay > 0) clock.later(() => l2Enqueue(group), delay); else l2Enqueue(group);
+    if (delay > 0) later(() => l2Enqueue(group)); else l2Enqueue(group);
     return entry;
   }
   function l2Enqueue(group) { l2Queue.push(group); l2Pump(); }
@@ -98,9 +99,11 @@ export function createTransport(dev, { emit }) {
 
   function transmit(out) {
     const delay = dev.faults.replyDelayMs ?? 0;
-    send(out.cemi, { lose: out.lose && out.tries === 0, delay });
+    const mine = conn;
+    const guard = () => conn === mine;
+    send(out.cemi, { lose: out.lose && out.tries === 0, delay, guard });
     if (out.tries === 0 && !(out.lose)) {
-      for (let i = 1; i <= Math.trunc(dev.faults.replyCopies ?? 0); i++) send(out.cemi, { delay: delay + i * COPY_GAP_MS });
+      for (let i = 1; i <= Math.trunc(dev.faults.replyCopies ?? 0); i++) send(out.cemi, { delay: delay + i * COPY_GAP_MS, guard });
     }
     out.timer = clock.later(() => {
       if (!conn || conn.out !== out) return;
@@ -124,16 +127,16 @@ export function createTransport(dev, { emit }) {
   const withheld = (req) => { const w = dev.faults.noReplyWhen; return typeof w === 'function' && !!w(req); };
   const silenced = (apci) => { const n = dev.faults.noReply; return n === true || (n && (n.has(apci) || n.has(serviceName(apci)))); };
 
-  function reply(r, requestApci) {
+  function reply(r, requestApci, forceLose = false) {
     if (silenced(requestApci)) return;
     const d = dev.faults.dropReplyOnce;
-    const lose = !!d && (d === true || d.has(requestApci)) && !used.replyDropped.has(requestApci);
-    if (lose) used.replyDropped.add(requestApci);
+    const lose = forceLose || !!d && (d === true || d.has(requestApci)) && !used.replyDropped.has(requestApci);
+    if (lose && !forceLose) used.replyDropped.add(requestApci);
     conn.queue.push({ r, lose });
     pump();
   }
 
-  function process(f, c) {
+  function process(f, c, loseReply = false) {
     const mine = conn;
     chain = chain.then(async () => {
       if (conn !== mine || dev.offline) return;
@@ -150,10 +153,18 @@ export function createTransport(dev, { emit }) {
       if (!res) return;
       if (res.delayMs) await new Promise((resolve) => { clock.later(resolve, res.delayMs); });
       if (conn !== mine || dev.offline) return;
-      if (!withheld(req)) for (const r of res.replies ?? []) reply(how ? { ...r, how } : r, req.apci);
+      if (!withheld(req)) for (const r of res.replies ?? []) reply(how ? { ...r, how } : r, req.apci, loseReply);
       sendBroadcasts(res, req.apci);
       if (res.after) { await new Promise((resolve) => { setImmediate(resolve); }); res.after(); }
     }).catch((e) => { dev.log.error = e; });
+  }
+
+  const isMemoryWrite = (apci) => (apci & 0x3c0) === 0x280 || apci === 0x1fb || apci === 0x2c2;
+  function swallows(c) {
+    const s = dev.faults.swallow;
+    if (!s || !isMemoryWrite(c.apci)) return false;
+    used.writes++;
+    return used.writes >= s.from && used.writes < s.from + s.count;
   }
 
   const style = () => dev.faults.style ?? 3;
@@ -172,17 +183,20 @@ export function createTransport(dev, { emit }) {
     }
     if (dev.faults.nakOnce && !used.nakked) { used.nakked = true; send(nak(f.src, c.seq)); return; }
     if (dev.faults.nakAt?.has(c.seq) && !used.nakSeen.has(c.seq)) { used.nakSeen.add(c.seq); send(nak(f.src, c.seq)); return; }
+    const repeat = c.seq === ((conn.rcv - 1) & 15);
+    const lostAck = (c.seq === conn.rcv || repeat) && swallows(c);
     if (c.seq !== conn.rcv) {
-      if (c.seq === ((conn.rcv - 1) & 15)) sendAck(f.src, c.seq);
+      if (repeat) { if (lostAck) send(ack(f.src, c.seq), { lose: true }); else sendAck(f.src, c.seq); }
       else send(nak(f.src, c.seq));
       return;
     }
     conn.rcv = (conn.rcv + 1) & 15;
     used.data++;
-    if (dev.faults.dropAck?.has(c.seq) && !used.ackDropped.has(c.seq)) used.ackDropped.add(c.seq);
+    if (lostAck) send(ack(f.src, c.seq), { lose: true });
+    else if (dev.faults.dropAck?.has(c.seq) && !used.ackDropped.has(c.seq)) used.ackDropped.add(c.seq);
     else if (dev.faults.restartNoAck && c.apci === 0x380) { }
     else sendAck(f.src, c.seq);
-    process(f, c);
+    process(f, c, lostAck);
   }
 
   function sendAnswers(res, dst, group, mode = group ? 'broadcast' : 'individual') {
@@ -359,6 +373,14 @@ export function createTransport(dev, { emit }) {
 
   return {
     receive, sendGroup, sendGroupTpdu, openLocal, sendLoose,
+    setStoerungen({ swallow, disconnectAfter, replyDelayMs } = {}) {
+      const f = dev.faults;
+      delete f.swallow; delete f.disconnectAfter; delete f.replyDelayMs;
+      if (swallow) f.swallow = { from: swallow.from, count: swallow.count };
+      if (disconnectAfter !== undefined && disconnectAfter !== null) f.disconnectAfter = disconnectAfter;
+      if (replyDelayMs !== undefined && replyDelayMs !== null) f.replyDelayMs = replyDelayMs;
+      used.data = 0; used.writes = 0;
+    },
     get connected() { return !!conn; },
     get peer() { return conn?.peer ?? null; },
     get localOpen() { return locals.size > 0; },

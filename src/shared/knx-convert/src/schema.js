@@ -1,7 +1,7 @@
 export const NS_PREFIX = 'http://knx.org/xml/project/';
 export const ETS5_SCHEMA = 20;
 export const ETS6_SCHEMA = 23;
-export const SCHEMA_MIN_PRODUCT = 11;
+export const SCHEMA_MIN_PRODUCT = 10;
 export const SCHEMA_MIN_PROJECT = 12;
 export const SCHEMA_MIN = SCHEMA_MIN_PROJECT;
 export const SCHEMA_MAX = ETS6_SCHEMA;

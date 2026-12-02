@@ -23,7 +23,7 @@ import { tunnelSecure } from '../core/tunnel-security.js';
 import { projectBackboneSecure } from '../core/backbone-security.js';
 import { BUILDING_SELS, RO_PANELS, isDevSel, lineIcon, lineIconFor, deviceIconFor, lineKind, rootOf, segmentIcon, topoLabel } from './project-kit.js';
 
-const EDIT_CALLBACKS = ['onDeviceDelete', 'onDevicesDelete', 'onTableDrop', 'onGaDrop', 'onGaDpt', 'onAssocUnlink', 'onAssocSend', 'onAssocCut', 'onAssocCopy', 'onBusifDrop', 'onBusifUnlink', 'onCatalogDrop', 'onReplace', 'onRemoveEntry', 'onRemoveEntries', 'onCleanup'];
+const EDIT_CALLBACKS = ['onDeviceDelete', 'onDevicesDelete', 'onTableDrop', 'onGaDrop', 'onGaDpt', 'onAssocUnlink', 'onAssocSend', 'onAssocCut', 'onAssocCopy', 'onBusifDrop', 'onBusifUnlink', 'onCatalogDrop', 'onRemoveEntry', 'onRemoveEntries', 'onCleanup'];
 const stripEdit = (nodes) => nodes.map(({ drop: _a, drag: _b, dragSpace: _c, dropSpace: _d, dragGa: _e, dropCom: _f, refuse: _g, dragFunc: _h, dropFunc: _i, dropGa: _j, dropDevice: _k, dropKo: _l, dragCom: _m, dragRange: _n, dropRange: _o, dragTunnel: _p, ...n }) => ({ ...n, ...(n.kids && { kids: stripEdit(n.kids) }) }));
 
 export function createProjectRender(sh) {
@@ -69,7 +69,6 @@ export function createProjectRender(sh) {
   const parkCatalog = (...a) => sh.parkCatalog(...a);
   const pcatCrumbs = (...a) => sh.pcatCrumbs(...a);
   const pcatCur = (...a) => sh.pcatCur(...a);
-  const pcatNodes = (...a) => sh.pcatNodes(...a);
   const pcatRows = (...a) => sh.pcatRows(...a);
   const placeCatalog = (...a) => sh.placeCatalog(...a);
   const pollLastValues = (...a) => sh.pollLastValues(...a);
@@ -80,7 +79,6 @@ export function createProjectRender(sh) {
   const removeEntry = (...a) => sh.removeEntry(...a);
   const removeGasHere = (...a) => sh.removeGasHere(...a);
   const renderLowerDevice = (...a) => sh.renderLowerDevice(...a);
-  const replaceEntry = (...a) => sh.replaceEntry(...a);
   const selectCom = (...a) => sh.selectCom(...a);
   const openAssocDevice = (...a) => sh.openAssocDevice(...a);
   const showNoApp = (...a) => sh.showNoApp(...a);
@@ -150,11 +148,18 @@ export function createProjectRender(sh) {
     const cur = () => P.data.get(P.active);
     const X = () => (which === 'lower' ? cur().lower : cur());
     const cbs = {
-      onPanel: (v) => {
+      onPanel: (v0) => {
         const x = X();
+        const v = v0 === 'catalog' && x.panel !== 'products' && x.panel !== 'catalog' && rootOf(x).catTab === 'products' ? 'products' : v0;
+        const pane = which === 'lower' ? P.win?.lower : P.win?.upper;
+        if (x.panel === 'catalog' && v === 'products' && pane?.catTreeState) ctx.catalog?.adoptTree?.(pane.catTreeState());
+        if (x.panel === 'products' && v === 'catalog' && pane?.adoptCatTree && ctx.catalog?.treeState) {
+          const node = pane.adoptCatTree(ctx.catalog.treeState());
+          if (node != null) x.pcatSel = node === 'all' ? null : node.slice('all/'.length);
+        }
         if (setPanel(x, v)) { location.hash = stamp(rootOf(x), hashOf(x.id, { kind: 'root' })); return; }
         savePanes(x);
-        renderWindow(x, v === 'products' ? null : paneOf(x));
+        renderWindow(x, v === 'products' || v === 'catalog' ? null : paneOf(x));
         syncLayout();
         ctx.renderProps();
         writeHash(rootOf(x));
@@ -206,7 +211,6 @@ export function createProjectRender(sh) {
       onLineSelect: (key) => { const x = X(); x.lineSel = key; savePanes(x); renderPane(x); ctx.renderProps(); },
       onLineOpen: (key) => nav(X(), { kind: 'line', line: key }),
       onSegmentOpen: (key) => { const [line, no] = key.split(':'); nav(X(), { kind: 'segment', line, segment: +no }); },
-      onReplace: (pid) => replaceEntry(X(), pid),
       onRemoveEntry: (pid) => removeEntry(X(), pid),
       onRemoveEntries: (pids) => removeEntries(X(), pids),
       onCleanup: () => cleanup(X()),
@@ -395,19 +399,12 @@ export function createProjectRender(sh) {
       ...(hasDeviceTree(x) && { multiKey: (n) => n.key.startsWith('dev:') || n.key.startsWith('tunnel:'), anchorKey: () => (x.lastDev ? `dev:${x.lastDev}` : null), leadKey: () => (isDevSel(x.sel) && x.sel.tunnel === undefined ? `dev:${x.sel.dev}` : null), onMark: (keys) => (keys.some((k) => k.startsWith('tunnel:')) ? markTunnels(x, keys) : markDevices(x, keys)),
         marked: new Set([...(treeMarkedIds(x) ?? []).map((id) => `dev:${id}`), ...(treeMarkedTunnels(x) ?? []).map((m) => `tunnel:${m.dev}:${m.index}`)]) }),
       ...(x.panel === 'groups' && { multiKey: (n) => !!n.gaLeaf, onMark: (keys) => markGaTree(x, keys), marked: new Set((treeMarkedGaTree(x) ?? []).map((id) => `ga:${id}`)) }),
-      selected: pcat ? (pcatCur(x) ? `pcat:${pcatCur(x)}` : 'pcat') : x.panel === 'buildings' && x.sel.kind === 'root' ? 'broot' : x.panel === 'groups' && x.sel.kind === 'root' ? 'groot' : koSel ?? selKey(x.sel),
+      selected: pcat ? '' : x.panel === 'buildings' && x.sel.kind === 'root' ? 'broot' : x.panel === 'groups' && x.sel.kind === 'root' ? 'groot' : koSel ?? selKey(x.sel),
       onSelect: (n, o) => {
         if (Object.hasOwn(x, 'centerSel')) x.centerSel = false;
         P.keyNavHash = null;
         P.keySel = !!o?.key;
         if (P.keySel) queueMicrotask(() => { P.keySel = false; });
-        if (n.key === 'pcat' || n.key.startsWith('pcat:')) {
-          x.pcatSel = n.key === 'pcat' ? null : n.key.slice('pcat:'.length);
-          savePanes(x);
-          renderPane(x);
-          ctx.renderProps();
-          return;
-        }
         if (n.key === 'search') { if (!o?.key) toggle(x, n); return false; }
         if (n.key.startsWith('coload:') || n.key.startsWith(FOLDER_LOAD_KEY)) return false;
         if (n.key.startsWith('cch:')) { if (!o?.key) toggle(x, n); return false; }
@@ -456,13 +453,21 @@ export function createProjectRender(sh) {
       onRefuse: () => {},
     };
   }
+  function catTreeProps(x) {
+    const rows = sh.entryRows(x);
+    return {
+      createCatalogTree: ctx.catalog?.createProjectTree ? (host, o) => ctx.catalog.createProjectTree(host, o) : null,
+      catPaths: rows.flatMap((r) => r.paths), catMakerIds: new Map(rows.flatMap((r) => r.paths.map((path) => [path[0], r.makerId]))),
+      catNode: pcatCur(x), onCatNode: (path) => { x.pcatSel = path; savePanes(x); renderPane(x); ctx.renderProps(); },
+    };
+  }
   function paneData(x) {
     const which = x.isLower ? 'lower' : 'upper';
     const cbs = which === 'lower' ? paneCallbacks('lower') : {};
     const meta = panelMeta();
     const ro = RO || sh.frozen(x);
     if (x.panel === 'products') {
-      return { panel: 'products', ...(x.isLower && { mode: 'table' }), ...meta, tree: { nodes: [] }, devices: [], entries: [], lines: [], spaces: [], gas: [], assocs: [], centerTabs: [{ key: 'devices', label: t('Geräte'), icon: DEVICE_ICON }], ...cbs };
+      return { panel: 'products', ...(x.isLower && { mode: 'table' }), ...meta, tree: { nodes: [] }, devices: [], entries: [], lines: [], spaces: [], gas: [], assocs: [], centerTabs: [{ key: 'devices', label: t('Geräte'), icon: DEVICE_ICON }], ...catTreeProps(x), ...cbs };
     }
     if (x.panel === 'advanced') {
       return { panel: 'advanced', ...(x.isLower && { mode: 'table' }), readonly: ro, ...meta, tree: { nodes: [] }, devices: [], entries: [], lines: [], spaces: [], gas: [], assocs: [],
@@ -472,7 +477,7 @@ export function createProjectRender(sh) {
     warmKos(x);
     if (inGroups(x)) { const r = rootOf(x); if (!r.dpts) loadDpts(r); }
     const rows = pcat ? [] : (() => { const trades = tradeNames(x); return devicesOf(x).map((dv) => deviceRow(x, dv, trades)); })();
-    const treeNodesNow = pcat ? (ro ? stripEdit(pcatNodes(x)) : pcatNodes(x)) : refNodes(x, ro ? stripEdit(treeNodes(x)) : x.panel === 'buildings' ? markRefuse(x, treeNodes(x)) : treeNodes(x));
+    const treeNodesNow = pcat ? [] : refNodes(x, ro ? stripEdit(treeNodes(x)) : x.panel === 'buildings' ? markRefuse(x, treeNodes(x)) : treeNodes(x));
     if (hasDeviceTree(x) && isDevSel(x.sel) && x.sel.tunnel === undefined) x.lastDev = x.sel.dev;
     const tabs = centerTabsOf(x);
     const center = centerIn(x, tabs);
@@ -511,6 +516,7 @@ export function createProjectRender(sh) {
       busifLock: secureLock(rootOf(x).project, 'busInterfaces'),
       busif: busifRows(x), busifLabel: ((ga) => (ga ? sh.gaAddressText?.(rootOf(x), ga) ?? '' : ''))(sh.assocGa(x)),
       entries: pcat ? pcatRows(x) : [], entrySel: x.entrySel,
+      ...(pcat && catTreeProps(x)),
       editFrozen: !RO && sh.frozen(x),
       tableMenu: (kind, id) => (ro && kind !== 'gas' ? [] : tableMenuOf(x, kind, id)), onTableMenu: (kind, id, action) => { if (!ro || kind === 'gas') onMenu(x, tableNode(x, kind, id), action); },
       ...cbs,
@@ -522,7 +528,7 @@ export function createProjectRender(sh) {
     if (id != null && kind === 'gas' && x.panel === 'buildings' && x.sel.kind === 'func') return { key: `fga:${x.sel.func}:${id}` };
     if (id != null && kind === 'devices' && x.panel === 'buildings' && x.sel.kind === 'trade') { const tr = F.deviceTrade(x, id); return { key: `dev:${id}`, ...(tr && { trade: tr.id }) }; }
     if (id != null) return { key: TABLE_KEYS[kind]?.(id) ?? '' };
-    if (x.panel === 'catalog') return { key: pcatCur(x) ? `pcat:${pcatCur(x)}` : 'pcat' };
+    if (x.panel === 'catalog') return { key: 'pcat' };
     if (x.sel.kind === 'root') return { key: x.panel === 'buildings' ? 'broot' : inGroups(x) ? 'groot' : 'line:0.0' };
     if (x.sel.kind === 'page') return { key: `dev:${x.sel.dev}` };
     return { key: selKey(x.sel) ?? '' };

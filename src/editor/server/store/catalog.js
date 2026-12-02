@@ -7,18 +7,24 @@ import crypto from 'node:crypto';
 import AdmZip from 'adm-zip';
 import { readKnxprod, localize, appLang } from '../../../shared/core/knxprod.js';
 import { checkProductSchemaOld } from './product-schema-old.js';
+import { checkProductBlocked } from './product-blocked.js';
 import {
   readMeta, metaFields, metaStale, ownAppsOnly, rebuiltEntry, findSameVersion, latestStateIndex, movedAt, stateAt, entrySummary, conflictSummary, supersededBy, supersedesFor, remapState,
 } from '../../../shared/core/meta.js';
 import { forApps } from '../../../shared/core/knxproj-products.js';
 import { checkKnxprodFile } from '../knxproj/check.js';
 import { checkZipLimits } from '../zip-limits.js';
+import { convertKnxprodBuffer } from './knxprod-schema.js';
+import { ConvertError, ETS6_SCHEMA } from '../../../shared/knx-convert/src/index.js';
+import { liftFailureError, liftNoteWarnings, productRaisedWarning } from '../../../shared/core/knxproj-products-lift.js';
 import { StoreError } from './projects.js';
-import { N_ } from '../../../shared/core/i18n.js';
+import { format, N_ } from '../../../shared/core/i18n.js';
 import { dataLayout } from '../../../shared/repo/data-layout.mjs';
 import { readJsonState, unreadableError } from './read-safe.js';
 
 const CACHE_MAX = 4;
+class ProbeNeeded extends Error {}
+const PROBE_QUIET_CODES = new Set(['productHashComputed', 'hardware2ProgramHashComputed', 'hardware2ProgramHashSkipped', 'productHashStale']);
 
 export function createCatalog({ dataDir, stateStore }) {
   if (!dataDir) throw new Error('createCatalog: dataDir fehlt');
@@ -113,7 +119,17 @@ export function createCatalog({ dataDir, stateStore }) {
     sweepOrphans();
     return r;
   }
-  function addProductRaw(buffer, fileName, { overwrite = false, onlyOwnApps = false, derivedFrom = null } = {}) {
+  async function addProductAsync(buffer, fileName, { probe, onProbe, ...opts } = {}) {
+    try { return addProduct(buffer, fileName, { ...opts, probeAsync: true }); } catch (e) { if (!(e instanceof ProbeNeeded)) throw e; }
+    onProbe?.();
+    let result;
+    try { result = await probe(buffer); } catch (e) {
+      if (!(e instanceof ConvertError)) throw e;
+      result = { error: e };
+    }
+    return addProduct(buffer, fileName, { ...opts, probe: result });
+  }
+  function addProductRaw(buffer, fileName, { overwrite = false, onlyOwnApps = false, derivedFrom = null, probeLift = true, probeAsync = false, probe: probed = null } = {}) {
     const id = crypto.createHash('sha1').update(buffer).digest('hex').slice(0, 16);
     const existing = index.find((p) => p.id === id);
     if (existing) {
@@ -126,6 +142,7 @@ export function createCatalog({ dataDir, stateStore }) {
     const newer = !overwrite && supersededBy(index, id);
     if (newer) return { entry: newer, isNew: false, superseded: { entries: [entrySummary(newer)] } };
 
+    checkProductBlocked(buffer, (text, params) => Object.assign(new Error(format(text, params)), { text, params, code: 'PRODUCT_BLOCKED' }));
     checkZipLimits(buffer);
     const check = checkKnxprodFile(buffer);
     const zip = new AdmZip(buffer);
@@ -135,6 +152,21 @@ export function createCatalog({ dataDir, stateStore }) {
     checkProductSchemaOld(fields.schema);
     const same = findSameVersion(index, fields, id);
     if (same.length && !overwrite) return { entry: null, isNew: false, conflict: { identical: false, entries: same.map(conflictSummary) } };
+
+    if (probeLift && !derivedFrom && fields.schema < ETS6_SCHEMA) {
+      let probe = probed;
+      if (!probe && probeAsync) throw new ProbeNeeded();
+      if (!probe) {
+        try { probe = convertKnxprodBuffer(buffer, ETS6_SCHEMA, { probeOnly: true }); } catch (e) { probe = { error: e }; }
+      }
+      if (probe.error) {
+        if (probe.error instanceof ConvertError) throw liftFailureError(probe.error, ETS6_SCHEMA);
+        probe = null;
+      }
+      const notes = (probe?.notes ?? []).filter((n) => !PROBE_QUIET_CODES.has(n.code));
+      if (probe) check.info.push(productRaisedWarning(fields.schema, ETS6_SCHEMA));
+      if (notes.length) check.warnings.push(...liftNoteWarnings(notes, { ets6Schema: ETS6_SCHEMA }).map(({ code, text, params }) => ({ code, text, params })));
+    }
 
     const prodFile = path.join(PROD_DIR, id + '.knxprod');
     writeFileDurable(prodFile + '.tmp', buffer);
@@ -314,5 +346,5 @@ export function createCatalog({ dataDir, stateStore }) {
 
   sweepOrphans();
 
-  return { addProduct, getProduct, getTemplate, getFile, getEntry, listProducts, removeProduct, rebuildStale, rebuildStatus, stopRebuild };
+  return { addProduct, addProductAsync, getProduct, getTemplate, getFile, getEntry, listProducts, removeProduct, rebuildStale, rebuildStatus, stopRebuild };
 }

@@ -31,7 +31,7 @@
 .cat-table { border-collapse: separate; border-spacing: 0; table-layout: fixed; min-width: 100%; }
 .cat-table th, .cat-table td { height: var(--size-catalog-row-h); padding: 0 var(--space-col-cell-pad-r) 0 var(--space-col-cell-pad-x); white-space: pre; overflow: hidden; text-overflow: ellipsis; text-align: left; font-weight: var(--font-weight-normal); }
 .cat-table thead th { position: sticky; top: 0; z-index: 1; height: var(--size-catalog-table-head-h); background: var(--color-surface-panel); box-shadow: inset -1px 0 var(--color-line); border-bottom: 1px solid var(--color-line); cursor: pointer; user-select: none; }
-.cat-table.is-filtered thead th { background: var(--color-highlight); }
+.cat-table.is-filtered thead th { background: var(--color-search-head); }
 .cat-table thead th:hover { background: var(--color-surface-hover); }
 .cat-table thead th.fill, .cat-table td.fill { box-shadow: none; cursor: default; }
 .cat-table th.icon-col, .cat-table td.icon-col, .cat-table th.secure-col, .cat-table td.secure-col { padding-left: var(--space-col-icon-pad); padding-right: var(--space-col-icon-pad-r); }

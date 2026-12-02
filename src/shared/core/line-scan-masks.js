@@ -9,6 +9,9 @@ const PROG_PROPERTY = new Set([0x0705, 0x2705, 0x5705, 0x07b0, 0x17b0, 0x27b0, 0
 const PROG_MEMORY = new Set([0x0010, 0x0011, 0x0012, 0x0013, 0x1012, 0x1013, 0x3012, 0x4012, 0x0020, 0x0021, 0x0025, 0x0701]);
 export const progModeAccess = (mask) => (PROG_PROPERTY.has(mask) ? 'property' : PROG_MEMORY.has(mask) ? 'memory' : null);
 
+const ETS_PROG_MEMORY = new Set([0x0700, 0x0705, 0x2705, 0x5705]);
+export const switchProgModeAccess = (mask) => (ETS_PROG_MEMORY.has(mask) ? 'memory' : progModeAccess(mask));
+
 export const COUPLER_MEMORY = new Set([0x0910, 0x0911]);
 export const ALL_COUPLER_MASKS = new Set([0x0900, 0x0910, 0x0911, 0x0912, 0x091a, 0x1900, 0x2920]);
 export const COUPLER_MASKS = new Set([...ALL_COUPLER_MASKS].filter((m) => m !== 0x0900 && !COUPLER_MEMORY.has(m)));
