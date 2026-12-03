@@ -5,16 +5,17 @@ import { findSpace } from '../core/buildings.js';
 import { deviceLine, deviceSegment, findLine, findSegment } from '../core/topology.js';
 import { splitDirOf } from './split-button.js';
 import { splitProjectHash } from './routes.js';
-import { BUILDING_SELS, FIXED_SELS, GROUP_SELS, PANEL_SELS, TOPOLOGY_SELS, hostsCatalog, isDevSel, rootOf } from './project-kit.js';
+import { BUILDING_SELS, FIXED_SELS, GROUP_SELS, PANEL_SELS, TOPOLOGY_SELS, extViewOf, hostsCatalog, isDevSel, rootOf } from './project-kit.js';
 import { fitViews, canonJson } from '../core/project-views-format.js';
 import { isDeviceTab, panelTabOf } from './panel-tab.js';
 import { viewStorage } from '../platform/view-storage.js';
 
-const isPanel = (v) => v === 'products' || PANELS.some((x) => x.value === v);
 const FREE_PANELS = ['catalog', 'products', 'advanced'];
 
 export function createProjectPanes(sh) {
   const { ctx, P, RO } = sh;
+  const isPanel = (v) => v === 'products' || PANELS.some((x) => x.value === v) || (!RO && !!extViewOf(ctx, v));
+  const isFree = (v) => FREE_PANELS.includes(v) || !!extViewOf(ctx, v);
   const { B, F, G, SF } = sh;
   const { hashOf, selKey, stamp, writeHash } = sh;
   const tabKey = (...a) => sh.tabKey(...a);
@@ -220,7 +221,7 @@ export function createProjectPanes(sh) {
     d.devTab = isDeviceTab(s.upper?.devTab) ? s.upper.devTab : null;
     lo.devTab = isDeviceTab(s.devTab) ? s.devTab : null;
     if (d.panel === 'products' && lo.panel === 'products') lo.panel = lo.prevPanel && !hostsCatalog(lo.prevPanel) ? lo.prevPanel : 'buildings';
-    if (!d.catTab) { const k = [d.panel, lo.panel].find(hostsCatalog); if (k) d.catTab = k; }
+    if (!d.catTab && s.catTab === undefined) { const k = [d.panel, s.open ? lo.panel : null].find((p) => p && hostsCatalog(p)); if (k) d.catTab = k; }
     const u = s.upper;
     if (u && typeof u === 'object' && !Array.isArray(u)) {
       if (Array.isArray(u.expanded)) d.expanded = new Set(u.expanded.filter((k) => typeof k === 'string'));
@@ -229,7 +230,7 @@ export function createProjectPanes(sh) {
     if (Array.isArray(s.expanded)) lo.expanded = new Set(s.expanded.filter((k) => typeof k === 'string'));
     for (const k of ['center', 'tableSel', 'lineSel', 'spaceSel', 'funcSel', 'tradeSel', 'gaSel', 'entrySel']) if (typeof s[k] === 'string') lo[k] = s[k];
     d.lowerDir = splitDirOf(s.dir);
-    const free = FREE_PANELS.includes(lo.panel);
+    const free = isFree(lo.panel);
     applySel(lo, !free && selValid(d, s.sel) ? s.sel : { kind: 'root' }, { keepMarks: true });
     d.lowerOpen = !!s.open;
     if (d.lowerOpen) lo.centerMid = true;
@@ -348,7 +349,9 @@ export function createProjectPanes(sh) {
     let kind = lo.panel;
     if (kind === 'products' && d.panel === 'products') kind = lo.prevPanel && !hostsCatalog(lo.prevPanel) ? lo.prevPanel : 'buildings';
     d.focus = 'lower';
+    const tab = d.catTab;
     setLower(d, kind);
+    if (kind === 'products' && d.catTab !== tab) { d.catTab = tab; savePanes(d); }
   }
 
   function setLower(x, panel) {
@@ -388,7 +391,7 @@ export function createProjectPanes(sh) {
       }
       ctx.catalog.render();
     }
-    const free = FREE_PANELS.includes(v);
+    const free = isFree(v);
     const other = free ? x.sel.kind !== 'root' : Object.entries(PANEL_SELS).some(([k, list]) => k !== v && list.includes(x.sel.kind)) || (isDevSel(x.sel) && !hasDeviceTree(x));
     if (x.isLower && other) { applySel(x, { kind: 'root' }); x.panel = v; return false; }
     return other;

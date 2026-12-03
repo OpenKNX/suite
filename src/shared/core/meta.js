@@ -338,6 +338,7 @@ function metaFields(meta, apps) {
     i18n: meta.i18n,
     apps: apps.map((a) => ({
       id: a.id, name: a.name, number: a.number, version: a.version, mask: a.mask, secure: !!a.secure,
+      ...(a.secure && (a.cloudConnect || !(meta.schema < 23)) && { cloudConnect: a.cloudConnect ?? null }),
       ipConfig: a.ipConfig === 'Custom' ? 'Custom' : 'Tool',
       downloadPlugin: a.downloadPlugin === true || (meta.noPluginApps ?? []).includes(a.id),
       hasAp2: (meta.ap2Apps ?? []).includes(a.id),
@@ -564,11 +565,11 @@ function remapState(state, fromAppId, toAppId) {
 
 function appHeads(zip, want = ['replaces', 'names', 'reconstructable', 'ipConfig']) {
   const w = new Set(want);
-  const out = { replaces: dict(), names: dict(), reconstructable: dict(), ipConfig: dict(), downloadPlugin: dict() };
+  const out = { replaces: dict(), names: dict(), reconstructable: dict(), ipConfig: dict(), downloadPlugin: dict(), cloudConnect: dict() };
   for (const e of zip.getEntries()) {
     if (!/(^|\/)M-[0-9A-F]{4}_A-[^/]*\.xml$/i.test(entryPath(e))) continue;
     const text = zip.readAsText(e);
-    if (w.has('replaces') || w.has('ipConfig') || w.has('reconstructable') || w.has('downloadPlugin')) {
+    if (w.has('replaces') || w.has('ipConfig') || w.has('reconstructable') || w.has('downloadPlugin') || w.has('cloudConnect')) {
       const tag = /<ApplicationProgram\s[^>]*>/.exec(text)?.[0] ?? '';
       const id = /\sId="([^"]+)"/.exec(tag)?.[1];
       if (id && w.has('replaces')) {
@@ -576,6 +577,8 @@ function appHeads(zip, want = ['replaces', 'names', 'reconstructable', 'ipConfig
         out.replaces[id] = rv.trim().split(/\s+/).filter(Boolean).map(Number).filter((n) => Number.isInteger(n) && n >= 0);
       }
       if (id && w.has('downloadPlugin') && /\sEtsDownloadPlugin="\s*[^"\s][^"]*"/.test(text)) out.downloadPlugin[id] = true;
+      const cloud = w.has('cloudConnect') ? /\sCloudConnect="(Peer|Broker)"/.exec(tag)?.[1] : null;
+      if (id && cloud) out.cloudConnect[id] = cloud;
       if (id && w.has('ipConfig')) out.ipConfig[id] = /\sIPConfig="Custom"/.test(tag) ? 'Custom' : 'Tool';
       if (id && w.has('reconstructable')) {
         const opt = /<Options\s[^>]*>/.exec(text)?.[0] ?? '';
@@ -678,6 +681,7 @@ function rebuiltEntry(entry, fields) {
 const hasAppNames = (entry) => (entry.apps ?? []).every((a) => a && typeof a.tr === 'object' && a.tr !== null);
 const hasReconstructable = (entry) => (entry.apps ?? []).every((a) => a && typeof a.reconstructable === 'string');
 const hasDownloadPlugin = (entry) => (entry.apps ?? []).every((a) => a && typeof a.downloadPlugin === 'boolean');
+const needsCloudConnect = (entry) => !(entry.schema < 23) && (entry.apps ?? []).some((a) => a?.secure && a.cloudConnect === undefined);
 const hasIpConfig = (entry) => (entry.apps ?? []).every((a) => a && typeof a.ipConfig === 'string');
 
 function fillI18n(entry, zip) {
@@ -812,5 +816,5 @@ function localizeProjectDevices(project, entries, want = 'de-DE') {
 export {
   META_VERSION, readMeta, metaFields, realCounts, findSameVersion, planVersionCleanup, applyVersionCleanup, latestStateIndex, movedAt, stateAt, fassungenOf, pickFassung, fassungAllowed, mapAppId, fassungSummary, entrySummary, conflictSummary, supersededBy, supersedesFor, remapState,
   metaStale, ownAppsOnly, rebuiltEntry, fillI18n, pickText, localizeCatalog, localizeProjectDevices, itemName, replacesInZip, appHeads, hardwareOf, appNameTr, appNamesInZip, appName, withAppNames, hasAppNames,
-  securityProxyInZip, withSecurityProxy, needsSecurityProxy, rfInZip, withRf, needsRf, reconstructableInZip, withReconstructable, hasReconstructable, fillReconstructable, ipConfigInZip, hasIpConfig, fillIpConfig, withIpConfig, schemaInZip, hasSchema, fillSchema, withSchema, hasSegmentCoupler, segmentCouplerInZip, fillSegmentCoupler, withSegmentCoupler, manufacturerName, openKnxMaker, displayManufacturer, displayManufacturerOf, makerSymbol, makerIconId, compareMakers, MAKER_OPENKNX, MAKER_PRIVATE, catalogItemRefs, hasHardwareAppIds, fixItemApps, withItemApps, hardwareProducts, hardwareHasAp2, hardware2Programs, pickHardware2Program, hardware2ProgramOf, isPeiProgramXml, primaryAppId, peiInZip, hardwareCouplerCapabilities, hardwareNoDownloadWithoutPlugin, hardwareNoPluginAppIds, hardwareFlagsOfProduct, hardware2ProgramMedia, hasDownloadPlugin, withDownloadPlugin, downloadPluginIn,
+  securityProxyInZip, withSecurityProxy, needsSecurityProxy, rfInZip, withRf, needsRf, reconstructableInZip, withReconstructable, hasReconstructable, fillReconstructable, ipConfigInZip, hasIpConfig, fillIpConfig, withIpConfig, needsCloudConnect, schemaInZip, hasSchema, fillSchema, withSchema, hasSegmentCoupler, segmentCouplerInZip, fillSegmentCoupler, withSegmentCoupler, manufacturerName, openKnxMaker, displayManufacturer, displayManufacturerOf, makerSymbol, makerIconId, compareMakers, MAKER_OPENKNX, MAKER_PRIVATE, catalogItemRefs, hasHardwareAppIds, fixItemApps, withItemApps, hardwareProducts, hardwareHasAp2, hardware2Programs, pickHardware2Program, hardware2ProgramOf, isPeiProgramXml, primaryAppId, peiInZip, hardwareCouplerCapabilities, hardwareNoDownloadWithoutPlugin, hardwareNoPluginAppIds, hardwareFlagsOfProduct, hardware2ProgramMedia, hasDownloadPlugin, withDownloadPlugin, downloadPluginIn,
 };

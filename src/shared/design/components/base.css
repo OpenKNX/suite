@@ -8,6 +8,8 @@ body {
 }
 button, input, select, textarea { font: inherit; color: inherit; }
 :where(input:not([type=checkbox], [type=radio]), select, textarea):focus { outline: none; border-color: var(--color-accent); }
+:where(:focus-visible) { outline-color: var(--color-accent); }
+:where(input, select, textarea, progress) { accent-color: var(--color-accent); }
 [hidden] { display: none !important; }
 
 .mdi.mdi-spin::before { animation-delay: var(--spin-phase, 0s); }

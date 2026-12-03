@@ -39,7 +39,8 @@ const manufacturerOf = (doc) => child(child(child(doc, 'KNX'), 'ManufacturerData
 
 function appHead(text) {
   const tag = /<ApplicationProgram\s[^>]*>/.exec(text.slice(0, 200000))?.[0] ?? '';
-  const attr = (n) => { const m = new RegExp(`\\s${n}="([^"]*)"`).exec(tag); return m ? decode(m[1]) : undefined; };
+  const own = (v) => (v === undefined ? v : (` ${v}`).slice(1));
+  const attr = (n) => { const m = new RegExp(`\\s${n}="([^"]*)"`).exec(tag); return m ? own(decode(m[1])) : undefined; };
   const schema = /xmlns="http:\/\/knx\.org\/xml\/project\/(\d+)"/.exec(text.slice(0, 4000))?.[1];
   return { id: attr('Id'), number: attr('ApplicationNumber'), version: attr('ApplicationVersion'), hash: attr('Hash'), schema: schema === undefined ? undefined : Number(schema) };
 }

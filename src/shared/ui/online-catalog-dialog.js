@@ -1,7 +1,7 @@
 import { singleLine } from '../core/format.js';
 import { ONLINE_FIELDS, compileOnline } from '../core/online-search.js';
 import { appProgramKey } from '../core/etsapp-match.js';
-import { etsClassOf } from '../core/schema-caps.js';
+import { ETS5_SCHEMA, etsClassOf } from '../core/schema-caps.js';
 import { el } from './dom.js';
 import { columnState } from './column-table.js';
 import { buildTableHead, highlightText } from './catalog-table.js';
@@ -136,11 +136,13 @@ export function createOnlineCatalogDialog(host, props = {}) {
   function isHave(it) { return !!it.app && O.have.has(it.app); }
   function versionCell(it) {
     const v = singleLine(it.version ?? '');
-    const schema = (isHave(it) ? O.have.get(it.app) : null) ?? it.schema ?? null;
+    const haveSchema = isHave(it) ? O.have.get(it.app) : null;
+    const old = haveSchema == null && Number(it.schema) > 0 && Number(it.schema) < ETS5_SCHEMA;
+    const schema = haveSchema ?? (old ? ETS5_SCHEMA : it.schema) ?? null;
     const cls = etsClassOf(schema);
     if (!cls) return { text: v, title: [v, t('Schema der Produktdaten unbekannt – Index aktualisieren')].filter(Boolean).join('\n') };
     const hint = t('Produktdaten im Schema {schema} ({ets})', { schema, ets: cls });
-    return { text: v ? `${v} · ${cls}` : cls, title: [v, hint].filter(Boolean).join('\n') };
+    return { text: v ? `${v} · ${cls}` : cls, title: [v, hint, old ? t('Einträge mit älteren Produktdaten liefert der KNX-Server als Schema 20.') : ''].filter(Boolean).join('\n') };
   }
   const rowsNow = () => (src === 'openknx' ? OK.shown : src === 'productSearch' ? RK.items : O.items);
   const picked = () => rowsNow().filter((x) => sel.has(x.id));

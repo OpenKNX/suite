@@ -1,3 +1,4 @@
+import { wireProjectConnection } from '../ui/project-connection.js';
 import { newState, createDeviceState } from '../device/state.js';
 import { createStructure } from '../device/structure.js';
 import { fmtBytes } from '../core/format.js';
@@ -196,12 +197,11 @@ async function start(spec, settings, preloaded = null) {
   ctx.charsetOf = (st = ctx.S) => deviceCharset(ctx, st);
   if (config.features.projects || config.features.singleProject) Object.assign(ctx, createProjectShell(ctx));
   if (diagnosticsModule) ctx.diagnostics = diagnosticsModule.createDiagnosticsView(ctx);
+  if (diagnosticsModule?.projectPanels) ctx.extraPanels = diagnosticsModule.projectPanels(ctx);
   if (connectionModule) {
-    ctx.connectionSelect = connectionModule.createConnectionSelect($('#connection-tools'), {
-      api: config.api.diagnostics,
+    ctx.connectionSelect = wireProjectConnection({ host: $('#connection-tools'), ctx, createConnectionSelect: connectionModule.createConnectionSelect, projectApi: config.api.diagnostics.projectConnection,
       onError: (msg) => ctx.setStatus(msg, true),
-      onManage: () => { ctx.settingsArea = 'connections'; if (location.hash === '#/settings/connections') ctx.route(); else location.hash = '#/settings/connections'; },
-    });
+      onManage: () => { ctx.settingsArea = 'connections'; if (location.hash === '#/settings/connections') ctx.route(); else location.hash = '#/settings/connections'; } }).select;
   }
   const { loadApp, render, renderHelpPane, renderProps, route, setStatus } = ctx;
   viewStorage().setReporter?.((text) => setStatus(t(text), true));

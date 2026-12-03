@@ -11,9 +11,12 @@ import { openTcpSocket } from '../../../shared/server/knxip/tcp-socket.js';
 import { TCP_ROUTE_BACK_HPAI } from '../../../shared/server/knx-secure/ip-secure-wire.js';
 import { BusError, wait, bind, sendTo, closeSocket } from './bus-util.js';
 
-export function createTunnelLink({ busmon, T, createSocket, openTcp = openTcpSocket, secureAccess, logConn, logFrame, onFrame, drop, attach, detach }) {
+const CLOUD_CONNECT_MS = 15000;
+
+export function createTunnelLink({ busmon, T, createSocket, openTcp = openTcpSocket, secureAccess, cloudConnect = null, logConn, logFrame, onFrame, drop, attach, detach }) {
   const securedKeys = new Set();
   async function open(tg) {
+    if (tg.cloud) return openCloud(tg);
     if (tg.protocol === 'auto') {
       try { return await openOne({ ...tg, protocol: 'udp' }); } catch (e) {
         if (!(e instanceof BusError) || e.code !== 'timeout') throw e;
@@ -44,14 +47,31 @@ export function createTunnelLink({ busmon, T, createSocket, openTcp = openTcpSoc
       throw new BusError('secureNoAccess');
     }
   }
-  async function openVia(tg, access) {
+  async function openCloud(tg) {
+    if (tg.missing) throw new BusError(tg.serial ? 'cloudDevice' : 'cloudProject');
+    const access = (await secureAccess?.(tg)) ?? null;
+    if (!access) throw new BusError('cloudAccess');
+    if (tg.signal?.aborted) throw new BusError('closed');
+    if (!cloudConnect) throw new BusError('none');
+    const cloud = cloudConnect(tg);
+    try { return await openVia(tg, access, cloud); } catch (e) {
+      if (tg.signal?.aborted) throw new BusError('closed');
+      const why = cloud.error();
+      throw why ?? (e?.code === 'secureLogin' ? new BusError('cloudAccess') : e);
+    }
+  }
+  async function openVia(tg, access, cloud = null) {
+    const connectMs = cloud ? Math.max(T.connectMs, 10000) : T.connectMs;
+    const stop = new Promise((_, reject) => { tg.signal?.addEventListener('abort', () => reject(new BusError('closed')), { once: true }); });
+    stop.catch(() => {});
     const tcp = !!access || tg.protocol === 'tcp';
     let socket;
     if (access) {
-      try { socket = await openSecureSocket({ ip: tg.ip, port: tg.port, user: access.user, password: access.password, authCode: access.authCode, timing: T.secure }); } catch (e) { if (e?.code === 'secureLogin') access.discard?.(); throw new BusError(e?.code ?? 'connect', e?.detail ?? ''); }
+      try { socket = await openSecureSocket({ ip: tg.ip, port: tg.port, user: access.user, password: access.password, authCode: access.authCode, timing: cloud ? { ...T.secure, connectMs: CLOUD_CONNECT_MS } : T.secure, ...(cloud && { createConnection: cloud.createConnection }) }); } catch (e) { if (e?.code === 'secureLogin') access.discard?.(); throw new BusError(e?.code ?? 'connect', e?.detail ?? ''); }
     } else if (tcp) {
       try { socket = await openTcp({ ip: tg.ip, port: tg.port, timing: { connectMs: T.connectMs } }); } catch (e) { throw new BusError(e?.code ?? 'connect', e?.detail ?? ''); }
     } else socket = createSocket({ type: 'udp4' });
+    cloud?.established();
     const c = { ...tg, socket, secureSession: !!access, tcp, ready: false, channel: null, ia: null, engine: null, listeners: new Set(), errListeners: new Set() };
     if (!tcp) { try { await bind(socket, 0, tg.local && !tg.nat ? tg.local : '0.0.0.0'); } catch (e) { closeSocket(socket); throw new BusError('bind', String(e?.message ?? e)); } }
     const ctrl = tcp ? TCP_ROUTE_BACK_HPAI : tunnelHpai(tg.local, socket.address().port, tg.nat);
@@ -80,7 +100,7 @@ export function createTunnelLink({ busmon, T, createSocket, openTcp = openTcpSoc
     try {
       c.connecting = true;
       await sendTo(socket, buildConnectRequest(ctrl, ctrl, busmon ? TUNNEL_LAYER.BUSMONITOR : TUNNEL_LAYER.LINK), tg.port, tg.ip);
-      const r = await Promise.race([connected, wait(T.connectMs).then(() => { throw new BusError('timeout'); })]);
+      const r = await Promise.race([connected, stop, wait(connectMs).then(() => { throw new BusError('timeout'); })]);
       c.channel = r.channel;
       c.ia = r.ia;
       c.dataIp = r.data && !r.data.routeBack && r.data.ip !== '0.0.0.0' ? r.data.ip : tg.ip;

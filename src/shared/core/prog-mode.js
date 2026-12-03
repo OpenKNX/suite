@@ -648,7 +648,7 @@ export async function readSerialProp(session) {
   }
 }
 
-export async function blinkProgMode({ ia, link, signal = null, timing = {}, sleep = defaultSleep, onState = () => {}, repeats = 1 }) {
+export async function blinkProgMode({ ia, link, signal = null, timing = {}, sleep = defaultSleep, onState = () => {}, repeats = 1, hold = null }) {
   const T = { ...PROG_TIMING, ...timing };
   const getLink = typeof link === 'function' ? link : () => link;
   const open = async () => createDeviceSession({ link: await getLink(), ia, timing: T, repeats });
@@ -670,17 +670,20 @@ export async function blinkProgMode({ ia, link, signal = null, timing = {}, slee
     state({ phase: 'blinking', lit: original });
     let lit = !original;
     let first = true;
+    const holding = () => { try { return typeof hold === 'function' && hold() === true; } catch { return false; } };
     while (!signal?.aborted) {
+      const held = holding();
+      const want = held ? false : lit;
       const current = await readProgMode(session, access, mask);
       touched = true;
-      await writeProgMode(session, access, lit, current);
-      if (first) {
+      await writeProgMode(session, access, want, current);
+      if (first || held) {
         first = false;
-        if ((await readProgMode(session, access, mask)).on !== lit) throw new ProgModeError('verify');
+        if ((await readProgMode(session, access, mask)).on !== want) throw new ProgModeError('verify');
       }
-      state({ phase: 'blinking', lit });
+      state({ phase: 'blinking', lit: want, held });
       await sleep(T.halfMs, signal);
-      lit = !lit;
+      if (!held) lit = !lit;
     }
   } catch (e) {
     if (e?.name !== 'AbortError') error = e;

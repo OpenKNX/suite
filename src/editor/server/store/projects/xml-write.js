@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { baselineFromSnapshot, chooseProductRef, hardwareRefs, writeKnxprojXml } from '../../../../shared/core/knxproj-write.js';
 import { decodeText } from '../../../../shared/core/knxproj-container.js';
+import { splitComObjectRef } from '../../../../shared/core/knxproj-read.js';
 import { todosBaseline } from '../../../../shared/core/knxproj-import.js';
 import { idsFromSeed, PROJECT_ID_SEED } from '../../../../shared/core/knxproj-share-write.js';
 import { ETS6_SCHEMA } from '../../../../shared/core/schema-caps.js';
@@ -146,7 +147,7 @@ export const REJECT_TEXTS = {
 
 export function createXmlWrite(ctx) {
   const { factsChecked, openProjects, rawCache, infoCache, xmlFiles } = ctx;
-  const { historyLoadedReset, segmentCouplerIdsOf, adoptDerived, boxOf, dirOf, writeSummaryFast, localizedTemplate, pidOfApp, productStamp, primeXmlFiles, productFile, readXmlProject, stateFile, xmlDeviceState, xmlFilesEntry, xmlModelOf, xmlParts } = late(ctx, 'historyLoadedReset', 'segmentCouplerIdsOf', 'adoptDerived', 'boxOf', 'dirOf', 'localizedTemplate', 'pidOfApp', 'productStamp', 'primeXmlFiles', 'productFile', 'readXmlProject', 'stateFile', 'xmlDeviceState', 'xmlFilesEntry', 'xmlModelOf', 'writeSummaryFast', 'xmlParts');
+  const { historyLoadedReset, segmentCouplerIdsOf, adoptDerived, boxOf, dirOf, writeSummaryFast, factsRefOf, factsTextsOf, localizedTemplate, pidOfApp, productStamp, primeXmlFiles, productFile, readXmlProject, stateFile, xmlDeviceState, xmlFilesEntry, xmlModelOf, xmlParts } = late(ctx, 'historyLoadedReset', 'factsRefOf', 'factsTextsOf', 'segmentCouplerIdsOf', 'adoptDerived', 'boxOf', 'dirOf', 'localizedTemplate', 'pidOfApp', 'productStamp', 'primeXmlFiles', 'productFile', 'readXmlProject', 'stateFile', 'xmlDeviceState', 'xmlFilesEntry', 'xmlModelOf', 'writeSummaryFast', 'xmlParts');
 
   onDropMemory((prj) => { idMarks.delete(prj); spaceUsagesMemo.delete(prj); });
   const idMarks = new Map();
@@ -231,6 +232,22 @@ export function createXmlWrite(ctx) {
     openProjects.add(prj); ctx.writtenProjects?.add(prj);
     if (prior && changedEts) { try { primeAfterRestore(prj, box, prior, changedEts); } catch { } }
     ctx.refreshSummary?.(prj);
+  }
+  function repairRawFiles(prj, names, edit) {
+    const box = boxOf(prj);
+    runBarrier(box.dir);
+    const changed = [];
+    for (const name of names) {
+      const before = readBytes(box, rawPath(box, `project/${name}`));
+      const after = edit(name, before);
+      if (after && !after.equals(before)) changed.push({ name, before, after });
+    }
+    if (!changed.length) return changed;
+    const prev = xmlFilesEntry(prj, box);
+    let done = false;
+    try { replaceRawFiles(box, changed.map((f) => ({ rel: `project/${f.name}`, data: f.after })), { settled: ctx.rawSettled }); done = true; } finally { dropRawCaches(prj, { own: done && !!prev }); }
+    if (done && prev) primeAfterRestoreDoc(prj, box, prev, changed.map((f) => ({ name: f.name, bytes: f.after })));
+    return changed;
   }
   function primeAfterRestoreDoc(prj, box, prev, files) {
     try {
@@ -373,14 +390,45 @@ export function createXmlWrite(ctx) {
       states.set(devId, st.values ?? baseValues[devId] ?? {});
       if (st.changedAt) changedAt.set(devId, st.changedAt);
     }
+    const linkOnly = new Map();
+    let beforeStructure = null;
     for (const d of p.devices) {
       if (!d.appId || states.has(d.id)) continue;
       const bd = beforeById.get(d.id);
       if (!bd || bd.appId !== d.appId || sameLinkMap(bd.links, d.links)) continue;
-      const v = valuesOf(bd) ?? {};
+      let prev = null;
+      try {
+        beforeStructure ??= deriveStructure({ files: parts.files, catalog: parts.catalog, box, shared: true });
+        prev = deriveDevice({ files: parts.files, structure: beforeStructure, device: bd, model: () => xmlModelOf(prj, bd, memo), box, stamp: productStamp(prj, bd.pid), shared: true });
+      } catch (e) {
+        if (e instanceof StoreError && e.status === 423) throw e;
+        if (e instanceof DeriveVerifyError) throw e;
+        prev = null;
+      }
+      const v = prev?.values ?? valuesOf(bd) ?? {};
       states.set(d.id, v);
       baseValues[d.id] = v;
+      if (prev?.l?.refKeys && ctx.linkHints !== false) linkOnly.set(d.id, { prev, created: {}, charset: beforeStructure.charset, values: v });
     }
+    const hintsOf = new Map();
+    const linkHints = (dev) => {
+      const x = linkOnly.get(dev.id);
+      if (!x) return null;
+      if (!hintsOf.has(dev.id)) {
+        const { refKeys, refKeysW } = x.prev.l;
+        hintsOf.set(dev.id, {
+          keyOf: (ref) => {
+            if (Object.hasOwn(x.created, ref)) return x.created[ref];
+            if (Object.hasOwn(refKeysW ?? {}, ref)) return refKeysW[ref];
+            return Object.hasOwn(refKeys, ref) && refKeys[ref] !== null ? refKeys[ref] : undefined;
+          },
+          refOf: (key) => { try { return factsRefOf(prj, dev, key, x.values); } catch { return null; } },
+          created: (refId, key) => { x.created[splitComObjectRef(refId).ref] = key; },
+          textsOf: (refId) => { try { const key = x.created[splitComObjectRef(refId).ref]; return key === undefined ? null : factsTextsOf(prj, dev, key, x.values, refId); } catch { return null; } },
+        });
+      }
+      return hintsOf.get(dev.id);
+    };
     const baseline = baselineFromSnapshot({
       project: { name: before.name, description: before.description, charset: before.charset ?? null, todos: todosBaseline(before.todos) },
       topology: before.topology, buildings: before.buildings, trades: before.trades, groupAddresses: before.groupAddresses, devices: before.devices, values: baseValues,
@@ -392,7 +440,7 @@ export function createXmlWrite(ctx) {
     const xml = writeKnxprojXml({
       project, states, changedAt, raw, baseline, model, keepObjectPaths: true, keepProjectModified: !touch, minIds: marksBefore, productRefs, ...(t && { t }), userFiles, ids: idsFromSeed(`${PROJECT_ID_SEED}${prj}`),
       now: at, tool: { createdBy: 'OpenKNX Editor' }, passwordHash: (pw) => userPasswordHash(nodeCodec.pbkdf2, pw), spaceUsages,
-      schema: schemaOfXml(parts.files.installations[0]?.text) ?? p.etsSchema, ets6Schema: ETS6_SCHEMA, stats: ctx.spliceStats ?? null,
+      schema: schemaOfXml(parts.files.installations[0]?.text) ?? p.etsSchema, ets6Schema: ETS6_SCHEMA, stats: ctx.spliceStats ?? null, linkHints,
     });
     for (const f of xml.report.spliceFailures ?? []) if (++spliceWarned <= 3) console.warn(`Splice von ${f.name} gescheitert (${f.error?.message ?? f.error}) – die Datei wird ganz geschrieben.`);
     const lost = xml.report.warnings.find((w) => LOSSY_WARNINGS.has(w.code));
@@ -404,7 +452,7 @@ export function createXmlWrite(ctx) {
     if ((p.archived === true) !== (before.archived === true)) writeManage(prj, p.archived === true);
 
     let stamps = new Map();
-    try { stamps = afterWrite(prj, p, box, beforeById, staged, changed.length > 0, memo) ?? stamps; } catch (e) {
+    try { stamps = afterWrite(prj, p, box, beforeById, staged, changed.length > 0, memo, linkOnly) ?? stamps; } catch (e) {
       if (e instanceof StoreError && e.status === 423) throw e;
       if (e instanceof DeriveVerifyError) throw e;
       console.warn(`Projekt ${prj}: Nacharbeit nach dem Speichern fehlgeschlagen (${e?.message ?? e}) – der Stand steht in der XML.`);
@@ -427,7 +475,7 @@ export function createXmlWrite(ctx) {
     return p;
   }
 
-  function afterWrite(prj, p, box, beforeById, staged, wrote, memo = new Map()) {
+  function afterWrite(prj, p, box, beforeById, staged, wrote, memo = new Map(), linkOnly = new Map()) {
     const stamps = new Map();
     if (!wrote) {
       return stamps;
@@ -462,7 +510,11 @@ export function createXmlWrite(ctx) {
       const dirty = !bd || bd.appId !== d.appId || !sameLinkMap(bd.links, d.links) || stagedNow.has(d.id);
       let l = d.links ?? {};
       if (dirty) {
-        try { l = deriveDevice({ files: parts.files, structure, device: d, model: () => xmlModelOf(prj, d, memo), box, stamp: productStamp(prj, d.pid) }).links; } catch { l = null; }
+        const lo = stagedNow.has(d.id) ? null : linkOnly.get(d.id);
+        try { l = deriveDevice({ files: parts.files, structure, device: d, model: () => xmlModelOf(prj, d, memo), box, stamp: productStamp(prj, d.pid), relink: lo ?? null }).links; } catch (e) {
+          if (e instanceof DeriveVerifyError) throw e;
+          l = null;
+        }
         if (l === null) { linksOk = false; continue; }
       }
       if (Object.keys(l).length) links[d.id] = l;
@@ -480,5 +532,5 @@ export function createXmlWrite(ctx) {
     return stamps;
   }
 
-  return { restoreRawFiles, snapshotRawFiles, rollbackRawFiles, dropRawCaches, saveXmlProject, writeView, xmlStageValues: stageValues, xmlStageSecure: stageSecure, xmlStageView: stageView };
+  return { restoreRawFiles, repairRawFiles, snapshotRawFiles, rollbackRawFiles, dropRawCaches, saveXmlProject, writeView, xmlStageValues: stageValues, xmlStageSecure: stageSecure, xmlStageView: stageView };
 }

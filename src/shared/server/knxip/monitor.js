@@ -1,13 +1,22 @@
 import { DiscoveryBusy, DiscoveryAborted, withConnections, overlayResult } from './discovery.js';
-import { pickConnection, connectionAvailable, isRouterTunnel, CONNECTION_AUTO } from '../../core/knxip.js';
+import { pickConnection, pickCloud, pickOwn, foundSerial, isTunnel, hasRouting, routingInterfaces, connectionAvailable, isRouterTunnel, CONNECTION_AUTO } from '../../core/knxip.js';
+import { CLOUD_UNKNOWN } from '../../core/cloud-connect.js';
+import { validId } from './connections.js';
 
 export const BACKGROUND_PAUSE_MS = 5000;
 export const CHOICE_DEAD_MS = 60_000;
 
 const sortedKeys = (_k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]])) : v);
 
-export function createMonitor({ discovery, connections, pauseMs = BACKGROUND_PAUSE_MS, deadMs = CHOICE_DEAD_MS, now = Date.now }) {
+export function createMonitor({ discovery, connections, pauseMs = BACKGROUND_PAUSE_MS, deadMs = CHOICE_DEAD_MS, now = Date.now, ignoreSavedChoice = false }) {
+  let projectChoices = () => ({});
   let fixedKey = () => null;
+  let cloudOf = () => [];
+  let serialsOf = () => null;
+  let jobsOf = () => [];
+  const seenAt = new Map();
+  const keyOfTunnel = (d) => (d?.control ? `tunnel:${d.control.ip}:${d.control.port}` : null);
+  const noteSeen = (r) => { for (const d of r?.devices ?? []) { const k = keyOfTunnel(d); if (k && !d.unreachable) seenAt.set(k, { serial: foundSerial(d), at: now(), device: d }); } };
   let multicastOf = () => null;
   let avoidKeys = () => [];
   const opts = { timeoutMs: undefined, addresses: null, interfaces: null };
@@ -23,6 +32,15 @@ export function createMonitor({ discovery, connections, pauseMs = BACKGROUND_PAU
   let timer = null;
   let stopped = true;
   let boundKeys = () => [];
+  let monitorList = () => [];
+  const instances = () => {
+    const out = new Map([['group', 'group'], ['busmon', 'busmon']]);
+    let more = [];
+    try { more = monitorList() ?? []; } catch { more = []; }
+    for (const x of more) if (x && validId(x.id) && (x.mode === 'group' || x.mode === 'busmon') && !out.has(x.id)) out.set(x.id, x.mode);
+    return [...out].map(([id, mode]) => ({ id, mode }));
+  };
+  const modeOf = (id) => instances().find((x) => x.id === id)?.mode ?? (id === 'busmon' ? 'busmon' : 'group');
   const seen = new Set();
   const lastAuto = new Map();
   const lostSince = new Map();
@@ -41,8 +59,9 @@ export function createMonitor({ discovery, connections, pauseMs = BACKGROUND_PAU
     const self = { background, key: keyOf(o), ac };
     current = self;
     try {
-      const r = await discovery.search({ ...o, connections: connections?.list() ?? [], signal: ac.signal, onResult: (p) => { partial = p; show(overlayResult(latest, p)); } });
+      const r = await discovery.search({ ...o, connections: connections?.list() ?? [], signal: ac.signal, onResult: (p) => { partial = p; noteSeen(p); show(overlayResult(latest, p)); } });
       latest = r; error = null;
+      noteSeen(r);
       show(r);
       return r;
     } catch (e) {
@@ -94,37 +113,43 @@ export function createMonitor({ discovery, connections, pauseMs = BACKGROUND_PAU
 
   const start = () => { if (!stopped) return; stopped = false; schedule(0); };
   const stop = () => { stopped = true; clearTimeout(timer); timer = null; };
-  function automaticFor(mode, result) {
+  function automaticFor(mode, result, id = mode) {
     let av = [];
-    try { av = result ? [...new Set(avoidKeys(result, mode) ?? [])] : []; } catch { av = []; }
+    try { av = result ? [...new Set(avoidKeys(result, id, mode) ?? [])] : []; } catch { av = []; }
     let fx = null;
     try { fx = result ? fixedKey(result) ?? null : null; } catch { fx = null; }
     const exclude = mode === 'busmon' ? (result?.devices ?? []).filter((d) => d.control).map((d) => `tunnel:${d.control.ip}:${d.control.port}`).filter((k) => isRouterTunnel(result, k)) : [];
     return pickConnection(result, { avoid: av, fixed: fx, exclude });
   }
-  const automaticKey = (mode) => {
+  const automaticKey = (id) => {
     const snap = connections?.snapshot?.() ?? (connections ? { connections: connections.list() } : null);
-    return automaticFor(mode, view && snap ? withConnections(view, snap.connections) : view);
+    return automaticFor(modeOf(id), view && snap ? withConnections(view, snap.connections) : view, id);
   };
-  const effectiveKey = (mode, key) => {
-    if (!key) return automaticKey(mode);
+  const effectiveKey = (id, key) => {
+    if (!key) return automaticKey(id);
     const snap = connections?.snapshot?.() ?? (connections ? { connections: connections.list() } : null);
     const result = view && snap ? withConnections(view, snap.connections) : view;
     let bound;
     try { bound = new Set(boundKeys() ?? []); } catch { bound = new Set(); }
-    return connectionAvailable(result, key) || seen.has(key) || bound.has(key) ? key : automaticFor(mode, result);
+    return connectionAvailable(result, key) || seen.has(key) || bound.has(key) ? key : automaticFor(modeOf(id), result, id);
   };
-  const state = () => {
+  const state = (askProject = null) => {
     const snap = connections?.snapshot?.() ?? (connections ? { connections: connections.list(), active: connections.getActive() ?? null,
-      monitors: { group: connections.getMonitorChoice?.('group') ?? null, busmon: connections.getMonitorChoice?.('busmon') ?? null } } : null);
-    const chosen = snap?.active && snap.active !== CONNECTION_AUTO ? snap.active : null;
+      monitors: Object.fromEntries(instances().map((x) => [x.id, connections.getMonitorChoice?.(x.id) ?? null])) } : null);
+    const chosen = !ignoreSavedChoice && snap?.active && snap.active !== CONNECTION_AUTO ? snap.active : null;
     const result = view && snap ? withConnections(view, snap.connections) : view;
     let bound;
     try { bound = new Set(boundKeys() ?? []); } catch { bound = new Set(); }
     const t = now();
-    const own = { group: snap?.monitors?.group ?? null, busmon: snap?.monitors?.busmon ?? null };
+    const list = instances();
+    const own = Object.fromEntries(list.map((x) => [x.id, snap?.monitors && Object.hasOwn(snap.monitors, x.id) ? snap.monitors[x.id] ?? null : null]));
     const lastKeys = new Set(lastAuto.values());
-    for (const k of lostSince.keys()) if (k !== chosen && k !== own.group && k !== own.busmon && !lastKeys.has(k)) lostSince.delete(k);
+    let pc = {};
+    try { pc = projectChoices() ?? {}; } catch { pc = {}; }
+    const projOwn = Object.fromEntries(Object.entries(pc).filter(([, v]) => typeof v === 'string' && v));
+    const ownKeys = new Set([...Object.values(own), ...Object.values(projOwn)]);
+    for (const k of lostSince.keys()) if (k !== chosen && !ownKeys.has(k) && !lastKeys.has(k)) lostSince.delete(k);
+    for (const scope of lastAuto.keys()) if (scope !== 'global' && !scope.startsWith('prj:') && !Object.hasOwn(own, scope)) lastAuto.delete(scope);
     const hold = (key) => {
       if (connectionAvailable(result, key)) { seen.add(key); lostSince.delete(key); return 'ok'; }
       if (bound.has(key) || !lostSince.has(key)) lostSince.set(key, t);
@@ -144,25 +169,68 @@ export function createMonitor({ discovery, connections, pauseMs = BACKGROUND_PAU
     const freshGlobal = g === 'gone' ? pickConnection(result, { avoid, fixed }) : null;
     const sg = !chosen && g === 'gone' ? stable('global', freshGlobal, fixed) : { key: freshGlobal, held: false };
     const global = g === 'ok' ? { active: chosen, auto: false } : g === 'held' ? { active: chosen, auto: false, unreachable: true } : { active: sg.key, auto: true, ...(!chosen && { automatic: true }), ...(sg.held && { unreachable: true }) };
-    const autoOf = (mode) => {
+    const autoOf = (id, mode) => {
       const fx = (() => { try { return result ? fixedKey(result) ?? null : null; } catch { return null; } })();
-      return stable(mode, automaticFor(mode, result), fx);
+      return stable(id, automaticFor(mode, result, id), fx);
     };
-    const of = (mode) => {
-      const k = own[mode];
-      if (!k) { const a = autoOf(mode); return { chosen: null, active: a.key, auto: false, ...(a.held && { unreachable: true }) }; }
+    const of = (id, mode) => {
+      const k = own[id];
+      if (!k) { const a = autoOf(id, mode); return { chosen: null, active: a.key, auto: false, ...(a.held && { unreachable: true }) }; }
       const h = k === chosen ? g : (seen.has(k) || bound.has(k) || connectionAvailable(result, k)) ? hold(k) : 'gone';
       return h === 'ok' ? { chosen: k, active: k, auto: false } : h === 'held' ? { chosen: k, active: k, auto: false, unreachable: true }
-        : { chosen: k, active: autoOf(mode).key, auto: true };
+        : { chosen: k, active: autoOf(id, mode).key, auto: true };
     };
+    const cloudPicker = (prj, list, fx) => {
+      let serials = null;
+      try { serials = serialsOf(prj); } catch { serials = null; }
+      let jobs = [];
+      try { jobs = jobsOf(prj) ?? []; } catch { jobs = []; }
+      const cards = (d) => routingInterfaces({ devices: [d], interfaces: (result?.interfaces ?? []).map(({ routers: _r, ...i }) => i) }).map((i) => `routing:${i.name}`);
+      const own = [...seenAt].filter(([, e]) => serials?.has(e.serial) && (isTunnel(e.device) || hasRouting(e.device)));
+      if (jobs.length) for (const [key, e] of seenAt) if (jobs.includes(key) || (own.some(([k]) => k === key) && cards(e.device).some((k) => jobs.includes(k)))) e.at = t;
+      const fresh = (e) => !!e && t - e.at < deadMs;
+      const here = (key) => (result?.devices ?? []).some((d) => !d.unreachable && keyOfTunnel(d) === key);
+      const present = own.filter(([k, e]) => fresh(e) && here(k)).map(([, e]) => e.device);
+      const lost = own.filter(([k, e]) => fresh(e) && !here(k)).map(([, e]) => e.device);
+      const fixedOk = !!fx && !avoid.includes(fx) && fresh(seenAt.get(fx));
+      const fixedHere = fixedOk && connectionAvailable(result, fx);
+      const taken = routingInterfaces(result).map((i) => `routing:${i.name}`);
+      return (target = null) => (fixedHere ? fx : null) ?? pickOwn(present, result?.interfaces, { target, avoid }) ?? (fixedOk ? fx : null) ?? pickOwn(lost, result?.interfaces, { target, avoid, exclude: taken }) ?? pickCloud(list, target);
+    };
+    const ofProject = (prj) => {
+      const k = projOwn[prj] ?? null;
+      let list = [];
+      try { list = cloudOf(prj); } catch { list = null; }
+      const unknown = !Array.isArray(list);
+      const cloud = !unknown && list.length ? { cloud: list } : {};
+      if (k?.startsWith('cloud:')) return { chosen: k, active: k, auto: false, ...(!list?.some((c) => c.key === k) && { unreachable: true }), ...cloud };
+      const h = k ? hold(k) : 'gone';
+      if (h === 'ok') return { chosen: k, active: k, auto: false, ...cloud };
+      if (h === 'held') return { chosen: k, active: k, auto: false, unreachable: true, ...cloud };
+      let fx = null;
+      try { fx = result ? fixedKey(result, prj) ?? null : null; } catch { fx = null; }
+      if (unknown || list.length) {
+        const pick = unknown ? () => CLOUD_UNKNOWN : cloudPicker(prj, list, fx);
+        const active = unknown ? null : pick();
+        const entry = { chosen: k, active, auto: true, ...(!k && { automatic: true }), ...(active && !active.startsWith('cloud:') && !connectionAvailable(result, active) && { unreachable: true }), ...cloud };
+        return Object.defineProperty(entry, 'pick', { value: pick });
+      }
+      const a = stable(`prj:${prj}`, pickConnection(result, { avoid, fixed: fx }), fx);
+      return { chosen: k, active: a.key, auto: true, ...(!k && { automatic: true }), ...(a.held && { unreachable: true }) };
+    };
+    const prjList = [...new Set([...Object.keys(projOwn), ...(typeof askProject === 'string' && askProject ? [askProject] : [])])];
     let multicast = null;
     try { multicast = multicastOf() || null; } catch { multicast = null; }
-    return { result, revision, running, error, ...global, ...(avoid.length && { avoid }), ...(multicast && { multicast }), chosen, monitors: { group: of('group'), busmon: of('busmon') } };
+    return { result, revision, running, error, ...global, ...(avoid.length && { avoid }), ...(multicast && { multicast }), chosen, monitors: Object.fromEntries(list.map((x) => [x.id, of(x.id, x.mode)])), ...(prjList.length && { projects: Object.fromEntries(prjList.map((p) => [p, ofProject(p)])) }) };
   };
   const setAvoid = (fn) => { avoidKeys = typeof fn === 'function' ? fn : () => []; };
   const setFixed = (fn) => { fixedKey = typeof fn === 'function' ? fn : () => null; };
+  const setCloud = (fn, serials = null, jobs = null) => { cloudOf = typeof fn === 'function' ? fn : () => []; serialsOf = typeof serials === 'function' ? serials : () => null; jobsOf = typeof jobs === 'function' ? jobs : () => []; };
   const setMulticast = (fn) => { multicastOf = typeof fn === 'function' ? fn : () => null; };
   const setBound = (fn) => { boundKeys = typeof fn === 'function' ? fn : () => []; };
+  const forgetProject = (prj) => { lastAuto.delete(`prj:${prj}`); };
+  const setProjectChoices = (fn) => { projectChoices = typeof fn === 'function' ? fn : () => ({}); };
+  const setMonitors = (fn) => { monitorList = typeof fn === 'function' ? fn : () => []; };
 
-  return { start, stop, run, state, automaticKey, effectiveKey, setBound, setAvoid, setFixed, setMulticast };
+  return { start, stop, run, state, automaticKey, effectiveKey, setBound, setAvoid, setFixed, setCloud, setMulticast, setMonitors, setProjectChoices, forgetProject };
 }

@@ -1,4 +1,5 @@
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { N_ } from '../../../../shared/core/i18n.js';
@@ -12,40 +13,106 @@ import { discardDeferred, flushDeferred } from './deferred.js';
 import { dropMemory } from './derive.js';
 import { clearIn, commitPlan, isEntry, rawPath, readJson, safeRel, SECRET, stripKnxprojName, tamperedError } from './io.js';
 import { journalFile, recoverRaw, settleJournal } from './journal.js';
+import { acquireLock, isWorkBusy, lockState as workLockState } from './work-owner.js';
 
 export function createPassword(ctx) {
   const rawSettled = (ctx.rawSettled ??= new Map());
   const { kdf, cache, copying, exporting, infoCache, keys, rawCache, rekeying, restoring, snapshots, upgradeRun, upgrading, xmlFiles, xmlMeta } = ctx;
   const { dirOf, exists, filesIn, isSealedDir, isStateRel, lockState, makeCheckpoint, refreshSummary, sealRemaining, wrongPassword, zipMaterial } = late(ctx, 'dirOf', 'exists', 'filesIn', 'isSealedDir', 'isStateRel', 'lockState', 'makeCheckpoint', 'refreshSummary', 'sealRemaining', 'wrongPassword', 'zipMaterial');
 
+  const ownerToken = (ctx.ownerToken ??= crypto.randomUUID());
+  const raisePending = (ctx.raisePending ??= new Set());
+  const BUSY = {
+    [REKEY]: () => new StoreError(409, 'Das Passwort des Projekts wird gerade geändert – bitte warten.', { code: 'rekeyBusy' }),
+    [RESTORE]: () => new StoreError(409, 'Das Projekt wird gerade zurückgesetzt – bitte warten.', { code: 'restoreBusy' }),
+    [UPGRADE]: () => new StoreError(409, N_('Das Schema des Projekts wird gerade angehoben – bitte warten.'), { code: 'upgradeBusy' }),
+    other: () => new StoreError(409, N_('Am Projekt läuft gerade ein anderer Vorgang – bitte warten.'), { code: 'workBusy' }),
+  };
+  const busyOf = (op) => (BUSY[op] ?? BUSY.other)();
+  const workParentOf = (dir) => path.dirname(workDir(dir, REKEY));
+  const acquireWork = (dir, op) => {
+    if (!fs.existsSync(dir)) throw new StoreError(404, 'Projekt nicht gefunden.');
+    let h;
+    try { h = acquireLock(workParentOf(dir), ownerToken, op); } catch (e) { if (isWorkBusy(e)) throw busyOf(e.op ?? op); throw e; }
+    const check = () => { try { h.check(); } catch { throw BUSY.other(); } };
+    const discard = (root, { keepCommit = false } = {}) => {
+      if (keepCommit && fs.existsSync(path.join(root, 'COMMIT'))) return true;
+      try { fs.rmSync(path.join(root, h.nonce), { recursive: true, force: true }); } catch { }
+      let mine = true;
+      try { h.check(); } catch { mine = false; }
+      if (mine) clearWork(root);
+      return mine;
+    };
+    return { nonce: h.nonce, check, discard, lost: () => BUSY.other(), release: () => h.release() };
+  };
+  const foreignBusy = (dir) => { const st = workLockState(workParentOf(dir), ownerToken); return st.state === 'foreign' ? busyOf(st.op) : null; };
+  const dirOrNull = (prj) => { try { return dirOf(prj); } catch { return null; } };
+  const foreignWork = (prj) => { const dir = dirOrNull(prj); return !!dir && workLockState(workParentOf(dir), ownerToken).state === 'foreign'; };
+  const upgradeLockError = (prj) => {
+    if (upgrading.has(prj) || raisePending.has(prj)) return BUSY[UPGRADE]();
+    const dir = dirOrNull(prj);
+    if (!dir) return null;
+    const st = workLockState(workParentOf(dir), ownerToken);
+    return st.state === 'foreign' && st.op === UPGRADE ? BUSY[UPGRADE]() : null;
+  };
+  const workLockError = (prj) => { const e = upgradeLockError(prj); if (e) return e; const dir = dirOrNull(prj); return dir ? foreignBusy(dir) : null; };
   const relOf = (dir, file) => path.relative(dir, file).split(path.sep).join('/');
   const absOf = (dir, rel) => path.join(dir, ...rel.split('/'));
 
   function finishPlan(dir, name) {
     const root = workDir(dir, name);
     if (!fs.existsSync(root)) return false;
+    const st = workLockState(workParentOf(dir), ownerToken);
+    if (st.state === 'foreign') {
+      if (fs.existsSync(path.join(root, 'COMMIT'))) throw busyOf(st.op ?? name);
+      return false;
+    }
+    if (st.state === 'mine') return runPlan(dir, name, root);
+    let h;
+    try { h = acquireWork(dir, name); } catch (e) {
+      if (e instanceof StoreError && e.extra?.code !== undefined) { if (fs.existsSync(path.join(root, 'COMMIT'))) throw e; return false; }
+      throw e;
+    }
+    try { return runPlan(dir, name, root); } finally { h.release(); }
+  }
+  function runPlan(dir, name, root) {
+    const still = () => { if (workLockState(workParentOf(dir), ownerToken).state !== 'mine') throw BUSY.other(); };
+    let gone = 0;
+    const removeOld = (file) => {
+      still();
+      if (!fs.existsSync(file)) return;
+      const t = path.join(root, `.gone-${gone++}`);
+      renameSync(file, t);
+      try { still(); } catch (e) { if (!fs.existsSync(file)) renameSync(t, file); throw e; }
+      fs.rmSync(t, { force: true });
+    };
     let plan = null;
     try { plan = JSON.parse(fs.readFileSync(path.join(root, 'COMMIT'), 'utf8')); } catch { }
     if (!plan || !Array.isArray(plan.moves)) { clearWork(root); return false; }
     const fix = (rel) => (typeof rel === 'string' && rel.startsWith('archive/') && !fs.existsSync(path.join(dir, 'archive')) ? `backups/${rel.slice(8)}` : rel);
     for (const m0 of plan.moves) {
+      still();
       const m = { ...m0, from: fix(m0.from), to: fix(m0.to) };
       if (m.stage) {
         const s = path.join(root, ...m.stage.split('/'));
         if (fs.existsSync(s)) {
           fs.mkdirSync(path.dirname(absOf(dir, m.to)), { recursive: true });
+          still();
           renameSync(s, absOf(dir, m.to));
         }
       }
-      if (m.from && m.from !== m.to) fs.rmSync(absOf(dir, m.from), { force: true });
+      if (m.from && m.from !== m.to) removeOld(absOf(dir, m.from));
     }
+    still();
     const v = plan.vault;
     if (v?.stage) {
       const s = path.join(root, ...v.stage.split('/'));
-      if (fs.existsSync(s)) renameSync(s, path.join(dir, 'vault.json'));
+      if (fs.existsSync(s)) { still(); renameSync(s, path.join(dir, 'vault.json')); }
     } else if (v?.remove) {
+      still();
       fs.rmSync(path.join(dir, 'vault.json'), { force: true });
     }
+    still();
     clearWork(root);
     return true;
   }
@@ -63,9 +130,12 @@ export function createPassword(ctx) {
   }
   const resume = (prj) => { if (!rekeying.has(prj) && !restoring.has(prj) && !upgrading.has(prj)) { const dir = dirOf(prj); finishRekey(dir); finishRestore(dir); finishUpgrade(dir); } };
   const busyCheck = (prj) => {
-    if (rekeying.has(prj)) throw new StoreError(409, 'Das Passwort des Projekts wird gerade geändert – bitte warten.', { code: 'rekeyBusy' });
-    if (restoring.has(prj)) throw new StoreError(409, 'Das Projekt wird gerade zurückgesetzt – bitte warten.', { code: 'restoreBusy' });
-    if (upgrading.has(prj) && upgradeRun.prj !== prj) throw new StoreError(409, N_('Das Schema des Projekts wird gerade angehoben – bitte warten.'), { code: 'upgradeBusy' });
+    if (rekeying.has(prj)) throw BUSY[REKEY]();
+    if (restoring.has(prj)) throw BUSY[RESTORE]();
+    if (upgrading.has(prj) && upgradeRun.prj !== prj) throw BUSY[UPGRADE]();
+    const dir = dirOrNull(prj);
+    const other = dir && foreignBusy(dir);
+    if (other) throw other;
   };
   const busyHeavy = (prj, { flush = true } = {}) => {
     busyCheck(prj);
@@ -79,13 +149,14 @@ export function createPassword(ctx) {
   async function setPassword(prj, args = {}, opts = {}) {
     busyHeavy(prj, { flush: false });
     exportBusy(prj);
+    const lock = acquireWork(dirOf(prj), REKEY);
     rekeying.add(prj);
     let r;
-    try { r = await rekeyProject(prj, args, opts); } finally { rekeying.delete(prj); }
+    try { r = await rekeyProject(prj, args, opts, lock); } finally { rekeying.delete(prj); lock.release(); }
     refreshSummary(prj);
     return r;
   }
-  async function rekeyProject(prj, { password, newPassword } = {}, { progress = () => {}, signal } = {}) {
+  async function rekeyProject(prj, { password, newPassword } = {}, { progress = () => {}, signal } = {}, lock = null) {
     const aborted = () => {
       if (signal?.aborted) throw new StoreError(409, 'Abgebrochen – das Passwort wurde nicht geändert.', { code: 'cancelled' });
     };
@@ -138,11 +209,12 @@ export function createPassword(ctx) {
     };
 
     const root = workDir(dir, REKEY);
-    fs.mkdirSync(path.join(root, 'files'), { recursive: true });
+    const sub = lock?.nonce ?? crypto.randomUUID();
+    fs.mkdirSync(path.join(root, sub, 'files'), { recursive: true });
     const moves = [];
     let n = 0;
     const stage = (from, to, data) => {
-      const name = `files/${n++}`;
+      const name = `${sub}/files/${n++}`;
       const f = path.join(root, ...name.split('/'));
       fs.writeFileSync(f, toBox.cipher ? seal(toBox.cipher, data) : data, { mode: SECRET });
       let ok = false;
@@ -151,7 +223,7 @@ export function createPassword(ctx) {
       moves.push({ from, to, stage: name });
     };
     const put = (bytes) => {
-      const name = `files/${n++}`;
+      const name = `${sub}/files/${n++}`;
       fs.writeFileSync(path.join(root, ...name.split('/')), bytes, { mode: SECRET });
       return name;
     };
@@ -171,8 +243,8 @@ export function createPassword(ctx) {
           try {
             const idx = JSON.parse(buf.toString('utf8'));
             if (Array.isArray(idx) && idx.every(isEntry)) {
-              fs.writeFileSync(path.join(root, 'catalog.clear'), JSON.stringify(idx.map(stripKnxprojName), null, 2));
-              moves.push({ from: rel, to: rel, stage: 'catalog.clear' });
+              fs.writeFileSync(path.join(root, sub, 'catalog.clear'), JSON.stringify(idx.map(stripKnxprojName), null, 2));
+              moves.push({ from: rel, to: rel, stage: `${sub}/catalog.clear` });
               continue;
             }
           } catch { }
@@ -207,10 +279,10 @@ export function createPassword(ctx) {
       progress({ step: 'files', done: total, total });
       progress({ step: 'finish', cancellable: false });
       await tick();
-      if (vault) fs.writeFileSync(path.join(root, 'vault.new'), JSON.stringify(vault.meta, null, 2), { mode: SECRET });
-      await commitPlan(root, { moves, vault: vault ? { stage: 'vault.new' } : { remove: true } }, { tick });
+      if (vault) fs.writeFileSync(path.join(root, sub, 'vault.new'), JSON.stringify(vault.meta, null, 2), { mode: SECRET });
+      await commitPlan(root, { moves, vault: vault ? { stage: `${sub}/vault.new` } : { remove: true } }, { tick, check: () => lock?.check() });
     } catch (e) {
-      clearWork(root);
+      if (lock) { if (!lock.discard(root)) throw lock.lost(); } else clearWork(root);
       throw e;
     }
     let lateError = null;
@@ -227,5 +299,5 @@ export function createPassword(ctx) {
     return lockState(prj);
   }
 
-  return { adjustImportInfo, busyCheck, busyHeavy, exportBusy, finishRekey, finishRestore, finishUpgrade, relOf, resume, setPassword, tick };
+  return { adjustImportInfo, busyCheck, upgradeLockError, workLockError, foreignWork, acquireWork, busyHeavy, exportBusy, finishRekey, finishRestore, finishUpgrade, relOf, resume, setPassword, tick };
 }

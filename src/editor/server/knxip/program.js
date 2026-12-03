@@ -20,12 +20,13 @@ import { createCouplerGate, isCouplerAddress } from '../../../shared/core/couple
 import { programIaByButton, programIaBySerial, overwriteIa, unloadIa, waitRfProgMode, IaProgramError, serialUsable, serialHex } from '../../../shared/core/ia-program.js';
 import { factoryReset, restartDevice, DeviceResetError } from '../../../shared/core/device-reset.js';
 import { ProgramError } from '../../core/program-plan.js';
-import { BusError, sameLink } from './bus.js';
+import { BusError } from './bus.js';
 import { openToolLink, guardLink, forTarget } from './tool-link.js';
 import { secureLink, SecureOpenError } from './secure-link.js';
 import { attachSecure, attachSecureCl, secureGap } from '../../core/load-secure.js';
 import { deactivateOnDevice } from './secure-off.js';
 import { openProxyWhiteList } from './proxy-white.js';
+import { CLOUD_FINAL } from '../../../shared/core/cloud-connect.js';
 import { DeviceError } from './device.js';
 
 const RECONNECT_WAIT_MS = 30000;
@@ -116,7 +117,7 @@ export { sourceSegmentKnown } from './router-ets.js';
 import { sourceSegmentKnown, projectCouplersOf, createRouterEts } from './router-ets.js';
 import { segmentCouplersOf } from './segment-couplers.js';
 
-export function createProgramService({ fixedOf = null, multicastOf = null, bus, busmonitor = null, timing = {}, newId = () => crypto.randomBytes(12).toString('base64url'), reserved = null, now = () => Date.now(), interfaceLink = null, routerApdu = null, routerEts: sharedRouterEts = null, lineKnown = null, deviceAt = null, segmentCouplers = null, telegramLog = null, chosenKey = null, maxWay = null } = {}) {
+export function createProgramService({ fixedOf = null, multicastOf = null, bus, timing = {}, newId = () => crypto.randomBytes(12).toString('base64url'), reserved = null, now = () => Date.now(), interfaceLink = null, routerApdu = null, routerEts: sharedRouterEts = null, lineKnown = null, deviceAt = null, segmentCouplers = null, telegramLog = null, chosenKey = null, maxWay = null, ignoreProgMode = null, quietBlink = null } = {}) {
   const segmentCache = new WeakMap();
   const segmentsOf = (meta) => {
     if (!segmentCache.has(meta)) { segmentCache.set(meta, segmentCouplersOf(segmentCouplers, meta.project, [])); }
@@ -125,7 +126,6 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
   const wayCapNow = () => wayCap(typeof maxWay === 'function' ? maxWay() : maxWay);
   const busOf = typeof bus === 'function' ? bus : () => bus;
   const jobs = createImportJobs({ newId });
-  const peers = [];
   const COUPLER_FRESH_MS = 60 * 1000;
   const BATCH_KEEP_MS = 10 * 60 * 1000;
   const couplerGate = createCouplerGate({ now, freshMs: COUPLER_FRESH_MS, keepMs: BATCH_KEEP_MS });
@@ -148,7 +148,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
     for (;;) {
       try { const r = await fn(); if (consume) lostLinks.delete(key); return r; } catch (e) {
         const m = lostLinks.get(key) ?? (hold ? { at: since } : null);
-        if (!m || e?.name === 'AbortError' || signal?.aborted || now() - m.at >= R.waitMs) throw e;
+        if (!m || CLOUD_FINAL.has(e?.code) || e?.name === 'AbortError' || signal?.aborted || now() - m.at >= R.waitMs) throw e;
         try { b.reconcile?.(); } catch { }
         await pause(R.everyMs, signal);
       }
@@ -167,6 +167,19 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
     batchLinks.set(batch, { key, at: now() });
     for (const [k, m] of batchLinks) if (now() - m.at > BATCH_KEEP_MS) batchLinks.delete(k);
   }
+  const batchFails = new Map();
+  const choiceFor = (project) => { try { return chosenKey?.(project) ?? null; } catch { return null; } };
+  async function acquireFor(b, batch, project, opts) {
+    const known = typeof batch === 'string' && batch ? batchFails.get(batch) : null;
+    if (known && known.chosen === choiceFor(project) && now() - known.at <= BATCH_KEEP_MS) throw known.error;
+    try { return await b.acquire(opts); } catch (e) {
+      if (CLOUD_FINAL.has(e?.code) && typeof batch === 'string' && batch) {
+        for (const [k, m] of batchFails) if (now() - m.at > BATCH_KEEP_MS) batchFails.delete(k);
+        batchFails.set(batch, { error: e, chosen: choiceFor(project), at: now() });
+      }
+      throw e;
+    }
+  }
   const deviceMemory = new Map();
   const routerEts = sharedRouterEts ?? createRouterEts({ routerApdu });
   const routerKey = (project, ia) => `${project ?? ''}|${iaText(ia)}`;
@@ -179,11 +192,10 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
   const busy = () => running();
 
   function gate(bound = null, forIa = null) {
-    if (busy() || peers.some((p) => p.busy())) fail(409, 'busy');
+    if (busy()) fail(409, 'busy');
     const b = busOf(bound, bound ? null : forIa);
     const target = bound ? (b.targetFor?.(bound) ?? b.status().target) : b.status(undefined, { forIa }).target;
     if (!target) fail(409, 'none');
-    if (target.kind === 'tunnel' && busmonitor?.status().running && (bound && typeof busmonitor.key === 'function' ? busmonitor.key() === bound : sameLink(busmonitor, b, bound ? null : forIa))) fail(409, 'busmonitorActive');
     return b;
   }
 
@@ -274,7 +286,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
     const appViaReset = meta.kind === 'unloadApp' && spec.unloadAppViaReset === true && !!spec.secureOps;
     switch (viaReset || appViaReset ? 'factoryReset' : meta.kind) {
       case 'ia': {
-        const opts = { link, ia, signal, timing: { ...T.session, ...T.ia }, onState: (s) => { phase(s.phase); if (s.round) item.round = s.round; item.progModeCount = s.phase === 'multipleProgMode' || s.phase === 'foreignProgMode' ? s.count : null; } };
+        const opts = { link, ia, signal, timing: { ...T.session, ...T.ia }, ignoreIas: ignoreProgMode, quiet: quietBlink, onState: (s) => { phase(s.phase); if (s.round) item.round = s.round; item.progModeCount = s.phase === 'multipleProgMode' || s.phase === 'foreignProgMode' ? s.count : null; } };
         const secured = (fn) => withSecureIa({ link, secure: spec.secure, signal, timing: T, now: T.secureNow, ia }, fn);
         if (spec.secure && meta.mode === 'overwrite' && isRfMultiPath(spec.rf)) {
           const r = await overwriteRfSecure({ spec, item, ctx, signal, opts, secured, rfOf, couplerSecure: couplerSecureOf({ rfCouplerSecure: spec.rfCouplerSecure ?? spec.rf.couplerSecure }) });
@@ -291,7 +303,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
         return { ...r, serial };
       }
       case 'unloadIa': {
-        const opts = { link, signal, timing: { ...T.session, ...T.ia }, onState: (s) => phase(s.phase) };
+        const opts = { link, signal, timing: { ...T.session, ...T.ia }, ignoreIas: ignoreProgMode, quiet: quietBlink, onState: (s) => phase(s.phase) };
         const unloadedIa = spec.unloadedIa ?? 0xffff;
         if (spec.secure) return withSecureIa({ link, secure: spec.secure, signal, timing: T, now: T.secureNow }, (secure) => unloadIa({ ...opts, unloadedIa, secure, serial: spec.serial ?? spec.secure.serial }));
         return meta.mode === 'serial' ? unloadIa({ ...opts, unloadedIa, serial: spec.serial, ...rfOf({ mode: RF_COUPLER_MODE.open }) }) : unloadIa({ ...opts, unloadedIa, ...rfOf({ mode: RF_COUPLER_MODE.open }) });
@@ -571,7 +583,12 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
     return opened;
   }
 
-  function start({ kind, project = null, items, mode = 'button', keepIa = false, keepProgMode = false, onDevice = null, batch = null } = {}) {
+  function startOf(given, receivedAt) {
+    const v = typeof given === 'string' ? Date.parse(given) : NaN;
+    return new Date(Number.isFinite(v) && v <= receivedAt ? v : receivedAt).toISOString();
+  }
+
+  function start({ kind, project = null, items, mode = 'button', keepIa = false, keepProgMode = false, onDevice = null, batch = null, startedAt = null, receivedAt = Date.now() } = {}) {
     if (!PROGRAM_KINDS.includes(kind)) fail(400, 'invalid');
     if (!Array.isArray(items) || !items.length) fail(400, 'invalid');
     items = startOrder(kind, items);
@@ -579,7 +596,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
     const forIa = forTarget(items[0]?.address ?? null, fixedOf?.(typeof project === 'string' && project ? project : null) ?? null, multicastOf?.(typeof project === 'string' && project ? project : null) ?? null, typeof project === 'string' && project ? project : null);
     const b = gate(bound, forIa);
     const meta = {
-      kind, project, mode, keepIa: keepIa === true, keepProgMode: keepProgMode === true, startedAt: new Date().toISOString(), finishedAt: null, source: null, failure: null, current: -1,
+      kind, project, mode, keepIa: keepIa === true, keepProgMode: keepProgMode === true, startedAt: startOf(startedAt, receivedAt), finishedAt: null, source: null, failure: null, current: -1,
       items: items.map((i) => ({ id: i.id, address: i.address ?? null, name: i.name ?? '', state: 'pending', startedAt: null, finishedAt: null, phase: null, step: null, bytes: null, work: null, sub: null, fallback: null, upToDate: false, result: null, error: null, projectError: null, apdu: null, ask: null })),
       pending: null,
     };
@@ -589,7 +606,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
     const job = jobs.start(({ signal }) => (telegramLog ? telegramLog.run(logMeta(), (action) => body(signal, action)) : body(signal, null)));
     async function body(signal, action) {
       let lease;
-      try { lease = await whileLost(b, signal, () => (bound ? b.acquire({ key: bound }) : b.acquire({ forIa })), { consume: false, key: bound, hold: !!bound }); } catch (e) {
+      try { lease = await whileLost(b, signal, () => acquireFor(b, batch, project, { ...(bound && { key: bound }), forIa, signal }), { consume: false, key: bound, hold: !!bound }); } catch (e) {
         if (e?.name !== 'AbortError') meta.failure = errorOf(e);
         meta.finishedAt = new Date().toISOString();
         throw e;
@@ -601,7 +618,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
         bindBatch(batch, used);
         const named = b.status().target;
         let chosen = null;
-        try { chosen = chosenKey?.() ?? null; } catch { chosen = null; }
+        try { chosen = chosenKey?.(project) ?? null; } catch { chosen = null; }
         meta.source = { ...opened.source, ...(used && { key: used }), ...(named?.key === used && named?.name && { name: named.name }), ...(chosen && used && chosen !== used && { chosen }) };
         guard = guardLink(opened.link, signal, { onLoss: () => lostLinks.set(linkKey(b), { at: now() }) });
         if (restartPending(b) && opened.link?.routing !== true) guard.tolerateLoss();
@@ -772,7 +789,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
       } finally {
         meta.kind = kind;
         meta.keepProgMode = keepProgMode === true;
-        meta.finishedAt = new Date().toISOString();
+        meta.finishedAt ??= new Date().toISOString();
         const bk = typeof batch === 'string' ? batchLinks.get(batch) : null;
         if (bk) bk.at = now();
         guard?.stop();
@@ -791,7 +808,6 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
 
   return {
     start, view, busy, timing,
-    exclude(other) { if (other && other !== this && !peers.includes(other)) peers.push(other); },
     get: (id) => jobs.get(id),
     cancel: (id) => jobs.cancel(id),
     answer(id, yes) {

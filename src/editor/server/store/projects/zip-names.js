@@ -21,7 +21,7 @@ export function createZipNames(ctx) {
   function healZipNames(prj, { log = (m) => console.warn(m) } = {}) {
     try {
       if (!exists(prj)) return null;
-      if (rekeying.has(prj) || restoring.has(prj) || upgrading.has(prj) || copying.has(prj) || (exporting.get(prj) ?? 0) > 0) return null;
+      if (rekeying.has(prj) || restoring.has(prj) || upgrading.has(prj) || copying.has(prj) || ctx.foreignWork?.(prj) || (exporting.get(prj) ?? 0) > 0) return null;
       const dir = dirOf(prj);
       const infoFile = path.join(dir, 'knxproj', 'import.json');
       const filesOf = (pids) => [infoFile, ...pids.map((pid) => productFile(prj, pid))];

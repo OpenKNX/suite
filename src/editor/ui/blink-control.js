@@ -38,13 +38,13 @@ export function createBlinkControl({ api, shown = () => true, onFinish = () => {
     schedule();
   }
 
-  async function start(address, { project = null } = {}) {
+  async function start(address, { project = null, from = 'device' } = {}) {
     if (st.busy || running()) return false;
     st.busy = true;
     notify();
     try {
       st.finished = null;
-      st.job = await api().blink.start(address, { project });
+      st.job = await api().blink.start(address, { project, from });
     } catch (e) {
       st.busy = false;
       notify();

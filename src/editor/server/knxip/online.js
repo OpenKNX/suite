@@ -8,7 +8,7 @@ import { createApduCache, effectiveApdu, etsInterfaceApdu, wayCap, APDU_STD, APD
 import { discoverWayPath, readDeviceApdu } from '../../../shared/core/apdu-discover.js';
 import { maskHasLongApdu } from '../../core/load-run.js';
 import { parseAddress } from '../../../shared/core/line-scan.js';
-import { BusError, sameLink } from './bus.js';
+import { BusError } from './bus.js';
 import { openToolLink, guardLink, forTarget } from './tool-link.js';
 import { secureLink } from './secure-link.js';
 import { etsWayInfo } from './program.js';
@@ -41,23 +41,22 @@ const hashOf = (token) => crypto.createHash('sha256').update(String(token)).dige
 const upTo = (p, ms) => new Promise((resolve) => { const t = setTimeout(resolve, ms); t.unref?.(); Promise.resolve(p).then(() => { clearTimeout(t); resolve(); }, () => { clearTimeout(t); resolve(); }); });
 const isByte = (v) => Number.isInteger(v) && v >= 0 && v <= 255;
 
-export function createOnlineService({ bus, busmonitor = null, timing = {}, newId = () => crypto.randomBytes(12).toString('base64url'), ttlMs = TTL_MS, watchMs = 1000, now = () => Date.now(), reserved = null, fixedOf = null, multicastOf = null, telegramLog = null,
+export function createOnlineService({ bus, timing = {}, newId = () => crypto.randomBytes(12).toString('base64url'), ttlMs = TTL_MS, watchMs = 1000, now = () => Date.now(), reserved = null, fixedOf = null, multicastOf = null, telegramLog = null,
   secureOf = null, interfaceLink = null, routerApdu = null, routerEts: sharedRouterEts = null, lineKnown = null, deviceAt = null, segmentCouplers = null, rememberApdu = null, limits = {}, maxWay = null, rfOf = null, proxiesOf = null } = {}) {
   const busOf = typeof bus === 'function' ? bus : () => bus;
   const L = { ...ONLINE_LIMITS, ...limits };
-  const peers = [];
   const sessions = new Map();
   const byToken = new Map();
   const apduCaches = new Map();
   const apduCache = (key) => { if (!apduCaches.has(key)) apduCaches.set(key, createApduCache({ now })); return apduCaches.get(key); };
   const busy = () => sessions.size > 0;
+  const within = (s, fn) => (s.action?.within ? s.action.within(fn) : fn());
 
   function gate(address = null, forIa = address) {
-    if (busy() || peers.some((p) => p.busy())) throw new OnlineError(409, 'busy');
+    if (busy()) throw new OnlineError(409, 'busy');
     const b = busOf(null, forIa);
     const target = b.status(undefined, { forIa }).target;
     if (!target) throw new OnlineError(409, 'none');
-    if (target.kind === 'tunnel' && busmonitor?.status().running && sameLink(busmonitor, b, forIa)) throw new OnlineError(409, 'busmonitorActive');
     return b;
   }
 
@@ -77,11 +76,13 @@ export function createOnlineService({ bus, busmonitor = null, timing = {}, newId
     byToken.set(s.hash, s);
     try {
       s.action = telegramLog ? telegramLog.begin({ kind: 'online-function', device: address, project: s.project, mode }) : null;
-      s.lease = await b.acquire({ forIa });
-      const opened = await openToolLink(b, { reserved, project: s.project });
-      s.source = opened.source;
-      s.guard = guardLink(opened.link, s.ac.signal);
-      s.link = interfaceLink ? await interfaceLink(opened.link, s.guard.signal).catch((e) => { if (s.guard.signal.aborted) throw e; return opened.link; }) : opened.link;
+      await within(s, async () => {
+        s.lease = await b.acquire({ forIa, signal: s.ac.signal });
+        const opened = await openToolLink(b, { reserved, project: s.project });
+        s.source = opened.source;
+        s.guard = guardLink(opened.link, s.ac.signal);
+        s.link = interfaceLink ? await interfaceLink(opened.link, s.guard.signal).catch((e) => { if (s.guard.signal.aborted) throw e; return opened.link; }) : opened.link;
+      });
       if (s.ended) throw new OnlineError(409, 'ended');
       s.watch = setInterval(() => watchSession(s), watchMs);
       s.watch.unref?.();
@@ -114,7 +115,7 @@ export function createOnlineService({ bus, busmonitor = null, timing = {}, newId
     sessions.delete(s.id);
     byToken.delete(s.hash);
     clearInterval(s.watch);
-    s.ending = (async () => {
+    s.ending = within(s, async () => {
       s.ac.abort();
       await upTo(s.chain, END_WAIT_MS);
       try { await s.session?.close(); } catch { }
@@ -128,7 +129,7 @@ export function createOnlineService({ bus, busmonitor = null, timing = {}, newId
         if (reason === 'failed' && error) s.action?.end({ result: 'error', error });
         else s.action?.end(s.failed ? undefined : { result: reason === 'expired' ? 'cancelled' : 'ok' });
       } catch { }
-    })();
+    });
     return s.ending;
   }
 
@@ -343,10 +344,10 @@ export function createOnlineService({ bus, busmonitor = null, timing = {}, newId
     }
     if (!BUS_OPS.has(op)) throw new OnlineError(403, 'forbiddenOp');
     switch (op) {
-      case 'connect': return serial(s, () => connect(s));
-      case 'disconnect': return serial(s, () => disconnect(s));
-      case 'invokeFunctionProperty': return serial(s, () => logged(s, op, args, () => functionProperty(s, false, args)));
-      default: return serial(s, () => logged(s, op, args, () => functionProperty(s, true, args)));
+      case 'connect': return serial(s, () => within(s, () => connect(s)));
+      case 'disconnect': return serial(s, () => within(s, () => disconnect(s)));
+      case 'invokeFunctionProperty': return serial(s, () => within(s, () => logged(s, op, args, () => functionProperty(s, false, args))));
+      default: return serial(s, () => within(s, () => logged(s, op, args, () => functionProperty(s, true, args))));
     }
   }
 
@@ -361,7 +362,6 @@ export function createOnlineService({ bus, busmonitor = null, timing = {}, newId
     cancel(id) { const s = get(id); if (s) s.canceled = true; return s; },
     end: (id) => { const s = get(id); return s ? end(s, 'ended').then(() => s) : Promise.resolve(null); },
     cancelAll: () => Promise.all([...sessions.values()].map((s) => end(s, 'ended'))),
-    exclude(other) { if (other && other !== this && !peers.includes(other)) peers.push(other); },
     timing: { ttlMs, watchMs, heartbeatMs: HEARTBEAT_MS },
   };
 }

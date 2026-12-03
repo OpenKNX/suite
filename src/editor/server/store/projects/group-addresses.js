@@ -12,7 +12,7 @@ import { checkComment, checkName, checkText, INVALID_CHARS, KEEP, resetLoaded } 
 import { late } from './ctx.js';
 
 export function createGroupAddresses(ctx) {
-  const { associationModels, appSecure, autoGroupKeys, busInterfaceRefs, historyLabel, listDpts, readProject, readProjectShared, requireSchemaFeature, saveProject } = late(ctx, 'associationModels', 'appSecure', 'autoGroupKeys', 'busInterfaceRefs', 'historyLabel', 'listDpts', 'readProject', 'readProjectShared', 'requireSchemaFeature', 'saveProject');
+  const { associationModels, appSecure, autoGroupKeys, busInterfaceRefs, historyLabel, dptBitsOf, readProject, readProjectShared, requireSchemaFeature, saveProject } = late(ctx, 'associationModels', 'appSecure', 'autoGroupKeys', 'busInterfaceRefs', 'historyLabel', 'dptBitsOf', 'readProject', 'readProjectShared', 'requireSchemaFeature', 'saveProject');
 
   function getGroupAddresses(prj) { return readProject(prj).groupAddresses; }
 
@@ -38,7 +38,7 @@ export function createGroupAddresses(ctx) {
     if (!dpt || dpt === current) return;
     const bits = gaLinkedBits(p, id, associationModels(prj));
     if (bits == null) return;
-    const dptBits = new Map(listDpts(prj).map((x) => [x.id, x.bits]));
+    const dptBits = dptBitsOf(prj);
     if (!dptFitsBits(dpt, bits, dptBits)) throw new StoreError(409, BAD_DPT_SIZE, { code: 'dptSize' }, { dpt, bits });
   }
   function requireMainConfirm(prj, p, id, dpt, current, mixedDpt) {
@@ -443,7 +443,7 @@ export function createGroupAddresses(ctx) {
     const clean = cleanParsed(parsed);
     if (!clean) throw new StoreError(400, 'Ungültige Importdaten.');
     const p = readProjectShared(prj);
-    const dptBits = new Map(listDpts(prj).map((x) => [x.id, x.bits]));
+    const dptBits = dptBitsOf(prj);
     return planGaImport(p, clean, { modelOf: associationModels(prj), dptBits, secureApp: (d) => appSecure(prj, d) });
   }
 

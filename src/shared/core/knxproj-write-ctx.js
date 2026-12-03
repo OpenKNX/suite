@@ -166,9 +166,10 @@ export function createWriteContext(env) {
   const visibleOf = new WeakMap();
   const valuesOf = new WeakMap();
   const firstRefOf = new WeakMap();
+  const createdComs = new WeakSet();
 
   return {
     ...env,
-    schemaNo, fileSchema, connectorStyle, caps, ets5, schemaLabel, byId, parent, maxId, idsAtStart, usedPuids, issued, newId, reuseId, newPuid, puidFor, puid12, rel, full, existing, insertChild, detach, ensureChild, setAttr, setReq, arrange, used, removed, sweepRemoved, skipSecure, secureSkipped, gaElId, devEls, lineEls, lineIds, segEls, segDrops, deletedDevIds, counts, modelOf, fileModelOf, templateOf, dropped, visibleOf, valuesOf, firstRefOf, startPuid, puidNow: () => puid,
+    schemaNo, fileSchema, connectorStyle, caps, ets5, schemaLabel, byId, parent, maxId, idsAtStart, usedPuids, issued, newId, reuseId, newPuid, puidFor, puid12, rel, full, existing, insertChild, detach, ensureChild, setAttr, setReq, arrange, used, removed, sweepRemoved, skipSecure, secureSkipped, gaElId, devEls, lineEls, lineIds, segEls, segDrops, deletedDevIds, counts, modelOf, fileModelOf, templateOf, dropped, visibleOf, valuesOf, firstRefOf, createdComs, startPuid, puidNow: () => puid,
   };
 }

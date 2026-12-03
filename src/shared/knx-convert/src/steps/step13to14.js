@@ -4,6 +4,8 @@ import { setRoot, emptyReport } from './step20to21.js';
 import { rewriteProduct, walk, unchanged, headOf } from './legacy.js';
 import { hardwareAndCatalog } from './step11to12.js';
 import { replacePlugins, finishPlugins } from './plugins13to14.js';
+import { legacyHandler, repCollector, normalizeTree, writeLegacy, streamResult, StreamUnsupported } from './legacy-stream.js';
+import { WINDOW } from '../stream.js';
 
 const FROM = 13;
 const TO = 14;
@@ -62,7 +64,7 @@ function horizontalRuler(app, rep) {
   visit(dyn, false);
 }
 
-function product(text, ctx = {}) {
+function productTree(text, ctx = {}) {
   return rewriteProduct(text, ctx, {
     from: FROM, to: TO,
     edit(knx, rep) {
@@ -80,6 +82,63 @@ function product(text, ctx = {}) {
       for (const manu of manus) hardwareAndCatalog(manu, rep);
     },
   });
+}
+
+const REFUSE = new Set(['Hardware', 'Catalog', 'Product']);
+function productStream(text, ctx, opts = {}) {
+  const { rep, report } = repCollector();
+  let apps = 0;
+  let first = null;
+  let inFirst = false;
+  let dynamics = 0;
+  const handler = legacyHandler({
+    to: TO, nsFrom: NS_FROM, nsTo: NS_TO, ctx, refuse: REFUSE,
+    own(el, path) {
+      if (el.name === 'ApplicationProgram') {
+        apps++;
+        dynamics = 0;
+        if (apps === 1) {
+          if (el.attrs.MaskVersion === MASK_SYSTEM300 || el.attrs.TunnelingAddressIndices !== undefined) throw new StreamUnsupported('System 300/Tunneling');
+          first = { attrs: { ...el.attrs }, extensions: [] };
+          inFirst = true;
+        }
+      } else if (el.name === 'Dynamic' && path[path.length - 1] === 'ApplicationProgram') {
+        if (++dynamics > 1) throw new StreamUnsupported('mehrere Dynamic');
+      } else if (inFirst && el.name === 'Extension' && path[path.length - 1] === 'Static') return WINDOW;
+      else if (el.name === 'ParameterSeparator') {
+        const d = path.lastIndexOf('Dynamic');
+        if (d >= 0 && path[d - 1] === 'ApplicationProgram' && path.indexOf('ParameterBlock', d + 1) >= 0) {
+          if (el.attrs.HorizontalRuler !== undefined) { delete el.attrs.HorizontalRuler; rep.drop('ParameterSeparator', 'HorizontalRuler'); }
+          const t = el.attrs.Text;
+          if (t === '') el.attrs.UIHint = 'HorizontalRuler';
+          else if (t !== undefined && blank(t)) el.attrs.Text = '';
+        }
+      }
+      return undefined;
+    },
+    ownWindow(tree) {
+      normalizeTree(tree, NS_FROM, NS_TO);
+      first.extensions.push(tree);
+      return [tree];
+    },
+    end(el) {
+      if (el.name !== 'ApplicationProgram' || apps !== 1 || !inFirst) return;
+      inFirst = false;
+      const mini = () => ({ name: 'ApplicationProgram', attrs: first.attrs, children: first.extensions.length ? [{ name: 'Static', attrs: {}, children: first.extensions }] : [] });
+      const probe = repCollector();
+      replacePlugins(mini(), {}, probe.rep);
+      const r = probe.report();
+      if (r.dropped.length || r.notes.length) throw new StreamUnsupported('Plugin-Ersatz');
+      replacePlugins(mini(), ctx.shared ?? {}, rep);
+    },
+  });
+  return streamResult(writeLegacy(text, handler, opts), report());
+}
+
+function product(text, ctx = {}) {
+  if (schemaOfXml(text) !== FROM) return unchanged(text);
+  try { return productStream(text, ctx); } catch (e) { if (!(e instanceof StreamUnsupported)) throw e; }
+  return productTree(text, ctx);
 }
 
 function project(text, ctx = {}) {
@@ -114,4 +173,4 @@ function project(text, ctx = {}) {
 
 const finish = ({ files, names, shared, options }) => finishPlugins({ files, names, shared, options });
 
-export const step13to14 = { id: 'step13to14', from: FROM, to: TO, project, product, finish };
+export const step13to14 = { id: 'step13to14', from: FROM, to: TO, project, product, productTree, productStream, finish };

@@ -10,11 +10,14 @@ import { attachSecureRouting, openSecure } from './bus-routing-secure.js';
 
 export const routingCardKey = (tg) => (tg.group && tg.group !== KNXIP_MULTICAST ? `${tg.key}@${tg.group}` : tg.key);
 
-export function createRoutingLink({ busmon, T, createSocket, routingSeen, routingKey, routingConfirmed, logConn, logFrame, record, recordBusmonRaw, attach }) {
-  async function open(tg) {
+export function createRoutingLink({ busmon, T, createSocket, routingSeen, routingKey, routingConfirmed, logConn, logFrame, record, recordBusmonRaw, passive = null, attach, drop = null }) {
+  async function open(tg, opts = {}) {
     const group = tg.group || KNXIP_MULTICAST;
     const socket = createSocket({ type: 'udp4', reuseAddr: true });
-    socket.on('error', () => {});
+    let conn = null;
+    const lostSocket = (why, soft) => { if (conn?.ready && !conn.closing) drop?.(conn, 'closed', why, soft); };
+    socket.on('error', () => lostSocket('socket', true));
+    socket.on('close', () => lostSocket('socket', false));
     try {
       await bind(socket, KNXIP_PORT, routingBindAddress(group));
       socket.addMembership(group, tg.address);
@@ -22,13 +25,21 @@ export function createRoutingLink({ busmon, T, createSocket, routingSeen, routin
       socket.setMulticastLoopback(true);
     } catch (e) { closeSocket(socket); throw new BusError('bind', String(e?.message ?? e)); }
     const c = { ...tg, group, socket, ready: true, ia: null, card: routingSeen.card(routingCardKey(tg)), openedAt: Date.now(), lost: 0, listeners: new Set(), errListeners: new Set() };
-    const key = typeof routingKey === 'function' ? routingKey(tg) : null;
-    if (key) attachSecureRouting(c, key, { socket, busmon, group });
+    const key = 'key' in opts ? opts.key : typeof routingKey === 'function' ? routingKey(tg) : null;
+    if (key) attachSecureRouting(c, key, { socket, busmon: typeof passive === 'function' ? () => busmon || passive(c) : busmon, group });
+    conn = c;
     socket.on('message', (msg) => onMessage(c, msg));
     attach(c);
-    if (c.secure && !busmon) c.secure.start();
+    activate(c);
     logConn('opened', c, { interface: tg.address });
   }
+
+  function activate(c) {
+    if (!c?.secure || busmon || c.secureActive || (typeof passive === 'function' && passive(c))) return;
+    c.secureActive = true;
+    c.secure.start();
+  }
+  function passivate(c) { if (c?.secure && typeof passive === 'function' && passive(c)) c.secureActive = false; }
 
   function onMessage(c, msg) {
     const card = c.card;
@@ -55,12 +66,13 @@ export function createRoutingLink({ busmon, T, createSocket, routingSeen, routin
         for (const x of [...c.errListeners]) if (x.ia === src) { c.errListeners.delete(x); try { x.fn(err); } catch { } }
       }
     }
-    if (busmon) { if (busmonFromCemi(f.body)) recordBusmonRaw(f.body); return; }
+    if (busmonFromCemi(f.body)) recordBusmonRaw(f.body, c);
+    if (busmon) return;
     if (echo) return;
     logFrame(c, 'in', f.body);
     for (const fn of [...c.listeners]) { try { fn(f.body); } catch { } }
     const tg = parseCemi(f.body);
-    if (tg && tg.kind === 'ind') record(tg, 'in');
+    if (tg && tg.kind === 'ind') record(tg, 'in', c);
   }
 
   function datagram(c, dg, guard = null, logCemi = null) {
@@ -79,6 +91,7 @@ export function createRoutingLink({ busmon, T, createSocket, routingSeen, routin
       noteSent(card, echoHash(dg));
       if (logCemi) logFrame(c, 'out', logCemi);
       await sendTo(c.socket, wrap ? c.secure.wrap(dg) : dg, KNXIP_PORT, c.group);
+      if (wrap) { const inner = dg.subarray(6); if (busmonFromCemi(inner)) recordBusmonRaw(inner, c); }
     });
     card.chain = job.catch(() => {});
     return job;
@@ -91,5 +104,5 @@ export function createRoutingLink({ busmon, T, createSocket, routingSeen, routin
     return datagram(c, isSystemBroadcast(ind) ? buildRoutingSystemBroadcast(ind) : buildRoutingIndication(ind), guard, log ? ind : null);
   }
 
-  return { open, datagram, send, conflictGuard };
+  return { open, datagram, send, conflictGuard, activate, passivate };
 }

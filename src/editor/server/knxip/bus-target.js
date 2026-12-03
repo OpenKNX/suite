@@ -1,10 +1,25 @@
 import { FAMILY, isRouterTunnel, iaText, classify as classifyFamilies } from '../../../shared/core/knxip.js';
 import { parseAddress } from '../../../shared/core/line-scan.js';
+import { CLOUD_UNKNOWN, cloudSerialOf } from '../../../shared/core/cloud-connect.js';
 
 export const mediumOfDevice = (dev) => { const m = dev?.medium ?? dev?.device?.medium ?? null; return typeof m === 'string' && m ? m.toUpperCase() : null; };
 
-export function targetFromSearch(st, key, known) {
+function cloudTarget(st, key, serial, known, project) {
+  const prj = project ?? Object.keys(st.projects ?? {}).find((p) => st.projects[p].cloud?.some((c) => c.key === key)) ?? null;
+  const entry = st.projects?.[prj];
+  const dev = entry?.cloud?.find((c) => c.key === key);
+  const last = known.get(key);
+  if (!entry && last && (!prj || last.project === prj)) return last;
+  const out = { key, kind: 'tunnel', cloud: true, ...(!dev && { missing: true }), project: prj, manual: false, name: `${dev?.name || serial} (Cloud)`, ip: null, port: 0, nat: false, protocol: null, local: null, router: false, secured: true, securedMgmt: false,
+    serial, mac: null, hostIa: null, apdu: null, deviceIa: dev?.individualAddress ? parseAddress(dev.individualAddress) : null, medium: null, tunnelVersion: 2, tunnels: [], addresses: [] };
+  if (dev) known.set(key, out);
+  return out;
+}
+
+export function targetFromSearch(st, key, known, project = null) {
   if (!key) return null;
+  const serial = cloudSerialOf(key);
+  if (serial || key === CLOUD_UNKNOWN) return cloudTarget(st, key, serial, known, project);
   const result = st.result ?? {};
   if (key.startsWith('routing:')) {
     const name = key.slice(8);
@@ -23,7 +38,7 @@ export function targetFromSearch(st, key, known) {
   const router = isRouterTunnel(result, key);
   const secured = (dev?.secured ?? []).some((f) => f.id === FAMILY.TUNNELLING && f.version > 0);
   const securedMgmt = (dev?.secured ?? []).some((f) => f.id === FAMILY.DEVICE_MGMT && f.version > 0);
-  const out = { key, kind: 'tunnel', name: dev?.connection?.name || dev?.name || m[1], ip: m[1], port: Number(m[2]), nat: !!dev?.connection?.nat, protocol: dev?.connection?.protocol ?? null, local, router, secured, securedMgmt, serial: dev?.serial ?? null, mac: dev?.mac ?? null,
+  const out = { key, kind: 'tunnel', manual: !!dev?.connection, name: dev?.connection?.name || dev?.name || m[1], ip: m[1], port: Number(m[2]), nat: !!dev?.connection?.nat, protocol: dev?.connection?.protocol ?? null, local, router, secured, securedMgmt, serial: dev?.serial ?? null, mac: dev?.mac ?? null,
     hostIa: ifaceIa !== null ? iaText(ifaceIa) : null,
     apdu: Number.isInteger(dev?.tunnelling?.maxApdu) ? dev.tunnelling.maxApdu : null, deviceIa: ifaceIa,
     medium: mediumOfDevice(dev),

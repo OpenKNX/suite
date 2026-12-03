@@ -13,7 +13,7 @@ import { decodeImageTables } from '../../../shared/core/reconstruct-memory.js';
 import { gaAddressText } from '../../core/group-monitor.js';
 import { etsVersion } from '../../../shared/core/format.js';
 import { DeviceReadError } from '../../../shared/core/reconstruct-memory.js';
-import { BusError, sameLink } from './bus.js';
+import { BusError } from './bus.js';
 import { openToolLink, guardLink, forTarget } from './tool-link.js';
 import { TUNNEL_FEATURE } from '../../../shared/core/knxip-tunnel.js';
 import { normalizeApdu } from '../../../shared/core/apdu.js';
@@ -35,12 +35,14 @@ export const FEATURE_BUDGET_MS = 6000;
 export const NEGATIVE_MS = 2 * 60 * 1000;
 const FEATURE_MAX_APDU = TUNNEL_FEATURE.MAX_APDU_LENGTH;
 export const BLINK_TIMING = { ...PROG_TIMING, restoreTries: 6, restoreWaitMs: 1500 };
-export function createDeviceService({ bus, busmonitor = null, timing = {}, newId = () => crypto.randomBytes(12).toString('base64url'), ttlMs = 6000, watchMs = 1000, now = () => Date.now(), interfaceProbe = null, interfaceSecure = null, reserved = null, telegramLog = null, secureOf = null, maxWay = null, routerApdu = null, routerEts: sharedRouterEts = null, lineKnown = null, deviceAt = null, segmentCouplers = null, fixedOf = null, multicastOf = null, rfOf = null, proxiesOf = null } = {}) {
+export const QUIET_WAIT_MS = 3000;
+export function createDeviceService({ bus, buses = null, ignoreProgMode = null, timing = {}, newId = () => crypto.randomBytes(12).toString('base64url'), ttlMs = 6000, watchMs = 1000, now = () => Date.now(), interfaceProbe = null, interfaceSecure = null, reserved = null, telegramLog = null, secureOf = null, maxWay = null, routerApdu = null, routerEts: sharedRouterEts = null, lineKnown = null, deviceAt = null, segmentCouplers = null, fixedOf = null, multicastOf = null, rfOf = null, proxiesOf = null } = {}) {
   const segmentsFor = (project) => segmentCouplersOf(segmentCouplers, project);
   const logged = (meta, fn) => (telegramLog ? telegramLog.run(meta, fn) : fn(null));
-  const busOf = typeof bus === 'function' ? bus : () => bus;
+  const fnOf = (x) => (typeof x === 'function' ? x : () => x);
+  const busOf = fnOf(bus);
+  const busFor = (from) => (typeof from === 'string' && buses && Object.hasOwn(buses, from) && buses[from] ? fnOf(buses[from]) : busOf);
   const jobs = createImportJobs({ newId });
-  const peers = [];
   const apduCaches = new Map();
   const routerEts = sharedRouterEts ?? createRouterEts({ routerApdu });
   const apduCache = (key) => { if (!apduCaches.has(key)) apduCaches.set(key, createApduCache({ now })); return apduCaches.get(key); };
@@ -49,24 +51,35 @@ export function createDeviceService({ bus, busmonitor = null, timing = {}, newId
   let lastInfo = null;
   let short = 0;
   const blinking = () => !!last && last.state === 'running';
+  const blinkingIas = () => (blinking() ? [last.meta.ia].filter(Number.isInteger) : []);
+  let quietCount = 0;
+  async function quiet(fn) {
+    if (!blinking()) return fn();
+    if (quietCount++ === 0) last.meta.held = false;
+    try {
+      const until = now() + QUIET_WAIT_MS;
+      while (blinking() && last.meta.held !== true && now() < until) await new Promise((r) => { setTimeout(r, 5); });
+      return await fn();
+    } finally { quietCount--; }
+  }
+  const progModeIgnored = () => { try { return typeof ignoreProgMode === 'function' ? [...(ignoreProgMode() ?? [])] : blinkingIas(); } catch { return blinkingIas(); } };
   const reading = () => !!lastRead && lastRead.state === 'running';
   const infoRunning = () => !!lastInfo && lastInfo.state === 'running';
   const busy = () => blinking() || reading() || infoRunning() || short > 0;
 
-  function gate(address, project = null) {
+  function gate(address, project = null, from = null) {
     const ia = parseAddress(address);
     if (ia === null) throw new DeviceError(400, 'invalid');
-    if (busy() || peers.some((p) => p.busy())) throw new DeviceError(409, 'busy');
+    if (busy()) throw new DeviceError(409, 'busy');
     const forIa = forTarget(address, fixedOf?.(project) ?? null, multicastOf?.(project) ?? null, project);
-    const b = busOf(null, forIa);
+    const b = busFor(from)(null, forIa);
     const target = b.status(undefined, { forIa }).target;
     if (!target) throw new DeviceError(409, 'none');
-    if (target.kind === 'tunnel' && busmonitor?.status().running && sameLink(busmonitor, b, forIa)) throw new DeviceError(409, 'busmonitorActive');
     return { ia, b, forIa };
   }
 
   async function readState(link, ia, address, { application = false, search = true, signal = null, secure = false } = {}) {
-    const r = await scanLine({ line: '0.0', targets: [ia], link, status: true, application, details: true, progModeSearch: search, timing, signal });
+    const r = await scanLine({ line: '0.0', targets: [ia], link, status: true, application, details: true, progModeSearch: search, ignoreProgMode: progModeIgnored, timing, signal });
     const d = r.found[0];
     const reachable = d.state === 'read';
     if (reachable && d.mask === 0xffff && !secure) throw new DeviceError(409, 'secureUnsupported');
@@ -158,16 +171,16 @@ export function createDeviceService({ bus, busmonitor = null, timing = {}, newId
     try { await s.open(); return (await s.deviceDescriptor()) === 0xffff ? new DeviceError(409, 'secureUnsupported') : err; } catch { return err; } finally { await s.close().catch(() => {}); }
   }
 
-  function check(address, { application = false, project = null } = {}) {
-    const { ia, b } = gate(address, project);
+  function check(address, { application = false, project = null, from = null } = {}) {
+    const { ia, b } = gate(address, project, from);
     return withLease(b, project, async (link, signal) => {
       const sec = await secured(link, project, address, ia, signal, undefined, { short: true });
       try { return await readState(sec.link, ia, address, { application: !!application, signal, secure: sec.link !== link }); } finally { await sec.finish(); }
     }, { kind: application ? 'check-app' : 'check', device: address });
   }
 
-  function readIp(address, { project = null, ext, index = null } = {}) {
-    const { ia, b } = gate(address, project);
+  function readIp(address, { project = null, ext, index = null, from = null } = {}) {
+    const { ia, b } = gate(address, project, from);
     return withLease(b, project, async (link, signal) => {
       const sec = await secured(link, project, address, ia, signal, undefined, { short: true });
       const session = createDeviceSession({ link: sec.link, ia, timing, repeats: 1 });
@@ -180,8 +193,8 @@ export function createDeviceService({ bus, busmonitor = null, timing = {}, newId
     }, { kind: 'read-ip', device: address });
   }
 
-  function setProgMode(address, on, { project = null } = {}) {
-    const { ia, b } = gate(address, project);
+  function setProgMode(address, on, { project = null, from = null } = {}) {
+    const { ia, b } = gate(address, project, from);
     return withLease(b, project, async (link, signal) => {
       const sec = await secured(link, project, address, ia, signal, undefined, { short: true });
       const secureOn = sec.link !== link;
@@ -192,9 +205,9 @@ export function createDeviceService({ bus, busmonitor = null, timing = {}, newId
     }, { kind: on ? 'progmode-on' : 'progmode-off', device: address });
   }
 
-  function startBlink(address, { project = null } = {}) {
-    const { ia, b, forIa } = gate(address, project);
-    const meta = { address, waitPress: false, phase: 'connecting', lit: null, original: null, restored: null, mask: null, access: null, startedAt: new Date().toISOString(), source: null, failure: null, seen: now() };
+  function startBlink(address, { project = null, from = null } = {}) {
+    const { ia, b, forIa } = gate(address, project, from);
+    const meta = { address, ia, waitPress: false, phase: 'connecting', lit: null, original: null, restored: null, mask: null, access: null, startedAt: new Date().toISOString(), source: null, failure: null, seen: now() };
     const job = jobs.start(({ signal }) => logged({ id: job.id, kind: 'blink', device: address, project }, () => body(signal)));
     async function body(signal) {
       let lease = null;
@@ -203,7 +216,7 @@ export function createDeviceService({ bus, busmonitor = null, timing = {}, newId
       let first0 = null;
       let secureOn = false;
       try {
-        lease = await b.acquire({ forIa });
+        lease = await b.acquire({ forIa, signal });
         const first = await openToolLink(b, { reserved, signal, project });
         first0 = first.link;
         meta.source = first.source;
@@ -213,8 +226,10 @@ export function createDeviceService({ bus, busmonitor = null, timing = {}, newId
         watch.unref?.();
         return await blinkProgMode({
           ia, link: async () => { const l = (await openToolLink(b, { reserved, project })).link; return sec.over(l); }, signal, timing: { ...BLINK_TIMING, ...timing },
+          hold: () => quietCount > 0,
           onState: (s) => {
             meta.phase = s.phase;
+            meta.held = s.held === true;
             if ('lit' in s) meta.lit = s.lit;
             if (s.mask !== null && s.mask !== undefined) meta.mask = s.mask;
             if (s.access) meta.access = s.access;
@@ -280,7 +295,7 @@ export function createDeviceService({ bus, busmonitor = null, timing = {}, newId
         const n = r && r.code === 0 && r.value?.length === 2 ? normalizeApdu((r.value[0] << 8) | r.value[1]) : null;
         if (n !== null) { found = { apdu: n, via: 'feature' }; definitive = true; } else if (f.late) { silent = true; late = true; }
       }
-      if (!found && interfaceProbe && !ac.signal.aborted) {
+      if (!found && interfaceProbe && !link.endpoint.cloud && !ac.signal.aborted) {
         const m = await step(async () => interfaceProbe(link.endpoint, { signal: ac.signal, ...(interfaceSecure && { secure: interfaceSecure(link.endpoint) }) }), timing.interfaceMs ?? INTERFACE_LIMIT_MS);
         const v = m.value;
         late = late || m.late;
@@ -299,9 +314,9 @@ export function createDeviceService({ bus, busmonitor = null, timing = {}, newId
     return found ? { ...out, maxApdu: found.apdu, maxApduVia: found.via } : out;
   }
 
-  function startRead(address, model, { params = true, project = null } = {}) {
-    const { ia, b, forIa } = gate(address, project);
-    const meta = { address, appId: model?.id ?? null, params: params !== false, startedAt: new Date().toISOString(), source: null, failure: null };
+  function startRead(address, model, { params = true, project = null, from = null } = {}) {
+    const { ia, b, forIa } = gate(address, project, from);
+    const meta = { address, appId: model?.id ?? null, params: params !== false, startedAt: new Date().toISOString(), source: null, failure: null, from: busFor(from) !== busOf ? from : null };
     const job = jobs.start(({ progress, signal }) => logged({ id: job.id, kind: 'read-memory', device: address, app: model ? `${model.name ?? ''} ${etsVersion(model.version)}`.trim() : null, project, params: params !== false ? 1 : 0 }, () => body(progress, signal)));
     async function body(progress, signal) {
       let lease = null;
@@ -310,7 +325,7 @@ export function createDeviceService({ bus, busmonitor = null, timing = {}, newId
       let plainLink = null;
       let secureOn = false;
       try {
-        lease = await b.acquire({ forIa });
+        lease = await b.acquire({ forIa, signal });
         const opened = await openToolLink(b, { reserved, signal, project });
         meta.source = opened.source;
         guard = guardLink(opened.link, signal);
@@ -340,10 +355,10 @@ export function createDeviceService({ bus, busmonitor = null, timing = {}, newId
     lastRead = job;
     return job;
   }
-  function startInfo(address, { model = null, groups = false, groupsOnly = false, projectGroups = null, describe = null, project = null } = {}) {
-    const { ia, b, forIa } = gate(address, project);
+  function startInfo(address, { model = null, groups = false, groupsOnly = false, projectGroups = null, describe = null, project = null, from = null } = {}) {
+    const { ia, b, forIa } = gate(address, project, from);
     const only = groupsOnly === true;
-    const meta = { info: true, address, groups: groups === true || only, groupsOnly: only, project: describe, startedAt: new Date().toISOString(), source: null, failure: null };
+    const meta = { info: true, address, groups: groups === true || only, groupsOnly: only, project: describe, startedAt: new Date().toISOString(), source: null, failure: null, from: busFor(from) !== busOf ? from : null };
     const job = jobs.start(({ progress, signal }) => logged({ id: job.id, kind: only ? 'info-groups' : 'info', device: address, app: model ? `${model.name ?? ''} ${etsVersion(model.version)}`.trim() : null, project }, () => body(progress, signal)));
     async function body(progress, signal) {
       let lease = null;
@@ -352,7 +367,7 @@ export function createDeviceService({ bus, busmonitor = null, timing = {}, newId
       let plainLink = null;
       let secureOn = false;
       try {
-        lease = await b.acquire({ forIa });
+        lease = await b.acquire({ forIa, signal });
         const opened = await openToolLink(b, { reserved, signal, project });
         meta.source = opened.source;
         guard = guardLink(opened.link, signal);
@@ -368,7 +383,7 @@ export function createDeviceService({ bus, busmonitor = null, timing = {}, newId
         const way = createApduWay({ link, cache: apduCache(key), timing, signal: gsig, now, maxWay, ets: routerEts.forRead(project), sourceKnown: sourceSegmentKnown(link, project, lineKnown), segmentCouplers: segmentsFor(project), projectCouplers: projectCouplersOf(deviceAt, project, link) });
         const scanInfo = async () => {
           const ex = extrasOnScanConnection();
-          const r = await scanLine({ line: '0.0', targets: [ia], link, status: true, application: true, details: true, apdu: true, apduWay: way, progModeSearch: true, timing, signal: gsig, inConnection: (c) => { progress({ step: 'extras', done: 0, total: 1 }); return ex.hook(c); } });
+          const r = await scanLine({ line: '0.0', targets: [ia], link, status: true, application: true, details: true, apdu: true, apduWay: way, progModeSearch: true, ignoreProgMode: progModeIgnored, timing, signal: gsig, inConnection: (c) => { progress({ step: 'extras', done: 0, total: 1 }); return ex.hook(c); } });
           const d = r.found[0];
           const out = { address, reachable: d.state === 'read', mask: d.mask, manufacturer: d.manufacturer, serial: d.serial, application: d.application ?? null, orderInfo: d.orderInfo ?? null, hardwareType: d.hardwareType ?? null,
             progMode: d.progMode, loadState: d.loadState, loadSource: d.loadSource ?? null, runState: d.runState, systemState: d.systemState ?? null, memoryApp: d.memoryApp ?? null, error: d.error, conflict: d.conflict ?? null, progModeDevices: r.progModeDevices ?? [],
@@ -416,12 +431,12 @@ export function createDeviceService({ bus, busmonitor = null, timing = {}, newId
     return job;
   }
   const infoView = (job) => ({
-    ...jobs.view(job), waitPress: job.meta.waitPress === true, address: job.meta.address, groups: job.meta.groups, groupsOnly: job.meta.groupsOnly, startedAt: job.meta.startedAt, source: job.meta.source, project: job.meta.project,
+    ...jobs.view(job), waitPress: job.meta.waitPress === true, address: job.meta.address, groups: job.meta.groups, groupsOnly: job.meta.groupsOnly, startedAt: job.meta.startedAt, source: job.meta.source, project: job.meta.project, ...(job.meta.from && { from: job.meta.from }),
     ...(job.state === 'done' && { info: job.result }), ...(job.meta.failure && { error: job.meta.failure }),
   });
 
   const readView = (job) => ({
-    ...jobs.view(job), waitPress: job.meta.waitPress === true, address: job.meta.address, appId: job.meta.appId, params: job.meta.params, startedAt: job.meta.startedAt, source: job.meta.source,
+    ...jobs.view(job), waitPress: job.meta.waitPress === true, address: job.meta.address, appId: job.meta.appId, params: job.meta.params, startedAt: job.meta.startedAt, source: job.meta.source, ...(job.meta.from && { from: job.meta.from }),
     ...(job.state === 'done' && { image: job.result }), ...(job.meta.failure && { error: job.meta.failure }),
   });
 
@@ -431,8 +446,7 @@ export function createDeviceService({ bus, busmonitor = null, timing = {}, newId
   });
 
   return {
-    check, readIp, setProgMode, startBlink, startRead, startInfo, view, readView, infoView, busy, linkWithInterface, timing: { ...BLINK_TIMING, ...timing },
-    exclude(other) { if (other && other !== this && !peers.includes(other)) peers.push(other); },
+    check, readIp, setProgMode, startBlink, startRead, startInfo, view, readView, infoView, busy, blinkingIas, quiet, linkWithInterface, timing: { ...BLINK_TIMING, ...timing },
     get: (id) => { const j = jobs.get(id); if (j?.meta) j.meta.seen = now(); return j; },
     cancel: (id) => jobs.cancel(id),
     latest: () => { if (last?.meta) last.meta.seen = now(); return last; },

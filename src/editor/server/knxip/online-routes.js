@@ -32,7 +32,7 @@ const TEXT = {
   secureApduTooSmall: N_('Der Weg zum Gerät erlaubt nur {apdu} Oktette je Telegramm; für KNX Secure sind mindestens {minimum} nötig.'),
   connectionLessUnsupported: N_('Verbindungslose Online-Zugriffe werden noch nicht unterstützt.'),
   busy: N_('Es läuft bereits ein Scan oder eine Geräteaktion.'),
-  none: N_('Keine Verbindung gewählt oder gefunden – siehe Auswahl rechts in der Werkzeugleiste.'),
+  none: N_('Keine Verbindung gewählt oder gefunden – siehe die Verbindungsauswahl.'),
   busmonitorActive: N_('Der Busmonitor läuft – bitte erst anhalten.'),
   internal: N_('Interner Fehler.'),
 };

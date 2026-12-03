@@ -68,6 +68,17 @@ export function createLifecycle(ctx) {
       if (!isId(d)) continue;
       const dir = path.join(ROOT, d);
       if (!isProjectDir(dir)) continue;
+      const upgradeLocked = !!ctx.upgradeLockError?.(d);
+      if (upgradeLocked || ctx.foreignWork?.(d)) {
+        try {
+          const s = readJson(path.join(dir, 'summary.json')) ?? {};
+          const sealed = fs.existsSync(path.join(dir, 'vault.json'));
+          const cv = coverTag(d, dir);
+          const base = !sealed && typeof s.name === 'string' && typeof s.devices === 'number' ? plainFacts({ ...s, id: d }) : listFacts({ ...s, id: d, name: typeof s.name === 'string' ? s.name : d });
+          out.push({ ...base, ...(sealed ? { encrypted: true, locked: !keys.has(d) } : {}), ...(cv ? { cover: true, coverTag: cv } : {}), ...(upgradeLocked ? { upgrading: true } : {}) });
+        } catch { }
+        continue;
+      }
       try {
         const st = lockState(d);
         const flags = st.encrypted ? { encrypted: true, locked: st.locked } : {};

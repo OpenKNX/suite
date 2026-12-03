@@ -1,3 +1,4 @@
+const WATCH_TTL_MS = 30000;
 const READ_TTL_MS = 5000;
 export function createLastValues({ now = () => Date.now() } = {}) {
   let selected = null;
@@ -11,6 +12,7 @@ export function createLastValues({ now = () => Date.now() } = {}) {
     if (!w.size) { reads.delete(ga); return null; }
     return w;
   }
+  const watched = new Map();
   const byProject = new Map();
   function put(target, t, dir) {
     let p = byProject.get(target);
@@ -24,9 +26,10 @@ export function createLastValues({ now = () => Date.now() } = {}) {
     selected: () => selected,
     record(t, dir) {
       if (!t?.group || !Number.isInteger(t.dst) || (t.service !== 'write' && t.service !== 'response')) return;
-      let targets = selected ? [selected] : [];
+      const targets = new Set(selected ? [selected] : []);
+      for (const [id, until] of watched) { if (now() > until) watched.delete(id); else targets.add(id); }
       const waiting = pruneReads(t.dst);
-      if (waiting && t.service === 'response' && dir !== 'out') { targets = [...waiting.keys()]; reads.delete(t.dst); }
+      if (waiting && t.service === 'response' && dir !== 'out') { targets.clear(); for (const k of waiting.keys()) targets.add(k); reads.delete(t.dst); }
       for (const target of targets) put(target, t, dir);
     },
     setFor(id, t) {
@@ -34,6 +37,8 @@ export function createLastValues({ now = () => Date.now() } = {}) {
       put(id, { ...t, service: 'write' }, 'out');
       return true;
     },
+    receive(id, t) { if (typeof id === 'string' && id) put(id, t, 'in'); },
+    watch(id) { if (typeof id === 'string' && id) watched.set(id, now() + WATCH_TTL_MS); },
     get(id, since = null, clientEpoch = null) {
       const p = byProject.get(id);
       const rev = p?.rev ?? 0;
@@ -53,6 +58,7 @@ export function createLastValues({ now = () => Date.now() } = {}) {
     drop(id) {
       for (const [ga, w] of reads) { w.delete(id); if (!w.size) reads.delete(ga); }
       byProject.delete(id);
+      watched.delete(id);
       if (selected === id) selected = null;
     },
   };

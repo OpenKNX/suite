@@ -24,6 +24,7 @@ import { readJsonState, unreadableError } from './read-safe.js';
 
 const CACHE_MAX = 4;
 class ProbeNeeded extends Error {}
+class PrepareNeeded extends Error {}
 const PROBE_QUIET_CODES = new Set(['productHashComputed', 'hardware2ProgramHashComputed', 'hardware2ProgramHashSkipped', 'productHashStale']);
 
 export function createCatalog({ dataDir, stateStore }) {
@@ -119,17 +120,27 @@ export function createCatalog({ dataDir, stateStore }) {
     sweepOrphans();
     return r;
   }
-  async function addProductAsync(buffer, fileName, { probe, onProbe, ...opts } = {}) {
-    try { return addProduct(buffer, fileName, { ...opts, probeAsync: true }); } catch (e) { if (!(e instanceof ProbeNeeded)) throw e; }
-    onProbe?.();
-    let result;
-    try { result = await probe(buffer); } catch (e) {
-      if (!(e instanceof ConvertError)) throw e;
-      result = { error: e };
+  async function addProductAsync(buffer, fileName, { probe, prepare, onProbe, ...opts } = {}) {
+    let prepared = null;
+    let probed = null;
+    for (;;) {
+      try {
+        return addProduct(buffer, fileName, { ...opts, probeAsync: true, ...(prepare && { prepareAsync: true, prepared }), probe: probed });
+      } catch (e) {
+        if (e instanceof PrepareNeeded) {
+          try { prepared = await prepare(buffer); } catch (err) { prepared = { error: err }; }
+          continue;
+        }
+        if (!(e instanceof ProbeNeeded)) throw e;
+      }
+      onProbe?.();
+      try { probed = await probe(buffer); } catch (e) {
+        if (!(e instanceof ConvertError)) throw e;
+        probed = { error: e };
+      }
     }
-    return addProduct(buffer, fileName, { ...opts, probe: result });
   }
-  function addProductRaw(buffer, fileName, { overwrite = false, onlyOwnApps = false, derivedFrom = null, probeLift = true, probeAsync = false, probe: probed = null } = {}) {
+  function addProductRaw(buffer, fileName, { overwrite = false, onlyOwnApps = false, derivedFrom = null, probeLift = true, probeAsync = false, probe: probed = null, prepareAsync = false, prepared = null } = {}) {
     const id = crypto.createHash('sha1').update(buffer).digest('hex').slice(0, 16);
     const existing = index.find((p) => p.id === id);
     if (existing) {
@@ -142,12 +153,20 @@ export function createCatalog({ dataDir, stateStore }) {
     const newer = !overwrite && supersededBy(index, id);
     if (newer) return { entry: newer, isNew: false, superseded: { entries: [entrySummary(newer)] } };
 
-    checkProductBlocked(buffer, (text, params) => Object.assign(new Error(format(text, params)), { text, params, code: 'PRODUCT_BLOCKED' }));
-    checkZipLimits(buffer);
-    const check = checkKnxprodFile(buffer);
-    const zip = new AdmZip(buffer);
-    const apps = readKnxprod(buffer);
-    const all = metaFields(readMeta(zip), apps);
+    let check, all, zip, apps;
+    if (prepared) {
+      if (prepared.error) throw prepared.error;
+      ({ check, all } = prepared);
+    } else if (prepareAsync) {
+      throw new PrepareNeeded();
+    } else {
+      checkProductBlocked(buffer, (text, params) => Object.assign(new Error(format(text, params)), { text, params, code: 'PRODUCT_BLOCKED' }));
+      checkZipLimits(buffer);
+      check = checkKnxprodFile(buffer);
+      zip = new AdmZip(buffer);
+      apps = readKnxprod(buffer);
+      all = metaFields(readMeta(zip), apps);
+    }
     const fields = onlyOwnApps ? forApps(all) : all;
     checkProductSchemaOld(fields.schema);
     const same = findSameVersion(index, fields, id);
@@ -201,7 +220,7 @@ export function createCatalog({ dataDir, stateStore }) {
     for (const old of dropped) {
       try { fs.rmSync(path.join(PROD_DIR, old.id + '.knxprod'), { force: true }); } catch (e) { console.error('Alte Produktdatei nicht gelöscht', old.id, e?.message ?? e); }
     }
-    remember(id, { apps, zip });
+    if (apps) remember(id, { apps, zip });
     return { entry, isNew: true, replaced, check };
   }
 

@@ -183,7 +183,7 @@ export async function buildProgramTargets({ projects, project, devices, kind, mo
             if (img?.loadedImage) loadedImage = { blocks: parseLoadedImage(img.loadedImage, inflateRaw).map((b) => ({ obj: b.obj, offset: b.offset, space: b.space, data: b.data, mask: b.mask, complete: blockIsComplete(b) })), checkSums: img.checkSums ? parseCheckSums(img.checkSums) : [] };
           } catch { loadedImage = null; }
         }
-        const input = { loadedImage, model: x.model, device: x.device, tree: x.tree, values: x.values, loaded: x.loaded, charset: x.charset ?? undefined, master: masterText ? parsedMaster(masterText) : null, filterProject: x.filterProject, ipMulticast: x.ipMulticast, secureState: x.secure, rfRoute: rfRouteOf(x, local), tablesAllDevices: tablesAllDevices === true };
+        const input = { loadedImage, model: x.model, device: x.device, tree: x.tree, values: x.values, loaded: x.loaded, charset: x.charset ?? undefined, master: masterText ? parsedMaster(masterText) : null, filterProject: x.filterProject, ipMulticast: x.ipMulticast, secureState: x.secure, rfRoute: rfRouteOf(x, local), tablesAllDevices: tablesAllDevices === true, visible: x.visible };
         base.plan = planDeviceProgram({ kind, ...input, preferPartial: prefer });
         if (base.plan?.rf?.rf === true) base.local = local;
         if (base.plan?.rf?.rf === true) { const c = withCouplerSecure(base.plan.rf); if (c.couplerSecure) base.rfCouplerSecure = c.couplerSecure; }
@@ -197,7 +197,7 @@ export async function buildProgramTargets({ projects, project, devices, kind, mo
           base.secure = {
             commissioning: base.plan.expect.secure.commissioning, keys: access.keys, sequence: access.sequence(), onSecure: access.persist, ipSecure: access.ipSecure,
             proxyKeys: access.proxyKeys,
-            tables: () => access.tables({ model: x.model, values: x.values, gas: base.plan.tables?.gas ?? [], groupObjectCount: base.plan.tables?.groupObject?.count ?? 0 }),
+            tables: () => access.tables({ model: x.model, values: x.values, visible: x.visible, gas: base.plan.tables?.gas ?? [], groupObjectCount: base.plan.tables?.groupObject?.count ?? 0 }),
           };
         }
         if (base.plan.preferPartial) base.preferCheck = partialDeviceCheck(x.model, base.plan.mask, { plan: base.plan, downloadCounter: x.downloadCounter, lean: true });

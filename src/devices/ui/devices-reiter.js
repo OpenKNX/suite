@@ -1,7 +1,7 @@
 import { el } from '../../shared/ui/dom.js';
 import { t } from '../../shared/ui/i18n.js';
 import { tabButton } from './tab-bar.js';
-import { createReiterFit } from './reiter-fit.js';
+import { createReiterFit } from '../../shared/ui/reiter-fit.js';
 import { createSearchBox } from '../../shared/ui/search-box.js';
 import { compileQuery } from '../../shared/core/search-query.js';
 import { DEVICE_SEARCH_FIELDS, DEVICE_SEARCH_OPTIONS } from './devices-model.js';

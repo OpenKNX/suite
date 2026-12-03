@@ -8,7 +8,7 @@ import { exportKnxproj, translateExportReport } from '../knxproj/export.js';
 import { SHARE_NAME, shareFullName } from '../../../shared/core/project-share.js';
 
 export function lifecycleRoutes({ app, json, P, projects, catalog, upload, diskUpload = upload, exportFiles, serverId, importJobs, exportJobs, imports, projectBusy, writesRunning, exportLock }) {
-  app.post(`${P}/:prj/lock`, handle((req, res) => res.json(projects.lockProject(req.params.prj))));
+  app.post(`${P}/:prj/lock`, handle((req, res) => { const out = projects.lockProject(req.params.prj); app.locals.projectConnections?.forget(req.params.prj); res.json(out); }));
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   app.post(`${P}/:prj/close`, async (req, res) => {
     try {
@@ -24,6 +24,7 @@ export function lifecycleRoutes({ app, json, P, projects, catalog, upload, diskU
       const win = projects.editHolder(prj)?.win;
       const state = projects.lockProject(prj);
       if (win) projects.noteClosed(prj, win);
+      app.locals.projectConnections?.forget(prj);
       app.locals.events?.send('projectClosed', { prj });
       res.json(state);
     } catch (e) { sendError(req, res, e); }

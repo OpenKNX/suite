@@ -751,6 +751,11 @@ function wrapError(err) {
     e.cause = err;
     return e;
   }
+  if (err?.code === 'targetInUse') {
+    const e = new LoadRunError('targetInUse', { detail: err.detail ?? null });
+    e.cause = err;
+    return e;
+  }
   const e = new LoadRunError('busError', { message: err?.message ?? String(err) });
   e.cause = err;
   return e;
@@ -1026,7 +1031,7 @@ async function abortResult(c, result, midStep = false) {
   return result({ aborted: true, ok: false, cleanup, midStep });
 }
 
-const NO_CLEANUP_CODES = new Set(['noReply', 'connectionClosed', 'busError']);
+const NO_CLEANUP_CODES = new Set(['noReply', 'connectionClosed', 'busError', 'targetInUse']);
 const RETURN_LENGTH_EXCEEDS_APDU = 0xf4;
 
 async function cleanupAfterError(c, err) {

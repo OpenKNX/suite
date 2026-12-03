@@ -1,4 +1,5 @@
 import { N_ } from '../core/i18n.js';
+import { CLOUD_ERROR_TEXT } from '../core/cloud-connect.js';
 import { isNoMoreConnections, NO_MORE_CONNECTIONS_TEXT } from '../core/bus-status-text.js';
 import { COUPLER_MASKS } from '../core/coupler-ready.js';
 import { LOAD_STATE_TEXT, loadStateKey } from '../core/device-info.js';
@@ -72,6 +73,7 @@ const ERROR_TEXT = {
   maskMismatch: N_('Die Maske des Geräts passt nicht zum Projekt.'),
   manufacturerMismatch: N_('Der Hersteller des Geräts passt nicht zum Projekt.'),
   incompatibleTargetDevice: N_('Die Kennung der Applikation im Gerät nennt einen Hersteller ({found}), der nicht zur Applikation ({expected}) passt – das Gerät wurde nicht verändert.'),
+  targetInUse: N_('Mit diesem Gerät besteht über dieselbe Schnittstelle schon eine Verbindung eines anderen Auftrags.'),
   addressConflict: N_('Unter dieser physikalischen Adresse antworten mehrere Geräte – es wurde nichts geschrieben. Bitte die Topologie und die Adressen prüfen.'),
   differentProgramLoaded: N_('Im Gerät ist eine andere Applikation geladen als im Projekt – die Applikation passt nicht zum Gerät. Es wurde nichts geändert.'),
   ap2Unavailable: N_('Das zweite Applikationsprogramm (PEI-Programm) dieses Geräts fehlt im Projektkatalog oder lässt sich nicht lesen – bitte die Produktdaten mit dem PEI-Programm in den Projektkatalog aufnehmen. Es wurde nichts an das Gerät gesendet.'),
@@ -146,7 +148,7 @@ const ERROR_TEXT = {
   status: N_('Die Schnittstelle hat mit Fehler {detail} geantwortet.'),
   busy: N_('Es läuft bereits ein anderer Vorgang auf der Schnittstelle.'),
   busmonitorActive: N_('Die Schnittstelle ist im Busmonitor-Modus.'),
-  none: N_('Keine Verbindung gewählt oder gefunden – siehe Auswahl rechts in der Werkzeugleiste.'),
+  none: N_('Keine Verbindung gewählt oder gefunden – siehe die Verbindungsauswahl.'),
   connect: N_('Verbindung fehlgeschlagen: {detail}'),
   notFound: N_('Der Auftrag ist dem Server nicht mehr bekannt.'),
   secureNoAccess: N_('Die Schnittstelle ist gesichert (KNX IP Secure) – für sie sind keine Zugangsdaten hinterlegt.'),
@@ -155,6 +157,7 @@ const ERROR_TEXT = {
   secureServer: N_('Die Schnittstelle weist sich nicht mit dem hinterlegten Authentifizierungscode aus – der Code oder das Gerät stimmt nicht.'),
   secureSession: N_('Die gesicherte Sitzung mit der Schnittstelle konnte nicht aufgebaut werden ({detail}).'),
   routingKeyMissing: N_('Das Routing ist gesichert (KNX IP Secure), es fehlt der Backbone Key.'),
+  ...CLOUD_ERROR_TEXT,
 };
 const LSM_EVENT_TEXT = { 1: N_('Laden starten'), 2: N_('Laden abschließen'), 3: N_('Zusätzliche Ladesteuerung'), 4: N_('Entladen') };
 const LSM_CODES = new Set(['lsmUnexpected', 'lsmError', 'lsmTimeout']);
@@ -295,6 +298,7 @@ export function createProgramOps(ctx, { onFinished, pollMs = 600 } = {}) {
     if (!ask) r.askUntil = null;
     else if (r.askUntil === null || r.askUntil === undefined) r.askUntil = Number.isFinite(ask.remainingMs) ? stamp() + ask.remainingMs : null;
   }
+  const startOf = (r) => ms(r.view?.startedAt) ?? r.startMs ?? null;
   const ms = (iso) => { const v = iso ? Date.parse(iso) : NaN; return Number.isFinite(v) ? v : null; };
   const num = (n) => Number(n).toLocaleString(locale());
 
@@ -326,7 +330,7 @@ export function createProgramOps(ctx, { onFinished, pollMs = 600 } = {}) {
       if (state === 'error') text += ` ${note}`; else hint = hint ? `${hint} ${note}` : note;
     }
     if (state !== 'done') hint = [hint, apduIgnoredHint(item.apdu)].filter(Boolean).join(' ');
-    const detail = { start: ms(r.firstStart ?? item.startedAt ?? r.view?.startedAt) ?? r.startMs ?? null, end: ms(item.finishedAt ?? r.view?.finishedAt) ?? stamp(), connection: connectionOf(r.view?.source) };
+    const detail = { start: startOf(r), end: ms(r.view?.finishedAt) ?? stamp(), connection: connectionOf(r.view?.source) };
     return { key: `h${++seq}`, project: r.project, label, kind, ...titleOf(r, item), apduText: apduText(kind, item.apdu), state, text, hint, time: stamp(), fraction: state === 'done' ? 1 : fraction ?? 0, at: state === 'error' || state === 'cancelled' ? at : '', ...detail, ...over };
   }
 
@@ -384,7 +388,7 @@ export function createProgramOps(ctx, { onFinished, pollMs = 600 } = {}) {
     r.progress = null;
     try {
       const oldIas = mode === 'overwrite' ? { [dev.id]: r.oldIas?.[dev.id] } : undefined;
-      const view = await api().start(r.project, step.kind, [dev.id], { mode, oldIas, keepIa: step.keepIa, batch: r.batch?.id });
+      const view = await api().start(r.project, step.kind, [dev.id], { mode, oldIas, keepIa: step.keepIa, batch: r.batch?.id, startedAt: new Date(r.startMs).toISOString() });
       if (run !== r) { api()?.cancel(view.id).catch(() => {}); return; }
       r.job = view.id;
       setView(r, view);
@@ -421,7 +425,6 @@ export function createProgramOps(ctx, { onFinished, pollMs = 600 } = {}) {
     }
     if (run !== r) return;
     setView(r, view);
-    r.firstStart ??= view.items?.[0]?.startedAt ?? null;
     if (view.state === 'running') { emit(); schedule(); return; }
     if (r.again && view.state === 'cancelled') { r.serialNow = true; await startStep(r); return; }
     if (!r.cancelled && view.state === 'done' && r.i + 1 < r.steps.length && (view.items ?? []).some((x) => x.state === 'done')) {
@@ -480,7 +483,7 @@ export function createProgramOps(ctx, { onFinished, pollMs = 600 } = {}) {
     const others = !!r.batch && queue.some((q) => q.batch === r.batch);
     return {
       key, deviceId: x?.id ?? dev?.id, kind: step.kind, label: labelOf({ label: dev?.label, address: x?.address ?? dev?.address, name: x?.name ?? dev?.name }), ...titleOf(r, x),
-      apduText: apduText(step.kind, x?.apdu), connection: connectionOf(r.view?.source), start: r.startMs ?? null, end: null, text: question ? t('Wartet auf Antwort') : textOf(r, x), fraction: fractionOf(r, x), status: waiting || question ? 'ask' : 'running', waiting, question, serialOffer, serialAll: serialOffer && others, scripted: !!r.progress?.text,
+      apduText: apduText(step.kind, x?.apdu), connection: connectionOf(r.view?.source), start: startOf(r), end: null, text: question ? t('Wartet auf Antwort') : textOf(r, x), fraction: fractionOf(r, x), status: waiting || question ? 'ask' : 'running', waiting, question, serialOffer, serialAll: serialOffer && others, scripted: !!r.progress?.text,
     };
   }
   const rowsOf = (r) => {
@@ -532,7 +535,7 @@ export function createProgramOps(ctx, { onFinished, pollMs = 600 } = {}) {
       let queued = false;
       order.forEach((device, n) => {
         const act = action === 'prog-partial' && device.adr === false ? 'prog-ia-full' : action;
-        const job = { qid: `q${++seq}`, project, projectName, devices: [device], device, title: t(JOB_TEXT[act]), type: ACTION_TYPE[act], steps: stepsOf(act), i: 0, batch, job: null, view: null, mode: undefined, progress: null, cancelled: false, again: false, serialNow: false, firstStart: null, oldIas, action: act };
+        const job = { qid: `q${++seq}`, project, projectName, devices: [device], device, title: t(JOB_TEXT[act]), type: ACTION_TYPE[act], steps: stepsOf(act), i: 0, batch, job: null, view: null, mode: undefined, progress: null, cancelled: false, again: false, serialNow: false, oldIas, action: act };
         if (run) { queue.push(job); queued ||= n === 0; emit(); return; }
         run = job;
         emit();
@@ -636,7 +639,7 @@ export function createProgramOps(ctx, { onFinished, pollMs = 600 } = {}) {
         const view = await api().latest();
         if (!alive || run || view?.state !== 'running') return;
         const devices = (view.items ?? []).map((x) => ({ id: x.id, address: x.address, name: x.name }));
-        run = { qid: `q${++seq}`, project: view.project, projectName: null, devices, device: devices[0], title: kindText(view.kind), type: KIND_TYPE[view.kind] ?? 'full', steps: [{ kind: view.kind, mode: view.mode }], i: 0, batch: null, job: view.id, view, mode: view.mode, progress: null, cancelled: false, again: false, serialNow: false, firstStart: null, attached: true };
+        run = { qid: `q${++seq}`, project: view.project, projectName: null, devices, device: devices[0], title: kindText(view.kind), type: KIND_TYPE[view.kind] ?? 'full', steps: [{ kind: view.kind, mode: view.mode }], i: 0, batch: null, job: view.id, view, mode: view.mode, progress: null, cancelled: false, again: false, serialNow: false, attached: true };
         emit();
         schedule();
         ctx.showOps?.();

@@ -42,3 +42,4 @@
 .touch-menu-btn:active { background: var(--color-touch-fab-bg-pressed); }
 .touch-menu-tip { position: fixed; z-index: 150; box-sizing: border-box; height: 20px; padding: 0 8px; border-radius: 10px; background: var(--color-touch-tip-bg); color: var(--color-text-inverse); font-size: var(--font-size-touch-tip); line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 .touch-menu-tip[hidden] { display: none; }
+.is-fit-nochev .tool-btn > .mdi-chevron-down { display: none; }

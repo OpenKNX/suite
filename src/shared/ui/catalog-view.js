@@ -186,7 +186,7 @@ export function createCatalogView(host, props) {
   for (const [id, prio] of Object.entries(TOOL_PRIO)) { const b = q(`#${id}`); if (b) b.dataset.fitPrio = String(prio); }
   const importLabel = q('#catalog-import')?.closest('.tool-btn');
   if (importLabel) importLabel.dataset.fitPrio = '3';
-  const toolFit = toolbar ? createToolbarFit(toolbar) : null;
+  const toolFit = toolbar ? createToolbarFit(toolbar, { wrap: true }) : null;
   const search = createSearchBox(q('#catalog-searchbox'), { theme: 'kataloge', themeWide: true, themeFields: historyThemeFields('kataloge', CATALOG_SEARCH.products.fields), fields: CATALOG_SEARCH.products.fields, delay: () => searchDelayFor(C.rows.length), onChange: (v) => { C.filter = v; renderTree(); renderList(); } });
   q('#catalog-import').addEventListener('change', (e) => { importFiles([...e.target.files]); e.target.value = ''; }, { signal: ac.signal });
   let online = null;

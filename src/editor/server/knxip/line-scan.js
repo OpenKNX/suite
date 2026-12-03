@@ -6,7 +6,7 @@ import { createApduWay } from '../../../shared/core/apdu-discover.js';
 import { sourceSegmentKnown, projectCouplersOf } from './router-ets.js';
 import { segmentCouplersOf } from './segment-couplers.js';
 import { createApduCache } from '../../../shared/core/apdu.js';
-import { BusError, sameLink } from './bus.js';
+import { BusError } from './bus.js';
 import { openToolLink, guardLink, forTarget } from './tool-link.js';
 import { scanRfModes } from './rf-online.js';
 import { localOfLink } from './program-target.js';
@@ -15,7 +15,7 @@ export class LineScanError extends Error {
   constructor(status, code) { super(code); this.status = status; this.code = code; }
 }
 
-export function createLineScan({ bus, busmonitor = null, timing = {}, newId = () => crypto.randomBytes(12).toString('base64url'), interfaceLink = null, rememberApdus = null, routerEts = null, lineKnown = null, deviceAt = null, segmentCouplers = null, reserved = null, now = () => Date.now(), telegramLog = null, maxWay = null, fixedOf = null, multicastOf = null, rfScanOf = null } = {}) {
+export function createLineScan({ bus, timing = {}, newId = () => crypto.randomBytes(12).toString('base64url'), interfaceLink = null, rememberApdus = null, routerEts = null, lineKnown = null, deviceAt = null, segmentCouplers = null, reserved = null, now = () => Date.now(), telegramLog = null, maxWay = null, fixedOf = null, multicastOf = null, rfScanOf = null, ignoreProgMode = null } = {}) {
   const segmentsFor = (project) => segmentCouplersOf(segmentCouplers, project);
   const logged = (meta, fn) => (telegramLog ? telegramLog.run(meta, fn) : fn(null));
   const busOf = typeof bus === 'function' ? bus : () => bus;
@@ -24,18 +24,16 @@ export function createLineScan({ bus, busmonitor = null, timing = {}, newId = ()
 
   let short = 0;
   const busy = () => (!!last && last.state === 'running') || short > 0;
-  const peers = [];
 
   async function recheck(address, { project = null } = {}) {
     const ia = parseAddress(address);
     if (ia === null) throw new LineScanError(400, 'invalid');
-    if (busy() || peers.some((p) => p.busy())) throw new LineScanError(409, 'busy');
+    if (busy()) throw new LineScanError(409, 'busy');
     const prj = typeof project === 'string' && project.length <= 200 && project ? project : null;
     const forIa = forTarget(address, fixedOf?.(prj) ?? null, multicastOf?.(prj) ?? null, prj);
     const b = busOf(null, forIa);
     const target = b.status(undefined, { forIa }).target;
     if (!target) throw new LineScanError(409, 'none');
-    if (target.kind === 'tunnel' && busmonitor?.status().running && sameLink(busmonitor, b, forIa)) throw new LineScanError(409, 'busmonitorActive');
     short++;
     try {
       return await logged({ kind: 'line-recheck', device: address, project: prj }, async () => {
@@ -75,13 +73,12 @@ export function createLineScan({ bus, busmonitor = null, timing = {}, newId = ()
     const ln = parseLine(line);
     if (!ln) throw new LineScanError(400, 'invalid');
     const expected = (Array.isArray(expect) ? expect.slice(0, 256) : []).map((a) => parseAddress(a)).filter((ia) => ia !== null && (ia >> 8) === ln.id);
-    if (busy() || peers.some((p) => p.busy())) throw new LineScanError(409, 'busy');
+    if (busy()) throw new LineScanError(409, 'busy');
     const prj = typeof project === 'string' && project.length <= 200 ? project : '';
     const forIa = forTarget(null, fixedOf?.(prj || null) ?? null, multicastOf?.(prj || null) ?? null, prj || null);
     const b = busOf(null, forIa);
     const target = b.status(undefined, { forIa }).target;
     if (!target) throw new LineScanError(409, 'none');
-    if (target.kind === 'tunnel' && busmonitor?.status().running && sameLink(busmonitor, b, forIa)) throw new LineScanError(409, 'busmonitorActive');
     const meta = { line: `${ln.b}.${ln.l}`, page: page === 'scan' || page === 'reconstruction' ? page : (application ? 'reconstruction' : 'scan'), application: !!application, status: !!status, apdu: !!apdu, startedAt: new Date().toISOString(), source: null, found: [], progModeDevices: [], failure: null };
     const job = jobs.start(({ progress, signal }) => logged({ id: job.id, kind: 'line-scan', device: meta.line, project: prj || null, page: meta.page, application: application ? 1 : 0, status: status ? 1 : 0 }, () => body(progress, signal)));
     async function body(progress, signal) {
@@ -97,7 +94,7 @@ export function createLineScan({ bus, busmonitor = null, timing = {}, newId = ()
         const way = apdu ? createApduWay({ link, cache: createApduCache({ now }), timing, signal: guard.signal, now, maxWay, ets: routerEts?.forRead(prj) ?? null, sourceKnown: sourceSegmentKnown(link, prj, lineKnown), segmentCouplers: segmentsFor(prj), projectCouplers: projectCouplersOf(deviceAt, prj, link) }) : null;
         let rfScan = null;
         try { rfScan = typeof rfScanOf === 'function' ? rfScanOf(prj || null, meta.line, localOfLink(link)) : null; } catch { rfScan = null; }
-        const scanArgs = { line: meta.line, link, details: !!details, application: !!application, status: !!status, apdu: !!apdu, apduWay: way, progModeSearch: !!status, expect: expected, timing, signal: guard.signal };
+        const scanArgs = { line: meta.line, link, details: !!details, application: !!application, status: !!status, apdu: !!apdu, apduWay: way, progModeSearch: !!status, ignoreProgMode, expect: expected, timing, signal: guard.signal };
         const result = rfScan
           ? await scanRfModes({ link, rfScan, scan: (extra) => scanLine({ ...scanArgs, ...extra }), timing, signal: guard.signal, onFound: (list) => { meta.found = list; }, progress, onMode: (m) => { meta.rfMode = m; } })
           : await scanLine({ ...scanArgs, progress: (p) => { if (p.info?.found) meta.found = p.info.found; progress(p); } });
@@ -130,7 +127,7 @@ export function createLineScan({ bus, busmonitor = null, timing = {}, newId = ()
   });
 
   return {
-    start, recheck, view, busy, exclude(other) { if (other && other !== this && !peers.includes(other)) peers.push(other); }, timing: { ...SCAN_TIMING, ...timing },
+    start, recheck, view, busy, timing: { ...SCAN_TIMING, ...timing },
     get: (id) => jobs.get(id),
     cancel: (id) => jobs.cancel(id),
     latest: () => last,

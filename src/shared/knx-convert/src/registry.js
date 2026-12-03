@@ -1,5 +1,5 @@
 import { ConvertError } from './errors.js';
-import { parseXml, child } from './xml.js';
+import { scanXml } from './xml.js';
 import { schemaOfXml, SCHEMA_MIN_PRODUCT, SCHEMA_MIN_PROJECT, ETS5_SCHEMA, ETS6_SCHEMA } from './schema.js';
 import { step10to11 } from './steps/step10to11.js';
 import { step11to12 } from './steps/step11to12.js';
@@ -65,8 +65,8 @@ export function checkSchema(name, text, { from = null, to, steps = STEPS, kind =
   if (schema < min) throw new ConvertError('schemaTooOld', `Datei ${name}: Schema ${schema} wird nicht unterstützt (frühestens ${min}).`, { file: name, schema, min, kind });
   if (schema < ETS5_SCHEMA && !steps.some((s) => s.from === schema)) throw new ConvertError('schemaUnknown', `Datei ${name}: Schema ${schema} ist nicht bekannt.`, { file: name, schema });
   if (schema > maxTarget(steps) || schema > to) throw new ConvertError('schemaTooNew', `Datei ${name}: Schema ${schema} liegt über dem Zielschema ${to}.`, { file: name, schema, to });
-  const root = parseXml(text);
-  if (!child(root, 'KNX') || root.open) throw new ConvertError('xmlInvalid', `Datei ${name}: kein wohlgeformtes KNX-XML (Elemente nicht geschlossen).`, { file: name });
+  const scan = scanXml(text);
+  if (!scan.hasRoot || scan.open) throw new ConvertError('xmlInvalid', `Datei ${name}: kein wohlgeformtes KNX-XML (Elemente nicht geschlossen).`, { file: name });
   if (from !== null && from !== undefined && schema !== from) throw new ConvertError('fromMismatch', `Datei ${name}: Schema ${schema}, erwartet ${from}.`, { file: name, schema, from });
   return schema;
 }

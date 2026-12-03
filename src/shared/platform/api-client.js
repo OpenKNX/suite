@@ -294,6 +294,7 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
   }
   const appPath = (kind, pid, appId) => `${kind}/${pid}/${enc(appId)}`;
 
+  const projectBody = (project) => (project === undefined ? undefined : { project: project || null });
   async function call(method, path, body, opts) {
     const init = { ...((opts?.background || opts?.keepalive) && { background: true }), ...(opts?.keepalive && { keepalive: true }), ...(opts?.headers && { headers: opts.headers }), ...(opts?.op && { op: opts.op }) };
     if (body instanceof FormData) init.body = body;
@@ -791,19 +792,36 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
       setProject: (id) => call('PUT', 'diagnostics/project', { id: id || null }, { background: true }),
       state: () => call('GET', 'diagnostics/state', undefined, { background: true }),
       monitor: {
-        status: (since = 0) => call('GET', `diagnostics/monitor?since=${Number(since) || 0}`, undefined, { background: true }),
-        start: () => call('POST', 'diagnostics/monitor/start'),
+        status: (since = 0, project = '') => call('GET', `diagnostics/monitor?since=${Number(since) || 0}${project ? `&project=${encodeURIComponent(project)}` : ''}`, undefined, { background: true }),
+        start: (project) => call('POST', 'diagnostics/monitor/start', projectBody(project)),
+        setProject: (project) => call('PUT', 'diagnostics/monitor/project', projectBody(project ?? null)),
         stop: () => call('POST', 'diagnostics/monitor/stop'),
         clear: () => call('POST', 'diagnostics/monitor/clear'),
         setConnection: (key) => call('PUT', 'diagnostics/monitor/connection', { key }),
         send: (body) => call('POST', 'diagnostics/monitor/send', body),
       },
       busmonitor: {
-        status: (since = 0) => call('GET', `diagnostics/busmonitor?since=${Number(since) || 0}`, undefined, { background: true }),
-        start: () => call('POST', 'diagnostics/busmonitor/start'),
+        status: (since = 0, project = '') => call('GET', `diagnostics/busmonitor?since=${Number(since) || 0}${project ? `&project=${encodeURIComponent(project)}` : ''}`, undefined, { background: true }),
+        start: (project) => call('POST', 'diagnostics/busmonitor/start', projectBody(project)),
+        setProject: (project) => call('PUT', 'diagnostics/busmonitor/project', projectBody(project ?? null)),
         stop: () => call('POST', 'diagnostics/busmonitor/stop'),
         clear: () => call('POST', 'diagnostics/busmonitor/clear'),
         setConnection: (key) => call('PUT', 'diagnostics/busmonitor/connection', { key }),
+      },
+      monitorList: () => call('GET', 'diagnostics/monitors', undefined, { background: true }),
+      monitors: (id) => {
+        const base = `diagnostics/monitors/${encodeURIComponent(id)}`;
+        return {
+          create: (mode) => call('PUT', base, { mode }),
+          remove: () => call('DELETE', base),
+          status: (since = 0, project = '') => call('GET', `${base}?since=${Number(since) || 0}${project ? `&project=${encodeURIComponent(project)}` : ''}`, undefined, { background: true }),
+          start: (project) => call('POST', `${base}/start`, projectBody(project)),
+          setProject: (project) => call('PUT', `${base}/project`, projectBody(project ?? null)),
+          stop: () => call('POST', `${base}/stop`),
+          clear: () => call('POST', `${base}/clear`),
+          setConnection: (key) => call('PUT', `${base}/connection`, { key }),
+          send: (body) => call('POST', `${base}/send`, body),
+        };
       },
       lineScan: {
         start: (line, { details = true, application = true, status = false, apdu = false, project = null, expect = null, page = null } = {}) => call('POST', 'diagnostics/linescan/jobs', { line, details, application, ...(page && { page }), ...(status && { status }), ...(apdu && { apdu }), ...(project && { project }), ...(expect?.length && { expect }) }),
@@ -811,19 +829,21 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
         get: (id) => call('GET', `diagnostics/linescan/jobs/${encodeURIComponent(id)}`, undefined, { background: true }),
         cancel: (id) => call('DELETE', `diagnostics/linescan/jobs/${encodeURIComponent(id)}`),
         recheck: (address, { project = null } = {}) => call('POST', 'diagnostics/linescan/recheck', { address, ...(project && { project }) }),
+        setConnection: (key) => call('PUT', 'diagnostics/linescan/connection', { key }),
       },
       device: {
-        check: (address, { application = false, project = null } = {}) => call('POST', 'diagnostics/device/check', { address, ...(application && { application: true }), ...(project && { project }) }),
-        readIp: (address, { project = null } = {}) => call('POST', 'diagnostics/device/ip', { address, ...(project && { project }) }),
-        setProgMode: (address, on, { project = null } = {}) => call('POST', 'diagnostics/device/progmode', { address, on, ...(project && { project }) }),
+        setConnection: (key) => call('PUT', 'diagnostics/device/connection', { key }),
+        check: (address, { application = false, project = null, from = null } = {}) => call('POST', 'diagnostics/device/check', { address, ...(application && { application: true }), ...(project && { project }), ...(from && { from }) }),
+        readIp: (address, { project = null, from = null } = {}) => call('POST', 'diagnostics/device/ip', { address, ...(project && { project }), ...(from && { from }) }),
+        setProgMode: (address, on, { project = null, from = null } = {}) => call('POST', 'diagnostics/device/progmode', { address, on, ...(project && { project }), ...(from && { from }) }),
         blink: {
-          start: (address, { project = null } = {}) => call('POST', 'diagnostics/device/blink/jobs', { address, ...(project && { project }) }),
+          start: (address, { project = null, from = null } = {}) => call('POST', 'diagnostics/device/blink/jobs', { address, ...(project && { project }), ...(from && { from }) }),
           latest: () => call('GET', 'diagnostics/device/blink', undefined, { background: true }),
           get: (id) => call('GET', `diagnostics/device/blink/jobs/${encodeURIComponent(id)}`, undefined, { background: true }),
           cancel: (id) => call('DELETE', `diagnostics/device/blink/jobs/${encodeURIComponent(id)}`),
         },
         memory: {
-          start: (project, device, { params } = {}) => call('POST', 'diagnostics/device/memory/jobs', { project, device, ...(typeof params === 'boolean' && { params }) }),
+          start: (project, device, { params, from = null } = {}) => call('POST', 'diagnostics/device/memory/jobs', { project, device, ...(typeof params === 'boolean' && { params }), ...(from && { from }) }),
           latest: () => call('GET', 'diagnostics/device/memory', undefined, { background: true }),
           get: (id) => call('GET', `diagnostics/device/memory/jobs/${encodeURIComponent(id)}`, undefined, { background: true }),
           cancel: (id) => call('DELETE', `diagnostics/device/memory/jobs/${encodeURIComponent(id)}`),
@@ -836,12 +856,12 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
           get: (id) => call('GET', `diagnostics/device/online/jobs/${encodeURIComponent(id)}`, undefined, { background: true }),
         },
         info: {
-          start: (project, device, { groups = false, groupsOnly = false } = {}) => call('POST', 'diagnostics/device/info/jobs', { project, device, ...(groups && { groups: true }), ...(groupsOnly && { groupsOnly: true }) }),
+          start: (project, device, { groups = false, groupsOnly = false, from = null } = {}) => call('POST', 'diagnostics/device/info/jobs', { project, device, ...(groups && { groups: true }), ...(groupsOnly && { groupsOnly: true }), ...(from && { from }) }),
           get: (id) => call('GET', `diagnostics/device/info/jobs/${encodeURIComponent(id)}`, undefined, { background: true }),
           cancel: (id) => call('DELETE', `diagnostics/device/info/jobs/${encodeURIComponent(id)}`),
         },
         program: {
-          start: (project, kind, devices, { mode, keepIa, oldIas, batch } = {}) => call('POST', 'diagnostics/device/program/jobs', { project, kind, devices, ...(batch && { batch }), ...(mode && { mode }), ...(oldIas && { oldIas }), ...(keepIa === true && { keepIa: true }) }),
+          start: (project, kind, devices, { mode, keepIa, oldIas, batch, startedAt } = {}) => call('POST', 'diagnostics/device/program/jobs', { project, kind, devices, ...(batch && { batch }), ...(startedAt && { startedAt }), ...(mode && { mode }), ...(oldIas && { oldIas }), ...(keepIa === true && { keepIa: true }) }),
           latest: () => call('GET', 'diagnostics/device/program', undefined, { background: true }),
           get: (id) => call('GET', `diagnostics/device/program/jobs/${encodeURIComponent(id)}`, undefined, { background: true }),
           cancel: (id) => call('DELETE', `diagnostics/device/program/jobs/${encodeURIComponent(id)}`),
@@ -855,7 +875,10 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
         file: () => fileOf('diagnostics/telegram-log/file', 'telegram.log'),
         actionFile: (id) => fileOf(`diagnostics/telegram-log/actions/${enc(id)}/file`, 'telegram.log'),
       },
-      setActive: (key) => call('PUT', 'diagnostics/active', { key }),
+      projectConnection: {
+        get: (prj) => call('GET', `diagnostics/projects/${enc(prj)}/connection`, undefined, { background: true }),
+        set: (prj, key) => call('PUT', `diagnostics/projects/${enc(prj)}/connection`, { key }),
+      },
       connections: {
         list: () => call('GET', 'diagnostics/connections'),
         add: (c) => call('POST', 'diagnostics/connections', c),
@@ -1115,7 +1138,7 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
         import: (prj, ops, { fileName } = {}) => call('POST', prjPath(prj, '/group-addresses/import'), { ops, ...(fileName && { fileName }) }),
       },
       dpts: (prj) => call('GET', prjPath(prj, '/dpts')),
-      lastValues: (prj, since = null, epoch = null) => call('GET', prjPath(prj, `/last-values${since === null ? '' : `?since=${Number(since)}&epoch=${encodeURIComponent(epoch ?? '')}`}`), undefined, { background: true }),
+      lastValues: (prj, since = null, epoch = null, watch = false) => call('GET', prjPath(prj, `/last-values${[since === null ? '' : `since=${Number(since)}&epoch=${encodeURIComponent(epoch ?? '')}`, watch ? 'watch=1' : ''].filter(Boolean).map((x, i) => `${i ? '&' : '?'}${x}`).join('')}`), undefined, { background: true }),
       topology: {
         get: (prj) => call('GET', prjPath(prj, '/topology')),
         addArea: (prj, data = {}) => call('POST', prjPath(prj, '/topology/areas'), data),

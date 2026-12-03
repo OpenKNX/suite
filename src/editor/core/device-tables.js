@@ -275,8 +275,8 @@ export function gaNumberMap(tree) {
   return new Map([...gaIndex(tree)].map(([number, { id }]) => [id, number]));
 }
 
-export function linksOfDevice({ device, model, values, gaNumbers }) {
-  const vis = visibleComs(model, values ?? initialValues(model));
+export function linksOfDevice({ device, model, values, gaNumbers, visible }) {
+  const vis = resolveVisible(visible, model, values);
   const numberOf = typeof gaNumbers === 'function' ? gaNumbers : (id) => gaNumbers?.get(id);
   const links = [];
   const skipped = [];
@@ -298,14 +298,31 @@ export function linksOfDevice({ device, model, values, gaNumbers }) {
   return { links, skipped };
 }
 
-export function groupObjectsOfDevice({ device, model, values }) {
-  const vis = visibleComs(model, values ?? initialValues(model));
+export function groupObjectsOfDevice({ device, model, values, visible }) {
+  return groupObjectsOfVisible({ device, appId: model.id, visible: resolveVisible(visible, model, values) });
+}
+
+export function groupObjectsOfVisible({ device, appId, visible }) {
   const out = [];
-  for (const [key, v] of vis) {
-    const c = effectiveCom(v.com, device?.coms?.[comRef(model.id, v.com.id)]);
+  for (const [key, v] of visible) {
+    const c = effectiveCom(v.com, device?.coms?.[comRef(appId, v.com.id)]);
     out.push({ com: key.replace(/^_/, ''), number: c.number, flags: { ...c.flags }, priority: c.prio ?? '', size: c.size ?? '' });
   }
   return out;
+}
+
+export function resolveVisible(visible, model, values) {
+  if (typeof visible === 'function') return visible();
+  return visible ?? visibleComs(model, values ?? initialValues(model));
+}
+
+export function memoVisible(fn) {
+  let v = null;
+  return () => (v ??= fn());
+}
+
+export function visibleOfActive(coms) {
+  return new Map(Object.entries(coms ?? {}).map(([k, c]) => [`_${k}`, { com: { id: c.id, number: c.number, flags: c.flags ?? {}, prio: c.prio, size: c.size, dpt: c.dpt }, refs: new Set(c.refs ?? []) }]));
 }
 
 export function activeComRefsKey(model, values) {
@@ -418,10 +435,11 @@ function definitionsOfHidden(model, groupObjects) {
 
 export { groupObjectTop };
 
-export function buildTablesOfDevice({ model, device, tree, values, mask, gaNumbers, format, layout, initFlag, inlineCrc = false } = {}) {
+export function buildTablesOfDevice({ model, device, tree, values, mask, gaNumbers, format, layout, initFlag, inlineCrc = false, visible } = {}) {
   const m = Number.isInteger(mask) ? mask : Number.parseInt(String(model?.mask ?? '').replace(/^MV-/i, ''), 16);
   const vals = values ?? initialValues(model);
-  const { links, skipped } = linksOfDevice({ device, model, values: vals, gaNumbers: gaNumbers ?? gaNumberMap(tree) });
+  const vis = memoVisible(() => resolveVisible(visible, model, vals));
+  const { links, skipped } = linksOfDevice({ device, model, values: vals, gaNumbers: gaNumbers ?? gaNumberMap(tree), visible: vis });
   const plan = memoryPlan(model, { mask: m });
   const objects = tableStyle(m) === 'objects';
   const co = model.tables?.comObject;
@@ -437,7 +455,7 @@ export function buildTablesOfDevice({ model, device, tree, values, mask, gaNumbe
   const dtm = nominal !== null && !addrOnly && usesDynamicTables(model, m);
   const placement = plan.ok || addrOnly ? { ...(dtm ? dynamicCaps(plan.tables) : nominal), ...(objects ? { groupObject: { max: co?.max ?? 0 } } : coBase !== null ? { groupObject: { base: coBase, max: co?.max ?? 0 } } : {}) } : null;
   if (tableStyle(m) === 'mapped' && !(placement?.address && placement?.association) && !Object.keys(model.coms ?? {}).length && !links.length) return null;
-  const groupObjects = tableStyle(m) ? groupObjectsOfDevice({ device, model, values: vals }) : null;
+  const groupObjects = tableStyle(m) ? groupObjectsOfDevice({ device, model, values: vals, visible: vis }) : null;
   const numbers = Object.values(model.coms ?? {}).map((c) => c.number).filter(Number.isInteger);
   const top = groupObjectTop(model, groupObjects);
   const coData = coSeg?.data ? base64Bytes(coSeg.data).subarray(co.offset ?? 0) : null;

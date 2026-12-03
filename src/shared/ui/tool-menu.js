@@ -6,7 +6,7 @@ export function createToolMenu() {
 
   function close() { cur?.close(); }
 
-  function open({ items = [], anchor, owner = anchor, onPick, selected = null, check = false, minWidth = 0, cls = '', focus = false }) {
+  function open({ items = [], anchor, owner = anchor, onPick, selected = null, check = false, minWidth = 0, cls = '', focus = false, onRemove }) {
     close();
     if (!alive || !items.length || !anchor) return;
     const ac = new AbortController();
@@ -14,6 +14,7 @@ export function createToolMenu() {
     let picks = [];
     let rows = [];
     let active = -1;
+    let byKey = false;
     function build(list, sel) {
       const radio = sel !== null;
       const activeKind = active >= 0 ? picks[active]?.kind : undefined;
@@ -22,9 +23,14 @@ export function createToolMenu() {
         const row = el('div', 'tool-menu-item' + (it.kind === sel ? ' is-selected' : '') + (it.disabled ? ' is-disabled' : ''),
           { ...(it.disabled && { 'aria-disabled': 'true' }), ...(it.title && { title: it.title }), role: radio ? 'menuitemradio' : 'menuitem', 'data-kind': it.kind, ...(it.action && { 'data-action': it.action }), ...(radio && { 'aria-checked': String(it.kind === sel) }) },
           check ? el('span', `tool-menu-check mdi${it.kind === sel ? ' mdi-check' : ''}`, { 'aria-hidden': 'true' }) : null,
-          el('span', `tool-menu-icon mdi mdi-${it.icon} ${it.iconCls ?? ''}`.trim()), el('span', '', { text: it.label }));
-        row.addEventListener('click', () => { if (!it.disabled) pick(it.kind); });
-        row.addEventListener('pointermove', () => setActive(rows.indexOf(row)));
+          el('span', `tool-menu-icon mdi mdi-${it.icon} ${it.iconCls ?? ''}`.trim()), el('span', '', { text: it.label }),
+          it.remove ? el('button', 'tool-menu-remove', { type: 'button', tabindex: '-1', title: it.remove.title, 'aria-label': it.remove.title, 'data-action': 'remove' }, el('span', 'mdi mdi-delete-outline')) : null);
+        row.querySelector('.tool-menu-remove')?.addEventListener('mousedown', (e) => e.preventDefault());
+        row.addEventListener('click', (e) => {
+          if (it.remove && e.target.closest?.('.tool-menu-remove')) { e.stopPropagation(); remove(it.kind); return; }
+          if (!it.disabled) pick(it.kind);
+        });
+        row.addEventListener('pointermove', () => { setActive(rows.indexOf(row)); byKey = false; });
         return row;
       });
       let next = 0;
@@ -36,6 +42,17 @@ export function createToolMenu() {
     function setActive(i) {
       active = Math.max(0, Math.min(rows.length - 1, i));
       rows.forEach((r, j) => r.classList.toggle('is-active', j === active));
+    }
+    function remove(kind) {
+      if (!onRemove) return;
+      const at = picks.findIndex((it) => it.kind === kind);
+      const marked = active >= 0 && byKey;
+      const left = onRemove(kind);
+      if (!Array.isArray(left) || !left.length) { doClose(); return; }
+      selected = selected === kind ? null : selected;
+      active = -1;
+      build(left, selected);
+      if (marked) setActive(Math.min(at < 0 ? 0 : at, rows.length - 1));
     }
     function pick(kind) { doClose(); if (alive) onPick?.(kind); }
     function doClose(refocus = false) {
@@ -64,16 +81,17 @@ export function createToolMenu() {
     }
     owner?.classList.add('is-open');
     owner?.setAttribute?.('aria-expanded', 'true');
-    if (focus) setActive(Math.max(0, picks.findIndex((it) => it.kind === selected)));
+    if (focus) { setActive(Math.max(0, picks.findIndex((it) => it.kind === selected))); byKey = true; }
     const o = { signal: ac.signal, capture: true };
     document.addEventListener('pointerdown', (e) => { if (!m.contains(e.target) && !owner?.contains(e.target)) doClose(); }, o);
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') { e.preventDefault(); doClose(true); }
-      else if (e.key === 'ArrowDown') { e.preventDefault(); setActive(active + 1); }
-      else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(active < 0 ? rows.length - 1 : active - 1); }
-      else if (e.key === 'Home') { e.preventDefault(); setActive(0); }
-      else if (e.key === 'End') { e.preventDefault(); setActive(rows.length - 1); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); byKey = true; setActive(active + 1); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); byKey = true; setActive(active < 0 ? rows.length - 1 : active - 1); }
+      else if (e.key === 'Home') { e.preventDefault(); byKey = true; setActive(0); }
+      else if (e.key === 'End') { e.preventDefault(); byKey = true; setActive(rows.length - 1); }
       else if ((e.key === 'Enter' || e.key === ' ') && active >= 0) { e.preventDefault(); e.stopPropagation(); if (!picks[active].disabled) pick(picks[active].kind); }
+      else if (e.key === 'Delete' && byKey && active >= 0 && picks[active].remove) { e.preventDefault(); e.stopPropagation(); remove(picks[active].kind); }
       else if (e.key === 'Tab') doClose();
     }, o);
     window.addEventListener('blur', () => doClose(), { signal: ac.signal });

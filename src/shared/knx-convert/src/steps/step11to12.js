@@ -1,6 +1,9 @@
 import { rewriteProduct, walk, unchanged } from './legacy.js';
 import { md5 } from '../apphash.js';
+import { schemaOfXml } from '../schema.js';
 import { ConvertError } from '../errors.js';
+import { legacyHandler, repCollector, normalizeTree, writeLegacy, streamResult, StreamUnsupported } from './legacy-stream.js';
+import { streamRewrite, WINDOW } from '../stream.js';
 
 const FROM = 11;
 const TO = 12;
@@ -303,7 +306,7 @@ export function hardwareAndCatalog(manu, rep) {
   }
 }
 
-function product(text, ctx = {}) {
+function productTree(text, ctx = {}) {
   return rewriteProduct(text, ctx, {
     from: FROM, to: TO,
     edit(knx, rep) {
@@ -341,6 +344,108 @@ function product(text, ctx = {}) {
   });
 }
 
+const REFUSE = new Set(['Hardware', 'Catalog', 'Product', 'Baggages', 'ParameterBlockRename']);
+const MASK_KEYS = EMPTY_VALUE_APPS;
+function productFacts(text) {
+  const f = { apps: 0, manus: 0, pre: false, none: new Set(), ids: new Set(), refused: null };
+  let curType = null;
+  const handler = {
+    start(el, path) {
+      const parent = path[path.length - 1];
+      if (REFUSE.has(el.name)) throw new StreamUnsupported(el.name);
+      if (el.name === 'Manufacturer' && path.length === 2) { if (++f.manus > 1) throw new StreamUnsupported('mehrere Hersteller'); f.ref = el.attrs.RefId; }
+      else if (el.name === 'ApplicationProgram' && parent === 'ApplicationPrograms') {
+        if (++f.apps > 1) throw new StreamUnsupported('mehrere Applikationen');
+        f.pre = isTrue(el.attrs.ConvertedFromPreEts4Data) || isTrue(el.attrs.PreEts4Style);
+        const key = [f.ref, Number(el.attrs.ApplicationNumber), Number(el.attrs.ApplicationVersion), el.attrs.OriginalManufacturer ?? null];
+        if (MASK_KEYS.some((k) => k.every((v, i) => v === key[i]))) throw new StreamUnsupported('Applikation mit Wertetabelle');
+        if (f.ref === 'M-0001' && el.attrs.ApplicationNumber === '32515' && el.attrs.ApplicationVersion === '1') throw new StreamUnsupported('DummyParameterTypeNumber8');
+      } else if (el.name === 'ParameterType' && parent === 'ParameterTypes') curType = el.attrs.Id;
+      else if (el.name === 'TypeNone' && parent === 'ParameterType') { if (curType !== undefined) f.none.add(curType); }
+      else if ((el.name === 'ComObject' && parent === 'ComObjectTable') || (el.name === 'ComObjectRef' && parent === 'ComObjectRefs')) {
+        if (el.attrs.VisibleDescription !== undefined && el.attrs.Id !== undefined) f.ids.add(el.attrs.Id);
+      }
+      if (!f.pre && f.apps) {
+        const t = el.attrs.Text;
+        if (el.name === 'ParameterSeparator' && t !== undefined && (RE_NESTED_PB.test(t) || t === PB_END)) throw new StreamUnsupported('verschachtelte ParameterBlocks');
+        if ((el.name === 'ParameterBlock' || (el.name === 'ComObjectRef' && parent === 'ComObjectRefs')) && t !== undefined && t.includes('{{') && t.includes('}}') && RE_PARAM_TEXT.test(t)) throw new StreamUnsupported('TextParameterRefId');
+      }
+      return undefined;
+    },
+  };
+  streamRewrite(text, handler, { dry: true });
+  return f;
+}
+
+function productStream(text, ctx, opts = {}) {
+  const f = productFacts(text);
+  const { rep, report } = repCollector();
+  const drops = { ComObject: 0, ComObjectRef: 0, Translation: 0 };
+  const handler = legacyHandler({
+    to: TO, nsFrom: NS_FROM, nsTo: NS_TO, ctx, refuse: REFUSE,
+    own(el, path) {
+      const parent = path[path.length - 1];
+      switch (el.name) {
+        case 'ApplicationProgram':
+          if (parent === 'ApplicationPrograms' && el.attrs.MaskVersion === MASK_SYSTEM300) el.attrs.MaskVersion = MASK_SYSTEM300_NEW;
+          return undefined;
+        case 'Options':
+          if (parent === 'Static' && path[path.length - 2] === 'ApplicationProgram' && !f.optionsDone) { f.optionsDone = true; el.attrs.DownloadInvisibleParameters = 'Background'; }
+          return undefined;
+        case 'Parameter':
+          if (f.none.size && path.includes('Parameters') && path[path.indexOf('Parameters') - 1] === 'Static' && f.none.has(el.attrs.ParameterType) && el.attrs.Value !== undefined) el.attrs.Value = '';
+          return undefined;
+        case 'ComObject':
+        case 'ComObjectRef':
+          if ((parent === 'ComObjectTable' || parent === 'ComObjectRefs') && el.attrs.VisibleDescription !== undefined) { delete el.attrs.VisibleDescription; drops[el.name]++; }
+          return undefined;
+        case 'ParameterSeparator': {
+          const d = path.indexOf('Dynamic');
+          if (d > 0 && path[d - 1] === 'ApplicationProgram') el.attrs.HorizontalRuler = el.attrs.Text ? 'false' : 'true';
+          return undefined;
+        }
+        case 'ParameterType':
+          return !f.pre && parent === 'ParameterTypes' ? WINDOW : undefined;
+        case 'TranslationUnit':
+          return f.ids.size && path.length === 5 && path[3] === 'Languages' ? WINDOW : undefined;
+        default:
+          return undefined;
+      }
+    },
+    ownWindow(tree) {
+      normalizeTree(tree, NS_FROM, NS_TO);
+      if (tree.name === 'ParameterType') {
+        for (const t of tree.children.filter((c) => c.name === 'TypeText')) {
+          if (t.attrs.SizeInBit !== '56') continue;
+          const space = t.attrs.Pattern === COLOR_HSV ? 'HSV' : t.attrs.Pattern === COLOR_RGB ? 'RGB' : null;
+          if (!space) continue;
+          tree.children = tree.children.filter((c) => c !== t);
+          tree.children.push({ name: 'TypeColor', attrs: { Space: space }, children: [] });
+        }
+        return [tree];
+      }
+      for (const te of tree.children.filter((c) => c.name === 'TranslationElement')) {
+        if (!f.ids.has(te.attrs.RefId)) continue;
+        const i = te.children.findIndex((c) => c.name === 'Translation' && c.attrs.AttributeName === 'VisibleDescription');
+        if (i >= 0) { te.children.splice(i, 1); drops.Translation++; }
+        if (!te.children.length) tree.children = tree.children.filter((c) => c !== te);
+      }
+      return [tree];
+    },
+  });
+  const out = writeLegacy(text, handler, opts);
+  if (drops.ComObject) rep.drop('ComObject', 'VisibleDescription', drops.ComObject);
+  if (drops.ComObjectRef) rep.drop('ComObjectRef', 'VisibleDescription', drops.ComObjectRef);
+  if (drops.Translation) rep.drop('Translation', 'VisibleDescription', drops.Translation);
+  return streamResult(out, report());
+}
+
+function product(text, ctx = {}) {
+  if (schemaOfXml(text) !== FROM) return unchanged(text);
+  try { return productStream(text, ctx); } catch (e) { if (!(e instanceof StreamUnsupported)) throw e; }
+  return productTree(text, ctx);
+}
+
 const project = (text) => unchanged(text);
 
-export const step11to12 = { id: 'step11to12', from: FROM, to: TO, project, product };
+export const step11to12 = { id: 'step11to12', from: FROM, to: TO, project, product, productTree, productStream };

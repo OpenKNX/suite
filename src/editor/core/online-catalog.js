@@ -1,15 +1,21 @@
 import { N_ } from '../../shared/core/i18n.js';
+import { ETS5_SCHEMA } from '../../shared/core/schema-caps.js';
 import { etsVersion } from '../../shared/core/format.js';
 import { compileOnline, onlineValue, entryMaker, entryMakerName } from '../../shared/core/online-search.js';
 import { MAKER_OPENKNX, MAKER_PRIVATE } from '../../shared/core/meta.js';
 import { createImportJobs } from '../../shared/core/import-jobs.js';
+
+export function downloadVersion(schema) {
+  const n = Number(schema);
+  return schema !== null && schema !== undefined && schema !== '' && Number.isFinite(n) && n <= ETS5_SCHEMA ? '2.0' : '2.3';
+}
 
 export const OC_BASE = 'https://onlinecatalog.knx.org';
 export const OC_PATHS = {
   markets: '/Download/MarketFile',
   manufacturers: '/Download/Manufacturers',
   index: (market, manufacturer) => `/Download/IndexForMarket/${market}/${manufacturer}`,
-  download: '/Download/2.3/DownloadProduct',
+  download: (version) => `/Download/${version === '2.0' ? '2.0' : '2.3'}/DownloadProduct`,
 };
 export const DEFAULT_MARKET = '4dd6bb84-0eb7-4121-8c5c-40b5a0570fb6';
 export const INDEX_FORMAT = 1;
@@ -291,7 +297,7 @@ export function createOnlineCatalog({ fetch, store, unzip, headers = {}, base = 
     const e = await entryOf(market, id);
     const language = lang || e.langs[0] || 'en-US';
     const body = JSON.stringify({ CatalogIds: [id], LanguageIds: [language] });
-    const zip = await request(OC_PATHS.download, { method: 'POST', headers: { 'Content-Type': 'text/json' }, body }, signal);
+    const zip = await request(OC_PATHS.download(downloadVersion(e.sc)), { method: 'POST', headers: { 'Content-Type': 'text/json' }, body }, signal);
     const { knxprod, mapping } = readDownload(zip, unzip);
     return { bytes: knxprod, name: productFileName(e, language), mapping, lang: language };
   }

@@ -1,6 +1,6 @@
 
 export const DIAG_KEYS = { groupmonitor: 'group-monitor', busmonitor: 'bus-monitor', linescan: 'line-scan', device: 'device' };
-const PARAM_KEYS = new Set(['device']);
+const PARAM_KEYS = new Set(['device', 'group-monitor', 'bus-monitor']);
 
 export function parseViewHash(hash) {
   const m = /^#\/(settings|diagnostics)(?:\/([^/?#]*)(?:\/([^/?#]*))?)?\/?$/.exec(hash);

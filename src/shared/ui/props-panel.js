@@ -325,7 +325,8 @@ export function createPropsPanel(ctx) {
       keepListFocus();
       return;
     }
-    const diag = ctx.view === 'diagnostics';
+    const ext = ctx.view === 'project' ? ctx.extPropsView?.() ?? null : null;
+    const diag = ctx.view === 'diagnostics' || !!ext;
     const tab = ctx.P.tab === 'details' && !diag ? 'info' : ctx.P.tab;
     document.querySelectorAll('.props-tabs button').forEach((b) => {
       b.hidden = b.dataset.ptab === 'details' && !diag;
@@ -333,7 +334,7 @@ export function createPropsPanel(ctx) {
     });
     let node;
     if (diag) {
-      node = ctx.diagnostics.props(ctx.P.tab);
+      node = ext ? ext.props(ctx.P.tab) : ctx.diagnostics.props(ctx.P.tab);
     } else if (ctx.view === 'catalog') {
       if (tab === 'stats') node = el('div', 'details', {}, ...ctx.catalog.stats().map(([title, pairs]) => dsec(title, pairs)));
       else node = ctx.catalog.details() ?? emptyNote(t('Produkt öffnen, um Applikationsinfos zu sehen'));

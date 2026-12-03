@@ -308,6 +308,22 @@ export function pickConnection(result, { target = null, fixed = null, avoid = []
   return (skip.size ? pick(skip) : null) ?? (fixedOk ? fixed : null) ?? pick(new Set());
 }
 
+export const foundSerial = (d) => String(d?.serial ?? '').replace(/[^0-9a-f]/gi, '').toUpperCase();
+
+export function pickOwn(devices, interfaces, { target = null, avoid = [], exclude = [] } = {}) {
+  const t = splitIa(target);
+  const line = (d) => { const a = splitIa(d.individualAddress); return !!a && !!t && a.b === t.b && a.l === t.l; };
+  return pickConnection({ devices: devices.filter((d) => !isRfTunnel(d) || line(d)), interfaces: (interfaces ?? []).map(({ routers: _r, ...i }) => i) }, { target, avoid, exclude });
+}
+
+export function pickCloud(list, target = null) {
+  const order = (c) => { const a = splitIa(c.individualAddress); return a ? (a.b << 12) | (a.l << 8) | a.d : Infinity; };
+  const all = [...(list ?? [])].sort((a, b) => { const x = order(a); const y = order(b); return x === y ? 0 : x - y; });
+  const t = splitIa(target);
+  const near = (c, line) => { const a = splitIa(c.individualAddress); return !!a && !!t && a.b === t.b && (!line || a.l === t.l); };
+  return (all.find((c) => near(c, true)) ?? all.find((c) => near(c, false)) ?? all[0])?.key ?? null;
+}
+
 export function isRouterTunnel(result, key) {
   const m = /^tunnel:([\d.]+):(\d+)$/.exec(typeof key === 'string' ? key : '');
   if (!m) return false;
@@ -317,6 +333,7 @@ export function isRouterTunnel(result, key) {
 
 export function connectionAvailable(result, key) {
   if (typeof key !== 'string') return false;
+  if (key.startsWith('cloud:')) return (result?.cloud ?? []).some((c) => c.key === key);
   if (key.startsWith('routing:')) return routingInterfaces(result).some((i) => `routing:${i.name}` === key);
   return (result?.devices ?? []).some((d) => isTunnel(d) && d.control && !d.unreachable && `tunnel:${d.control.ip}:${d.control.port}` === key);
 }

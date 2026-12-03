@@ -17,9 +17,9 @@ import { readModel, reconstructInstances, templateHasCalcs } from '../../../../s
 import { runDerived } from '../../../../shared/core/calc/plan.js';
 import { usedAddresses, deviceSegment } from '../../../../shared/core/topology.js';
 import { segmentDeviceNumbers } from '../../../core/da-filter-table.js';
-import { groupObjectsOfDevice } from '../../../core/device-tables.js';
+import { groupObjectsOfVisible, memoVisible, visibleOfActive } from '../../../core/device-tables.js';
 import { catalogItemOf } from '../../../core/rf-path.js';
-import { fullValues, hiddenLinks } from '../../../../shared/core/upgrade.js';
+import { fullValues, hiddenLinks, visibleComs } from '../../../../shared/core/upgrade.js';
 import { ensureGroupAddresses, gaIndex, linkPlan } from '../../../core/reconstruct-groups.js';
 import { afterSave, isId, newId, RENAMED, StoreError } from './base.js';
 import { KEEP, resetLoaded } from './checks.js';
@@ -33,7 +33,7 @@ import { instanceModelFor } from './derive.js';
 
 export function createProgramming(ctx) {
   const serverCalc = createServerCalc(calcOptionsFor(ctx.calcSpawn));
-  const { publicIndex, comFacts, fastAckSlots, getCatalogEntry, historyProgrammed, autoGroupKeys, boxOf, checkpoint, deviceModels, dirOf, findDevice, getProduct, loadDeviceModel, localizedTemplate, planLinks, putDeviceState, rawInfo, readProject, readProjectShared, readState, saveProject, stateFile, withCertificates, ipSecureFacts, proxyFacts } = late(ctx, 'comFacts', 'fastAckSlots', 'getCatalogEntry', 'historyProgrammed', 'autoGroupKeys', 'boxOf', 'checkpoint', 'deviceModels', 'dirOf', 'findDevice', 'getProduct', 'loadDeviceModel', 'localizedTemplate', 'planLinks', 'putDeviceState', 'rawInfo', 'readProject', 'readProjectShared', 'readState', 'saveProject', 'stateFile', 'withCertificates', 'ipSecureFacts', 'proxyFacts', 'publicIndex');
+  const { publicIndex, comFacts, fastAckSlots, getCatalogEntry, historyProgrammed, autoGroupKeys, boxOf, checkpoint, deviceModels, dirOf, findDevice, getProduct, loadDeviceModel, localizedTemplate, planLinks, putDeviceState, rawInfo, readProject, readProjectShared, readState, saveProject, stateFile, withCertificates, ipSecureFacts, proxyFacts, activeEnsure, activeFor } = late(ctx, 'activeEnsure', 'activeFor', 'comFacts', 'fastAckSlots', 'getCatalogEntry', 'historyProgrammed', 'autoGroupKeys', 'boxOf', 'checkpoint', 'deviceModels', 'dirOf', 'findDevice', 'getProduct', 'loadDeviceModel', 'localizedTemplate', 'planLinks', 'putDeviceState', 'rawInfo', 'readProject', 'readProjectShared', 'readState', 'saveProject', 'stateFile', 'withCertificates', 'ipSecureFacts', 'proxyFacts', 'publicIndex');
 
   function memoryTarget(prj, dev) {
     const p = readProject(prj);
@@ -116,20 +116,24 @@ export function createProgramming(ctx) {
     let ipEnabled = false;
     try { const f = product && d.product?.productRefId ? hardwareFlagsOfProduct(product.zip, d.product.productRefId, hw ?? undefined) : null; applicationNotLoadable = f ? !f.downloadApplicationProgram || (!f.hasApplicationProgram && !d.appId) : false; ipEnabled = f?.ipEnabled === true; } catch { }
     const proxy = proxyFacts?.(prj, p, d) ?? { proxy: false, entries: [] };
+    const init = model ? initialValues(model) : null;
+    const values = model ? { ...init, ...(st?.values ?? {}) } : null;
+    const active = model ? activeFor(prj, d, st?.values ?? {}, model, { init, values }) : null;
+    const visible = model ? memoVisible(() => (active ? visibleOfActive(active.coms) : visibleComs(model, values))) : null;
     return {
       id: d.id, address: d.address ?? null, name: deviceName(d), serialNumber: d.serialNumber ?? null, loaded: { ...(d.loaded ?? {}) }, model, maskText, masterXml, schema: p.etsSchema ?? null,
       device: { id: d.id, serialNumber: d.serialNumber ?? null, appId: d.appId ?? null, address: d.address ?? null, segment: d.segment ?? null, links: d.links ?? {}, coms: d.coms ?? {}, hasAp2, ...(ap2 ? { ap2 } : {}), segmentCoupler, downloadPlugin, ...(applicationNotLoadable ? { applicationNotLoadable } : {}), ipConfig: d.ipConfig ?? null, secureCommissioning: d.secureCommissioning === true, securityProxy: proxy.proxy, unicastBroadcastBlocking: d.unicastBroadcastBlocking ?? 'auto', tunnels: d.tunnels ?? [], name: d.name ?? null, productText: d.product?.text ?? null, ...(ipEnabled ? { ipEnabled } : {}) },
       ipMulticast: p.ipMulticast ?? null, tree: p.groupAddresses,
-      values: model ? { ...initialValues(model), ...(st?.values ?? {}) } : null, charset: model ? effectiveCharset(model, { project: p }).charset : null,
+      values, visible, charset: model ? effectiveCharset(model, { project: p }).charset : null,
       projectDevices: p.devices.map((x) => ({ id: x.id, serial: x.serialNumber ?? null })),
       filterProject: { devices: p.devices, groupAddresses: p.groupAddresses, topology: p.topology, etsSchema: p.etsSchema },
       rfCatalog: (x) => { if (!x?.pid) return null; if (!rfEntries.has(x.pid)) rfEntries.set(x.pid, getCatalogEntry(prj, x.pid)); const e = rfEntries.get(x.pid); return e ? catalogItemOf([e], x) : null; },
       rfSendKeys: (x) => {
         try {
-          const s = x?.appId && x.pid ? readState(prj, x) : null;
-          const m = x?.appId && x.pid ? loadDeviceModel(prj, x, { values: s?.values ?? {} }) : null;
-          if (!m) return null;
-          return new Set(groupObjectsOfDevice({ device: x, model: m, values: { ...initialValues(m), ...(s?.values ?? {}) } }).filter((o) => o.flags?.t).map((o) => o.com));
+          if (!(x?.appId && x.pid)) return null;
+          const e = activeEnsure(prj, x);
+          if (!e) return null;
+          return new Set(groupObjectsOfVisible({ device: x, appId: x.appId, visible: visibleOfActive(e.coms) }).filter((o) => o.flags?.t).map((o) => o.com));
         } catch { return null; }
       },
       downloadCounter: Number.isInteger(d.downloadCounter) ? d.downloadCounter : null,

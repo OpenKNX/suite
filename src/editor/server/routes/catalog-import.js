@@ -12,7 +12,7 @@ export async function importCatalogFiles({ catalog, projects, probePool, files, 
   const ahead = new Map();
   const probeOf = (i) => {
     if (!ahead.has(i)) {
-      const p = probePool.run(files[i].buffer, ETS6_SCHEMA, { file: names[i], signal, onProgress: (stage) => onFile(i, { stage }) });
+      const p = probePool.probe(files[i].buffer, ETS6_SCHEMA, { file: names[i], signal, onProgress: (stage) => onFile(i, { stage }) });
       p.catch(() => {});
       ahead.set(i, p);
     }
@@ -32,6 +32,7 @@ export async function importCatalogFiles({ catalog, projects, probePool, files, 
       checkProductFileName(name);
       const { entry, isNew, conflict, superseded, replaced, check } = await catalog.addProductAsync(files[i].buffer, name, {
         overwrite,
+        prepare: () => probePool.prepare(files[i].buffer, { file: names[i], signal }),
         probe: () => { for (let k = 1; k <= lookahead && i + k < files.length; k++) probeOf(i + k); return probeOf(i); },
       });
       console.log(`${name}: ${conflict ? 'gleiche Version vorhanden (Rückfrage)' : superseded ? 'bereits ersetzt' : replaced?.length ? 'ersetzt' : isNew ? 'neu' : 'überschrieben'} (${Date.now() - t0} ms)`);

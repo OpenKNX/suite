@@ -55,7 +55,7 @@ import { createProjectSearchFolders } from '../shared/ui/project-search-folders.
 import { createToolMenu } from '../shared/ui/tool-menu.js';
 import { createDatePicker } from '../shared/ui/date-picker.js';
 import { createColorPicker, TAG_PRESETS, luminance } from '../shared/ui/color-picker.js';
-import { createTagField, schemaText } from '../shared/ui/project-tags.js';
+import { createTagField, schemaOfNamespace, schemaText } from '../shared/ui/project-tags.js';
 import { createUiMultiSelect } from '../shared/ui/ui-multiselect.js';
 import { createLinkDialog } from '../shared/ui/link-dialog.js';
 import { createAddDialog } from '../shared/ui/add-dialog.js';
@@ -602,14 +602,15 @@ export const SECTIONS = [
                   el('span', 'ui-sel-body', {}, el('span', 'mdi conn-ic mdi-' + ic, { 'aria-hidden': 'true' }), el('span', 'ui-sel-text', { text: name })))))))),
         sample('Verbindungsauswahl: gewählte nicht erreichbar (st-err, Name ohne Zusatz, „nicht erreichbar“ im Tooltip, Totzeit) · gesichert (Plakette has-secure-badge auf dem Symbol, 12 px, freigestellt) – auch im Klappmenü', frame('sg-wide', '',
           ...[['st-err is-unreachable', 'lan-disconnect', 'Enertex KNX IP Secure Router', 'Gewählte Verbindung (KNXnet/IP): Enertex KNX IP Secure Router – zurzeit nicht erreichbar.', true],
-            ['st-on', 'lan-connect', 'Enertex KNX IP Secure Router', 'Aktiv genutzte Verbindung (KNXnet/IP): Enertex KNX IP Secure Router – verbunden – Gesicherter Tunnel (KNX IP Secure)', true]].map(([cls, ic, name, tip, sec]) =>
+            ['st-on', 'lan-connect', 'Enertex KNX IP Secure Router', 'Aktiv genutzte Verbindung (KNXnet/IP): Enertex KNX IP Secure Router – verbunden – Gesicherter Tunnel (KNX IP Secure)', true],
+            ['st-on', 'cloud-outline', 'Fernzugang', 'Gerät über die KNX Cloud – verbunden', true], ['st-err', 'cloud-off-outline', 'Fernzugang', 'Gerät über die KNX Cloud – gestört', true]].map(([cls, ic, name, tip, sec]) =>
             el('div', 'shell-toolbar', {}, el('span', 'spacer'),
               el('span', 'connection-tools', {}, el('span', 'tool-sep', { 'aria-hidden': 'true' }),
                 el('div', 'ui-sel tool-select conn-sel ' + cls, { role: 'combobox', tabindex: '0', 'aria-haspopup': 'menu', 'aria-expanded': 'false', title: tip },
                   el('span', 'ui-sel-body', {}, el('span', 'mdi conn-ic mdi-' + ic + (sec ? ' has-secure-badge' : ''), { 'aria-hidden': 'true' }), el('span', 'ui-sel-text', { text: name })))))),
           el('div', 'tool-menu tool-menu-split connection-menu', { role: 'menu', style: 'position:static;display:block;width:340px' },
             ...[['radar', 'Enertex KNX IP Secure Router (10.13.4.24:3671 Udp) (Tunnel)', 'Gesicherter Tunnel (KNX IP Secure)'], ['radar', 'MDT KNX IP Interface (10.13.4.101:3671 Udp) (Tunnel)', ''],
-              ['radar', 'vEthernet (KNX) (224.0.23.12) (Routing)', 'Gesichertes Routing (Backbone verschlüsselt)']].map(([ic, text, tip]) =>
+              ['cloud-outline', 'Fernzugang (1.1.250) (Tunnel, Cloud)', 'Gesicherter Tunnel (KNX IP Secure)'], ['radar', 'vEthernet (KNX) (224.0.23.12) (Routing)', 'Gesichertes Routing (Backbone verschlüsselt)']].map(([ic, text, tip]) =>
               el('div', 'tool-menu-item', { role: 'menuitem', ...(tip && { title: tip }) }, el('span', 'tool-menu-icon mdi mdi-' + ic + (tip ? ' has-secure-badge' : '')), el('span', '', { text })))))),
         sample('Werkzeuge des Speichers in der Werkzeugleiste (#mem-tools.param-tools: Umschaltknöpfe „Nur geschriebene“ gedrückt, „Markiere Änderung“, Export, Import …)', frame('sg-pad', '',
           el('div', 'device-titlebar', {}, el('span', 'device-title', { text: 'Speicher' }),
@@ -1622,12 +1623,15 @@ export const SECTIONS = [
         { address: 2, middles: [{ address: 0, addresses: [{ address: 61, name: 'Fenster Bad', dpt: 'DPST-1-19' }] }] },
         { address: 14, middles: [{ address: 0, addresses: [{ address: 199, name: 'Zähler Takt', dpt: null }] }, { address: 1, addresses: [{ address: 31, name: 'Temperatur Wohnen', dpt: 'DPST-9-1' }] }] }] },
         devices: [{ address: '1.0.11', name: 'Wetterstation' }, { address: '1.0.240', name: 'OpenKNX: IP-Router (Dev)' }] };
+      const memStorage = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, x) => m.set(k, String(x)), removeItem: (k) => m.delete(k) }; };
+      const seedMonitor = (v, id, list, lastId) => { const m = v.core.get(id); m.status = status; m.lastId = lastId; for (const x of list) m.telegrams.push(x); };
       const view = (seed, withProject) => {
         const host = el('section', 'diag-host');
         const api = { status: async () => ({ ...status, lastId: 5, telegrams: [] }), start: async () => status, stop: async () => status, clear: async () => status, send: async () => ({ ok: true }) };
         const v = createDiagnosticsView({ config: { api: { diagnostics: { monitor: api }, projects: { get: async () => project } } }, renderProps() {}, setStatus() {},
-          monitorProjects: () => (withProject ? [{ id: 'p', name: 'Eigenheim' }] : []), activeProjectId: () => 'p' });
-        Object.assign(v.state, { status, telegrams, lastId: 5, polling: true, ...seed }, withProject ? { project: 'p', projectChosen: true } : { project: '' });
+          monitorProjects: () => (withProject ? [{ id: 'p', name: 'Eigenheim' }] : []), activeProjectId: () => 'p' }, { storage: memStorage() });
+        seedMonitor(v, 'group', telegrams, 5);
+        Object.assign(v.state, { ...seed }, withProject ? { project: 'p', projectChosen: true } : { project: '' });
         if (withProject) v.state.names = monitorNames(project);
         v.render(host);
         host.querySelectorAll('[id]:not(.diag-ga):not(.diag-dpt)').forEach((x) => x.removeAttribute('id'));
@@ -1644,8 +1648,10 @@ export const SECTIONS = [
         const host = el('section', 'diag-host');
         const api = { status: async () => ({ ...status, mode: 'busmon', lastId: 6, telegrams: [] }), start: async () => status, stop: async () => status, clear: async () => status };
         const v = createDiagnosticsView({ config: { api: { diagnostics: { busmonitor: api, monitor: api }, projects: { get: async () => project } } }, renderProps() {}, setStatus() {},
-          monitorProjects: () => [{ id: 'p', name: 'Eigenheim' }], activeProjectId: () => 'p' });
-        Object.assign(v.state, { area: 'busmonitor', status, telegrams: busTelegrams, lastId: 6, polling: true, sel: 1, project: 'p', projectChosen: true, names: monitorNames(project) });
+          monitorProjects: () => [{ id: 'p', name: 'Eigenheim' }], activeProjectId: () => 'p' }, { storage: memStorage() });
+        v.switchArea('busmonitor');
+        seedMonitor(v, 'busmon', busTelegrams, 6);
+        Object.assign(v.state, { sel: 1, project: 'p', projectChosen: true, names: monitorNames(project) });
         v.render(host);
         host.querySelectorAll('[id]:not(.diag-ga):not(.diag-dpt)').forEach((x) => x.removeAttribute('id'));
         host.querySelectorAll('label[for]').forEach((x) => x.removeAttribute('for'));
@@ -2885,7 +2891,7 @@ export const SECTIONS = [
         })()))));
     } },
   { name: 'project-tags', group: 'Projekte (Editor)', title: 'Projekt-Tags', css: 'src/shared/design/components/project-tags.css',
-    api: 'project-tags.js: createTagField(host, { tags, offer, onChange, id, recent, readonly }) → { element, update, destroy } · tagBars(tags) → Punktreihe der Kachel · tagChips(tags, onRemove), schemaBadge(ets, ns), etsOfNamespace(ns), schemaText(ns) · project-home.js (Kachel: tags, etsSchema, namespace) · project-props.js: Feld-Art „tags“ · color-picker.js: createColorPicker(host, { presets: \'tags\', … }), TAG_ETS_COLORS, TAG_PRESETS, TAG_LEVELS',
+    api: 'project-tags.js: createTagField(host, { tags, offer, onChange, id, recent, readonly }) → { element, update, destroy } · tagBars(tags) → Punktreihe der Kachel · tagChips(tags, onRemove), schemaBadge(ets, ns), etsOfNamespace(ns), schemaText(schema) · project-home.js (Kachel: tags, etsSchema, namespace) · project-props.js: Feld-Art „tags“ · color-picker.js: createColorPicker(host, { presets: \'tags\', … }), TAG_ETS_COLORS, TAG_PRESETS, TAG_LEVELS',
     intro: 'Projekt-Tags (Nutzerentscheid 2026-10-26, docs/editor/anforderungen/projekt-tags.md), in der Anwendung eingebaut: Die Kachel der Startseite zeigt die Tags nur an: eine Reihe runder Punkte (10 px, Abstand 4 px), rechtsbündig unter der Namenszeile, ein Punkt je Tag nach Namen sortiert, Tooltip je Punkt = Name und an der Reihe alle Namen, sehr helle Farben mit innerem Rand, bei Platzmangel entfallen die linken Punkte; die Kachel wächst nicht und trägt nur „ETS5“ oder „ETS6“ vor dem Gerätezähler (Tooltip: genauer Namespace). Gepflegt werden Tags nur rechts in den Eigenschaften (gesperrte Projekte, Archiv und Viewer zeigen sie nur an, ohne ✕ und Eingabefeld; die Vorschlagsliste ist ein Popup an body): Chips mit ✕, Autovervollständigung aus allen Paaren Text + Farbe aller Projekte, neue Tags mit Text (1–20 Zeichen) und Farbe aus dem Farbwähler mit Vorlagen (ETS-Farben, 10 Farbtöne × 5 Helligkeitsstufen, zuletzt benutzt, Hexcode, „Weitere Farben …“ mit Feinauswahl); das Häkchen ist auf hellen Farben dunkel. Zeile „Schema“ mit dem genauen Namespace (nur lesend). Hier sind die Daten feste Beispiele, nichts wird gespeichert.',
     build(body) {
       const NS = (n) => `http://knx.org/xml/project/${n}`;
@@ -2913,7 +2919,7 @@ export const SECTIONS = [
       const props = (x, fresh = false) => {
         const form = renderSettings([
           { key: 'name', label: 'Name', kind: 'text', value: x.name },
-          { key: 'schema', label: 'Schema', kind: 'readonly', value: schemaText(x.ns) },
+          { key: 'schema', label: 'Schema', kind: 'readonly', value: schemaText(schemaOfNamespace(x.ns)) },
         ], () => {});
         if (!x.ns.endsWith('/20')) createTagField(form, { tags: fresh ? [] : x.tags.map((y) => ({ ...y })), offer, recent: [...recent], onChange: () => {} });
         return frame('sg-pad', 'width:340px;min-height:300px', form);

@@ -9,12 +9,12 @@ import { isoTime, mapKnxprojStructure } from '../../../../shared/core/knxproj-im
 import { deviceOrigin, KnxprojError, ReadMemo, readKnxprojXml } from '../../../../shared/core/knxproj-read.js';
 import { createInstanceCache } from '../../../../shared/core/instances.js';
 import { deviceModelOf } from '../../../../shared/core/knxproj-device-model.js';
-import { importDeviceLinks, importDeviceValues } from '../../../../shared/core/knxproj-values.js';
+import { importDeviceLinks, importDeviceValues, relinkDevice } from '../../../../shared/core/knxproj-values.js';
 import { corruptXmlError, emptyXmlError, hasXmlRoot, StoreError } from './base.js';
 import { deferWrite, discardDeferred, flushDeferred, flushDeferredAsync, peekDeferred } from './deferred.js';
 import { PLAIN, rawMissingError, rawPath, readBytes, writeAtomicNoSync } from './io.js';
 
-export const READER_VERSION = 11;
+export const READER_VERSION = 12;
 export const DERIVE_CODE_VERSION = 7;
 
 export const DERIVE_MODES = ['incremental', 'full', 'verify'];
@@ -36,9 +36,9 @@ export function assertSameDerived(a, b, what) {
   } catch (e) { throw new DeriveVerifyError(`${what}
 ${String(e.message).slice(0, 1500)}`); }
 }
-export const deriveStats = { models: 0, modelsIncremental: 0, structures: 0, verified: 0, deviceMaps: 0, deviceReused: 0, deviceComputed: 0, hits: {}, misses: {} };
+export const deriveStats = { models: 0, modelsIncremental: 0, structures: 0, verified: 0, deviceMaps: 0, deviceReused: 0, deviceComputed: 0, deviceRelinked: 0, hits: {}, misses: {} };
 export function resetDeriveStats() {
-  Object.assign(deriveStats, { models: 0, modelsIncremental: 0, structures: 0, verified: 0, deviceMaps: 0, deviceReused: 0, deviceComputed: 0, hits: {}, misses: {} });
+  Object.assign(deriveStats, { models: 0, modelsIncremental: 0, structures: 0, verified: 0, deviceMaps: 0, deviceReused: 0, deviceComputed: 0, deviceRelinked: 0, hits: {}, misses: {} });
 }
 
 const sha = (...parts) => {
@@ -89,6 +89,7 @@ const hashFiles = (files) => {
 };
 const xmlKeyOf = (files) => files.docKey ?? hashFiles(files);
 const persistKey = (key, files) => (files?.docKey && key.xml !== undefined ? { ...key, xml: hashFiles(files) } : key);
+export const xmlContentHash = (files) => hashFiles(files);
 const hashPids = (catalog) => sha(...[...(catalog?.pids ?? [])].sort());
 
 export function projectIdOfFiles(files) {
@@ -301,7 +302,7 @@ export class ModelDeferred extends Error {
   constructor() { super('Modell wird hier nicht geladen'); this.name = 'ModelDeferred'; }
 }
 
-export function deriveDevice({ files, structure, device, model, box = PLAIN, stamp = null, shared = false } = {}) {
+export function deriveDevice({ files, structure, device, model, box = PLAIN, stamp = null, shared = false, relink = null } = {}) {
   const out = (v) => (shared ? v : structuredClone(v));
   if (!device?.appId) return { values: {}, links: {}, v: null, l: null };
   const key = { ...structure.key, pid: device.pid ?? '', app: device.appId, dev: device.ets?.id ?? '', code: DERIVE_CODE_VERSION };
@@ -352,12 +353,27 @@ export function deriveDevice({ files, structure, device, model, box = PLAIN, sta
     deriveStats.deviceReused++;
     return out(byContent);
   }
-  const value = computeDevice();
+  let value = null;
+  if (relink && shortcuts && relink.prev?.l?.refKeys && relink.charset === structure.charset) {
+    const l = relinkDevice({ refKeys: { ...relink.prev.l.refKeys, ...relink.created }, refKeysW: relink.prev.l.refKeysW }, D, structure.gaIds);
+    if (l) {
+      value = JSON.parse(JSON.stringify({ values: relink.prev.values, links: l.links, v: relink.prev.v, l }));
+      deriveStats.deviceRelinked++;
+      if (deriveMode === 'verify') verifyReuse(value);
+    }
+  }
+  value ??= computeDevice();
   if (file) writeCache(box, file, key, value, {}, files);
   remember(mem, device.id, key, value);
   if (contentKey) writeDerivedFile(box, `devval-${device.id}.json`, contentKey, value);
   if (origin) rememberOrigin(mem, device.id, { origin, pid: key.pid, app: key.app, charset: structure.charset, gaStamp, stamp, code: DERIVE_CODE_VERSION, value });
   return out(value);
+}
+export function xmlDeviceOf({ files, structure, device, box = PLAIN } = {}) {
+  return parsedModel(files, structure.key.xml, box).installations[0]?.devices.find((x) => x.id === device.ets?.id) ?? null;
+}
+export function xmlDevicesOf({ files, structure, box = PLAIN } = {}) {
+  return parsedModel(files, structure.key.xml, box).installations[0]?.devices ?? [];
 }
 export function primeDevices({ files, structure, box, items } = {}) {
   if (!box?.dir) return;

@@ -4,7 +4,7 @@ import { checkValue, valueWarning } from './upgrade.js';
 import { paramStored, zeroTerminated } from './charset.js';
 import { comKey } from './group-addresses.js';
 import { unpadIds, resolveModelKey } from './id-zeros.js';
-import { colorRepair } from './format.js';
+import { colorParts, colorRepair, colorRepairCandidate } from './format.js';
 
 export { unpadIds, resolveModelKey };
 
@@ -38,8 +38,24 @@ export function importValue(type, value) {
 
 export const exportValue = (type, value) => (type?.kind === 'float' ? etsFloat(value) : (type?.kind === 'color' ? colorRepair(value) : null) ?? String(value ?? ''));
 
+export function repairColorParameters(model, parameters) {
+  const out = [];
+  for (const p of parameters ?? []) {
+    if (!colorRepairCandidate(p.value)) continue;
+    const key = resolveModelKey(model?.params, p.ref) ?? p.ref;
+    if (model?.types?.[model.params?.[key]?.type]?.kind !== 'color') continue;
+    const fixed = colorRepair(p.value);
+    if (fixed) { p.value = fixed; out.push(p.refId); }
+  }
+  return out;
+}
+
 export function sameParamValue(type, a, b) {
   if (a === b) return true;
+  if (type?.kind === 'color') {
+    const p = colorParts(a), q = colorParts(b);
+    return p.length >= 3 && q.length >= 3 && p[0] === q[0] && p[1] === q[1] && p[2] === q[2];
+  }
   if (type?.kind !== 'float') return false;
   const x = floatNumber(a);
   return Number.isFinite(x) && x === floatNumber(b);
@@ -78,9 +94,6 @@ const hasOverride = (c) => Object.keys(c.flags ?? {}).length > 0 || !!(c.datapoi
 
 export function importDeviceLinks(model, appId, device, gaIds, { keyFallback = false } = {}) {
   const coms = device.comObjects ?? [];
-  const stats = { instances: coms.length, skipped: 0, linkedComs: 0, links: 0, unknownCom: 0, missingGa: 0, overrides: 0 };
-  const unknownComs = [];
-  const links = {};
   const byOid = new Map();
   let byOidZero = null;
   for (const c of Object.values(model?.coms ?? {})) {
@@ -93,12 +106,31 @@ export function importDeviceLinks(model, appId, device, gaIds, { keyFallback = f
     }
     return byOidZero.get(unpadIds(oid));
   };
+  const refKeys = model ? {} : null;
+  const refKeysW = model ? {} : null;
+  const keyFor = (c) => {
+    const byRef = model?.coms?.[resolveModelKey(model?.coms, `${appId}_${c.ref}`)];
+    const co = byRef ?? byOid.get(`${appId}_${c.comKey}`) ?? zeroOid(`${appId}_${c.comKey}`);
+    const key = co ? comKey(appId, co.oid) : keyFallback && !model ? c.comKey ?? null : null;
+    if (refKeys && !Object.hasOwn(refKeys, c.ref)) {
+      refKeys[c.ref] = key ?? null;
+      const w = (byRef && comKey(appId, byRef.oid)) ?? c.comKey;
+      if (w !== key) refKeysW[c.ref] = w;
+    }
+    return key;
+  };
+  const out = linksOfInstances(coms, keyFor, gaIds);
+  return refKeys ? { ...out, refKeys, refKeysW } : out;
+}
+
+function linksOfInstances(coms, keyFor, gaIds) {
+  const stats = { instances: coms.length, skipped: 0, linkedComs: 0, links: 0, unknownCom: 0, missingGa: 0, overrides: 0 };
+  const unknownComs = [];
+  const links = {};
   for (const c of coms) {
     if (hasOverride(c)) stats.overrides++;
+    const key = keyFor(c);
     if (!c.links?.length) continue;
-    const co = model?.coms?.[resolveModelKey(model?.coms, `${appId}_${c.ref}`)] ?? byOid.get(`${appId}_${c.comKey}`)
-      ?? zeroOid(`${appId}_${c.comKey}`);
-    const key = co ? comKey(appId, co.oid) : keyFallback && !model ? c.comKey ?? null : null;
     if (!key) { stats.unknownCom++; unknownComs.push(c.refId); continue; }
     const ordered = c.send ? [c.send, ...c.links.filter((g) => g !== c.send)] : c.links;
     const list = links[key] ?? [];
@@ -113,4 +145,21 @@ export function importDeviceLinks(model, appId, device, gaIds, { keyFallback = f
   }
   stats.links = Object.values(links).reduce((n, l) => n + l.length, 0);
   return { links, stats, unknownComs };
+}
+
+export function relinkDevice(known, device, gaIds) {
+  const refKeys = {};
+  const refKeysW = {};
+  let unknown = false;
+  const keyFor = (c) => {
+    if (!Object.hasOwn(known.refKeys, c.ref)) { unknown = true; return null; }
+    const key = known.refKeys[c.ref];
+    if (!Object.hasOwn(refKeys, c.ref)) {
+      refKeys[c.ref] = key;
+      if (Object.hasOwn(known.refKeysW ?? {}, c.ref)) refKeysW[c.ref] = known.refKeysW[c.ref];
+    }
+    return key;
+  };
+  const out = linksOfInstances(device.comObjects ?? [], keyFor, gaIds);
+  return unknown ? null : { ...out, refKeys, refKeysW };
 }

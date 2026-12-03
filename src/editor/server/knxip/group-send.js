@@ -2,7 +2,6 @@ import { createDeviceSession, PROGRAM_SESSION_TIMING, ProgModeError } from '../.
 import { createSecureSession } from '../../../shared/server/knx-secure/session.js';
 import { returnCodeName } from '../../../shared/core/mgmt-frames.js';
 import { etsInterfaceApdu, wayCap, SECURE_APDU_MIN, APDU_STD } from '../../../shared/core/apdu.js';
-import { sameLink } from './bus.js';
 import { openToolLink, guardLink, forTarget } from './tool-link.js';
 import { openProxyWhiteList } from './proxy-white.js';
 import { segmentCouplersOf } from './segment-couplers.js';
@@ -40,18 +39,16 @@ export const wait = (ms, signal) => new Promise((resolve) => {
   signal?.addEventListener('abort', onAbort, { once: true });
 });
 
-export function createGroupSendService({ bus, busmonitor = null, timing = {}, reserved = null, telegramLog = null, interfaceLink = null, maxWay = null, fixedOf = null, multicastOf = null, proxiesOf = null, segmentCouplers = null } = {}) {
+export function createGroupSendService({ bus, timing = {}, reserved = null, telegramLog = null, interfaceLink = null, maxWay = null, fixedOf = null, multicastOf = null, proxiesOf = null, segmentCouplers = null } = {}) {
   const busOf = typeof bus === 'function' ? bus : () => bus;
-  const peers = [];
   let running = 0;
   const busy = () => running > 0;
 
   function gate(forIa = null) {
-    if (busy() || peers.some((p) => p.busy())) throw new GroupSendError(409, 'busy');
+    if (busy()) throw new GroupSendError(409, 'busy');
     const b = busOf(null, forIa);
     const target = b.status(undefined, { forIa }).target;
     if (!target) throw new GroupSendError(409, 'none');
-    if (target.kind === 'tunnel' && busmonitor?.status().running && sameLink(busmonitor, b, forIa)) throw new GroupSendError(409, 'busmonitorActive');
     return b;
   }
 
@@ -176,5 +173,5 @@ export function createGroupSendService({ bus, busmonitor = null, timing = {}, re
     }
   }
 
-  return { send, read, busy, exclude(other) { if (other && other !== this && !peers.includes(other)) peers.push(other); } };
+  return { send, read, busy };
 }

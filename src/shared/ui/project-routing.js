@@ -184,6 +184,18 @@ export function createProjectRouting(sh) {
         if (location.hash === hash) return redirect('#/prj');
         return;
       }
+      if (e0?.status === 409 && e0.data?.code === 'upgradeBusy') {
+        P.open = P.open.filter((o) => o.id !== id);
+        P.data.delete(id);
+        saveOpen();
+        forgetNav(id);
+        P.homeSel = id;
+        const row = P.projects?.find((x) => x.id === id);
+        if (row) row.upgrading = true;
+        setStatus(t('Das Schema des Projekts wird gerade angehoben – bitte warten.'), 'hint');
+        if (location.hash === hash) return redirect('#/prj');
+        return;
+      }
       if (e0?.editCancelled) {
         P.open = P.open.filter((o) => o.id !== id);
         P.data.delete(id);

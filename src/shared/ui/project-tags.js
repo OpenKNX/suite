@@ -3,7 +3,7 @@ import { t } from './i18n.js';
 import { collatorFor } from './collator.js';
 import { createColorPicker, luminance } from './color-picker.js';
 import { suggestFilter, SUGGEST_TEXT_FIELDS } from './dialog-search.js';
-import { ETS5_SCHEMA } from '../core/schema-caps.js';
+import { ETS5_SCHEMA, etsClassOf } from '../core/schema-caps.js';
 import { etsVersionText } from '../core/schema-ets-version.js';
 import { setTip } from './tooltip.js';
 
@@ -33,7 +33,13 @@ export function etsOfNamespace(ns) {
   const n = Number(/\/project\/(\d+)\s*$/.exec(String(ns ?? ''))?.[1]);
   return n > ETS5_SCHEMA ? 'ETS6' : n >= 1 ? 'ETS5' : '';
 }
-export const schemaText = (ns) => (etsOfNamespace(ns) ? `${etsOfNamespace(ns)} (${ns})` : '');
+export function schemaText(schema) {
+  const cls = etsClassOf(schema);
+  if (!cls) return null;
+  const version = etsVersionText(schema, t);
+  const ets = !version ? cls : /^[0-9]/.test(version) ? `ETS${version}` : `ETS ${version}`;
+  return t('{ets} (Schema {schema})', { ets, schema: Number(schema) });
+}
 export function schemaBadge(ets, schema) {
   const badge = el('span', 'tile-schema', { text: ets });
   const version = Number.isInteger(schema) ? etsVersionText(schema, t) : null;

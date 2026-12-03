@@ -58,7 +58,7 @@ export const PARAM_TOOL_PRIO = { help: 3, highlight: 2, reset: 1, recalc: 0 };
 
 export function createTitlebarFit(bar) {
   for (const b of bar.querySelectorAll('.tool-btn[data-tool]')) if (PARAM_TOOL_PRIO[b.dataset.tool] !== undefined) b.dataset.fitPrio = String(PARAM_TOOL_PRIO[b.dataset.tool]);
-  return createToolbarFit(bar, { room: () => bar.clientWidth });
+  return createToolbarFit(bar, { room: () => bar.clientWidth, wrap: true });
 }
 
 export function createSplitView(host, { tab: start, renderTab, badge = () => '', memory = () => true, maxHeight = () => Infinity, maxWidth = () => Infinity, standardWidth = () => 0, onSelect = () => {}, onTool = () => {}, beforeRender = () => {}, searchSpec = () => null, getSearch = () => '', setSearch = () => {}, resizable = true, dir = 'h' }) {

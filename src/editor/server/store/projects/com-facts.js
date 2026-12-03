@@ -2,19 +2,39 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { comFunctionText } from '../../../../shared/core/com-settings.js';
-import { fullValues, visibleComs } from '../../../../shared/core/upgrade.js';
+import { visibleComs } from '../../../../shared/core/upgrade.js';
+import { initialValues, restoreOverlay, restoreValues } from '../../../../shared/core/logic.js';
+import { activeComRefsKey } from '../../../core/device-tables.js';
+import { unpadIds } from '../../../../shared/core/id-zeros.js';
+import { withModuleInstance } from '../../../../shared/core/knxproj-write-helpers.js';
 import { fmt } from '../../../../shared/core/logic.js';
 import { late } from './ctx.js';
+import { hashValues } from './xml-read.js';
 import { cancelDeferred } from './deferred.js';
 import { DERIVE_CODE_VERSION, instanceModelFor, onDropMemory, READER_VERSION, readDerivedFile, writeDerivedFile } from './derive.js';
 
 const FILE_KEY = { kind: 'com-facts', v: 5, reader: READER_VERSION, code: DERIVE_CODE_VERSION };
 const fileOf = (id) => `cofacts-${id}.json`;
+const ACTIVE_KEY = { kind: 'ko-active', v: 1, reader: READER_VERSION, code: DERIVE_CODE_VERSION };
+const activeFileOf = (id) => `koactive-${id}.json`;
+const ACTIVE_MAX = 128;
 const DEVICE_MAX = 1024;
 const IDLE_MS = 30 * 60_000;
 
+export function activeEntries(model, saved, init = undefined, values = undefined, refsKeyKnown = undefined) {
+  const base = init ?? initialValues(model);
+  let prog = values;
+  if (!prog) { prog = Object.create(base); for (const [r, x] of Object.entries(saved ?? {})) prog[r] = x; }
+  const coms = {};
+  for (const [k, { com, refs }] of visibleComs(model, prog)) {
+    coms[k.slice(1)] = JSON.parse(JSON.stringify({ id: com.id, number: com.number, refs: [...refs], flags: com.flags ?? {}, prio: com.prio, size: com.size, dpt: com.dpt }));
+  }
+  const refsKey = refsKeyKnown ?? crypto.createHash('sha1').update(activeComRefsKey(model, restoreOverlay(model, saved, base))).digest('hex');
+  return { refsKey, coms };
+}
+
 export function comEntries(model, stValues, appId, keys = [], full = undefined) {
-  const values = full ?? fullValues(model, stValues);
+  const values = full ?? restoreValues(model, stValues);
   const visible = visibleComs(model, values);
   const all = [...new Set([...[...visible.keys()].map((k) => k.slice(1)), ...keys])];
   const coms = {};
@@ -27,18 +47,20 @@ export function comEntries(model, stValues, appId, keys = [], full = undefined) 
     try { text = fmt(model, values, text, found?.tpr); } catch { }
     let fn = found?.fn ?? '';
     try { fn = comFunctionText(model, values, found); } catch { }
-    coms[k] = JSON.parse(JSON.stringify({ visible: !!vis, com: found ?? null, text, fn }));
+    const base = !!found?.tpr && model.lang !== undefined && model.lang === model.defaultLanguage;
+    coms[k] = JSON.parse(JSON.stringify({ visible: !!vis, com: found ?? null, text, fn, ...(base && { base: true }) }));
   }
   return coms;
 }
 
 const hashOf = (values) => crypto.createHash('sha1').update(JSON.stringify(values ?? {})).digest('base64url');
+export const activeKeyOf = (pid, stamp, appId, values) => `${pid}|${stamp}|${appId}|${hashValues(values ?? {})}`;
 const keyOf = (pid, stamp, appId, lang, values) => `${pid}|${stamp}|${appId}|${lang}|${hashOf(values)}`;
 
 export function createComFacts(ctx) {
   const { boxOf, localizedTemplate, productStamp, readState, residentTemplate } = late(ctx, 'boxOf', 'localizedTemplate', 'productStamp', 'readState', 'residentTemplate');
   const stores = new Map();
-  const stats = { computed: 0, staleServed: 0, marked: 0, renewed: 0 };
+  const stats = { computed: 0, staleServed: 0, marked: 0, renewed: 0, activeComputed: 0 };
   const ref = new WeakRef(stores);
   onDropMemory((prj) => { ref.deref()?.delete(prj); });
 
@@ -46,7 +68,7 @@ export function createComFacts(ctx) {
     let s = stores.get(prj);
     if (s && s.cipher !== (box?.cipher ?? null)) { stores.delete(prj); s = undefined; }
     if (!s) {
-      s = { cipher: box?.cipher ?? null, entries: new Map(), used: Date.now() };
+      s = { cipher: box?.cipher ?? null, entries: new Map(), actives: new Map(), used: Date.now() };
       stores.set(prj, s);
       arm();
       while (stores.size > 8) stores.delete(stores.keys().next().value);
@@ -122,7 +144,7 @@ export function createComFacts(ctx) {
     try { model = x.modelOf(lang); } catch { return null; }
     if (!model) return null;
     stats.computed++;
-    e = { key, pid: d.pid, appId: d.appId, lang, stamp, pending: false, coms: comEntries(model, x.st.values, d.appId, want) };
+    e = { key, pid: d.pid, appId: d.appId, lang, stamp, pending: false, coms: computeFacts(prj, d, model, x.st.values, want) };
     saveEntry(box, s, d.id, e);
     ctx.factsFresh?.(prj, d.id);
     return viewOf(e, keys);
@@ -142,6 +164,7 @@ export function createComFacts(ctx) {
     if (x) { lang = x.st.lang ?? 'de-DE'; try { model = x.modelOf(lang); } catch { model = null; } }
     if (x && sameRef(e, d, stamp) && e.key === keyOf(d.pid, stamp, d.appId, lang, x.st.values)) {
       if (e.pending) saveEntry(box, s, d.id, { ...e, pending: false });
+      if (model) activeFor(prj, d, x.st.values ?? {}, model);
       return 'current';
     }
     if (!x || !model) {
@@ -150,8 +173,34 @@ export function createComFacts(ctx) {
     }
     stats.computed++;
     stats.renewed++;
-    saveEntry(box, s, d.id, { key: keyOf(d.pid, stamp, d.appId, lang, x.st.values), pid: d.pid, appId: d.appId, lang, stamp, pending: false, coms: comEntries(model, x.st.values, d.appId, Object.keys(d.links ?? {})) });
+    saveEntry(box, s, d.id, { key: keyOf(d.pid, stamp, d.appId, lang, x.st.values), pid: d.pid, appId: d.appId, lang, stamp, pending: false, coms: computeFacts(prj, d, model, x.st.values, Object.keys(d.links ?? {})) });
     return 'renewed';
+  }
+  function exactFactOf(prj, d, key, values) {
+    if (!d?.appId || !d.pid) return null;
+    const stamp = productStamp(prj, d.pid);
+    if (!stamp) return null;
+    const box = boxOf(prj);
+    const e = loadEntry(box, storeOf(prj, box), d.id);
+    if (!e || e.pending || !sameRef(e, d, stamp) || e.key !== keyOf(d.pid, stamp, d.appId, e.lang, values)) return null;
+    const f = e.coms[key];
+    const id = f?.visible ? f.com?.id : null;
+    return typeof id === 'string' && id.startsWith(`${d.appId}_`) ? { f, ref: withModuleInstance(unpadIds(id.slice(d.appId.length + 1))) } : null;
+  }
+  function factsRefOf(prj, d, key, values) {
+    return exactFactOf(prj, d, key, values)?.ref ?? null;
+  }
+  function factsTextsOf(prj, d, key, values, ref) {
+    const x = exactFactOf(prj, d, key, values);
+    if (!x || x.ref !== ref) return null;
+    const c = x.f.com;
+    if (!c.tpr) return {};
+    if (x.f.base !== true) return null;
+    const cut = (s) => (s.length > 255 ? [...s].slice(0, 255).join('') : s);
+    const out = {};
+    if (c.text?.includes('{{')) out.Text = cut(x.f.text);
+    if (c.fn?.includes('{{')) out.FunctionText = cut(x.f.fn);
+    return out;
   }
   function markFacts(prj, id) {
     const box = boxOf(prj);
@@ -166,8 +215,9 @@ export function createComFacts(ctx) {
   function dropFactsFiles(prj, id) {
     const box = boxOf(prj);
     stores.get(prj)?.entries.delete(id);
+    stores.get(prj)?.actives.delete(id);
     ctx.factsFresh?.(prj, id);
-    for (const name of [fileOf(id), `devval-${id}.json`, `device-${id}.json`]) {
+    for (const name of [fileOf(id), activeFileOf(id), `devval-${id}.json`, `device-${id}.json`]) {
       const file = path.join(box.dir, 'cache', name);
       cancelDeferred(file);
       fs.rmSync(file, { force: true });
@@ -175,15 +225,89 @@ export function createComFacts(ctx) {
     }
   }
   function factsMissing(prj, d) {
-    if (!d?.appId || !d.pid || !productStamp(prj, d.pid)) return false;
+    const stamp = d?.appId && d.pid ? productStamp(prj, d.pid) : null;
+    if (!stamp) return false;
     const box = boxOf(prj);
-    return !loadEntry(box, storeOf(prj, box), d.id);
+    const e = loadEntry(box, storeOf(prj, box), d.id);
+    return !e || !sameRef(e, d, stamp);
   }
+  const validActive = (e) => !!e && typeof e === 'object' && typeof e.key === 'string' && typeof e.pid === 'string' && typeof e.appId === 'string' && typeof e.refsKey === 'string' && e.coms && typeof e.coms === 'object';
+  function rememberActive(s, id, e) {
+    s.actives.delete(id);
+    s.actives.set(id, e);
+    while (s.actives.size > ACTIVE_MAX) s.actives.delete(s.actives.keys().next().value);
+  }
+  function loadActive(box, s, id) {
+    const m = s.actives.get(id);
+    if (m) return m;
+    const e = readDerivedFile(box, activeFileOf(id), ACTIVE_KEY);
+    if (!validActive(e)) return null;
+    rememberActive(s, id, e);
+    return e;
+  }
+  function saveActive(box, s, id, e) {
+    rememberActive(s, id, e);
+    writeDerivedFile(box, activeFileOf(id), ACTIVE_KEY, e);
+  }
+  function activeOf(prj, d, saved) {
+    if (!d?.appId || !d.pid) return null;
+    const stamp = productStamp(prj, d.pid);
+    if (!stamp) return null;
+    const box = boxOf(prj);
+    const e = loadActive(box, storeOf(prj, box), d.id);
+    return e && e.pid === d.pid && e.appId === d.appId && e.stamp === stamp && e.key === activeKeyOf(d.pid, stamp, d.appId, saved) ? e : null;
+  }
+  function storeActive(prj, d, saved, model, { init, values, refsKey } = {}) {
+    const stamp = d?.appId && d.pid ? productStamp(prj, d.pid) : null;
+    if (!stamp) return null;
+    stats.activeComputed++;
+    const a = activeEntries(model, saved, init, values, refsKey);
+    const e = { key: activeKeyOf(d.pid, stamp, d.appId, saved), pid: d.pid, appId: d.appId, stamp, refsKey: a.refsKey, coms: a.coms };
+    const box = boxOf(prj);
+    saveActive(box, storeOf(prj, box), d.id, e);
+    return e;
+  }
+  function activeFor(prj, d, saved, model, opts) {
+    try { return activeOf(prj, d, saved) ?? storeActive(prj, d, saved, model, opts); } catch { return null; }
+  }
+  function activeMissing(prj, d) {
+    try {
+      if (!d?.appId || !d.pid || !productStamp(prj, d.pid)) return false;
+      return !activeOf(prj, d, readState(prj, d)?.values ?? {});
+    } catch { return false; }
+  }
+  function activeEnsure(prj, d) {
+    const x = stateOf(prj, d, { load: true });
+    if (!x) return null;
+    const saved = x.st.values ?? {};
+    const e = activeOf(prj, d, saved);
+    if (e) return e;
+    const model = x.modelOf(x.st.lang ?? 'de-DE');
+    return model ? storeActive(prj, d, saved, model) : null;
+  }
+  function activeRekey(prj, d, oldValues, newValues) {
+    const e = activeOf(prj, d, oldValues);
+    if (!e) return false;
+    const key = activeKeyOf(e.pid, e.stamp, e.appId, newValues);
+    if (key === e.key) return true;
+    const box = boxOf(prj);
+    saveActive(box, storeOf(prj, box), d.id, { ...e, key });
+    return true;
+  }
+  function computeFacts(prj, d, model, saved, keys) {
+    const init = initialValues(model);
+    const coms = comEntries(model, saved, d.appId, keys, restoreValues(model, saved, { base: init }));
+    try { if (!activeOf(prj, d, saved ?? {})) storeActive(prj, d, saved ?? {}, model, { init }); } catch { }
+    return coms;
+  }
+
   function cloneFacts(prj, fromId, toId) {
     const box = boxOf(prj);
     const s = storeOf(prj, box);
     const e = loadEntry(box, s, fromId);
     if (e && !e.pending) saveEntry(box, s, toId, structuredClone(e));
+    const a = loadActive(box, s, fromId);
+    if (a) saveActive(box, s, toId, structuredClone(a));
   }
 
   function primeComFacts(prj, items) {
@@ -192,7 +316,8 @@ export function createComFacts(ctx) {
     for (const it of items) {
       const stamp = productStamp(prj, it.pid);
       if (!stamp) continue;
-      saveEntry(box, s, it.id, { key: keyOf(it.pid, stamp, it.appId, it.lang, it.values), pid: it.pid, appId: it.appId, lang: it.lang, stamp, pending: false, coms: it.coms });
+      if (it.coms) saveEntry(box, s, it.id, { key: keyOf(it.pid, stamp, it.appId, it.lang, it.values), pid: it.pid, appId: it.appId, lang: it.lang, stamp, pending: false, coms: it.coms });
+      if (it.active) saveActive(box, s, it.id, { key: activeKeyOf(it.pid, stamp, it.appId, it.values), pid: it.pid, appId: it.appId, stamp, refsKey: it.active.refsKey, coms: it.active.coms });
     }
   }
 
@@ -208,5 +333,5 @@ export function createComFacts(ctx) {
     timer.unref?.();
   }
 
-  return { comFactsOf, renewFacts, markFacts, dropFactsFiles, factsPendingOf, factsMissing, cloneFacts, comFactsStats: stats, primeComFacts };
+  return { comFactsOf, factsRefOf, factsTextsOf, renewFacts, markFacts, dropFactsFiles, factsPendingOf, factsMissing, cloneFacts, comFactsStats: stats, primeComFacts, activeOf, activeFor, activeMissing, activeEnsure, activeRekey, storeActive };
 }

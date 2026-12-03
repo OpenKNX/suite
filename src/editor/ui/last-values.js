@@ -26,7 +26,8 @@ export function createLastValues({ api, lang }) {
       if (!prj) return false;
       const have = cache.get(prj);
       let r;
-      try { r = await api.projects.lastValues(prj, have ? have.rev : null, have ? have.epoch : null); } catch { return false; }
+      try { r = await api.projects.lastValues(prj, have ? have.rev : null, have ? have.epoch : null, true);
+ } catch { return false; }
       if (!r) return false;
       if (wish !== undefined && !flying && (r.selected ?? null) !== wish) send();
       if (have && r.rev === have.rev && r.epoch === have.epoch && !r.values) return false;

@@ -165,9 +165,12 @@
   --size-device-title-h: var(--size-bar-tool-h);
   --size-search-w: 192px;
   --size-search-w-help: calc(var(--size-search-w) + var(--size-field-btn-w));
+  --size-search-compact-w: 33px;
+  --size-search-min-w: 120px;
   --size-search-h: 24px;
   --size-conn-sel-min-w: 200px;
   --size-conn-sel-max-w: 300px;
+  --size-conn-sel-compact-w: 44px;
   --size-bar-inset: 4px;
   --size-devices-tile-inset: 10px;
   --size-devices-way-h: 20px;

@@ -11,6 +11,7 @@ export function bump21to22(text, ctx = {}) {
   if (schemaOfXml(text) !== 21) return { text, changed: false, report: emptyReport() };
   const report = emptyReport();
   let out = text;
+  let collapsed = false;
   if (ctx.kind === 'product' && /\bRFTxCapabilities="ReadyFast"/.test(text)) {
     const knx = child(parseXml(text), 'KNX');
     let n = 0;
@@ -18,10 +19,11 @@ export function bump21to22(text, ctx = {}) {
     if (n) {
       report.dropped.push({ element: 'Hardware2Program', attribute: 'RFTxCapabilities', count: n });
       report.notes.push({ code: 'rfTxReadyFastUnmapped', params: { count: n } });
-      out = writeXml(knx).replace(/(?<!\r)\n/g, '\r\n');
+      out = writeXml(knx, { crlf: true, collapse: true });
+      collapsed = true;
     }
   }
-  if (ctx.kind === 'product') out = collapseBlankElements(out);
+  if (ctx.kind === 'product' && !collapsed) out = collapseBlankElements(out);
   out = bumpNamespace(out, 22);
   if (ctx.options?.head) out = setToolHead(out, ctx.options.head);
   return { text: out, changed: true, report };

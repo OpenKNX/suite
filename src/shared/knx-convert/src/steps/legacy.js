@@ -27,7 +27,7 @@ export function rewriteProduct(text, ctx, { from, to, edit }) {
   edit(knx, rep);
   for (const [k, count] of dropped.entries()) { const [element, attribute] = k.split(SEP); report.dropped.push({ element, attribute, count }); }
   for (const [k, count] of renamed.entries()) { const [a, b] = k.split(SEP); report.notes.push({ code: 'elementRenamed', params: { from: a, to: b, count } }); }
-  return { text: writeXml(knx).replace(/(?<!\r)\n/g, '\r\n'), changed: true, report };
+  return { text: writeXml(knx, { crlf: true }), changed: true, report };
 }
 
 export function dropAttr(knx, rep, element, attr) {

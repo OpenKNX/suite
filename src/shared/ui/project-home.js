@@ -136,10 +136,10 @@ export function createProjectHome(host, props) {
   const current = () => p.projects.find((x) => x.id === p.selected) ?? null;
   function syncExport() {
     const cur = current();
-    exportBtn.disabled = !cur;
+    exportBtn.disabled = !cur || !!cur.upgrading;
     exportBtn.title = cur ? t('Projekt „{name}“ als ETS-Projektdatei (.knxproj) exportieren', { name: cur.name }) : t('Zuerst ein Projekt wählen');
     shareBtn.hidden = !p.onShare;
-    shareBtn.disabled = !cur;
+    shareBtn.disabled = !cur || !!cur.upgrading;
     shareBtn.title = cur ? t('Ausgewählte Geräte von „{name}“ ohne Projektdaten teilen (z. B. für den Support)', { name: cur.name }) : t('Zuerst ein Projekt wählen');
   }
 
@@ -151,10 +151,12 @@ export function createProjectHome(host, props) {
     menu = m;
   }
 
+  const UPGRADING_NOTE = N_('Das Schema des Projekts wird gerade angehoben – bitte warten.');
   const WRITE_ITEMS = new Set([N_('Umbenennen'), N_('Archivieren'), N_('Sperren'), N_('Passwort ändern …'), N_('Passwort entfernen …'), N_('Passwort festlegen …'), N_('Löschen')]);
   const projectMenu = (id, busy = false) => (rawItem) => {
     const why = { disabled: true, title: t('Das Projekt wird in einem anderen Fenster bearbeitet.') };
     const item = (icon, label, fn, tone = '', shortcut = '', opts = {}) => rawItem(icon, label, fn, tone, shortcut, busy && WRITE_ITEMS.has(label) ? { ...opts, ...why } : opts);
+    if (p.projects.find((x) => x.id === id)?.upgrading) { rawItem('folder-open-outline', N_('Öffnen'), () => {}, '', '', { disabled: true, title: t(UPGRADING_NOTE) }); return; }
     if (p.projects.find((x) => x.id === id)?.damaged) {
       if (p.onSnapshots) item('history', N_('Sicherungen …'), () => p.onSnapshots(id));
       item('delete-outline', N_('Löschen'), () => p.onDelete?.(id), 'danger', 'delete');
@@ -201,7 +203,7 @@ export function createProjectHome(host, props) {
 
   function tileImage(prj) {
     const box = el('div', 'tile-image is-placeholder', {}, el('span', 'tile-placeholder mdi mdi-home-city-outline'));
-    const src = prj.cover ? p.coverSrc?.(prj) : null;
+    const src = prj.cover && !prj.upgrading ? p.coverSrc?.(prj) : null;
     if (!src) return box;
     const img = el('img', 'tile-cover', { alt: '', draggable: 'false' });
     img.addEventListener('error', () => { img.remove(); box.classList.add('is-placeholder'); });
@@ -270,13 +272,14 @@ export function createProjectHome(host, props) {
   }
 
   function tile(prj) {
-    const cls = ['project-tile', prj.id === p.selected && 'is-selected', !prj.archived && isOpen(prj) && 'is-open', prj.archived && 'is-archived', prj.damaged && 'is-legacy'].filter(Boolean).join(' ');
+    const cls = ['project-tile', prj.id === p.selected && 'is-selected', !prj.archived && isOpen(prj) && 'is-open', prj.archived && 'is-archived', prj.damaged && 'is-legacy', prj.upgrading && 'is-upgrading'].filter(Boolean).join(' ');
     const node = el('div', cls, { role: 'option', tabindex: '0', 'data-id': prj.id, 'data-touch-label': singleLine(prj.name), 'aria-selected': String(prj.id === p.selected) },
       tileImage(prj),
       el('div', 'tile-info', {},
         el('div', 'tile-line', {}, el('span', 'tile-name', { 'data-full': singleLine(prj.name), 'data-cut': '' }, highlight(singleLine(prj.name))),
           prj.archived ? el('span', 'tile-archive mdi mdi-archive-outline', { title: t('Im Archiv – nur ansehen') }) : null,
           prj.damaged ? el('span', 'tile-lock mdi mdi-alert-outline', { title: t(DAMAGED_NOTE) }) : null,
+          prj.upgrading ? el('span', 'tile-lock mdi mdi-timer-sand', { title: t(UPGRADING_NOTE), 'aria-label': t(UPGRADING_NOTE) }) : null,
           prj.journalConflict ? el('span', 'tile-lock mdi mdi-alert-outline', { title: t(CONFLICT_NOTE, { file: prj.journalConflict }), 'aria-label': t(CONFLICT_NOTE, { file: prj.journalConflict }) }) : null,
           prj.encrypted ? el('span', `tile-lock mdi mdi-${prj.locked ? 'lock-outline' : 'lock-open-variant-outline'}`,
             { title: prj.locked ? t('Verschlüsselt – zum Öffnen ist das Projektpasswort nötig') : t('Verschlüsselt – geöffnet') }) : null,
@@ -284,17 +287,17 @@ export function createProjectHome(host, props) {
           el('span', 'tile-count', { title: t('{n} Gerät(e)', { n: String(prj.devices) }) }, deviceIconEl(), el('span', '', { text: String(prj.devices ?? 0) }))),
         tagBars(prj.tags),
         el('div', 'tile-dates', {},
-          prj.damaged ? el('div', 'tile-modified tile-legacy-note', { text: t(DAMAGED_NOTE) }) : prj.modified ? el('div', 'tile-modified', { text: t('Geändert: {date}', { date: fmtDate(prj.modified) }) }) : null,
+          prj.upgrading ? el('div', 'tile-modified tile-upgrading-note', { text: t('Wird angehoben …') }) : prj.damaged ? el('div', 'tile-modified tile-legacy-note', { text: t(DAMAGED_NOTE) }) : prj.modified ? el('div', 'tile-modified', { text: t('Geändert: {date}', { date: fmtDate(prj.modified) }) }) : null,
           prj.journalConflict ? el('div', 'tile-modified tile-legacy-note tile-journal-note', { text: t(CONFLICT_SHORT), title: t(CONFLICT_NOTE, { file: prj.journalConflict }) }) : null)));
     setTip(node, () => tileTip(prj), { label: prj.name, at: 'mouse' });
     wireTile(node, {
       select: () => select(prj.id), open: () => p.onOpen?.(prj.id), menu: (x, y) => {
         openMenu(x, y, projectMenu(prj.id));
-        if (!p.editBusy) return;
+        if (!p.editBusy || prj.upgrading) return;
         const mine = menu;
         Promise.resolve().then(() => p.editBusy(prj.id)).then((v) => !!v, () => false).then((busy) => { if (busy && menu === mine && mine.element?.isConnected) openMenu(x, y, projectMenu(prj.id, true)); });
       },
-      remove: () => p.onDelete?.(prj.id), rename: prj.archived ? undefined : () => p.onRename?.(prj.id),
+      remove: prj.upgrading ? undefined : () => p.onDelete?.(prj.id), rename: prj.archived || prj.upgrading ? undefined : () => p.onRename?.(prj.id),
     });
     return node;
   }

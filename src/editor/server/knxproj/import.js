@@ -8,12 +8,12 @@ import { readProductData, forApps, entryHead } from './products.js';
 import { StoreError } from '../store/projects.js';
 import { unreadableError } from '../store/read-safe.js';
 import { mapStable } from '../store/projects/derive.js';
-import { comEntries } from '../store/projects/com-facts.js';
+import { activeEntries, comEntries } from '../store/projects/com-facts.js';
 import { readKnxprod, localize, appLang } from '../../../shared/core/knxprod.js';
 import { readMeta, metaFields } from '../../../shared/core/meta.js';
 import { initialValues } from '../../../shared/core/logic.js';
 import { etsDeviceLabel } from '../../../shared/core/knxproj-import.js';
-import { importDeviceValues, importDeviceLinks, paramLabel } from '../../../shared/core/knxproj-values.js';
+import { importDeviceValues, importDeviceLinks, paramLabel, repairColorParameters } from '../../../shared/core/knxproj-values.js';
 import { deviceModelOf } from '../../../shared/core/knxproj-device-model.js';
 import { createInstanceCache } from '../../../shared/core/instances.js';
 import { N_ } from '../../../shared/core/i18n.js';
@@ -23,6 +23,7 @@ import { effectiveCharset, charsetLabel } from '../../../shared/core/charset.js'
 import { projectEtsApps } from '../../../shared/core/etsapp.js';
 import { nodeCodec } from './codec.js';
 import { retitleXmlBytes } from './retitle.js';
+import { colorBytesMatch, colorCandidatesByDevice, repairColorBytesByDevice } from './color-repair.js';
 import { dropHistoryEntries } from '../../core/knxproj-history.js';
 import { checkProductData, hasProjectSignature } from '../../../shared/core/product-check.js';
 import { checkModuleInstances } from '../../core/module-instances.js';
@@ -101,7 +102,7 @@ async function raiseImported(projects, result, report, { t, log }) {
   if (to === null || from === ETS5_SCHEMA || from === ETS6_SCHEMA || !result?.id) return result;
   try {
     await projects.upgradeSchema(result.id, { to, t, checkpoint: false });
-    report.infos.push({ code: 'schemaRaised', text: N_('Das Projekt wurde beim Import von Schema {from} auf {to} angehoben. Das Anheben bildet die Umwandlung der ETS nach; dass das Projekt in jedem Punkt identisch arbeitet, ist nicht garantiert. Mit einer ETS (auch Demo) angehoben ist vorzuziehen.'), params: { from, to } });
+    report.infos.push({ code: 'schemaRaised', text: N_('Das Projekt wurde beim Import von Schema {from} auf {to} angehoben. Das Anheben bildet die Umwandlung der ETS nach; dass das Projekt in jedem Punkt identisch arbeitet, ist nicht garantiert. Mit einer lizenzierten ETS angehoben ist vorzuziehen.'), params: { from, to } });
     return await projects.getProject(result.id);
   } catch (e) {
     log(`Anheben beim Import nicht möglich: ${e?.message ?? e}`);
@@ -187,6 +188,15 @@ async function prepareFrom({ projects, buffer: given, source, upload, password, 
     for (const x of s.devices) if (x.device.appId) (byApp.get(x.device.appId) ?? byApp.set(x.device.appId, []).get(x.device.appId)).push(x);
     const linksById = {};
     const primed = [];
+    const colorPlan = new Map();
+    let colorBytes = null;
+    const colorBytesOf = () => {
+      if (!colorBytes) {
+        colorBytes = new Map();
+        for (const name of etsProject.files) if (/^\d+\.xml$/.test(name)) for (const [id, list] of colorCandidatesByDevice(etsProject.read(name))) colorBytes.set(id, [...(colorBytes.get(id) ?? []), ...list]);
+      }
+      return colorBytes;
+    };
     const factItems = [];
     const totals = { parameterValues: 0, matchedValues: 0, appliedValues: 0, storedValues: 0, unknownValues: 0, unknownValueDevices: 0, comObjects: 0, linkedComs: 0, links: 0, overrides: 0 };
     const added = new Date().toISOString();
@@ -244,7 +254,20 @@ async function prepareFrom({ projects, buffer: given, source, upload, password, 
       const stamp = (() => { try { const st = fs.statSync(file); return `${st.size}/${st.mtimeMs}`; } catch { return null; } })();
       parsed = null;
       for (const { device, ets } of devs) {
-        const dm = deviceModelOf(m, ets, cacheM);
+        let dm = deviceModelOf(m, ets, cacheM);
+        const trial = (ets.parameters ?? []).map((p) => ({ ...p }));
+        let colorFixed = repairColorParameters(dm, trial);
+        if (colorFixed.length) {
+          const before = (ets.parameters ?? []).filter((p, i) => p.value !== trial[i].value).map((p) => ({ refId: p.refId, value: p.value }));
+          if (colorBytesMatch(colorBytesOf().get(ets.id), before)) {
+            (ets.parameters ?? []).forEach((p, i) => { p.value = trial[i].value; });
+            colorPlan.set(ets.id, colorFixed);
+            dm = deviceModelOf(m, ets, cacheM);
+          } else {
+            warn('colorValuesKept', N_('Gerät „{device}“: Farbwerte in einer Schreibweise, die die ETS beim Speichern ablehnt, konnten nicht sicher ins Format der ETS gebracht werden und bleiben unverändert.'), { device: etsDeviceLabel(ets, device.name || device.product?.text || '') });
+            colorFixed = [];
+          }
+        }
         const defaults = initialValues(dm);
         const { charset } = effectiveCharset(dm, { project: { charset: s.charset } });
         const label = etsDeviceLabel(ets, device.name || device.product?.text || '');
@@ -256,8 +279,11 @@ async function prepareFrom({ projects, buffer: given, source, upload, password, 
         if (stamp && firstPlan.kind !== 'copy') {
           stage.aside(`p-${device.id}`, JSON.stringify({ values: v.values, links: l.links, v, l }));
           primed.push({ id: device.id, stamp });
-          if (withFacts) {
-            stage.aside(`f-${device.id}`, JSON.stringify({ id: device.id, pid: b.pid, appId, lang: 'de-DE', values: v.values, coms: comEntries(mf === m ? dm : deviceModelOf(mf, ets, cacheF), v.values, appId, Object.keys(l.links), mf === m ? fullOf() : undefined) }));
+          let active;
+          try { const pm = m?.template ? cacheM.get(m, v.values) : dm; active = activeEntries(pm, v.values, pm === dm ? defaults : undefined); } catch { active = undefined; }
+          if (withFacts || active) {
+            stage.aside(`f-${device.id}`, JSON.stringify({ id: device.id, pid: b.pid, appId, lang: 'de-DE', values: v.values, ...(active && { active }),
+              ...(withFacts && { coms: comEntries(mf === m ? dm : deviceModelOf(mf, ets, cacheF), v.values, appId, Object.keys(l.links), mf === m ? fullOf() : undefined) }) }));
             factItems.push({ id: device.id });
           }
         }
@@ -282,6 +308,12 @@ async function prepareFrom({ projects, buffer: given, source, upload, password, 
             ? N_('Gerät „{device}“: 1 Kommunikationsobjekt fehlt in der Applikation – seine Verknüpfungen bleiben unverändert aufbewahrt.')
             : N_('Gerät „{device}“: {count} Kommunikationsobjekte fehlen in der Applikation – ihre Verknüpfungen bleiben unverändert aufbewahrt.'),
           { device: label, count: l.stats.unknownCom });
+        }
+        if (colorFixed.length) {
+          infos.push({ code: 'colorValuesRepaired', text: colorFixed.length === 1
+            ? N_('Gerät „{device}“: 1 Farbwert in einer Schreibweise, die die ETS beim Speichern ablehnt, wurde ins Format der ETS gebracht („RRGGBB“).')
+            : N_('Gerät „{device}“: {count} Farbwerte in einer Schreibweise, die die ETS beim Speichern ablehnt, wurden ins Format der ETS gebracht („RRGGBB“).'),
+          params: { device: label, count: colorFixed.length } });
         }
         const mc = checkModuleInstances(dm, ets);
         if (mc.repacked.length) {
@@ -336,6 +368,7 @@ async function prepareFrom({ projects, buffer: given, source, upload, password, 
     for (const name of etsProject.files) {
       let data = etsProject.read(name);
       if (name === 'project.xml') data = dropHistoryEntriesBytes(data);
+      else if (/^\d+\.xml$/.test(name)) data = repairColorBytesByDevice(data, colorPlan).bytes;
       const ok = writeFile(stage, 'project', name, data);
       if (!ok) warn('unsafeName', N_('Eintrag „{entry}“ hat einen ungültigen Namen – nicht übernommen.'), { entry: name });
       manifest.push({ name, in: ok ? 'project' : null, of: etsProject.id, ...(ok && { sha256: sha256Of(data) }), ...(isCp437Name(etsProject.entry(name)) && { cp437: true }) });
@@ -390,7 +423,7 @@ async function prepareFrom({ projects, buffer: given, source, upload, password, 
       const fromId = model.projectId ?? etsProject.id;
       for (const name of etsProject.files) {
         if (name !== 'project.xml' && !/^\d+\.xml$/.test(name)) continue;
-        const bytes = retitleXmlBytes(name === 'project.xml' ? dropHistoryEntriesBytes(etsProject.read(name)) : etsProject.read(name), { from: fromId, to: copy.etsProjectId, name: copy.name, guid: copy.guid, at: now });
+        const bytes = retitleXmlBytes(name === 'project.xml' ? dropHistoryEntriesBytes(etsProject.read(name)) : repairColorBytesByDevice(etsProject.read(name), colorPlan).bytes, { from: fromId, to: copy.etsProjectId, name: copy.name, guid: copy.guid, at: now });
         stage.writeRaw(`project/${name}`, bytes);
         const rec = manifest.find((m) => m.in === 'project' && m.of && m.name === name);
         if (rec) rec.sha256 = crypto.createHash('sha256').update(bytes).digest('hex');

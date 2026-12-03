@@ -21,6 +21,8 @@ export function setTip(el, contentFn, { label, at } = {}) {
   }
 }
 
+export const requestTip = (el) => el.dispatchEvent(new CustomEvent('tooltip-request', { bubbles: true }));
+
 export const tipContentOf = (el) => (typeof el?.tooltipContent === 'function' ? el.tooltipContent : null);
 
 const mk = (doc, tag, cls, text) => {
@@ -106,6 +108,7 @@ export function createTooltips({ doc = document, delay = 500 } = {}) {
   let prevDescribed = null;
   let dead = false;
   let pt = null;
+  let sticky = false;
   let viaMouse = false;
   let raf = 0;
 
@@ -206,10 +209,11 @@ export function createTooltips({ doc = document, delay = 500 } = {}) {
     current = null;
   }
 
-  function enter(el, byMouse = false) {
-    if (dead || el === current) return;
+  function enter(el, byMouse = false, slow = false) {
+    if (dead || (el === current && !slow)) return;
     viaMouse = byMouse;
-    const wasOpen = Boolean(tip) || Date.now() - lastClosed < QUICK_MS;
+    sticky = slow;
+    const wasOpen = !slow && (Boolean(tip) || Date.now() - lastClosed < QUICK_MS);
     hide();
     current = el;
     stash(el);
@@ -228,15 +232,20 @@ export function createTooltips({ doc = document, delay = 500 } = {}) {
     if (touch) return;
     if (e.clientX !== undefined) pt = { x: e.clientX, y: e.clientY };
     const el = targetOf(e.target);
-    if (el) enter(el, true); else hide();
+    if (el) enter(el, true); else if (!(sticky && current)) hide();
   });
-  on(doc, 'mouseout', (e) => { if (!e.relatedTarget || !targetOf(e.relatedTarget)) hide(); });
+  on(doc, 'mouseout', (e) => { if ((!e.relatedTarget || !targetOf(e.relatedTarget)) && !(sticky && current)) hide(); });
   on(doc, 'focusin', (e) => {
     if (touch || !isEl(e.target)) return;
     let visible = true;
     try { visible = e.target.matches(':focus-visible'); } catch { }
     const el = visible ? targetOf(e.target) : null;
     if (el) enter(el);
+  });
+  on(doc, 'tooltip-request', (e) => {
+    const el = targetOf(e.target);
+    if (touch || !el || !el.matches(':focus-within')) return;
+    enter(el, false, true);
   });
   on(doc, 'focusout', () => hide());
   on(doc, 'pointerdown', () => hide(), true);

@@ -50,6 +50,8 @@ export function isOpenKey(e) {
 
 export const isContextClick = (e) => e.button === 2 || (isMac() && !!e.ctrlKey && !e.metaKey);
 
+export const tabMoveKey = (e) => (mod(e) && e.shiftKey ? ({ ArrowLeft: -1, ArrowRight: 1 })[e.key] ?? 0 : 0);
+
 export const isSelectAll = (e) => mod(e) && !e.shiftKey && key(e) === 'a';
 export const isFind = (e) => mod(e) && !e.shiftKey && key(e) === 'f';
 

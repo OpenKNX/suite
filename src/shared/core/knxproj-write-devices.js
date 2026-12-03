@@ -5,9 +5,9 @@ import { N_ } from './i18n.js';
 import { importDeviceValues, importDeviceLinks } from './knxproj-values.js';
 import { writeBackbone, writeIpConfig, writeSecurity, writeRetransmitter, writeFastAckSlots, writePasswords, writeTunnels } from './knxproj-write-device-xml.js';
 import { serialBase64, writeComment, tunnelAttrs, sameValues, sameLinks, etsTime, sameTime } from './knxproj-write-helpers.js';
-import { writeAllLinks, mergeLinks, mergeComSettings, syncDerivedComTexts } from './knxproj-write-links.js';
+import { writeAllLinks, mergeLinks, mergeComSettings, syncDerivedComTexts, setFreshComTexts, dropBareComInstances } from './knxproj-write-links.js';
 import { setOrdered, STATUS, SETTABLE_LOADED } from './knxproj-write-maps.js';
-import { writeAllValues, repairColorValues, writeAllModules, mergeValues, mergeModules, writeGroupObjectTree } from './knxproj-write-values.js';
+import { writeAllValues, writeAllModules, mergeValues, mergeModules, writeGroupObjectTree } from './knxproj-write-values.js';
 import { DEVICE_COMMENT_ATTRS, LOADED_FLAGS, loadedAttrOn } from './project-info.js';
 import { lineOf, deviceSegment } from './topology.js';
 import { el } from './xml-write.js';
@@ -121,7 +121,6 @@ export function writeDevices(ctx, { topoEl, holderOf, inLine }) {
       if (writeAllValues(ctx, dev, dEl, stored)) changed = true;
       if (writeAllModules(ctx, dev, dEl, stored)) changed = true;
     } else if (dev.appId) {
-      if (repairColorValues(ctx, dev, dEl)) changed = true;
       let base = B.valuesOf?.(dev.ets.id);
       const etsDev = B.etsDevices?.get(dev.ets.id);
       if (!base && etsDev) {
@@ -159,7 +158,15 @@ export function writeDevices(ctx, { topoEl, holderOf, inLine }) {
         if (r.comm) delete dEl.attrs.CommunicationPartLoaded;
       }
     }
-    if (changed && dev.appId) syncDerivedComTexts(ctx, dev, dEl, { fresh: created || appChanged });
+    const textsKept = !created && !appChanged && !treeDirty;
+    if (changed && dev.appId) {
+      if (!textsKept) syncDerivedComTexts(ctx, dev, dEl, { fresh: created || appChanged });
+      else {
+        const fresh = ets5 ? kids(child(dEl, 'ComObjectInstanceRefs') ?? { children: [] }, 'ComObjectInstanceRef').filter((c) => ctx.createdComs?.has(c)) : [];
+        if (fresh.length && !setFreshComTexts(ctx, dev, dEl, fresh)) syncDerivedComTexts(ctx, dev, dEl, { only: new Set(fresh) });
+        dropBareComInstances(ctx, dEl);
+      }
+    }
     if (dev.loaded && typeof dev.loaded === 'object') {
       for (const f of LOADED_FLAGS) {
         const on = !!dev.loaded[f.key];

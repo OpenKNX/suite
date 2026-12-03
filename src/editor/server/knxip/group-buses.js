@@ -1,4 +1,4 @@
-export function createToolsBusPool({ bus, toolBus, create, diagGroup = () => null, defaultGroup, idleMs = 30000, now = () => Date.now() }) {
+export function createToolsBusPool({ toolBus, create, diagGroup = () => null, defaultGroup, idleMs = 30000, now = () => Date.now() }) {
   const extra = new Map();
   function sweep() {
     for (const [g, e] of [...extra]) {
@@ -9,7 +9,6 @@ export function createToolsBusPool({ bus, toolBus, create, diagGroup = () => nul
     sweep();
     const k = key ?? toolBus.key(undefined, { forIa });
     const wanted = k?.startsWith('routing:') ? (forIa?.group ?? diagGroup() ?? defaultGroup) : null;
-    if (bus.key() === k && (!wanted || bus.routingGroup() === wanted)) return bus;
     if (!wanted || toolBus.jobs() === 0 || toolBus.routingGroup() === wanted) return toolBus;
     let e = extra.get(wanted);
     if (!e) { e = { bus: create(wanted), used: now() }; extra.set(wanted, e); }

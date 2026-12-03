@@ -75,7 +75,9 @@ export function createProjectDeviceAreas(sh) {
     const catalog = $('#catalog');
     const device = $('#device');
     if (P.homeHost) P.homeHost.hidden = ctx.view !== 'projects';
+    const wasHidden = !!P.winHost?.hidden;
     if (P.winHost) P.winHost.hidden = !inPrj;
+    if (inPrj && wasHidden) for (const pane of [P.win?.upper, P.win?.lower]) pane?.extShown?.();
     P.bar?.update({ hidden: !inPrj });
     $('#toolbar-context').hidden = inPrj;
     document.querySelector('.shell-toolbar .tool-sep').hidden = inPrj;

@@ -2,7 +2,7 @@ import { initialValues } from '../../shared/core/logic.js';
 import { computeMemory } from '../../shared/core/memory.js';
 import { withPropertySegments } from '../../shared/core/memory-export.js';
 import { hardwareTypeOfImage } from '../../shared/core/hardware-type.js';
-import { buildTablesOfDevice, gaNumberMap, groupObjectsOfDevice, linksOfDevice } from './device-tables.js';
+import { buildTablesOfDevice, gaNumberMap, groupObjectsOfDevice, linksOfDevice, memoVisible, resolveVisible } from './device-tables.js';
 import { walkSteps } from '../../shared/core/load-steps.js';
 import { resolveProcedure, isOpenKnxApplication } from './load-procedure.js';
 import { resolvePartial } from './partial-procedure.js';
@@ -79,12 +79,12 @@ export function partialSub(loaded = {}) {
   return { sub: null, fallback: null };
 }
 
-export function koTableStale({ model, device, tree, values, mask, loadedImage = null, built = null } = {}) {
+export function koTableStale({ model, device, tree, values, mask, loadedImage = null, built = null, visible } = {}) {
   const blocks = (loadedImage?.blocks ?? []).filter((b) => b?.obj === 3 && b.space !== 'mem' && b.data?.length > 0);
   if (!blocks.length || !loadedImage?.checkSums?.some((x) => x.obj === 3 && x.entries?.length > 0)) return null;
   let bytes = null;
   let tables = null;
-  try { tables = buildTablesOfDevice({ model, device, tree, values, mask }); bytes = tables?.groupObject?.bytes ?? null; } catch { return null; }
+  try { tables = buildTablesOfDevice({ model, device, tree, values, mask, visible }); bytes = tables?.groupObject?.bytes ?? null; } catch { return null; }
   if (built) built.tables = tables;
   if (!bytes) return null;
   const stand = new Int16Array(bytes.length).fill(-1);
@@ -231,7 +231,8 @@ export function tablePolicy({ openKnx = false, allDevices = false } = {}) {
   return { skipUnchanged: on ? [1, 2] : [], delta: on ? [1, 2] : [] };
 }
 
-export function planDeviceProgram({ kind, model, device, tree, values, loaded = {}, charset, master, filterProject = null, ipMulticast = null, loadedImage: loadedImageIn = null, preferPartial = false, secureState = null, rfRoute = null, tablesAllDevices = false } = {}) {
+export function planDeviceProgram({ kind, model, device, tree, values, loaded = {}, charset, master, filterProject = null, ipMulticast = null, loadedImage: loadedImageIn = null, preferPartial = false, secureState = null, rfRoute = null, tablesAllDevices = false, visible: visibleIn = null } = {}) {
+  const visible = typeof visibleIn === 'function' ? visibleIn : memoVisible(() => resolveVisible(visibleIn, model, values));
   if (!['full', 'partial', 'unloadApp'].includes(kind)) throw new ProgramError('badKind', { kind });
   if (!model) throw new ProgramError('noApplication');
   const product = device?.productText ?? null;
@@ -310,7 +311,7 @@ export function planDeviceProgram({ kind, model, device, tree, values, loaded = 
   const rfCfg = kind === 'partial' && rf?.rf === true && RF_CFG_MASKS.includes(mask) && loaded?.application === true && loaded?.config !== true;
   if (kind === 'partial') {
     const p = partialSub(loaded);
-    if (p.sub === 'par' && koTableStale({ model, device, tree, values, mask, loadedImage, built: koBuilt }) === true) { p.sub = 'par,grp'; koStale = true; }
+    if (p.sub === 'par' && koTableStale({ model, device, tree, values, mask, loadedImage, built: koBuilt, visible }) === true) { p.sub = 'par,grp'; koStale = true; }
     if (p.sub === null && !cfg && !rfCfg) return { ...base, upToDate: true, sub: null, fallback: null, steps: [], image: null, tables: null, parts: [], flags: { set: [], clear: [] } };
     if (p.sub === null) cfgOnly = true;
     else { want = p.sub; fallback = p.fallback; }
@@ -368,12 +369,12 @@ export function planDeviceProgram({ kind, model, device, tree, values, loaded = 
     let failed = false;
     try {
       const inlineCrc = hasInlineCrc(r.config?.features, r.steps);
-      tables = koBuilt.tables && !inlineCrc ? koBuilt.tables : buildTablesOfDevice({ model, device, tree, values, mask, inlineCrc });
+      tables = koBuilt.tables && !inlineCrc ? koBuilt.tables : buildTablesOfDevice({ model, device, tree, values, mask, inlineCrc, visible });
     } catch (e) {
       if (!(e?.code && e.name === 'TableBuildError')) throw e;
       failed = true;
       let linked = 0;
-      try { linked = linksOfDevice({ device, model, values, gaNumbers: gaNumberMap(tree) }).links.length; } catch { linked = 0; }
+      try { linked = linksOfDevice({ device, model, values, gaNumbers: gaNumberMap(tree), visible }).links.length; } catch { linked = 0; }
       if (stepsLoadTables(r.steps)) throw new ProgramError('tables', { reason: e.code, ...e.params });
       if (linked > 0 && (model.loadStyle ?? 'DefaultProcedure') === 'DefaultProcedure') throw new ProgramError('tables', { reason: e.code, ...e.params });
       if (linked > 0) tableIssues.push({ code: 'tablesNotLoaded', reason: e.code, links: linked });
@@ -460,7 +461,7 @@ export function planDeviceProgram({ kind, model, device, tree, values, loaded = 
       const tsapOf = new Map(tables.gas.map((g, i) => [g, i + 1]));
       const gaNumbers = gaNumberMap(tree);
       return {
-        p76: rfTxInfoHex(rfTxInfoEntries({ project: filterProject, device, gaNumbers, tsapOf, sendKeys: new Set(groupObjectsOfDevice({ device, model, values }).filter((o) => o.flags?.t).map((o) => o.com)), viaCoupler: !!rf.coupler, rxOf, txOf })),
+        p76: rfTxInfoHex(rfTxInfoEntries({ project: filterProject, device, gaNumbers, tsapOf, sendKeys: new Set(groupObjectsOfDevice({ device, model, values, visible }).filter((o) => o.flags?.t).map((o) => o.com)), viaCoupler: !!rf.coupler, rxOf, txOf })),
         p77: rfRxInfoHex(rfRxInfoEntries({ device: { ...(filterProject.devices ?? []).find((d) => d.id === device?.id), ...device }, gaNumbers, tsapOf })),
       };
     }

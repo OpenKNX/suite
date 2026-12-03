@@ -312,7 +312,14 @@ export function createProjectPropsTabs(sh) {
     return sh.advancedAttachment?.(d) ? d : null;
   }
   const rootTabs = () => { const panel = rootSelected(); return panel ? (panel === 'buildings' ? [TAB_INFO()] : []) : null; };
-  const projectPropsTabs = () => (attachmentPane() ? sh.advancedAttachmentTabs() : tunnelTarget() ? [TAB_SETTINGS(), TAB_COMMENT(), TAB_INFO()] : rootTabs() ?? withIp(projectPropsTabsBase()));
+  function extPropsView() {
+    const cur = P.data.get(P.active);
+    if (!cur?.project || ctx.view !== 'project') return null;
+    const pane = act(cur) === cur ? P.win?.upper : P.win?.lower;
+    const inst = pane?.extInstance?.() ?? null;
+    return typeof inst?.props === 'function' ? inst : null;
+  }
+  const projectPropsTabs = () => (extPropsView() ? null : attachmentPane() ? sh.advancedAttachmentTabs() : tunnelTarget() ? [TAB_SETTINGS(), TAB_COMMENT(), TAB_INFO()] : rootTabs() ?? withIp(projectPropsTabsBase()));
   function projectPropsTabsBase() {
     if (RO) {
       const d = P.data.get(P.active);
@@ -630,5 +637,5 @@ export function createProjectPropsTabs(sh) {
     return el('div', 'details project-adv-info', {}, dsec(t('Projekt'), [[t('Geräte'), String(p.devices.length)], [t('Erstellt'), fmtDate(p.projectStart || p.created)], [t('Kennung'), p.id], [t('Schema'), schemaLine(p)]]));
   }
 
-  return { projectTodos, todoApiOf, todoUndoApi, projectPropsTabs, head, optionLabel, options, projectProps, projectSettings, projectSettingsGroups, projectSettingsInfo };
+  return { projectTodos, todoApiOf, todoUndoApi, projectPropsTabs, extPropsView, head, optionLabel, options, projectProps, projectSettings, projectSettingsGroups, projectSettingsInfo };
 }

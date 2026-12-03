@@ -1,5 +1,6 @@
 import { el } from '../../shared/ui/dom.js';
 import { t } from '../../shared/ui/i18n.js';
+import { N_ } from '../../shared/core/i18n.js';
 import { createToolMenu } from '../../shared/ui/tool-menu.js';
 import { connectionOptions, secureRow, MANUAL_OFF_ICON, LIVE_POLL_MS, createLivePoll } from '../../shared/ui/connection-select.js';
 
@@ -7,17 +8,41 @@ const AUTOMATIC = '__auto';
 const AUTOMATIC_ICON = 'auto-fix';
 const MANAGE = '__manage';
 const plainKey = (k) => String(k).replace(/^(tunnel|routing):/, '');
+const TIPS = {
+  monitor: {
+    autoUnreach: N_('Schnittstelle dieses Monitors: Automatisch ({name}) – zurzeit nicht erreichbar. Sie bleibt; erst nach längerer Zeit ohne Antwort nimmt die Automatik eine andere.'),
+    auto: N_('Schnittstelle dieses Monitors: Automatisch ({name})'),
+    autoNone: N_('Schnittstelle dieses Monitors: Automatisch – noch keine Verbindung gefunden'),
+    unreach: N_('Schnittstelle dieses Monitors: {name} – zurzeit nicht erreichbar. Die Wahl bleibt; erst nach längerer Zeit ohne Antwort gilt Automatisch.'),
+    fallback: N_('Schnittstelle dieses Monitors: {name} – nicht verfügbar, es gilt Automatisch ({active})'),
+    fallbackNone: N_('Schnittstelle dieses Monitors: {name} – nicht verfügbar, und Automatisch findet keine Verbindung'),
+    chosen: N_('Schnittstelle dieses Monitors: {name}'),
+  },
+  tool: {
+    autoUnreach: N_('Schnittstelle dieses Bereichs: Automatisch ({name}) – zurzeit nicht erreichbar. Sie bleibt; erst nach längerer Zeit ohne Antwort nimmt die Automatik eine andere.'),
+    auto: N_('Schnittstelle dieses Bereichs: Automatisch ({name})'),
+    autoNone: N_('Schnittstelle dieses Bereichs: Automatisch – noch keine Verbindung gefunden'),
+    unreach: N_('Schnittstelle dieses Bereichs: {name} – zurzeit nicht erreichbar. Die Wahl bleibt; erst nach längerer Zeit ohne Antwort gilt Automatisch.'),
+    fallback: N_('Schnittstelle dieses Bereichs: {name} – nicht verfügbar, es gilt Automatisch ({active})'),
+    fallbackNone: N_('Schnittstelle dieses Bereichs: {name} – nicht verfügbar, und Automatisch findet keine Verbindung'),
+    chosen: N_('Schnittstelle dieses Bereichs: {name}'),
+  },
+};
 
-export function createMonitorConnectionSelect(host, { mode = 'group', getState, setConnection, onManage = null, onError = null, pollMs = 3000, livePollMs = LIVE_POLL_MS, shown = () => true } = {}) {
+export function createMonitorConnectionSelect(host, { mode = 'group', id = mode, getState, setConnection, onManage = null, onError = null, pollMs = 3000, livePollMs = LIVE_POLL_MS, shown = () => true } = {}) {
   let alive = true;
+  let locked = false;
   let state = { chosen: null, active: null, bound: null, auto: false, unreachable: false, options: [], links: {}, busmonitorKey: null };
   const names = new Map();
   const bus = mode === 'busmon';
+  const tips = TIPS[mode === 'linescan' || mode === 'device' ? 'tool' : 'monitor'];
   const menu = createToolMenu();
   const icon = el('span', 'mdi conn-ic', { 'aria-hidden': 'true' });
   const label = el('span', 'ui-sel-text');
   const button = el('div', 'ui-sel tool-select conn-sel monitor-conn-sel', { role: 'combobox', tabindex: '0', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': t('Schnittstelle') },
     el('span', 'ui-sel-body', {}, icon, label));
+  button.dataset.mode = mode;
+  if (id !== mode) button.dataset.instance = id;
   host.replaceChildren(button);
 
   const nameOf = (key) => state.options.find((o) => o.key === key)?.name ?? (key ? names.get(key) ?? plainKey(key) : '');
@@ -62,21 +87,25 @@ export function createMonitorConnectionSelect(host, { mode = 'group', getState, 
     const effective = state.active ? nameOf(state.active) : '';
     const plainName = automatic ? '' : (state.options.find((o) => o.key === state.chosen)?.name ?? plainKey(state.chosen));
     const stText = { on: t('verbunden'), busy: t('verbunden – in Benutzung'), idle: t('nicht verbunden'), err: t('gestört') }[st];
-    const base = automatic && effective && state.unreachable ? t('Schnittstelle dieses Monitors: Automatisch ({name}) – zurzeit nicht erreichbar. Sie bleibt; erst nach längerer Zeit ohne Antwort nimmt die Automatik eine andere.', { name: effective })
-      : automatic ? (effective ? t('Schnittstelle dieses Monitors: Automatisch ({name})', { name: effective }) : t('Schnittstelle dieses Monitors: Automatisch – noch keine Verbindung gefunden'))
-      : unreach ? t('Schnittstelle dieses Monitors: {name} – zurzeit nicht erreichbar. Die Wahl bleibt; erst nach längerer Zeit ohne Antwort gilt Automatisch.', { name: nameOf(state.chosen) })
+    const base = automatic && effective && state.unreachable ? t(tips.autoUnreach, { name: effective })
+      : automatic ? (effective ? t(tips.auto, { name: effective }) : t(tips.autoNone))
+      : unreach ? t(tips.unreach, { name: nameOf(state.chosen) })
       : state.auto ? (effective
-        ? t('Schnittstelle dieses Monitors: {name} – nicht verfügbar, es gilt Automatisch ({active})', { name: plainName, active: effective })
-        : t('Schnittstelle dieses Monitors: {name} – nicht verfügbar, und Automatisch findet keine Verbindung', { name: plainName }))
-        : t('Schnittstelle dieses Monitors: {name}', { name: shownName });
-    button.title = stText ? `${base} – ${stText}` : base;
+        ? t(tips.fallback, { name: plainName, active: effective })
+        : t(tips.fallbackNone, { name: plainName }))
+        : t(tips.chosen, { name: shownName });
+    const info = stText ? `${base} – ${stText}` : base;
+    button.title = locked ? `${t('Zum Ändern den Monitor anhalten')}
+${info}` : info;
+    button.classList.toggle('is-disabled', locked);
+    if (locked) { button.setAttribute('aria-disabled', 'true'); button.removeAttribute('tabindex'); } else { button.removeAttribute('aria-disabled'); button.tabIndex = 0; }
   }
 
   async function refresh() {
     if (!alive || !shown()) return;
     try {
       const s = await getState();
-      const m = s?.monitors?.[mode];
+      const m = s?.monitors?.[id];
       if (!alive || !m) return;
       const options = connectionOptions(s?.result, { multicast: s?.multicast });
       for (const o of options) if (!o.own || !names.has(o.key)) names.set(o.key, o.name);
@@ -110,7 +139,7 @@ export function createMonitorConnectionSelect(host, { mode = 'group', getState, 
   }
 
   function openMenu(focus) {
-    if (!alive) return;
+    if (!alive || locked) return;
     if (menu.isOpen(button)) { menu.close(); return; }
     const items = menuItems();
     shownItems = JSON.stringify(items);
@@ -122,13 +151,15 @@ export function createMonitorConnectionSelect(host, { mode = 'group', getState, 
   }
   button.addEventListener('click', (e) => openMenu(e.detail === 0));
   button.addEventListener('keydown', (e) => {
-    if (['Enter', ' ', 'ArrowDown', 'ArrowUp', 'F4'].includes(e.key)) { e.preventDefault(); if (!menu.isOpen(button)) openMenu(true); }
+    if (!locked && ['Enter', ' ', 'ArrowDown', 'ArrowUp', 'F4'].includes(e.key)) { e.preventDefault(); if (!menu.isOpen(button)) openMenu(true); }
   });
   apply();
   poll.start();
 
   return {
     button, menu, refresh,
+    setLocked(on) { if (!alive || locked === !!on) return; locked = !!on; if (locked) menu.close(); apply(); },
+    isLocked: () => locked,
     destroy() {
       if (!alive) return;
       alive = false;

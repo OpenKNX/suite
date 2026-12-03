@@ -1,7 +1,7 @@
 import { parseXml, child, writeXml, decode } from '../xml.js';
 import { schemaOfXml, ETS6_HEAD } from '../schema.js';
 import { setRoot, emptyReport, recomputeProductHashes, recomputeHardware2ProgramHashes } from './step20to21.js';
-import { collapseBlankElements } from './bump21to22.js';
+import { streamRewrite, StreamUnsupported, WINDOW } from '../stream.js';
 
 const FROM = 14;
 const TO = 20;
@@ -126,7 +126,7 @@ function chainTabsToSpace(text) {
   return text.replace(TAG_ANY, (tag) => (tag.includes('&#x9;') ? tag.replace(/&#x9;/g, ' ') : tag));
 }
 
-function product(text, ctx = {}) {
+function productTree(text, ctx = {}) {
   if (schemaOfXml(text) !== FROM) return unchanged(text);
   const knx = child(parseXml(ctx.originSchema < FROM ? chainTabsToSpace(text) : text, { normalizeAttrSpace: true }), 'KNX');
   const index = ctx.baggageIndex ?? collectBaggageIndex([text]);
@@ -179,7 +179,89 @@ function product(text, ctx = {}) {
   if (hashComputed) report.notes.push({ code: 'productHashComputed', params: { count: hashComputed } });
   if (h2pComputed) report.notes.push({ code: 'hardware2ProgramHashComputed', params: { count: h2pComputed } });
   if (h2pSkipped) report.notes.push({ code: 'hardware2ProgramHashSkipped', params: { count: h2pSkipped } });
-  return { text: collapseBlankElements(writeXml(knx).replace(/(?<!\r)\n/g, '\r\n')), changed: true, report };
+  return { text: writeXml(knx, { crlf: true, collapse: true }), changed: true, report };
 }
 
-export const step14to20 = { id: 'step14to20', from: FROM, to: TO, project, product };
+const NOT_APPLICATION_ONLY = new Set(['Hardware', 'Catalog', 'Product']);
+function productStream(text, ctx, opts = {}) {
+  const isText = typeof text === 'string';
+  if (isText && ctx.originSchema < FROM && text.includes('&#x9;') && CATALOG_OR_HARDWARE.test(text)) return null;
+  if (!isText && (!ctx.baggageIndex || ctx.appsPresent === undefined)) throw new StreamUnsupported('Bytes ohne Verzeichnis der Baggage');
+  const index = ctx.baggageIndex ?? collectBaggageIndex([text]);
+  const d1 = counter(); const d2 = counter(); const d3 = counter(); const m2 = counter(); const m3 = counter();
+  let apps = 0;
+  let appsPresent = null;
+  let mdN = 0; let manuN = 0; let langN = 0;
+  let patched = false;
+  const hasTranslation = (e) => e.name === 'Translation' || e.children.some(hasTranslation);
+  const prune = (e) => { e.children = e.children.filter((c) => c.name === 'Translation' || (hasTranslation(c) && (prune(c), true))); };
+  const lf = (e) => { if (e.text) e.text = e.text.replace(/\r\n/g, '\n'); for (const t of e.texts ?? []) t.text = t.text.replace(/\r\n/g, '\n'); for (const c of e.children) lf(c); };
+  const handler = {
+    start(el, path) {
+      if (!path.length) { setRoot(el, TO, headOf(ctx)); return undefined; }
+      if (NOT_APPLICATION_ONLY.has(el.name)) throw new StreamUnsupported(el.name);
+      if (patched) return path.length === 4 || path.length === 5 ? (path.length === 4 && el.name === 'Language' ? { dropIfNothingWritten: true } : WINDOW) : undefined;
+      if (el.name === 'ManufacturerData' && path.length === 1) mdN++;
+      else if (el.name === 'Manufacturer' && path.length === 2 && path[1] === 'ManufacturerData' && mdN === 1) manuN++;
+      else if (el.name === 'Languages' && path.length === 3 && path[2] === 'Manufacturer' && mdN === 1 && manuN === 1 && ++langN === 1) {
+        appsPresent ??= ctx.appsPresent ?? /<ApplicationProgram[\s/>]/.test(text);
+        if (appsPresent) patched = true;
+      } else if (el.name === 'ApplicationProgram') {
+        apps++;
+        for (const a of REF_ATTRS) {
+          const v = el.attrs[a];
+          if (v === undefined) continue;
+          const id = v ? baggageIdOf(index, manufacturerOf(el.attrs.Id), v) : undefined;
+          if (id) { el.attrs[a] = id; m2.add(a); } else { delete el.attrs[a]; if (v) d2.add('ApplicationProgram/' + a); }
+        }
+      }
+      if (el.name === 'Baggages') return { dropIfNoChildren: true };
+      return undefined;
+    },
+    leaf(el, t) { return t.replace(/\r\n/g, '\n'); },
+    end(el, info, path) {
+      if (el.name === 'Baggages' && info.kids === 0) d1.add(`${path[path.length - 1]}/Baggages`);
+      if (el.name === 'Languages' && patched && path.length === 3) patched = false;
+    },
+    window(tree, path) {
+      lf(tree);
+      if (path.length === 5 && tree.name === 'TranslationUnit') {
+        const appId = tree.attrs.RefId;
+        if (/^M-[0-9A-Fa-f]{4}_A-/.test(appId ?? '')) {
+          const withRefs = index.appsWithRefs.has(appId);
+          for (const el of tree.children.filter((c) => c.name === 'TranslationElement')) {
+            el.children = el.children.filter((tr) => {
+              const a = tr.name === 'Translation' ? tr.attrs.AttributeName : undefined;
+              if (!REF_ATTRS.includes(a)) return true;
+              const id = withRefs && tr.attrs.Text ? baggageIdOf(index, manufacturerOf(appId), tr.attrs.Text) : undefined;
+              if (id) { tr.attrs.Text = id; m3.add(`Translation/${a}`); return true; }
+              d3.add(`Translation/${a}`);
+              return false;
+            });
+          }
+        }
+      }
+      if (tree.name === 'Translation') return [tree];
+      if (!hasTranslation(tree)) return [];
+      prune(tree);
+      return [tree];
+    },
+  };
+  const out = streamRewrite(text, handler, { crlf: true, collapse: true, normalizeAttrSpace: true, ...opts });
+  const report = emptyReport();
+  const moved = counter(); const dropped = counter();
+  for (const part of [m2, m3]) for (const [k, n] of part.entries()) moved.add(k, n);
+  for (const part of [d1, d2, d3]) for (const [k, n] of part.entries()) dropped.add(k, n);
+  for (const [attribute, count] of moved.entries()) report.moved.push({ attribute, count });
+  for (const [k, count] of dropped.entries()) { const [element, attribute] = k.split('/'); report.dropped.push({ element, attribute, count }); }
+  if (apps) report.notes.push({ code: 'productIdsKept', params: { count: apps } });
+  return typeof out === 'string' ? { text: out, changed: true, report } : { chunks: out, changed: true, report };
+}
+
+function product(text, ctx = {}) {
+  if (schemaOfXml(text) !== FROM) return unchanged(text);
+  try { const r = productStream(text, ctx); if (r) return r; } catch (e) { if (!(e instanceof StreamUnsupported)) throw e; }
+  return productTree(text, ctx);
+}
+
+export const step14to20 = { id: 'step14to20', from: FROM, to: TO, project, product, productTree, productStream };

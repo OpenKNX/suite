@@ -291,7 +291,7 @@ export function createProjectPane(host, props) {
   const searchBox = el('div', 'search-box', { ...(!p.readonly && { 'data-history': 'prjdevices' }) }, el('input', '', { ...(p.searchId && { id: p.searchId }), type: 'text', placeholder: t('Suchen'), spellcheck: 'false', ...NO_AUTOFILL }));
   const catalogTools = el('div', 'project-catalog-tools', {}, removeBtn, cleanupBtn, globalBtn, allGlobalBtn, searchBox);
   [removeBtn.dataset.fitPrio, cleanupBtn.dataset.fitPrio, globalBtn.dataset.fitPrio, allGlobalBtn.dataset.fitPrio] = ['3', '2', '1', '0'];
-  const catalogFit = createToolbarFit(catalogTools);
+  const catalogFit = createToolbarFit(catalogTools, { wrap: true });
   const selectedEntries = () => entrySel.ids().filter((id) => p.entries.some((e) => e.id === id));
   const entryList = el('div', 'project-devices-list project-catalog-list');
   const entryEmpty = el('p', 'project-devices-empty');
@@ -310,6 +310,24 @@ export function createProjectPane(host, props) {
     e.preventDefault();
     advPick(items[Math.max(0, Math.min(items.length - 1, next))].id);
   });
+  const extMenu = el('div', 'project-panel-body project-adv-menu project-ext-menu', { hidden: true });
+  const extSlot = el('div', 'project-pane-ext', { hidden: true });
+  let extInst = null;
+  function dropExt() {
+    if (!extInst) return;
+    const { inst } = extInst;
+    extInst = null;
+    inst?.destroy?.();
+    extMenu.replaceChildren();
+    extSlot.replaceChildren();
+  }
+  function renderExt() {
+    const v = p.ext && p.ext.value === p.panel ? p.ext : null;
+    if (extInst && extInst.value !== v?.value) dropExt();
+    if (!v) return;
+    if (!extInst) extInst = { value: v.value, project: p.extProps?.project ?? null, inst: v.mount({ menu: extMenu, main: extSlot, ...p.extProps }) };
+    else { extInst.project = p.extProps?.project ?? null; extInst.inst?.update?.({ ...p.extProps }); }
+  }
   const projTreeEl = el('div', 'cat-tree', { role: 'tree' });
   const projTreeSlot = el('div', 'project-panel-body project-cat-tree', { hidden: '' }, el('div', 'project-cat-tree-body', {}, projTreeEl));
   let projTree = null;
@@ -331,7 +349,7 @@ export function createProjectPane(host, props) {
     if (want !== projNodeShown) projNodeShown = projTree.adopt({ node: want });
     projTree.render();
   }
-  const panel = el('aside', 'project-panel', {}, head, treeHost, catTreeSlot, projTreeSlot, advMenu);
+  const panel = el('aside', 'project-panel', {}, head, treeHost, catTreeSlot, projTreeSlot, advMenu, extMenu);
 
   const tabsHost = el('span', 'project-devices-tabs');
   const bar = el('nav', 'project-devices-bar', { role: 'tablist' }, tabsHost, el('span', 'spacer'));
@@ -560,7 +578,7 @@ export function createProjectPane(host, props) {
   const devicesView = el('div', 'project-devices', {}, catalogTools, list, lineList, segList, spaceList, funcList, tradeList, gaList, assocList, busifList, entryList);
   const deviceSlot = el('div', 'project-device-slot');
   const catalogSlot = el('div', 'project-pane-catalog');
-  const center = el('div', 'project-center', {}, bar, devicesView, deviceSlot, catalogSlot, advBar, advSlot);
+  const center = el('div', 'project-center', {}, bar, devicesView, deviceSlot, catalogSlot, advBar, advSlot, extSlot);
   const root = el('div', 'project-pane', {}, panel, center);
   const inDevice = (e) => deviceSlot.contains(e.target);
   root.addEventListener('pointerdown', (e) => { if (alive) p.onFocus?.(inDevice(e)); }, { capture: true });
@@ -980,8 +998,9 @@ export function createProjectPane(host, props) {
     renderSelect();
     const products = p.panel === 'products';
     const advanced = p.panel === 'advanced';
+    const ext = !!p.ext && p.ext.value === p.panel;
     const projectCat = p.panel === 'catalog';
-    treeHost.hidden = products || projectCat || advanced;
+    treeHost.hidden = products || projectCat || advanced || ext;
     catTreeSlot.hidden = !products;
     projTreeSlot.hidden = !projectCat;
     if (projectCat) renderProjTree();
@@ -989,12 +1008,14 @@ export function createProjectPane(host, props) {
     advMenu.hidden = !advanced;
     advSlot.hidden = !advanced;
     advBar.hidden = !advanced;
-    devicesView.hidden = products || advanced || p.mode !== 'table';
-    deviceSlot.hidden = products || advanced || p.mode !== 'device';
+    extMenu.hidden = !ext;
+    extSlot.hidden = !ext;
+    devicesView.hidden = products || advanced || ext || p.mode !== 'table';
+    deviceSlot.hidden = products || advanced || ext || p.mode !== 'device';
     const ts = tabs();
     if (p.panel === 'catalog') p.center = 'entries';
     else if (p.panel !== 'products' && !ts.some((x) => x.key === p.center)) p.center = ts[0]?.key ?? 'devices';
-    bar.hidden = advanced || (!products && p.mode !== 'table');
+    bar.hidden = advanced || ext || (!products && p.mode !== 'table');
     catalogTools.hidden = !hasSearch();
     syncToolVisibility();
     list.hidden = p.center !== 'devices';
@@ -1018,6 +1039,7 @@ export function createProjectPane(host, props) {
     renderEntries();
     if (advanced) renderAdvanced();
     else if (advSlot.firstChild) p.advDispose?.(advSlot);
+    renderExt();
     revealMid();
   }
   function revealMid() {
@@ -1046,6 +1068,9 @@ export function createProjectPane(host, props) {
     catTreeState: () => (ensureProjTree() ? { node: projTree.node(), expanded: new Set(projTree.expanded) } : { node: 'all', expanded: new Set() }),
     adoptCatTree(st) { if (!alive || !ensureProjTree()) return null; projNodeShown = projTree.adopt(st); return projNodeShown; },
     update(next = {}) { if (!alive) return; p = { ...p, ...next }; apply(); },
+    extInstance: () => (alive && extInst && extInst.value === p.panel ? extInst.inst ?? null : null),
+    extShown() { if (alive && extInst) extInst.inst?.update?.({ ...p.extProps }); },
+    dropExt(prj) { if (extInst && (prj === undefined || extInst.project === prj)) { dropExt(); p = { ...p, ext: null }; } },
     patchGaLast,
     clearSearch() {
       if (!alive) return;
@@ -1060,6 +1085,7 @@ export function createProjectPane(host, props) {
       alive = false;
       catalogFit.destroy();
       p.advDispose?.(advSlot);
+      dropExt();
       table?.destroy();
       for (const tb of Object.values(simple)) tb?.destroy();
       gaTable?.destroy();

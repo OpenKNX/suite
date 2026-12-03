@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import readline from 'node:readline';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { renameAsync } from '../fs-retry.js';
 import { busmonFromCemi } from '../../core/busmonitor.js';
 import { CEMI } from '../../../shared/core/cemi.js';
@@ -86,6 +87,8 @@ export function createTelegramLog({ file, enabled = () => false, info = () => ({
   let rotateAfter = 0;
   let wasOn = false;
   const open = [];
+  const context = new AsyncLocalStorage();
+  const peers = new Map();
 
   const on = () => {
     let v = false;
@@ -112,6 +115,22 @@ export function createTelegramLog({ file, enabled = () => false, info = () => ({
   }
   const stopStalls = () => { if (stallTimer && !open.length) { clearInterval(stallTimer); stallTimer = null; } };
   const currentId = () => open.at(-1)?.id ?? NO_ACTION;
+  const live = (a) => (a && !a.ended && open.includes(a) ? a : null);
+  const contextId = () => live(context.getStore())?.id ?? currentId();
+  const peerOf = (cemi, out) => {
+    try {
+      const b = cemi;
+      if (!b || b.length < 2) return null;
+      const o = 2 + b[1];
+      if (b.length < o + 6) return null;
+      const group = !!(b[o + 1] & 0x80);
+      const dst = (b[o + 4] << 8) | b[o + 5];
+      const src = (b[o + 2] << 8) | b[o + 3];
+      if (group) return `g:${dst}`;
+      return out || b[0] === CEMI.L_DATA_CON ? `i:${dst}` : `i:${src}`;
+    } catch { return null; }
+  };
+  const frameId = (cemi, out) => { const k = peerOf(cemi, out); const a = k ? live(peers.get(k)) : null; return a ? a.id : contextId(); };
 
   function headerLine(extra = {}, at = stamp()) {
     let i = {};
@@ -178,6 +197,7 @@ export function createTelegramLog({ file, enabled = () => false, info = () => ({
     try { ({ id = newId(), ...fields } = meta ?? {}); } catch { id = text(Math.random()); }
     const a = { id, ended: false, outcome: null };
     open.push(a);
+    const within = (fn) => context.run(a, fn);
     op(id, 'begin', fields);
     watchStalls();
     return {
@@ -185,11 +205,13 @@ export function createTelegramLog({ file, enabled = () => false, info = () => ({
       device: (event, f) => op(id, event, f),
       note: (event, f) => { try { put([stamp(), id, 'NOTE', event, ...fieldCols(f)]); } catch { } },
       result: (outcome) => { a.outcome = outcome; },
+      within,
       end(outcome = a.outcome ?? { result: 'ok' }) {
         if (a.ended) return;
         a.ended = true;
         const i = open.indexOf(a);
         if (i >= 0) open.splice(i, 1);
+        for (const [k, v] of [...peers]) if (v === a) peers.delete(k);
         stopStalls();
         try {
           const { error, ...rest } = outcome ?? {};
@@ -202,14 +224,16 @@ export function createTelegramLog({ file, enabled = () => false, info = () => ({
 
   async function run(meta, fn) {
     const action = begin(meta);
-    try {
-      const r = await fn(action);
-      action.end();
-      return r;
-    } catch (e) {
-      action.end(e?.name === 'AbortError' ? { result: 'cancelled' } : { result: 'error', error: e });
-      throw e;
-    }
+    return action.within(async () => {
+      try {
+        const r = await fn(action);
+        action.end();
+        return r;
+      } catch (e) {
+        action.end(e?.name === 'AbortError' ? { result: 'cancelled' } : { result: 'error', error: e });
+        throw e;
+      }
+    });
   }
 
   async function files() {
@@ -296,10 +320,17 @@ export function createTelegramLog({ file, enabled = () => false, info = () => ({
       try {
         if (!on()) { headerDone = false; return; }
         const d = describeCemi(cemi);
-        put([stamp(), currentId(), 'FRAME', dir === 'out' ? '→' : '←', d.msg, conn, own || '-', d.src, d.dst, d.service, d.transport, d.hex]);
+        put([stamp(), frameId(cemi, dir === 'out'), 'FRAME', dir === 'out' ? '→' : '←', d.msg, conn, own || '-', d.src, d.dst, d.service, d.transport, d.hex]);
       } catch { }
     },
-    conn(event, conn = '', fields = {}) { try { put([stamp(), currentId(), 'CONN', event, conn, ...fieldCols(fields)]); } catch { } },
+    conn(event, conn = '', fields = {}) { try { put([stamp(), contextId(), 'CONN', event, conn, ...fieldCols(fields)]); } catch { } },
+    note(cemi) {
+      try {
+        const a = live(context.getStore());
+        const k = a ? peerOf(cemi, true) : null;
+        if (k) peers.set(k, a);
+      } catch { }
+    },
     begin, run,
     flush,
     async status() {

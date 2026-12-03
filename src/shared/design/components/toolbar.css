@@ -30,6 +30,7 @@
 .connection-tools[hidden] { display: none; }
 .conn-sel { flex: 1 1 var(--size-conn-sel-min-w); width: var(--size-conn-sel-min-w); min-width: 0; max-width: var(--size-conn-sel-max-w); }
 .connection-tools:not(.project-tools) { flex: 1000 1 auto; max-width: calc(var(--size-conn-sel-max-w) + 1px + 2 * var(--size-toolbar-pad) - var(--size-toolbar-gap)); }
+.connection-tools:not(.project-tools):not(:has(> .tool-sep)) { max-width: var(--size-conn-sel-max-w); }
 .conn-sel.proj-sel { flex: 0 1 200px; width: 200px; max-width: 200px; }
 .conn-sel .ui-sel-body { display: inline-flex; align-items: center; gap: 6px; }
 .conn-sel .ui-sel-text { flex: 1; min-width: 0; }
@@ -52,3 +53,11 @@
 .server-status.is-off > .mdi::before { content: "\F048F"; }
 @keyframes server-status-blink { 50% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .server-status * { animation: none !important; } }
+.is-fit-conn [data-fit-conn] { flex: none !important; width: var(--size-conn-sel-compact-w) !important; min-width: var(--size-conn-sel-compact-w) !important; max-width: var(--size-conn-sel-compact-w) !important; }
+.is-fit-conn [data-fit-conn] .conn-sel { max-width: none; }
+.is-fit-conn [data-fit-conn] .conn-sel .ui-sel-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.is-fit-conn [data-fit-conn] .conn-sel { padding-left: 4px; padding-right: 18px; }
+.is-fit-wrap { flex-wrap: wrap; height: auto !important; min-height: var(--size-bar-tool-h); padding-top: 0 !important; padding-bottom: 0 !important; row-gap: 0 !important; align-content: flex-start; overflow: visible !important; }
+.is-fit-wrap > :not(.spacer, .search-box.is-expanded) { align-self: flex-start; margin-top: var(--size-bar-inset) !important; margin-bottom: var(--size-bar-inset) !important; }
+.is-fit-wrap > .tool-sep { margin-top: calc(var(--size-bar-inset) + 1px) !important; margin-bottom: calc(var(--size-bar-inset) + 1px) !important; }
+.cat-top:has(> .is-fit-wrap), .cat-top:has(> * > .is-fit-wrap) { height: auto; min-height: var(--size-catalog-head-h); }

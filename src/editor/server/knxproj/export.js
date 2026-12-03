@@ -6,14 +6,13 @@ import { readZipDirectory, readZipEntry, verifyZipPassword, zipPasswordBytes, zi
 import { isCp437Name, cp437Encode, recoverZipName } from '../../../shared/core/knxproj-container.js';
 import { baggagePathsOf } from '../../../shared/core/knxproj-products.js';
 import { convertKnxprodBuffer } from '../store/knxprod-schema.js';
+import { checkMainThreadLift } from '../store/main-lift-guard.js';
 import { applyIdMap, schemaOfXml, ConvertError, ETS5_SCHEMA, ETS6_SCHEMA, SCHEMA_MIN, SCHEMA_MIN_PRODUCT } from '../../../shared/knx-convert/src/index.js';
 import { StoreError } from '../store/projects.js';
 import { writeZip } from './zip-write.js';
 import { fileSource, bufferSource, directoryOf, rawEntry, hashEntry, writeZipStreaming, verifyArchive } from './zip-stream.js';
 import { withFolderEntries } from '../../../shared/core/zip-write.js';
 import { readKnxprod, localize } from '../../../shared/core/knxprod.js';
-import { runLiftJob } from '../store/knxprod-lift-jobs.js';
-import { COLOR_CANDIDATE, repairColorText } from './color-repair.js';
 import { parseXml, child, mergeXmlTree } from '../../../shared/core/xml.js';
 import { dropHistoryEntries } from '../../core/knxproj-history.js';
 import { randomKey, writeKnxprojXml, writeXml, baselineFromSnapshot, chooseProductRef, hardwareRefs } from '../../../shared/core/knxproj-write.js';
@@ -119,20 +118,12 @@ function dropDeadObjectPaths(text, project) {
   return { text: out, removed };
 }
 
-function directXml(raw, info, project, ids, snapshot, model = () => null, repaired = null) {
+function directXml(raw, info, project, ids, snapshot) {
   const hashes = new Map((info?.manifest ?? []).filter((m) => m.in === 'project' && m.of && m.sha256).map((m) => [m.name, m.sha256]));
   const bytesOf = (name) => snapshot.get(name) ?? raw.bytes(name);
   const bomOf = (name) => (bytesOf(name).subarray(0, 3).equals(Buffer.from([0xEF, 0xBB, 0xBF])) ? '\uFEFF' : '');
-  const models = new Map();
-  const modelFor = (appId) => {
-    if (!models.has(appId)) { const dev = project.devices.find((d) => d.appId === appId); models.set(appId, dev ? model(dev) : null); }
-    return models.get(appId);
-  };
   const file = (name, text) => {
     const cleaned = name === 'project.xml' ? dropDeadObjectPaths(text, project) : { text, removed: 0 };
-    const colors = name === 'project.xml' ? { text: cleaned.text, fixed: 0 } : repaired?.get(name) ?? repairColorText(cleaned.text, modelFor);
-    cleaned.text = colors.text;
-    cleaned.removed += colors.fixed;
     const noHistory = name === 'project.xml' ? dropHistoryEntries(cleaned.text) : { text: cleaned.text, removed: 0 };
     cleaned.text = noHistory.text;
     const changed = cleaned.removed > 0 || noHistory.removed > 0 || hashes.get(name) !== sha256(bytesOf(name));
@@ -144,7 +135,6 @@ function directXml(raw, info, project, ids, snapshot, model = () => null, repair
   return { projectId: projectId ?? info?.projectId ?? ids.projectId, files, report: { warnings: [] }, counts: { devices: project.devices.length, newDevices: 0, changedDevices: 0, skippedDevices: 0 } };
 }
 
-export { repairColorText };
 const sha256 = (data) => crypto.createHash('sha256').update(data).digest('hex');
 const lazy = (fn) => { let v; let done = false; return () => (done ? v : (done = true, v = fn())); };
 
@@ -391,30 +381,7 @@ async function exportKnxprojRun({ xmlOnly = false, projects, catalog = null, prj
   const fresh = { devices: {}, groups: {} };
   const toolKey = (dev) => (fresh.devices[dev.id] ??= randomKey());
   const gaKey = (n) => (fresh.groups[n.id] ??= randomKey());
-  let repairedColors = null;
-  if (direct) {
-    const candidates = raw.xml.installations.filter((i) => COLOR_CANDIDATE.test(i.text));
-    if (candidates.length) {
-      await pause();
-      const apps = {};
-      for (const dev of project.devices) if (dev.appId && !apps[dev.appId]) apps[dev.appId] = paths.productFile(pidFor(dev));
-      const load = () => {
-        const files = {};
-        const transfer = [];
-        for (const i of candidates) { const u8 = new TextEncoder().encode(i.text); files[i.file] = u8; transfer.push(u8.buffer); }
-        return { fields: { files }, transfer };
-      };
-      let r;
-      try { r = await (projects.runLiftJob ? projects.runLiftJob({ kind: 'colors', apps, load }) : runLiftJob({ kind: 'colors', apps, load })); } catch (e) {
-        if (e?.extra?.code === 'liftMemory') throw new StoreError(409, N_('Der Export braucht mehr Arbeitsspeicher, als dafür vorgesehen ist – es wurde nichts erzeugt.'), { code: 'exportMemory' });
-        if (e?.extra?.code === 'liftFailed') throw new StoreError(500, N_('Der Export wurde abgebrochen ({reason}) – es wurde nichts erzeugt.'), { code: 'exportFailed' }, { reason: e.params?.reason ?? '?' });
-        throw e;
-      }
-      repairedColors = new Map(Object.keys(r.fixed).map((name) => [name, { text: r.data[name] ? new TextDecoder().decode(r.data[name]) : raw.xml.installations.find((i) => i.file === name).text, fixed: r.fixed[name] }]));
-      await pause();
-    }
-  }
-  const xml = direct ? directXml(raw, info, project, ids, xmlSnapshot, model, repairedColors) : writeKnxprojXml({ toolKey, gaKey, project, states, changedAt, raw: raw?.xml ?? null, baseline, model, productRefs, ids, now: shared ? SHARE_TIME : now, tool: { createdBy: 'OpenKNX Editor' }, passwordHash: (pw) => userPasswordHash(nodeCodec.pbkdf2, pw), spaceUsages: raw && !staleMaster ? spaceUsagesOf(paths) : null, schema: outSchema, ets6Schema: ets6, t });
+  const xml = direct ? directXml(raw, info, project, ids, xmlSnapshot) : writeKnxprojXml({ toolKey, gaKey, project, states, changedAt, raw: raw?.xml ?? null, baseline, model, productRefs, ids, now: shared ? SHARE_TIME : now, tool: { createdBy: 'OpenKNX Editor' }, passwordHash: (pw) => userPasswordHash(nodeCodec.pbkdf2, pw), spaceUsages: raw && !staleMaster ? spaceUsagesOf(paths) : null, schema: outSchema, ets6Schema: ets6, t });
   warnings.push(...xml.report.warnings);
   if (xmlOnly) return { files: xml.files, model, project };
   const projectId = xml.projectId;
@@ -507,6 +474,7 @@ async function exportKnxprojRun({ xmlOnly = false, projects, catalog = null, prj
   };
   const liftSource = (src, e) => {
     if (!lift || !src || (Number.isInteger(e.schema) && e.schema >= liftTo)) return { src, changed: null };
+    checkMainThreadLift(src, { file: e.file ?? e.id, schema: liftTo });
     let r;
     try { r = convertKnxprodBuffer(src.read(0, src.size), liftTo, { extraSteps, appSource: (ids) => appFilesOf(ids, e.id) }); } catch (err) {
       if (err instanceof ConvertError && err.code === 'schemaTooOld' && liftTo <= ETS5_SCHEMA) { productsKept += 1; return { src, changed: null }; }

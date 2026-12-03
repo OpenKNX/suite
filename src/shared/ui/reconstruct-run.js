@@ -108,7 +108,8 @@ export async function readMemory(env, device, item, run, ia, choice = {}) {
   const api = env.api.diagnostics?.device?.memory;
   if (!api) return { reason: t('Das Auslesen des Speichers steht hier nicht zur Verfügung.') };
   let job;
-  try { job = await ('params' in choice ? api.start(env.project, device.id, choice) : api.start(env.project, device.id)); } catch (e) { return { reason: e?.message ?? String(e) }; }
+  const opts = { ...('params' in choice && choice), ...(env.from && { from: env.from }) };
+  try { job = await (Object.keys(opts).length ? api.start(env.project, device.id, opts) : api.start(env.project, device.id)); } catch (e) { return { reason: e?.message ?? String(e) }; }
   let asked = false;
   while (job.state === 'running') {
     const s = job.steps?.read;

@@ -18,6 +18,7 @@ import { apduRows } from './apdu-view.js';
 import { APDU_STD } from '../core/apdu.js';
 import { deviceName } from '../core/device-label.js';
 import { parseAddress, lineScanRows } from '../core/line-scan.js';
+import { CLOUD_ERROR_TEXT } from '../core/cloud-connect.js';
 import { versionText, LOAD_STATE_TEXT, loadStateKey } from '../core/device-info.js';
 import { expectedApp, sameApp, appLabel } from '../core/device-app.js';
 import { etsVersion } from '../core/format.js';
@@ -33,10 +34,12 @@ const GROUP_STATE = { same: N_('gleich'), missing: N_('fehlt im Gerät'), extra:
 const STEP_TEXT = { state: N_('Lese das Gerät …'), extras: N_('Lese Firmware und Tabellenobjekte …') };
 const GROUPS_STEP_TEXT = N_('Lese die Gruppenadressen …');
 const ERROR_TEXT = {
-  none: N_('Keine Verbindung gewählt oder gefunden – siehe Auswahl rechts in der Werkzeugleiste.'),
+  none: N_('Keine Verbindung gewählt oder gefunden – siehe die Verbindungsauswahl.'),
   connect: N_('Verbindung fehlgeschlagen: {detail}'), status: N_('Das Gerät lehnt die Verbindung ab ({detail}).'), timeout: N_('Das Gerät antwortet nicht.'),
   closed: N_('Die Verbindung wurde getrennt.'), noReply: N_('Das Gerät antwortet nicht.'), bind: N_('Netzwerkkarte nicht nutzbar: {detail}'),
+  targetInUse: N_('Mit diesem Gerät besteht über dieselbe Schnittstelle schon eine Verbindung eines anderen Auftrags.'),
   routingKeyMissing: N_('Das Routing ist gesichert (KNX IP Secure), es fehlt der Backbone Key.'),
+  ...CLOUD_ERROR_TEXT,
   secureNoSync: N_('Das Gerät antwortet nicht auf den gesicherten Zugriff – der Tool Key des Projekts passt nicht. Bitte das Gerät in den Werkszustand zurücksetzen oder das Projekt prüfen.'),
   secureApduTooSmall: N_('Der Weg zum Gerät erlaubt zu wenige Oktette je Telegramm; für KNX Secure sind mindestens 34 nötig.'),
   secureUnsupported: N_('Das Gerät arbeitet im sicheren Modus (KNX Secure), im Projekt ist die sichere Inbetriebnahme aber nicht aktiviert – bitte im Eigenschaften-Panel des Geräts aktivieren (mit dem Gerätezertifikat) oder das Gerät zurücksetzen.'),

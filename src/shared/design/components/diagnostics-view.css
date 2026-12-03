@@ -1,10 +1,13 @@
 .diag-host { flex: 1; min-width: 0; min-height: 0; display: flex; background: var(--color-surface); }
 .diag-host[hidden] { display: none; }
-.diag-sendlist { flex: none; display: grid; grid-template-columns: auto minmax(80px, 260px) auto auto 1fr auto; column-gap: 8px; align-items: center; padding: 2px 0 4px; background: var(--color-surface-panel); border-bottom: 1px solid var(--color-border-tab); color: var(--color-text); }
+.diag-sendlist { flex: none; display: grid; grid-template-columns: auto auto minmax(80px, 260px) auto auto 1fr; column-gap: 8px; align-items: center; padding: 2px 0 4px; background: var(--color-surface-panel); border-bottom: 1px solid var(--color-border-tab); color: var(--color-text); }
 .diag-sendlist > .diag-sendrow { display: contents; }
 .diag-sendlist > .diag-sendrow > * { height: 32px; display: flex; align-items: center; min-width: 0; }
 .diag-sendlist > .diag-sendrow > :first-child { padding-left: 8px; }
 .diag-sendlist .diag-sendhead > * { height: 24px; font-weight: var(--font-weight-semibold); white-space: nowrap; }
+.diag-sendlist { overflow-x: auto; overflow-y: hidden; }
+.diag-sendlist > .diag-sendrow:not(.diag-sendhead) > :not(.diag-dpt-box) { min-width: auto; }
+.diag-sendlist .diag-sendhead > * { display: block; line-height: 24px; overflow: hidden; text-overflow: ellipsis; }
 .diag-field-label { flex: none; margin-left: 8px; font-weight: var(--font-weight-semibold); white-space: nowrap; }
 .diag-field-label:first-child { margin-left: 0; }
 .ga-input.diag-ga { height: var(--size-search-h); }
@@ -12,7 +15,7 @@
 .diag-dpt-box, .diag-value-box { display: inline-flex; align-items: center; min-width: 0; }
 .diag-dpt-box { flex: 1 1 auto; min-width: 0; }
 .diag-sendlist .diag-cell { gap: 4px; }
-.diag-sendlist .add-dialog-rowbtns { padding-right: 8px; justify-content: flex-end; }
+.diag-sendlist .add-dialog-rowbtns { justify-content: flex-start; }
 .diag-sendlist .add-dialog-rowbtn { flex: none; }
 .diag-sendrow:not(.is-dim) [data-send-kind=dim], .diag-sendrow.is-dim [data-send-kind=plain], .diag-sendrow.is-dim [data-send-kind=bit] { display: none; }
 .diag-sendrow.is-dim [data-action=write] { display: none; }
@@ -35,8 +38,8 @@
 .diag-input::placeholder { color: var(--color-text-muted); }
 .diag-input:focus, .diag-input:focus-visible { outline: none; border-color: var(--color-accent); }
 .diag-input.is-invalid:focus, .diag-input.is-invalid:focus-visible { border-color: var(--color-error-border); }
-.diag-project-tools { flex: none; display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; }
-.diag-project-tools[hidden] { display: none; }
+.diag-project-tools, .diag-split-tools { flex: none; display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; }
+.diag-project-tools[hidden], .diag-split-tools[hidden] { display: none; }
 .diag-project { max-width: 240px; gap: 6px; }
 .diag-project-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .diag-project-chevron { color: var(--color-split-chevron); }
@@ -87,6 +90,20 @@
 .diag-device-hints { margin: 0; padding-left: 16px; }
 .diag-frame.is-monitor .cat-toolbar { overflow: hidden; }
 .diag-frame.is-monitor .cat-toolbar .tool-sep { align-self: flex-start; margin-top: 5px; }
+.diag-frame.is-scan .cat-toolbar .tool-sep { align-self: flex-start; margin-top: 5px; }
 .diag-conn-host { flex: 0 0.01 200px; display: inline-flex; align-items: center; align-self: flex-start; margin-top: var(--size-bar-inset); height: var(--size-search-h); width: 200px; max-width: 200px; min-width: 40px; }
-.diag-frame.is-monitor .cat-toolbar .search-box { flex: 0 1 auto; min-width: 60px; }
+.diag-frame.is-monitor .cat-toolbar .search-box { flex: 0 1 auto; min-width: var(--size-search-min-w); }
+.diag-frame.is-monitor .cat-toolbar .diag-conn-host { min-width: 80px; }
 .diag-conn-host .monitor-conn-sel { height: var(--size-search-h); flex: 1 1 auto; width: 100%; max-width: 200px; min-width: 0; }
+.diag-conn-host .conn-sel { height: var(--size-search-h); flex: 1 1 auto; width: 100%; max-width: 200px; min-width: 0; }
+.diag-splitview { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.diag-splitview.is-vertical { flex-direction: row; }
+.diag-splitview-main { flex: 1; display: flex; min-width: 0; min-height: 0; }
+.diag-splitview.is-vertical > .diag-splitview-main { min-width: var(--size-split-min-w); }
+.split-pane.diag-pane { overflow: hidden; }
+.view-frame.is-navless .cat-top > .split-tabs { background: var(--color-tabbar); }
+.split-tabs.is-inactive-area .split-tab[role=tab].active > .mdi { color: var(--color-text-tab); }
+.diag-frame.is-hint .view-main { background: var(--color-surface-chrome); }
+.diag-pane-hint { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 12px; color: var(--color-text); }
+.diag-pane-hint > p { margin: 0; }
+.is-fit-nolabel .diag-field-label { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }

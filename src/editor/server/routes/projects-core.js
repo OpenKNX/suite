@@ -57,8 +57,8 @@ export function coreRoutes({ app, json, P, projects, upload, lastValues, startOu
     jobRoutes(app, { path: `${P}/:prj/prepare/jobs`, jobs: prepareJobs });
   }
   app.patch(`${P}/:prj`, json, handle((req, res) => { const out = withBackboneKeyed(req.params.prj, projects.updateProject(req.params.prj, req.body ?? {})); if (req.body?.archived === true) lastValues.drop(req.params.prj); res.json(out); }));
-  app.delete(`${P}/:prj`, handle((req, res) => { const out = projects.removeProject(req.params.prj); lastValues.drop(req.params.prj); res.json(out); }));
-  app.get(`${P}/:prj/last-values`, handle((req, res) => res.json(lastValues.get(req.params.prj, req.query.since === undefined ? null : req.query.since, req.query.epoch === undefined ? null : String(req.query.epoch)))));
+  app.delete(`${P}/:prj`, handle((req, res) => { const out = projects.removeProject(req.params.prj); lastValues.drop(req.params.prj); app.locals.projectConnections?.forget(req.params.prj); res.json(out); }));
+  app.get(`${P}/:prj/last-values`, handle((req, res) => { if (req.query.watch === '1') lastValues.watch(req.params.prj); res.json(lastValues.get(req.params.prj, req.query.since === undefined ? null : req.query.since, req.query.epoch === undefined ? null : String(req.query.epoch))); }));
   app.post(`${P}/:prj/duplicate`, json, async (req, res) => {
     try { res.status(201).json(await projects.duplicateProject(req.params.prj, req.body ?? {})); } catch (e) { sendError(req, res, e); }
   });

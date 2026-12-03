@@ -45,6 +45,8 @@ export function createViewStorage({ api, entries = {}, loaded: loadedAtStart = t
   const touched = new Set();
   let changedDuringLoad = null;
   let loaded = loadedAtStart;
+  const changeFns = new Set();
+  const emit = (keys) => { if (!keys.length) return; for (const fn of [...changeFns]) { try { fn(keys); } catch { } } };
   let timer = null;
   let retryTimer = null;
   let reloadTimer = null;
@@ -173,6 +175,7 @@ export function createViewStorage({ api, entries = {}, loaded: loadedAtStart = t
     const skip = (k) => changedDuringLoad?.has(k) ?? false;
     if (!loaded) {
       const own = new Map([...touched].map((k) => [k, map.has(k) ? map.get(k) : null]));
+      const diff = srv.filter(([k, v]) => map.get(k) !== v).map(([k]) => k);
       for (const [k, v] of srv) map.set(k, v);
       loaded = true;
       for (const [k, v] of own) if (!known.has(k) && v !== null) pending.set.set(k, v);
@@ -180,16 +183,18 @@ export function createViewStorage({ api, entries = {}, loaded: loadedAtStart = t
       applyHandover();
       reported.load = false;
       schedule();
+      emit(diff);
       return true;
     }
-    let changed = false;
+    const keys = [];
     for (const [k, v] of srv) {
       if (busy(k) || skip(k) || map.get(k) === v) continue;
       map.set(k, v);
-      changed = true;
+      keys.push(k);
     }
-    for (const k of [...map.keys()]) if (k.startsWith(VIEW_PREFIX) && !known.has(k) && !busy(k) && !skip(k)) { map.delete(k); changed = true; }
-    return changed;
+    for (const k of [...map.keys()]) if (k.startsWith(VIEW_PREFIX) && !known.has(k) && !busy(k) && !skip(k)) { map.delete(k); keys.push(k); }
+    emit(keys);
+    return keys.length > 0;
   }
 
   let loading = null;
@@ -256,7 +261,7 @@ export function createViewStorage({ api, entries = {}, loaded: loadedAtStart = t
     resync,
     applyRemote(ev) {
       if (!loaded || !ev || typeof ev !== 'object' || ev.from === sourceId) return false;
-      let changed = false;
+      const keys = [];
       if (changedDuringLoad) {
         for (const k of Object.keys(ev.set && typeof ev.set === 'object' ? ev.set : {})) changedDuringLoad.add(k);
         for (const k of Array.isArray(ev.remove) ? ev.remove : []) if (typeof k === 'string') changedDuringLoad.add(k);
@@ -264,20 +269,23 @@ export function createViewStorage({ api, entries = {}, loaded: loadedAtStart = t
       for (const [k, v] of Object.entries(ev.set && typeof ev.set === 'object' ? ev.set : {})) {
         if (typeof v !== 'string' || !k.startsWith(VIEW_PREFIX) || busy(k) || map.get(k) === v) continue;
         map.set(k, v);
-        changed = true;
+        keys.push(k);
       }
       for (const k of Array.isArray(ev.remove) ? ev.remove : []) {
         if (typeof k !== 'string' || !k.startsWith(VIEW_PREFIX) || busy(k)) continue;
-        if (map.delete(k)) changed = true;
+        if (map.delete(k)) keys.push(k);
       }
-      return changed;
+      emit(keys);
+      return keys.length > 0;
     },
+    onChange(fn) { changeFns.add(fn); return () => changeFns.delete(fn); },
     setReporter(fn) {
       reporter = fn;
       if (reporter) for (const kind of [...early]) { early.delete(kind); report(kind); }
     },
     destroy() {
       alive = false;
+      changeFns.clear();
       for (const h of [timer, retryTimer, reloadTimer]) if (h !== null && h !== 'wait') clearTimer(h);
       timer = retryTimer = reloadTimer = null;
       try { win?.removeEventListener?.('pagehide', onHide); win?.removeEventListener?.('pageshow', onShow); } catch { }

@@ -114,7 +114,7 @@ export function createAccess(ctx) {
     return lockState(prj);
   }
 
-  function lockProject(prj) {
+  function lockProject(prj, { keepKey = false } = {}) {
     if (!exists(prj)) throw new StoreError(404, 'Projekt nicht gefunden.');
     busyCheck(prj);
     try { flushDeferred(dirOf(prj)); closeCheckpoint(prj); } catch (e) {
@@ -124,7 +124,7 @@ export function createAccess(ctx) {
       discardDeferred(dirOf(prj));
       rawSettled.delete(dirOf(prj));
     }
-    keys.delete(prj);
+    if (!keepKey) keys.delete(prj);
     factsChecked.delete(prj);
     for (const c of [rawCache, infoCache, xmlFiles, xmlMeta]) c.delete(prj);
     dropDerived(dirOf(prj));

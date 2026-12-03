@@ -1,12 +1,9 @@
 import { el } from './dom.js';
 import { t } from './i18n.js';
+import { createTabReorder } from './tab-reorder.js';
 
 const EPS = 0.5;
 const LINE_PX = 40;
-const DRAG_PX = 5;
-const EDGE_PX = 28;
-const EDGE_STEP = 14;
-const EDGE_MS = 40;
 const GAP_PX = 6;
 
 export function createTabScroller(host, { onMove = null } = {}) {
@@ -146,84 +143,11 @@ export function createTabScroller(host, { onMove = null } = {}) {
   }, { passive: false, signal });
   strip.addEventListener('scroll', sync, { signal });
 
-  let drag = null;
-  let justDragged = false;
-  const MARKS = ['is-dragging', 'drop-before', 'drop-after'];
-  const clearMarks = () => { for (const c of tabs()) c.classList.remove(...MARKS); };
-
-  function endDrag(drop) {
-    const d = drag;
-    if (!d) return;
-    drag = null;
-    d.ac.abort();
-    clearInterval(d.timer);
-    host.classList.remove('is-tab-dragging');
-    clearMarks();
-    if (d.active) {
-      justDragged = true;
-      setTimeout(() => { justDragged = false; }, 0);
-      if (drop && d.target) onMove?.({ group: d.group, id: d.id }, { group: d.target.dataset.dragGroup, id: d.target.dataset.dragId }, d.before);
-    }
-  }
-
-  function aim(d, x) {
-    const peers = tabs().filter((c) => c !== d.tab && c.dataset.dragGroup === d.group);
-    d.target = null;
-    for (const c of peers) {
-      const r = c.getBoundingClientRect();
-      if (x < r.left + r.width / 2) { d.target = c; d.before = true; break; }
-    }
-    if (!d.target && peers.length) { d.target = peers[peers.length - 1]; d.before = false; }
-    clearMarks();
-    d.tab.classList.add('is-dragging');
-    d.target?.classList.add(d.before ? 'drop-before' : 'drop-after');
-  }
-
-  function onPointerMove(e) {
-    const d = drag;
-    if (!d) return;
-    d.lastX = e.clientX;
-    if (!d.active) {
-      if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < DRAG_PX) return;
-      d.active = true;
-      host.classList.add('is-tab-dragging');
-      d.timer = setInterval(() => {
-        if (box.hidden) return;
-        const s = strip.getBoundingClientRect();
-        const dx = d.lastX < s.left + EDGE_PX ? -EDGE_STEP : d.lastX > s.right - EDGE_PX ? EDGE_STEP : 0;
-        if (!dx) return;
-        follow = false;
-        strip.scrollLeft += dx;
-        sync();
-        aim(d, d.lastX);
-      }, EDGE_MS);
-    }
-    aim(d, e.clientX);
-  }
-
-  strip.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || drag) return;
-    const tab = e.target.closest?.('.shell-tab');
-    if (!tab || !tab.dataset.dragGroup || e.target.closest('.shell-tab-close')) return;
-    const ac2 = new AbortController();
-    drag = { tab, x: e.clientX, y: e.clientY, lastX: e.clientX, active: false, target: null, before: true, ac: ac2, timer: 0, group: tab.dataset.dragGroup, id: tab.dataset.dragId };
-    const o = { signal: ac2.signal };
-    document.addEventListener('pointermove', onPointerMove, o);
-    document.addEventListener('pointerup', () => endDrag(true), o);
-    document.addEventListener('pointercancel', () => endDrag(false), o);
-    document.addEventListener('keydown', (k) => {
-      if (k.key !== 'Escape') return;
-      k.preventDefault();
-      k.stopPropagation();
-      endDrag(false);
-    }, { ...o, capture: true });
-  }, { signal });
-  strip.addEventListener('click', (e) => {
-    if (!justDragged) return;
-    justDragged = false;
-    e.stopPropagation();
-    e.preventDefault();
-  }, { capture: true, signal });
+  const reorder = createTabReorder(strip, {
+    host, tabs,
+    edge: { rect: () => strip.getBoundingClientRect(), enabled: () => !box.hidden, scrollBy: (dx) => { follow = false; strip.scrollLeft += dx; sync(); } },
+    onMove,
+  });
 
   const order = () => [...fixedL, ...tabs(), ...fixedR];
   const tabKey = (tab) => (tab.dataset.dragGroup ? `${tab.dataset.dragGroup}:${tab.dataset.dragId}`
@@ -275,7 +199,7 @@ export function createTabScroller(host, { onMove = null } = {}) {
 
   function render(list, fixedRight = [], { fixedLeft = [] } = {}) {
     if (destroyed) return;
-    endDrag(false);
+    reorder.cancel();
     const x = strip.scrollLeft;
     const hadFocus = focusedTab();
     const focusKey = hadFocus ? tabKey(hadFocus) : null;
@@ -303,7 +227,7 @@ export function createTabScroller(host, { onMove = null } = {}) {
   function destroy() {
     if (destroyed) return;
     destroyed = true;
-    endDrag(false);
+    reorder.destroy();
     ac.abort();
     ro?.disconnect();
     if (raf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf);

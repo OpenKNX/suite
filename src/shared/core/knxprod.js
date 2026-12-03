@@ -11,7 +11,7 @@ import { parseContext } from './calc/literal.js';
 
 const dict = () => Object.create(null);
 
-function readKnxprod(buffer, { assets = true, appId } = {}) {
+function readKnxprod(buffer, { assets = true, appId, each = null } = {}) {
   const legacy = legacyProductDbError(buffer);
   if (legacy) throw legacy;
   if (zipDirectory(buffer).reduce((n, e) => n + e.size, 0) > MAX_UNPACKED_BYTES) {
@@ -21,6 +21,8 @@ function readKnxprod(buffer, { assets = true, appId } = {}) {
   const baggages = readBaggages(zip);
   const cache = { icons: new Map(), help: new Map() };
   const apps = [];
+  let count = 0;
+  const seen = new Set();
   const files = zip.getEntries().filter((e) => !e.isDirectory && /_A-.*\.xml$/i.test(entryPath(e).split('/').pop()));
   const own = appId ? files.filter((e) => entryPath(e).split('/').pop().replace(/\.xml$/i, '').toLowerCase() === String(appId).toLowerCase()) : [];
   const lesen = (entry) => {
@@ -30,12 +32,14 @@ function readKnxprod(buffer, { assets = true, appId } = {}) {
       app.baggages = baggages;
       Object.assign(app, assets ? readIcons(zip, baggages, app, cache) : { icons: dict(), iconsTr: dict() });
       app.help = assets ? readHelp(zip, baggages, app, cache) : dict();
-      apps.push(app);
+      count += 1;
+      seen.add(app.id);
+      if (each) each(app); else apps.push(app);
     }
   };
   for (const entry of own.length ? own : files) lesen(entry);
-  if (own.length && !apps.some((a) => a.id === appId)) for (const entry of files) if (!own.includes(entry)) lesen(entry);
-  if (!apps.length) {
+  if (own.length && !seen.has(appId)) for (const entry of files) if (!own.includes(entry)) lesen(entry);
+  if (!count) {
     const err = noApplicationError(zip);
     if (err.code === 'NO_APPLICATION') return apps;
     throw err;
@@ -535,6 +539,7 @@ export function parseApplication(ap, tr, { release = false } = {}) {
     version: a.ApplicationVersion,
     mask: a.MaskVersion,
     secure: isTrue(a.IsSecureEnabled),
+    ...(['Peer', 'Broker'].includes(a.CloudConnect) ? { cloudConnect: a.CloudConnect } : {}),
     ipConfig: a.IPConfig === 'Custom' ? 'Custom' : 'Tool',
     defaultLanguage: a.DefaultLanguage,
     ...(a.MinEtsVersion ? { minEtsVersion: a.MinEtsVersion } : {}),

@@ -86,7 +86,10 @@ export function parseAddress(text) {
   return b <= 15 && l <= 15 && d <= 255 ? (b << 12) | (l << 8) | d : null;
 }
 
-export async function scanLine({ line, link, details = true, application = true, status = false, apdu = false, apduWay = null, progModeSearch = false, targets = null, expect = null, timing = {}, inConnection = null, progress = () => {}, signal = null, sleep = defaultSleep, now = () => Date.now() }) {
+export const IN_USE_TEXT = N_('Wird gerade von einem anderen Auftrag angesprochen.');
+const isInUse = (e) => e?.code === 'targetInUse';
+
+export async function scanLine({ line, link, details = true, application = true, status = false, apdu = false, apduWay = null, progModeSearch = false, ignoreProgMode = null, targets = null, expect = null, timing = {}, inConnection = null, progress = () => {}, signal = null, sleep = defaultSleep, now = () => Date.now() }) {
   const ln = parseLine(targets?.length ? `${targets[0] >> 12}.${(targets[0] >> 8) & 15}` : line);
   if (!ln) throw new RangeError(`Ungültige Linie: ${line}`);
   if (targets && !(Array.isArray(targets) && targets.length && targets.every((t) => Number.isInteger(t) && t > 0 && t <= 0xffff && (t >> 8) === (targets[0] >> 8)))) throw new RangeError('Ungültige Zieladresse');
@@ -186,7 +189,13 @@ export async function scanLine({ line, link, details = true, application = true,
     probes.set(ia, pr);
     st.set(ia, 'probe');
     conns.set(ia, conn);
-    const c0 = await conn.connect();
+    let c0;
+    try { c0 = await conn.connect(); } catch (e) {
+      if (!isInUse(e)) throw e;
+      conns.delete(ia); st.delete(ia); probes.delete(ia);
+      markInUse(ia);
+      return false;
+    }
     pr.connectAt = c0.sentAt ?? now();
     if (c0.ok === false) { conns.delete(ia); st.delete(ia); if (!pr.heard) probes.delete(ia); return false; }
     const r = await send(linkFrames.deviceDescriptorRead(ia, 0));
@@ -219,6 +228,14 @@ export async function scanLine({ line, link, details = true, application = true,
     const prev = dev.conflict;
     dev.conflict = { kinds: [...new Set([...(prev?.kinds ?? []), ...(k.responses ? ['responses'] : []), ...(k.disconnect ? ['disconnect'] : [])])],
       masks: [...new Set([...(prev?.masks ?? []), ...masks])], serials: [...new Set([...(prev?.serials ?? []), ...serials])] };
+  }
+
+  function markInUse(ia) {
+    const dev = found.get(ia) ?? newDevice(ia, 'direct');
+    dev.state = 'inUse';
+    dev.inUse = true;
+    found.set(ia, dev);
+    if (!finished.has(ia)) finish(ia); else emit();
   }
 
   const total = () => finished.size + [...found.keys()].filter((ia) => !finished.has(ia)).length + missing.filter((ia) => !finished.has(ia) && !found.has(ia)).length;
@@ -265,14 +282,14 @@ export async function scanLine({ line, link, details = true, application = true,
       check();
       const dev = newDevice(ia, 'direct');
       try {
-        for (let attempt = 0; attempt < 2 && dev.mask === null; attempt++) {
+        for (let attempt = 0; attempt < 2 && dev.mask === null && !dev.inUse; attempt++) {
           heardProbe.delete(ia);
           const res = { conOk: false };
           await identify(dev, { replyMs: Math.min(T.probeReplyMs ?? T.replyMs, T.replyMs), res });
           if (!res.conOk && !heardProbe.has(ia)) break;
         }
       } finally { probing.delete(ia); }
-      if (dev.mask !== null) found.set(ia, dev);
+      if (dev.mask !== null || dev.inUse) found.set(ia, dev);
       finish(ia);
     } finally { slots.release(); }
   }
@@ -380,11 +397,14 @@ export async function scanLine({ line, link, details = true, application = true,
       const f = parseLData(cemi);
       if (f && f.kind === 'ind' && f.group && f.dst === 0 && classify(f).apci === 0x140) got.add(f.src);
     });
+    let skip = new Set();
+    try { skip = new Set(typeof ignoreProgMode === 'function' ? ignoreProgMode() ?? [] : []); } catch { skip = new Set(); }
+    for (const t of targets ?? []) skip.delete(t);
     try {
       await send(linkFrames.individualAddressRead());
       await sleep(T.progMs, sig);
     } finally { stop(); }
-    return [...got].sort((a, b) => a - b);
+    return [...got].filter((ia) => !skip.has(ia)).sort((a, b) => a - b);
   }
 
   async function identify(dev, { replyMs = T.replyMs, adopt = null, res = {} } = {}) {
@@ -403,7 +423,13 @@ export async function scanLine({ line, link, details = true, application = true,
       conns.set(ia, conn);
       if (adopt) { answered = true; res.conOk = true; } else {
         if (secure) await secure.beforeOpen();
-        const c0 = await conn.connect();
+        let c0;
+        try { c0 = await conn.connect(); } catch (e) {
+          if (targets || !isInUse(e)) throw e;
+          dev.state = 'inUse';
+          dev.inUse = true;
+          return false;
+        }
         res.conOk = c0.ok === true || !confirms;
         if (c0.ok === false) { dev.state = 'noreply'; return; }
         if (secure) {
@@ -451,7 +477,7 @@ export function lineScanRows(found, devices = new Map(), { line = null, compare 
       address: d.address, ia: d.ia, name: devices.get(d.ia) ?? '', status: d.state === 'missing' ? 'missing' : compare ? (inProject ? 'project' : 'foreign') : '',
       mask: d.mask ?? null, manufacturer: d.manufacturer ?? null, serial: d.serial ?? null, state: d.state ?? 'heard',
       progMode: d.progMode ?? null, loadState: d.loadState ?? null, loadSource: d.loadSource ?? null, runState: d.runState ?? null, systemState: d.systemState ?? null, memoryApp: d.memoryApp ?? null, error: d.error ?? null,
-      apduDevice: d.apduDevice ?? null, apduFixed: !!d.apduFixed, apdu: d.apdu ?? null, conflict: d.conflict ?? null, tunnel: tunnelIas.has(d.ia),
+      apduDevice: d.apduDevice ?? null, apduFixed: !!d.apduFixed, apdu: d.apdu ?? null, conflict: d.conflict ?? null, tunnel: tunnelIas.has(d.ia), ...(d.inUse && { inUse: true, inUseText: IN_USE_TEXT }),
       application, appText: application && !application.empty ? applicationText(application) : '', orderInfo: d.orderInfo ?? null, hardwareType: d.hardwareType ?? null,
       match: index && application ? matchApplication(application, index, { lang }) : index && fromProject ? matchApplication(fromProject, index, { lang }) : fromMask && fromMask.status !== 'none' ? fromMask : null,
       appFromProject: !!fromProject,

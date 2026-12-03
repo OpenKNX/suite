@@ -142,13 +142,11 @@ export function renderSettingsView(host, ctx) {
     { id: 'general', icon: 'cog-outline', title: t('Allgemein'),
       build: () => [langSection, charsetSection, ...(developerModeSelectable(ctx) ? [developerSection] : []), ...(ctx.config?.features?.welcome ? [welcomeSection] : []), ...(ctx.config?.features?.projects ? [renderIdleLockSection(ctx)] : []), ...(ctx.config?.features?.projects && ctx.config.api?.modelCache ? [renderModelCacheSection(ctx, { sectionHead })] : []), ...(ctx.config?.features?.projects && ctx.config?.api?.master ? [masterCard()] : []), ...((ctx.config?.features?.projects || ctx.config?.features?.about) && ctx.config.api?.about ? [renderAbout(ctx, { sectionHead })] : [])] },
     ctx.config?.features?.diagnostics && ctx.config.api?.diagnostics?.connections
-      ? { id: 'connections', icon: 'ethernet-cable', title: t('Verbindungen'), build: () => [renderConnectionsSection(ctx, { sectionHead }), ...(ctx.config.api?.keyring ? [renderKeyringSection(ctx, { sectionHead })] : []), ...(ctx.config.api?.apduMax ? [renderApduMaxSection(ctx, { sectionHead })] : [])] } : null,
+      ? { id: 'connections', icon: 'ethernet-cable', title: t('Verbindungen'), build: () => [renderConnectionsSection(ctx, { sectionHead }), ...(ctx.config.api?.keyring ? [renderKeyringSection(ctx, { sectionHead })] : []), ...(ctx.config.api?.apduMax ? [renderApduMaxSection(ctx, { sectionHead })] : []), renderProgrammingSection(ctx, { sectionHead })] } : null,
     ctx.config?.features?.projects && ctx.config.api?.searchFolders
       ? { id: 'search-folders', icon: 'folder-search-outline', title: t('Suchordner'), build: () => [renderSearchFoldersSection(ctx, { sectionHead })] } : null,
     ctx.config?.features?.onlineCatalog && ctx.config.api?.productSearch
       ? { id: 'third-party', icon: 'puzzle-outline', title: t('Drittanbieter-Werkzeuge'), build: () => [renderThirdPartySection(ctx, { sectionHead, saveSettings, loadSettings })] } : null,
-    ctx.config?.features?.diagnostics
-      ? { id: 'programming', icon: 'chip', title: t('Programmierung'), build: () => [renderProgrammingSection(ctx, { sectionHead })] } : null,
     ctx.config?.features?.diagnostics
       ? { id: 'diagnostics', icon: 'stethoscope', title: t('Diagnose'), build: () => [renderDiagnosticsSection(ctx), ...(ctx.config.api?.diagnostics?.telegramLog ? [renderTelegramLogSection(ctx)] : [])] } : null,
     ctx.config?.features?.projects && ctx.config.api?.backups
@@ -156,6 +154,7 @@ export function renderSettingsView(host, ctx) {
     ctx.config?.features?.wipeData && ctx.config.api?.storage
       ? { id: 'storage', icon: 'database-outline', title: pt('Einstellungen', 'Speicher'), build: () => [renderStorageSection(ctx)] } : null,
   ].filter(Boolean);
+  if (ctx.settingsArea === 'programming') ctx.settingsArea = 'connections';
   if (!areas.some((x) => x.id === ctx.settingsArea)) ctx.settingsArea = areas[0].id;
 
   const content = el('div', 'settings-sections', {});
@@ -170,15 +169,11 @@ export function renderSettingsView(host, ctx) {
     ctx.settingsArea = id;
     content.dataset.area = id;
     content.replaceChildren(...areas.find((x) => x.id === id).build());
-    const cur = areas.find((x) => x.id === id);
-    frame.toolbar.replaceChildren(el('button', 'active', { role: 'tab', type: 'button', tabindex: '-1', 'aria-selected': 'true', title: cur.title }, el('span', `mdi mdi-${cur.icon}`), el('span', '', { text: cur.title }), el('span', 'tab-badge')));
     ctx.settingsAreaTitle = () => areas.find((x) => x.id === id).title;
     ctx.renderSettingsContext?.();
   };
   const frame = createViewFrame({ icon: 'cog-outline', title: t('Einstellungen'), items: areas, selected: ctx.settingsArea,
-    onSelect: (id) => { show(id); ctx.navigateArea?.('settings', id); }, cls: 'settings-frame' });
-  frame.toolbar.classList.add('split-tabs');
-  frame.toolbar.setAttribute('role', 'tablist');
+    onSelect: (id) => { show(id); ctx.navigateArea?.('settings', id); }, cls: 'settings-frame', tabbed: true });
   frame.main.append(el('div', 'settings-page', {}, content));
   frames.get(host)?.destroy();
   frames.set(host, { destroy() { master?.destroy(); master = null; frame.destroy(); } });

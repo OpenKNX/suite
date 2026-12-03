@@ -1,6 +1,6 @@
 import { iaText } from '../../../shared/core/knxip.js';
 
-const CLOSE_REASONS = { stop: 'Stopp', job: 'Auftrag beendet', exit: 'Programm beendet', switch: 'Wechsel der Verbindung', occupied: 'Schnittstelle belegt', idle: 'Leerlauf beendet', done: 'beendet' };
+const CLOSE_REASONS = { stop: 'Stopp', job: 'Auftrag beendet', exit: 'Programm beendet', switch: 'Wechsel der Verbindung', idle: 'Leerlauf beendet', done: 'beendet' };
 
 export const closeReason = (reason) => CLOSE_REASONS[reason] ?? String(reason);
 

@@ -352,7 +352,7 @@ async function claimSent(st, hooks, sent) {
   return false;
 }
 
-const BUSY_CODES = new Set(['upgradeBusy', 'rekeyBusy', 'restoreBusy']);
+const BUSY_CODES = new Set(['upgradeBusy', 'rekeyBusy', 'restoreBusy', 'workBusy']);
 const BUSY_WAIT_MS = 1000;
 
 async function attempts(api, st, hooks) {
@@ -375,7 +375,7 @@ async function attempts(api, st, hooks) {
     if (r.ok) return r;
     if (r.status === 401 && r.code === 'auth' && api.auth?.whenAuthed) { await api.auth.whenAuthed(); continue; }
     if (r.status === 429 && r.code === 'throttle' && throttled++ < 20) { pause = { ms: Math.max(1, Number(r.error?.data?.retryAfter) || 1) * 1000, n: tries + 1 }; continue; }
-    if (r.status === 409 && BUSY_CODES.has(r.code) && busyWaits++ < 120) { pause = { ms: BUSY_WAIT_MS, n: tries + 1 }; continue; }
+    if (r.status === 409 && BUSY_CODES.has(r.code)) { if (busyWaits++ < 120) { pause = { ms: BUSY_WAIT_MS, n: tries + 1 }; continue; } return { ok: false, kind: 'failed', error: r.error }; }
     if (r.status === 409 && r.code === 'editLocked') return { ok: false, kind: 'locked', error: r.error };
     if (r.status === 409 && r.code === 'superseded' && hooks.renewPageId && renewed++ < 2) { hooks.renewPageId(); continue; }
     if (r.status === 409 && r.code !== 'stale') return { ok: false, kind: 'conflict', error: r.error };

@@ -73,7 +73,7 @@
 .project-catalog-tools { flex: none; box-sizing: border-box; height: var(--size-bar-tool-h); display: flex; align-items: center; gap: var(--size-toolbar-gap); padding: 0 var(--size-bar-inset); background: var(--color-tab-project); border-bottom: 1px solid var(--color-border-tab); }
 .project-catalog-tools .tool-btn { height: var(--size-search-h); padding: 0 8px 0 7px; }
 .project-catalog-tools > .tool-btn:has(+ .search-box) { margin-right: calc(var(--size-bar-search-gap) - var(--size-toolbar-gap)); }
-.project-catalog-tools > .search-box { flex: 0 1 auto; min-width: 120px; max-width: 280px; margin-left: auto; align-self: auto; margin-top: 0; }
+.project-catalog-tools > .search-box { flex: 0 1 auto; min-width: var(--size-search-min-w); max-width: 280px; margin-left: auto; align-self: auto; margin-top: 0; }
 .project-devices-tabs { display: flex; align-items: flex-end; align-self: stretch; }
 .project-devices-bar button[role=tab]:not(.active) { height: calc(var(--size-tab-h) - 2px); margin-bottom: 0; padding-bottom: 2px; background: transparent; border-color: transparent; cursor: pointer; }
 .project-devices-bar button[role=tab]:not(.active) .mdi { color: var(--color-text-tab); }
@@ -87,6 +87,8 @@
 .project-adv-menu .view-nav-list:focus-visible .view-nav-item.selected { outline: 1px dotted var(--color-text); outline-offset: -1px; }
 .project-pane-advanced { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: auto; background: var(--color-surface-chrome); }
 .project-pane-advanced[hidden] { display: none; }
+.project-pane-ext { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.project-pane-ext[hidden] { display: none; }
 .project-adv-tabbar button[role=tab] { background: var(--color-surface-chrome); }
 .project-adv-tabbar.is-table button[role=tab] { background: var(--color-surface-raised); }
 .project-adv-page { flex: 1; display: flex; flex-direction: column; box-sizing: border-box; width: 100%; min-height: 0; }

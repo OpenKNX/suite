@@ -1,6 +1,7 @@
+import { cloudSerialOf } from '../../../shared/core/cloud-connect.js';
 import { connectionAvailable, iaText, pickConnection } from '../../../shared/core/knxip.js';
 
-export const monitorKeys = (mode) => ({ targetKey: (st) => st.monitors[mode].active, chosenKey: (st) => st.monitors[mode].chosen, choiceKey: (st) => st.monitors[mode].chosen });
+export const monitorKeys = (id) => ({ targetKey: (st) => st.monitors?.[id]?.active ?? null, chosenKey: (st) => st.monitors?.[id]?.chosen ?? null, choiceKey: (st) => st.monitors?.[id]?.chosen ?? null });
 export const forTarget = (ia, fixed, group = null, project = null) => (fixed || group ? { ia: ia ?? null, fixed: fixed ?? null, ...(group && { group }), ...(project && { project }) } : (ia ?? null));
 export const toolTargetKey = (st, { forIa = null, fixed = null } = {}) => {
   const o = forIa !== null && typeof forIa === 'object' ? forIa : { ia: forIa };
@@ -9,6 +10,24 @@ export const toolTargetKey = (st, { forIa = null, fixed = null } = {}) => {
   if (!(st?.automatic || st?.auto)) return st?.active ?? null;
   if (ia === null) return fx && connectionAvailable(st.result, fx) && !(st.avoid ?? []).includes(fx) ? fx : (st.active ?? (fx && connectionAvailable(st.result, fx) ? fx : null));
   return pickConnection(st.result, { target: ia, fixed: fx, avoid: st.avoid }) ?? st.active ?? null;
+};
+export const choiceTargetKey = (id, avoidOf = null) => (st, opts = {}) => {
+  const m = st?.monitors?.[id];
+  if (!m) return toolTargetKey(st, opts);
+  if (m.chosen && !m.auto) return m.active ?? null;
+  let avoid = [];
+  try { avoid = typeof avoidOf === 'function' ? avoidOf(st.result, id) ?? [] : []; } catch { avoid = []; }
+  return toolTargetKey({ result: st.result, active: m.active ?? null, automatic: true, avoid }, opts);
+};
+
+export const projectTargetKey = (st, opts = {}) => {
+  const o = opts.forIa !== null && typeof opts.forIa === 'object' ? opts.forIa : {};
+  const m = typeof o.project === 'string' ? st?.projects?.[o.project] : null;
+  if (!m || (!m.chosen && !m.pick)) return toolTargetKey(st, opts);
+  if (cloudSerialOf(m.chosen)) return m.chosen;
+  if (m.chosen && !m.auto) return m.active ?? null;
+  if (typeof m.pick === 'function') return m.pick(o.ia ?? null);
+  return toolTargetKey({ result: st.result, active: m.active ?? st.active ?? null, automatic: true, avoid: st.avoid }, opts);
 };
 
 export async function openToolLink(b, { reserved = null, signal = null, project = null } = {}) {

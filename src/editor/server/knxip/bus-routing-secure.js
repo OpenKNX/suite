@@ -22,7 +22,8 @@ export function attachSecureRouting(c, key, { socket, busmon, group = KNXIP_MULT
   const serial = randomBytes(6);
   c.serialHex = Buffer.from(serial).toString('hex');
   rememberSerial(c.serialHex);
-  c.secure = createSecureRouting({ key, serial, send: (d) => { rememberSent(d); if (!busmon) sendTo(socket, d, KNXIP_PORT, group).catch(() => {}); }, params: () => ({}), timers: { setTimeout: (...a) => setTimeout(...a), clearTimeout: (h) => clearTimeout(h) } });
+  const passive = typeof busmon === 'function' ? busmon : () => busmon;
+  c.secure = createSecureRouting({ key, serial, send: (d) => { rememberSent(d); if (!passive()) sendTo(socket, d, KNXIP_PORT, group).catch(() => {}); }, params: () => ({}), timers: { setTimeout: (...a) => setTimeout(...a), clearTimeout: (h) => clearTimeout(h) } });
 }
 
 const ownSender = (raw, svc) => {

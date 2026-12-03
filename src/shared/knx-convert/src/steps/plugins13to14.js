@@ -182,7 +182,7 @@ function hagerHardware(st, names, textOf, out, notes, pkg, deflateRaw) {
       for (const h of h2ps) { setAfterHash(h, image); count++; }
     }
     objectModelHardware(knx);
-    out[name] = writeXml(knx).replace(/(?<!\r)\n/g, '\r\n');
+    out[name] = writeXml(knx, { crlf: true });
     if (count) notes.push({ code: 'hagerImageAdded', file: name, params: { count } });
   }
 }
@@ -311,7 +311,7 @@ function resetNoDownload(st, names, textOf, out, notes) {
     }
     if (!count) continue;
     objectModelHardware(knx);
-    out[name] = writeXml(knx).replace(/(?<!\r)\n/g, '\r\n');
+    out[name] = writeXml(knx, { crlf: true });
     notes.push({ code: 'noDownloadWithoutPluginReset', file: name, params: { count } });
   }
 }
@@ -343,7 +343,7 @@ function removeBaggages(st, names, textOf, out, removed, notes) {
     }
     if (count) notes.push({ code: 'pluginBaggagesRemoved', file: name, params: { count } });
     if (list && !list.children.length) removed.push(name);
-    else if (count) out[name] = writeXml(knx).replace(/(?<!\r)\n/g, '\r\n');
+    else if (count) out[name] = writeXml(knx, { crlf: true });
   }
 }
 
@@ -400,4 +400,29 @@ export function objectModelHardware(knx) {
     for (const c of e.children) walk(c);
   };
   walk(knx);
+}
+
+export function exportPluginState(shared) {
+  const out = {};
+  for (const [key] of PLUGIN_ERSATZ) {
+    const st = shared[key];
+    if (!st) continue;
+    out[key] = { apps: [...st.apps], uses: [...st.uses].map(([k, v]) => [k, [...v]]), removed: [...st.removed].map(([k, v]) => [k, [...v]]) };
+  }
+  return out;
+}
+
+export function importPluginState(states) {
+  const shared = {};
+  for (const state of Array.isArray(states) ? states : [states]) {
+    for (const [key] of PLUGIN_ERSATZ) {
+      const s = state?.[key];
+      if (!s) continue;
+      const st = stateOf(shared, key);
+      for (const id of s.apps ?? []) if (!st.apps.includes(id)) st.apps.push(id);
+      for (const [id, refs] of s.uses ?? []) for (const r of refs) push(st.uses, id, r);
+      for (const [id, refs] of s.removed ?? []) for (const r of refs) push(st.removed, id, r);
+    }
+  }
+  return shared;
 }

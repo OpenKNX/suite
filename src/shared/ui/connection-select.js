@@ -7,6 +7,10 @@ import { SECURE_BADGE_CLS } from './secure-shield.js';
 const AUTO_ICON = 'radar';
 const MANUAL_ICON = 'pencil-box-outline';
 export const MANUAL_OFF_ICON = 'pencil-off-outline';
+const CLOUD_ICON = 'cloud-outline';
+const CLOUD_OFF_ICON = 'cloud-off-outline';
+const CLOUD_BUSY_ICON = 'cloud-sync-outline';
+const isCloud = (key) => String(key).startsWith('cloud:');
 const AUTOMATIC_ICON = 'auto-fix';
 const tunnelIcon = (d) => (d.connection || d.manual ? (d.unreachable ? MANUAL_OFF_ICON : MANUAL_ICON) : AUTO_ICON);
 
@@ -17,11 +21,14 @@ export const secureRow = (row, o) => (o?.secure ? { ...row, iconCls: SECURE_BADG
 
 const tunnelLabel = (d, name, nat) => `${name} (${d.control.ip}:${d.control.port} ${d.connection?.protocol === 'tcp' ? 'Tcp' : 'Udp'}${d.individualAddress ? ` - ${d.individualAddress}` : ''}) ${nat ? t('(Tunnel, NAT)') : t('(Tunnel)')}`;
 
-export function connectionOptions(result, { multicast = null } = {}) {
+export function connectionOptions(result, { multicast = null, cloud = null } = {}) {
   const devices = (result?.devices ?? []).filter((d) => d.control);
   const keyOf = (d) => `tunnel:${d.control.ip}:${d.control.port}`;
   const auto = devices.filter((d) => isTunnel(d) && !d.manual).map((d) => ({
     id: keyOf(d), key: keyOf(d), label: tunnelLabel(d, d.name || d.control.ip, false), name: d.name || d.control.ip, icon: AUTO_ICON, own: false, ...(isRouterTunnel(result, keyOf(d)) && { router: true }), ...(tunnelSecure(d) && { secure: 'tunnel' }),
+  }));
+  const remote = (cloud ?? []).map((c) => ({
+    id: c.key, key: c.key, label: `${c.name || plainKey(c.key)}${c.individualAddress ? ` (${c.individualAddress})` : ''} ${t('(Tunnel, Cloud)')}`, name: c.name || plainKey(c.key), icon: CLOUD_ICON, own: false, secure: 'tunnel',
   }));
   const routing = routingInterfaces(result).map((i) => ({
     id: `routing:${i.name}`, key: `routing:${i.name}`, label: `${i.name} (${multicast || KNXIP_MULTICAST}) ${t('(Routing)')}`, name: i.name, icon: AUTO_ICON, own: false, ...(routingSecuredBySearch(result, i) && { secure: 'routing' }),
@@ -30,7 +37,7 @@ export function connectionOptions(result, { multicast = null } = {}) {
     const name = d.connection?.name || d.name || d.control.ip;
     return { id: `own:${keyOf(d)}`, key: keyOf(d), label: tunnelLabel(d, name, d.connection?.nat), name, icon: tunnelIcon({ connection: true, unreachable: d.unreachable }), own: true, ...(isRouterTunnel(result, keyOf(d)) && { router: true }), ...(tunnelSecure(d) && { secure: 'tunnel' }) };
   });
-  return [...auto, ...routing, ...own];
+  return [...auto, ...remote, ...routing, ...own];
 }
 
 const MANAGE = '__manage';
@@ -54,10 +61,12 @@ export function createLivePoll(fetch, delay) {
   }
   return { start: tick, now: tick, stop() { alive = false; clearTimeout(timer); timer = null; } };
 }
-const plainKey = (k) => String(k).replace(/^(tunnel|routing):/, '');
+const plainKey = (k) => String(k).replace(/^(tunnel|routing|cloud):/, '');
 
-export function createConnectionSelect(host, { api, pollMs = 3000, livePollMs = LIVE_POLL_MS, onManage = null, onError = null } = {}) {
+export function createConnectionSelect(host, { api, pollMs = 3000, livePollMs = LIVE_POLL_MS, onManage = null, onError = null, separator = true } = {}) {
   let alive = true;
+  let epoch = 0;
+  const blank = () => ({ active: null, chosen: null, auto: false, automatic: false, unreachable: false, bound: null, options: [], ownPick: false, link: 'idle', busmonitorKey: null });
   let state = { active: null, chosen: null, auto: false, automatic: false, unreachable: false, bound: null, options: [], ownPick: false, link: 'idle', busmonitorKey: null };
   const names = new Map();
   const nameOf = (key) => state.options.find((o) => o.key === key)?.name ?? names.get(key) ?? plainKey(key);
@@ -66,7 +75,7 @@ export function createConnectionSelect(host, { api, pollMs = 3000, livePollMs = 
   const label = el('span', 'ui-sel-text');
   const button = el('div', 'ui-sel tool-select conn-sel', { id: 'connection-select', role: 'combobox', tabindex: '0', 'aria-haspopup': 'menu', 'aria-expanded': 'false' },
     el('span', 'ui-sel-body', {}, icon, label));
-  host.replaceChildren(el('span', 'tool-sep', { 'aria-hidden': 'true' }), button);
+  host.replaceChildren(...(separator ? [el('span', 'tool-sep', { 'aria-hidden': 'true' })] : []), button);
   host.hidden = false;
 
   function entries() {
@@ -74,7 +83,7 @@ export function createConnectionSelect(host, { api, pollMs = 3000, livePollMs = 
     const a = state.chosen;
     if (a && !state.options.some((o) => o.key === a)) {
       const text = t('{name} (nicht verfügbar)', { name: names.get(a) ?? plainKey(a) });
-      list.push({ id: `own:${a}`, key: a, label: text, name: text, icon: a.startsWith('routing:') ? 'lan-disconnect' : MANUAL_OFF_ICON, own: true });
+      list.push({ id: `own:${a}`, key: a, label: text, name: text, icon: isCloud(a) ? CLOUD_OFF_ICON : a.startsWith('routing:') ? 'lan-disconnect' : MANUAL_OFF_ICON, own: true, ...(isCloud(a) && { secure: 'tunnel' }) });
     }
     return list;
   }
@@ -118,7 +127,8 @@ export function createConnectionSelect(host, { api, pollMs = 3000, livePollMs = 
     const unreach = !!cur && !boundShown && state.unreachable && (cur.key === state.chosen || (state.automatic && cur.key === state.active));
     const st = linkState(cur, boundShown, unreach);
     const secure = cur ? (cur.secure ?? state.options.find((o) => o.key === cur.key && o.secure)?.secure ?? null) : null;
-    icon.className = `mdi mdi-${st === 'busy' ? 'lan-pending' : st === 'on' || st === 'idle' ? 'lan-connect' : 'lan-disconnect'} conn-ic${secure ? ` ${SECURE_BADGE_CLS}` : ''}`;
+    const [on, busy, off] = cur && isCloud(cur.key) ? [CLOUD_ICON, CLOUD_BUSY_ICON, CLOUD_OFF_ICON] : ['lan-connect', 'lan-pending', 'lan-disconnect'];
+    icon.className = `mdi mdi-${st === 'busy' ? busy : st === 'on' || st === 'idle' ? on : off} conn-ic${secure ? ` ${SECURE_BADGE_CLS}` : ''}`;
     const sec = secure ? ` – ${secureText(secure)}` : '';
     const automatic = state.automatic;
     const autoKey = boundShown ? cur.key : (state.active ?? null);
@@ -130,6 +140,7 @@ export function createConnectionSelect(host, { api, pollMs = 3000, livePollMs = 
     const stText = { on: t('verbunden'), busy: t('verbunden – in Benutzung'), idle: t('nicht verbunden'), err: t('gestört') }[st];
     const plain = cur ? (state.options.find((o) => o.id === cur.id)?.label ?? cur.label) : '';
     if (unreach && automatic) { button.title = t('Automatisch – genutzt: {name} – zurzeit nicht erreichbar. Sie bleibt; erst nach längerer Zeit ohne Antwort nimmt die Automatik eine andere.', { name: nameOf(cur.key) }) + sec; return; }
+    if (unreach && isCloud(cur.key)) { button.title = t('Gewählte Verbindung über die KNX Cloud: {name} – das Gerät steht nicht mehr im Projekt. Bitte eine andere Verbindung wählen.', { name: nameOf(cur.key) }) + sec; return; }
     if (unreach) { button.title = t('Gewählte Verbindung (KNXnet/IP): {name} – zurzeit nicht erreichbar. Die Wahl bleibt; erst nach längerer Zeit ohne Antwort wird eine andere genommen.', { name: nameOf(cur.key) }) + sec; return; }
     if (boundShown) { button.title = t('Ein laufender Auftrag nutzt: {name} – gewählt: {chosen}', { name: nameOf(cur.key), chosen: state.chosen ? nameOf(state.chosen) : (state.active ? nameOf(state.active) : '–') }) + sec; return; }
     if (automatic) {
@@ -139,19 +150,24 @@ export function createConnectionSelect(host, { api, pollMs = 3000, livePollMs = 
       return;
     }
     const base = !cur ? t('Noch keine KNXnet/IP-Verbindung gefunden – die Suche läuft weiter.')
-      : state.auto && state.chosen ? t('Aktiv genutzte Verbindung (KNXnet/IP): {name} – automatisch, weil „{chosen}“ nicht verfügbar ist', { name: plain, chosen: state.chosen.replace(/^(tunnel|routing):/, '') })
+      : state.auto && state.chosen ? t('Aktiv genutzte Verbindung (KNXnet/IP): {name} – automatisch, weil „{chosen}“ nicht verfügbar ist', { name: plain, chosen: plainKey(state.chosen) })
         : state.auto ? t('Aktiv genutzte Verbindung (KNXnet/IP): {name} – automatisch gewählt', { name: plain })
           : t('Aktiv genutzte Verbindung (KNXnet/IP): {name}', { name: plain });
     button.title = (stText ? `${base} – ${stText}` : base) + sec;
   }
 
+  function show(s) {
+    const options = connectionOptions(s?.result, { multicast: s?.multicast, cloud: s?.cloud });
+    for (const o of options) if (!o.own || !names.has(o.key)) names.set(o.key, o.name);
+    state = { ...state, active: s?.active ?? null, chosen: s?.chosen ?? null, auto: !!s?.auto, automatic: !!s?.automatic, unreachable: !!s?.unreachable, bound: s?.tools?.bound ?? null, options, link: s?.link ?? 'idle', busmonitorKey: s?.busmonitorKey ?? null };
+    if (alive) { apply(); liveMenu(); }
+  }
   async function refresh() {
+    const round = epoch;
     try {
       const s = await api.state();
-      const options = connectionOptions(s?.result, { multicast: s?.multicast });
-      for (const o of options) if (!o.own || !names.has(o.key)) names.set(o.key, o.name);
-      state = { ...state, active: s?.active ?? null, chosen: s?.chosen ?? null, auto: !!s?.auto, automatic: !!s?.automatic, unreachable: !!s?.unreachable, bound: s?.tools?.bound ?? null, options, link: s?.link ?? 'idle', busmonitorKey: s?.busmonitorKey ?? null };
-      if (alive) { apply(); liveMenu(); }
+      if (round !== epoch) return;
+      show(s);
     } catch { }
   }
   let shownItems = '';
@@ -168,16 +184,17 @@ export function createConnectionSelect(host, { api, pollMs = 3000, livePollMs = 
   async function pick(id) {
     if (id === MANAGE) { onManage?.(); return; }
     const before = state;
+    const round = epoch;
     const automatic = id === AUTOMATIC;
     const key = automatic ? CONNECTION_AUTO : id.replace(/^own:/, '');
     state = automatic ? { ...state, chosen: null, auto: true, automatic: true, unreachable: false }
       : { ...state, active: key, chosen: key, auto: false, automatic: false, unreachable: false, ownPick: id.startsWith('own:') };
     apply();
     try { await api.setActive(key); } catch (e) {
-      if (alive) { state = before; apply(); }
+      if (alive && round === epoch) { state = before; apply(); }
       onError?.(t('Die Verbindung konnte nicht gewählt werden: {error}', { error: e instanceof TypeError || !e?.message ? t('Server nicht erreichbar.') : e.message }));
     }
-    await refresh();
+    if (round === epoch) await refresh();
   }
 
   function openMenu(focus) {
@@ -200,6 +217,8 @@ export function createConnectionSelect(host, { api, pollMs = 3000, livePollMs = 
 
   return {
     button, menu, refresh,
+    show,
+    reset() { epoch++; state = blank(); names.clear(); shownItems = ''; if (menu.isOpen(button)) menu.close(); if (alive) apply(); },
     destroy() {
       if (!alive) return;
       alive = false;

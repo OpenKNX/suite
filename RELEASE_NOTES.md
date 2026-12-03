@@ -1,61 +1,45 @@
 ## What's new
 
 **Editor**
-- Older products and projects: the global catalog now accepts product files from schema 10 onwards and upgrades them the same way ETS does. Files that cannot be upgraded cleanly are rejected, with a hint to upgrade them in ETS first. Older projects are upgraded to schema 23 on import, like the ETS6 import. A notice recommends using a version upgraded by ETS (the demo version is enough) if one is available.
-- Catalog import runs in the background with progress per file and can be cancelled. Upgrading and exporting large projects uses much less memory and no longer blocks the program.
-- One "Catalog" panel with the tabs "Project catalog" and "Global catalog", both with the same tree. "Replace" is gone. "Add to global catalog" asks first and is also in the context menu.
-- Search moved into the toolbars of the project window, the catalog and the device tabs (parameters, group objects, memory, associations). Each tab and each area keeps its own search text.
-- Search history is kept per topic (addresses, device, diagnostics, project, catalogs). Search hits are highlighted in blue everywhere. Yellow now only marks changes.
-- All "Add …" dialogs (group addresses, buildings and rooms, functions, trades, "Paste special", topology) share one layout. Free addresses are checked while you type.
-- Group addresses: rename several selected group addresses at once with search and replace. When several are selected, the data type can be chosen as long as the linked group objects have the same size.
-- Tunnels: the association list of a tunnel has a toolbar ("Disconnect all", "Copy all …") and can copy associations to one tunnel or to all other tunnels. In the tree, devices that use additional addresses show a small blue marker. The tooltip lists those addresses.
-- New context menus where there were none before: page list and group object tree, channel table, device tabs, history ("Undo up to here"), tasks, segments, column menu, diagnostic telegrams. Context menus show shortcuts as plain text.
-- "Remove view" deletes the view immediately. The restore point is gone.
-- Settings and "Advanced" show the selected menu item as a tab.
-- Group monitor: the send area is now a list. Each row has a group address, data type, value and the received value, plus send and read buttons. Switching values (1.x) have their own buttons, and common values are available from a ▾ next to "Send". The group address field has sub-fields, a drop-down with search and a history.
-- Diagnostics: the message counter shows "(n shown, m filtered)" and "(m in buffer)". Switching programming mode works like ETS6 on devices with mask 0705.
-- Programming:
-  - If a device holds an unknown state, a partial download switches to a full download before the first write.
-  - Unchanged load objects are skipped during a partial download.
-  - Address and association tables are written as a difference on OpenKNX devices. For other devices there is a new setting "Write optimised for all devices" (off by default).
-  - Missing connect/disconnect steps are added like ETS6.
-  - Devices with the "User" memory area are programmed like ETS6.
-  - After a connection fault, programming reconnects and repeats the disturbed block.
-- Colour values (e.g. from the channel copy script of OpenKNX applications) are saved in the ETS format. Exported projects open in ETS5 again.
+- KNX Cloud Connect (first version): devices that support it can be used as the connection of a project, for programming, device info and group telegrams without local access to the installation. They appear in the connection selection with a cloud icon. "Automatic" uses the cloud if none of the project's own interfaces is found in the network. Requires the device's serial number and keys in the project. Access tokens, further devices behind a broker and the diagnostics monitors are not supported yet.
+- Diagnostics: several group monitors (up to 4) and bus monitors (up to 2) can run at the same time, each in its own tab with its own connection and project. Tabs can be reordered.
+- Diagnostics: split view with two areas, each with its own tab, search and sorting.
+- Diagnostics is now also available as a view in the project window (group and bus monitor).
+- Diagnostics: line scan, device page, monitors and programming no longer block each other. A monitor stops when its connection is lost.
+- Group monitor: after you enter a group address, a tooltip shows its name.
+- The connection is now selected per project instead of globally. Each project starts with "Automatic"; the selection lasts until the project is closed.
+- Linking group addresses is much faster, especially in large projects.
+- Importing and upgrading large product files needs much less memory. Even very large catalogs can be imported with 2 GB of RAM.
+- A project is closed and locked while its schema is being upgraded.
+- Online catalog: products with older data (up to schema 20) are downloaded in their ETS5 version.
+- Project info shows the ETS version next to the schema, e.g. "ETS5.7 (Schema 20)".
+- Settings: "Programming" is now a section under "Connections".
+- Operations: the duration of a job no longer jumps when it finishes.
 
-**Viewer**
-- Project catalog with a context menu (read-only, no "Remove").
-
-**Virtual**
-- Faults can be set per device (e.g. swallowed answers, disconnect after n telegrams, delayed replies), to test how tools handle a disturbed bus.
+**All tools**
+- Focused fields use the accent colour instead of the browser's own colour.
+- Narrow toolbars are no longer cut off: buttons shrink to icons first, then the search field gets smaller. If space is very tight, the search field and the connection selection become icons too.
+- Search history: individual entries can be deleted.
 
 ## Neu in dieser Version
 
 **Editor**
-- Ältere Produkte und Projekte: der globale Katalog nimmt Produktdateien ab Schema 10 an und hebt sie wie die ETS an. Was sich nicht sauber anheben lässt, wird abgelehnt, mit dem Hinweis, die Datei zuerst in der ETS anzuheben. Ältere Projekte werden beim Import wie beim ETS6-Import auf Schema 23 angehoben. Ein Hinweis empfiehlt, eine mit der ETS angehobene Fassung zu verwenden (die Demo reicht), wenn es eine gibt.
-- Der Katalog-Import läuft im Hintergrund, zeigt den Fortschritt je Datei und lässt sich abbrechen. Anheben und Export großer Projekte brauchen deutlich weniger Arbeitsspeicher und blockieren das Programm nicht mehr.
-- Ein Panel „Katalog“ mit den Reitern „Projektkatalog“ und „Globaler Katalog“, beide mit demselben Baum. „Ersetzen“ entfällt. „In den globalen Katalog übernehmen“ fragt vorher nach und steht auch im Kontextmenü.
-- Die Suche sitzt jetzt in den Werkzeugleisten von Projektfenster, Katalog und Geräte-Reitern (Parameter, KO, Speicher, Assoziationen). Jeder Reiter und jeder Bereich behält seinen eigenen Suchtext.
-- Der Suchverlauf gilt je Thema (Adressen, Gerät, Diagnose, Projekt, Kataloge). Suchtreffer sind überall blau markiert. Gelb markiert nur noch Änderungen.
-- Alle „… hinzufügen“-Dialoge (Gruppenadressen, Gebäudeteile und Räume, Funktionen, Gewerke, „Inhalte einfügen“, Topologie) haben denselben Aufbau. Freie Adressen werden schon beim Tippen geprüft.
-- Gruppenadressen: mehrere markierte Gruppenadressen lassen sich per Suchen und Ersetzen umbenennen. Bei mehreren markierten ist der Datentyp wählbar, solange die verknüpften KOs gleich groß sind.
-- Tunnel: die Assoziationsliste eines Tunnels hat eine Werkzeugleiste („Alle trennen“, „Alle kopieren …“) und kopiert Assoziationen auf einen Tunnel oder auf alle anderen. Geräte mit Zusatzadressen tragen im Baum einen kleinen blauen Marker. Der Tooltip nennt diese Adressen.
-- Neue Kontextmenüs, wo es bisher keine gab: Seitenliste und KO-Baum, Kanäle-Tabelle, Geräte-Reiter, Historie („Bis hierher zurücknehmen“), Aufgaben, Segmente, Spaltenmenü, Telegramme der Diagnose. Kontextmenüs zeigen Kürzel als schlichten Text.
-- „Ansicht entfernen“ löscht die Ansicht sofort. Der Wiederherstellungspunkt entfällt.
-- Einstellungen und „Erweitert“ zeigen den gewählten Menüpunkt als Reiter.
-- Gruppenmonitor: der Sende-Bereich ist jetzt eine Liste. Jede Zeile hat Gruppenadresse, Datenpunkttyp, Wert und empfangenen Wert, dazu Knöpfe für Senden und Lesen. Schaltwerte (1.x) haben eigene Knöpfe, gängige Werte gibt es über ▾ neben „Senden“. Das Feld für die Gruppenadresse hat Teilfelder, eine Klappliste mit Suche und einen Verlauf.
-- Diagnose: der Nachrichtenzähler zeigt „(n angezeigt, m gefiltert)“ und „(m im Puffer)“. Der Programmiermodus lässt sich bei Geräten mit Maske 0705 wie in der ETS6 schalten.
-- Programmieren:
-  - Hat ein Gerät einen unbekannten Stand, wechselt das Teilladen vor dem ersten Schreiben auf vollständiges Laden.
-  - Unveränderte Ladeobjekte werden beim Teilladen übersprungen.
-  - Adress- und Assoziationstabelle werden bei OpenKNX-Geräten als Differenz geschrieben. Für andere Geräte gibt es die neue Einstellung „bei allen Geräten optimiert schreiben“ (Standard aus).
-  - Fehlende Connect-/Disconnect-Schritte werden wie in der ETS6 ergänzt.
-  - Geräte mit dem Speicherbereich „User“ werden wie in der ETS6 programmiert.
-  - Nach einer Verbindungsstörung verbindet das Programmieren neu und wiederholt den gestörten Block.
-- Farbwerte (z. B. aus dem Kanal-Kopieren-Skript von OpenKNX-Applikationen) werden im Format der ETS gespeichert. Exportierte Projekte öffnen sich wieder in der ETS5.
+- KNX Cloud Connect (erste Version): Geräte, die es unterstützen, lassen sich als Verbindung des Projekts nutzen, für Programmieren, Geräteinfo und Gruppentelegramme ohne lokalen Zugang zur Anlage. Sie stehen mit Wolken-Symbol in der Verbindungsauswahl. „Automatisch“ nimmt die Cloud, wenn keine eigene Schnittstelle des Projekts im Netz gefunden wird. Voraussetzung sind Seriennummer und Schlüssel des Geräts im Projekt. Zugangs-Token, weitere Geräte hinter einem Broker und die Monitore der Diagnose werden noch nicht unterstützt.
+- Diagnose: mehrere Gruppenmonitore (bis zu 4) und Busmonitore (bis zu 2) laufen gleichzeitig, jeder in einem eigenen Reiter mit eigener Verbindung und eigenem Projekt. Die Reiter lassen sich umsortieren.
+- Diagnose: geteilte Ansicht mit zwei Bereichen, jeder mit eigenem Reiter, eigener Suche und Sortierung.
+- Die Diagnose gibt es jetzt auch als Ansicht im Projektfenster (Gruppen- und Busmonitor).
+- Diagnose: Linien-Scan, Geräteseite, Monitore und Programmieren sperren sich nicht mehr gegenseitig. Ein Monitor endet, wenn seine Verbindung wegfällt.
+- Gruppenmonitor: nach der Eingabe einer Gruppenadresse zeigt ein Tooltip ihren Namen.
+- Die Verbindung wird je Projekt gewählt statt global. Jedes Projekt startet mit „Automatisch“, die Wahl gilt bis zum Schließen des Projekts.
+- Das Verknüpfen von Gruppenadressen ist deutlich schneller, vor allem in großen Projekten.
+- Import und Anheben großer Produktdateien brauchen deutlich weniger Arbeitsspeicher. Auch sehr große Kataloge lassen sich mit 2 GB RAM importieren.
+- Ein Projekt ist geschlossen und gesperrt, solange sein Schema angehoben wird.
+- Online-Katalog: Produkte mit älteren Daten (bis Schema 20) werden in der ETS5-Fassung geladen.
+- Die Projekt-Info zeigt zum Schema die ETS-Version, z. B. „ETS5.7 (Schema 20)“.
+- Einstellungen: „Programmierung“ ist jetzt ein Abschnitt unter „Verbindungen“.
+- Operationen: die Dauer eines Auftrags springt beim Abschluss nicht mehr.
 
-**Viewer**
-- Projektkatalog mit Kontextmenü (nur lesend, ohne „Entfernen“).
-
-**Virtual**
-- Störungen lassen sich je Gerät einstellen (z. B. verschluckte Antworten, Trennen nach n Telegrammen, verzögerte Antworten), um zu prüfen, wie Werkzeuge mit einem gestörten Bus umgehen.
+**Alle Werkzeuge**
+- Felder mit Fokus zeigen die Akzentfarbe statt der Farbe des Browsers.
+- Schmale Werkzeugleisten werden nicht mehr abgeschnitten: erst werden Knöpfe zu Symbolen, dann schrumpft das Suchfeld. Wird es sehr eng, werden auch Suchfeld und Verbindungswahl zu Symbolen.
+- Suchverlauf: einzelne Einträge lassen sich löschen.

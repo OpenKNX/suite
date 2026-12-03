@@ -200,14 +200,4 @@ button.devices-state.is-running { color: var(--color-accent); }
 .device-tabs.devices-list-tabs button[role=tab][data-tab^="project:"] { max-width: var(--size-shell-tab-w); }
 .device-tabs.devices-list-tabs.is-nobadge .tab-badge { display: none; }
 .device-tabs.devices-list-tabs.is-short button[role=tab][data-tab=found] > :not(.mdi), .device-tabs.devices-list-tabs.is-short button[role=tab][data-tab=manual] > :not(.mdi) { display: none; }
-.device-tabs.devices-list-tabs > .tab-list { flex: none; overflow-x: auto; overflow-y: hidden; margin-bottom: -1px; }
-.device-tabs.devices-list-tabs > .tab-list > button[role=tab] { margin-bottom: 0; }
-.device-tabs.devices-list-tabs > .tab-list > button[role=tab]:not(.active) { margin-bottom: 1px; }
-.device-tabs.devices-list-tabs.is-scroll > .tab-list { flex: 0 1 auto; }
 .device-tabs.devices-list-tabs.is-scroll > .search-box { flex: 0 0 60px; }
-.devices-tabs-scroll { flex: none; display: flex; align-self: flex-end; }
-.devices-tabs-scroll[hidden] { display: none; }
-.devices-tabs-scroll-btn { flex: none; display: flex; align-items: center; justify-content: center; width: 24px; height: calc(var(--size-tab-h) - 2px); border: 0; padding: 0; background: transparent; color: var(--color-text-tab); cursor: pointer; }
-.devices-tabs-scroll-btn .mdi { font-size: var(--size-icon-l); line-height: var(--size-icon-l); }
-.devices-tabs-scroll-btn:hover:not(:disabled) { background: var(--color-tabbar-hover); }
-.devices-tabs-scroll-btn:disabled { opacity: .4; cursor: default; }

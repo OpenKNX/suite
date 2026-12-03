@@ -13,7 +13,7 @@ import { commitPlan, SECRET } from './io.js';
 
 export function createCheckpoints(ctx) {
   const { backup, ROOT, cache, factsChecked, infoCache, openProjects, rawCache, rekeying, restoring, snapshots, upgrading, xmlFiles, xmlMeta } = ctx;
-  const { boxOf, busyCheck, busyHeavy, dirOf, exists, exportBusy, finishRekey, finishRestore, finishUpgrade, isStateRel, lockedError, lockState, openBox, refreshSummary, tick, xmlFilesEntry, xmlTree } = late(ctx, 'boxOf', 'busyCheck', 'busyHeavy', 'dirOf', 'exists', 'exportBusy', 'finishRekey', 'finishRestore', 'finishUpgrade', 'isStateRel', 'lockedError', 'lockState', 'openBox', 'refreshSummary', 'tick', 'xmlFilesEntry', 'xmlTree');
+  const { acquireWork, foreignWork, boxOf, busyCheck, busyHeavy, dirOf, exists, exportBusy, finishRekey, finishRestore, finishUpgrade, isStateRel, lockedError, lockState, openBox, refreshSummary, tick, xmlFilesEntry, xmlTree } = late(ctx, 'acquireWork', 'foreignWork', 'boxOf', 'busyCheck', 'busyHeavy', 'dirOf', 'exists', 'exportBusy', 'finishRekey', 'finishRestore', 'finishUpgrade', 'isStateRel', 'lockedError', 'lockState', 'openBox', 'refreshSummary', 'tick', 'xmlFilesEntry', 'xmlTree');
 
   let firstRun = true;
   let lastFullPrune = 0;
@@ -34,7 +34,7 @@ export function createCheckpoints(ctx) {
     for (const prj of [...pruneQueue]) {
       pruneQueue.delete(prj);
       if (!isId(prj) || !exists(prj)) continue;
-      if (rekeying.has(prj) || restoring.has(prj) || upgrading.has(prj) || backupRestoring.has(prj)) { busyAgain.add(prj); continue; }
+      if (rekeying.has(prj) || restoring.has(prj) || upgrading.has(prj) || backupRestoring.has(prj) || foreignWork(prj)) { busyAgain.add(prj); continue; }
       try { snapshots.prune(prj, Date.now(), { kind: 'checkpoint' }); } catch (e) {
         if (e?.extra?.code !== 'snapshotUnreadable') snapshots.warnOnce(`prune-later/${prj}`, () => console.warn(`Sicherungen von ${prj}: Aufräumen der Checkpoints fehlgeschlagen: ${e?.message ?? e}`));
       }
@@ -49,7 +49,7 @@ export function createCheckpoints(ctx) {
   function closeCheckpoint(prj) {
     try {
       const written = ctx.writtenProjects?.delete(prj);
-      if (!written || !openProjects.has(prj) || isArchived(prj) || restoring.has(prj) || rekeying.has(prj) || upgrading.has(prj) || backupRestoring.has(prj)) return;
+      if (!written || !openProjects.has(prj) || isArchived(prj) || restoring.has(prj) || rekeying.has(prj) || upgrading.has(prj) || backupRestoring.has(prj) || foreignWork(prj)) return;
       if (normalizeBackup(backup()).checkpoint <= 0) return;
       const box = openBox(prj);
       if (xmlProblem(prj, box, { inBackground: true })) return;
@@ -147,7 +147,7 @@ export function createCheckpoints(ctx) {
     if (all) lastFullPrune = now;
     let exports = 0;
     for (const prj of all ? fs.readdirSync(ROOT) : [...new Set([...openProjects, ...pendingBackups])]) {
-      if (!isId(prj) || !exists(prj) || rekeying.has(prj) || restoring.has(prj) || upgrading.has(prj) || backupRestoring.has(prj)) continue;
+      if (!isId(prj) || !exists(prj) || rekeying.has(prj) || restoring.has(prj) || upgrading.has(prj) || backupRestoring.has(prj) || foreignWork(prj)) continue;
       const open = openProjects.has(prj) && !isArchived(prj);
       const fail = (e, kind = 'checkpoint') => {
         if (e?.extra?.code === 'snapshotUnreadable') { snapshots.warnOnce(`timer/${prj}`, () => console.warn(`Sicherungen von ${prj}: ein Kopf ist nicht lesbar – es entstehen keine zeitgesteuerten Stände.`)); return; }
@@ -231,7 +231,7 @@ export function createCheckpoints(ctx) {
   ctx.exportBackup = exportBackup;
   async function createBackupHeld(prj, box, opts) {
     const end = ctx.api.beginExport(prj);
-    const valid = () => { try { if (boxOf(prj).cipher !== box.cipher) return false; } catch { return false; } return !rekeying.has(prj) && !restoring.has(prj) && !upgrading.has(prj) && !backupRestoring.has(prj); };
+    const valid = () => { try { if (boxOf(prj).cipher !== box.cipher) return false; } catch { return false; } return !rekeying.has(prj) && !restoring.has(prj) && !upgrading.has(prj) && !backupRestoring.has(prj) && !foreignWork(prj); };
     try { return await snapshots.create(prj, box, { ...opts, valid }); } finally { end(); }
   }
   async function createBackup(prj, { text } = {}) {
@@ -271,9 +271,10 @@ export function createCheckpoints(ctx) {
       backupRestoring.add(prj);
       try { return await restoreBackup(prj, id, { progress, signal }); } finally { backupRestoring.delete(prj); }
     }
+    const lock = acquireWork(dirOf(prj), RESTORE);
     restoring.add(prj);
     let r;
-    try { r = await restoreRun(prj, kind, id, { progress, signal }); } finally { restoring.delete(prj); }
+    try { r = await restoreRun(prj, kind, id, { progress, signal, lock }); } finally { restoring.delete(prj); lock.release(); }
     ctx.refreshFacts?.(prj, null);
     factsChecked.delete(prj);
     refreshSummary(prj);
@@ -302,7 +303,7 @@ export function createCheckpoints(ctx) {
     snapshots.prune(prj);
     return { kind: 'backup', id };
   }
-  async function restoreRun(prj, kind, id, { progress, signal }) {
+  async function restoreRun(prj, kind, id, { progress, signal, lock = null }) {
     const aborted = () => {
       if (signal?.aborted) throw new StoreError(409, 'Abgebrochen – das Projekt wurde nicht zurückgesetzt.', { code: 'cancelled' });
     };
@@ -320,10 +321,11 @@ export function createCheckpoints(ctx) {
     aborted();
     const root = workDir(dir, RESTORE);
     clearWork(root);
-    fs.mkdirSync(path.join(root, 'files'), { recursive: true });
+    const sub = lock?.nonce ?? 'local';
+    fs.mkdirSync(path.join(root, sub, 'files'), { recursive: true });
     let n = 0;
     const put = (bytes) => {
-      const name = `files/${n++}`;
+      const name = `${sub}/files/${n++}`;
       const f = path.join(root, ...name.split('/'));
       fs.writeFileSync(f, bytes, { mode: SECRET });
       if (!fs.readFileSync(f).equals(bytes)) throw new StoreError(500, 'Zurücksetzen fehlgeschlagen – das Projekt bleibt unverändert.');
@@ -340,9 +342,9 @@ export function createCheckpoints(ctx) {
       progress({ step: 'files', done: total, total });
       progress({ step: 'finish', cancellable: false });
       await tick();
-      await commitPlan(root, { moves }, { tick });
+      await commitPlan(root, { moves }, { tick, check: () => lock?.check() });
     } catch (e) {
-      clearWork(root);
+      if (lock) { if (!lock.discard(root)) throw lock.lost(); } else clearWork(root);
       throw e;
     }
     try {

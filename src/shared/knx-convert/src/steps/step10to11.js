@@ -104,11 +104,11 @@ function product(text, ctx = {}) {
     }
   }
   walk(knx, (e) => { if (e.name === 'DeviceInstance') sortAndSet(e); });
-  let out = writeXml(knx).replace(/(?<!\r)\n/g, '\r\n').split(ns(FROM)).join(ns(TO));
+  let out = writeXml(knx, { crlf: true }).split(ns(FROM)).join(ns(TO));
   if ((out.includes('<Hardware2Program ') || out.includes('<Product ')) && out.includes('<Hardware ')) {
     const hw = child(parseXml(out), 'KNX');
     normalizeHardware11(hw);
-    out = writeXml(hw).replace(/(?<!\r)\n/g, '\r\n');
+    out = writeXml(hw, { crlf: true });
   }
   return { text: out, changed: true, report };
 }

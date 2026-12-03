@@ -29,7 +29,7 @@ export function createSearchBox(box, { onChange = () => {}, value, history: keep
   clear.type = 'button'; clear.className = 'search-clear'; clear.title = t('Suche löschen'); clear.hidden = true;
   clear.innerHTML = '<span class="mdi mdi-close"></span>';
   const drop = document.createElement('button');
-  drop.type = 'button'; drop.className = 'search-drop'; drop.title = t('Letzte Suchbegriffe'); drop.tabIndex = -1;
+  drop.type = 'button'; drop.className = 'search-drop'; drop.title = t('Letzte Suchbegriffe');
   drop.innerHTML = '<span class="mdi mdi-chevron-down"></span>';
   input.replaceWith(field);
   field.append(icon, input, clear);
@@ -76,13 +76,14 @@ export function createSearchBox(box, { onChange = () => {}, value, history: keep
     if (!priv.length) return false;
     return compileQuery(input.value, props.fields, { gaStyle: props.gaStyle, named: true }).terms.some((x) => priv.includes(x.field));
   };
+  const deleted = new Set();
   let own = null;
   let idleTimer = null;
   const cancelIdle = () => { if (idleTimer !== null) { clearTimeout(idleTimer); idleTimer = null; } };
   const remember = () => {
     cancelIdle();
     const v = input.value.trim();
-    if (!v || !keep || hasPrivateTerm()) return;
+    if (!v || !keep || hasPrivateTerm() || deleted.has(v)) return;
     check();
     if (regexMsg) return;
     let h = stored();
@@ -94,7 +95,7 @@ export function createSearchBox(box, { onChange = () => {}, value, history: keep
     fill();
   };
   const commit = () => { remember(); own = null; };
-  const show = () => { box.classList.toggle('is-active', !!input.value.trim()); clear.hidden = !input.value; };
+  const show = () => { box.classList.toggle('is-active', !!input.value.trim()); clear.hidden = !input.value; syncCompact(); };
   let baseTitle = null;
   let regexMsg = null;
   let extMsg = null;
@@ -129,7 +130,7 @@ export function createSearchBox(box, { onChange = () => {}, value, history: keep
   const flush = () => { if (timer !== null) changed(); };
   const armIdle = () => { cancelIdle(); if (keep) idleTimer = setTimeout(() => { idleTimer = null; remember(); }, HISTORY_IDLE_MS); };
   const touched = () => { if (idleTimer !== null) armIdle(); };
-  on(input, 'input', () => { typed(); armIdle(); });
+  on(input, 'input', () => { deleted.clear(); typed(); armIdle(); });
   on(input, 'keyup', touched);
   on(input, 'click', touched);
   on(input, 'select', touched);
@@ -157,22 +158,83 @@ export function createSearchBox(box, { onChange = () => {}, value, history: keep
     stopWatch();
     if (pressed) blurred = true; else flush();
   });
+  const menuItems = () => history().map((v) => ({ kind: v, label: v, icon: 'history', remove: { title: t('Suchbegriff löschen') } }));
+  const removeEntry = (v) => {
+    try { viewStorage().setItem(themeKey(), JSON.stringify(stored().filter((x) => x !== v))); } catch { }
+    deleted.add(v);
+    if (own === v) own = null;
+    fill();
+    const left = menuItems();
+    if (!left.length) { menu.close(); input.focus(); return []; }
+    return left;
+  };
   const openMenu = (focus = false) => {
     fill();
-    const items = history().map((v) => ({ kind: v, label: v, icon: 'history' }));
+    const items = menuItems();
     if (!items.length) return;
-    menu.open({ items, anchor: box, owner: drop, minWidth: box.getBoundingClientRect().width, cls: 'search-menu', focus,
-      onPick: (v) => { input.value = v; changed(); commit(); input.focus(); } });
+    menu.open({ items, anchor: box, owner: drop, minWidth: box.getBoundingClientRect().width, cls: 'search-menu', focus, onRemove: removeEntry,
+      onPick: (v) => { deleted.clear(); input.value = v; changed(); commit(); input.focus(); } });
   };
   on(input, 'keydown', (e) => {
     if (e.defaultPrevented) return;
-    if (e.key === 'Escape') { cancelIdle(); own = null; input.value = ''; changed(); }
-    if (e.key === 'Enter') { flush(); commit(); }
+    if (e.key === 'Escape' && expanded && !input.value) { e.stopPropagation(); setExpanded(false, { focusBox: true }); return; }
+    if (e.key === 'Escape') { cancelIdle(); own = null; deleted.clear(); input.value = ''; changed(); }
+    if (e.key === 'Enter') { deleted.clear(); flush(); commit(); }
     if (e.key === 'ArrowDown' && !menu.isOpen()) { e.preventDefault(); openMenu(true); }
   });
-  on(clear, 'click', () => { cancelIdle(); own = null; input.value = ''; changed(); input.focus(); });
-  on(drop, 'click', () => { if (menu.isOpen(drop)) menu.close(); else { input.focus(); openMenu(); } });
+  on(clear, 'click', () => { cancelIdle(); own = null; deleted.clear(); input.value = ''; changed(); input.focus(); });
+  on(drop, 'click', (e) => { if (menu.isOpen(drop)) menu.close(); else if (e.detail === 0) openMenu(true); else { input.focus(); openMenu(); } });
   fill();
+
+  const compact = () => box.classList.contains('is-fit-compact');
+  let expanded = false;
+  let closing = false;
+  let suppress = false;
+  let outside = null;
+  const ownInputTab = input.getAttribute('tabindex');
+  function syncCompact() {
+    if (!compact()) {
+      if (expanded) setExpanded(false);
+      for (const a of ['tabindex', 'role', 'aria-label']) box.removeAttribute(a);
+      box.removeAttribute('title');
+      if (ownInputTab === null) input.removeAttribute('tabindex'); else input.setAttribute('tabindex', ownInputTab);
+      return;
+    }
+    if (!expanded && !closing && input === document.activeElement) { setExpanded(true); return; }
+    if (expanded) { box.removeAttribute('tabindex'); box.removeAttribute('role'); box.removeAttribute('aria-label'); box.removeAttribute('title'); input.removeAttribute('tabindex'); return; }
+    const text = input.value.trim();
+    const name = text ? t('Suche: {text}', { text }) : t('Suchen');
+    box.tabIndex = 0; box.setAttribute('role', 'button'); box.setAttribute('aria-label', name); box.title = name;
+    input.tabIndex = -1;
+  }
+  const stay = () => box.contains(document.activeElement) || menu.isOpen() || !!builder?.isOpen();
+  function setExpanded(on, { focusBox = false } = {}) {
+    if (on === expanded) return;
+    expanded = on;
+    box.classList.toggle('is-expanded', on);
+    outside?.abort(); outside = null;
+    if (on) {
+      outside = new AbortController();
+      const check = (e) => { if (!box.contains(e.target)) setTimeout(() => { if (expanded && !stay()) setExpanded(false); }, 0); };
+      document.addEventListener('focusin', check, { capture: true, signal: outside.signal });
+      document.addEventListener('pointerdown', check, { capture: true, signal: outside.signal });
+    }
+    closing = !on; syncCompact(); closing = false;
+    if (on) input.focus({ preventScroll: true });
+    else if (focusBox) { suppress = true; box.focus({ preventScroll: true }); suppress = false; }
+  }
+  const expand = () => { if (compact() && !expanded) setExpanded(true); };
+  let returning = false;
+  on(window, 'blur', () => { if (document.activeElement === box) returning = true; });
+  on(window, 'focus', () => { if (returning) setTimeout(() => { returning = false; }, 0); });
+  on(box, 'focusin', () => { if (!suppress && !returning) expand(); });
+  on(box, 'click', () => expand());
+  on(box, 'keydown', (e) => {
+    if (e.target !== box || !compact() || expanded) return;
+    if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown') { e.preventDefault(); expand(); }
+  });
+  const classWatch = typeof MutationObserver === 'function' ? new MutationObserver(() => syncCompact()) : null;
+  classWatch?.observe(box, { attributes: true, attributeFilter: ['class'] });
 
   let builder = null;
   let helpBtn = null;
@@ -199,8 +261,9 @@ export function createSearchBox(box, { onChange = () => {}, value, history: keep
     check();
   };
   syncHelp();
+  syncCompact();
 
-  const set = (v) => { cancel(); cancelIdle(); own = null; input.value = v ?? ''; show(); check(); };
+  const set = (v) => { cancel(); cancelIdle(); own = null; deleted.clear(); input.value = v ?? ''; show(); check(); };
   if (value !== undefined) set(value);
 
   return {
@@ -220,6 +283,12 @@ export function createSearchBox(box, { onChange = () => {}, value, history: keep
     },
     destroy() {
       ac.abort();
+      classWatch?.disconnect();
+      outside?.abort();
+      expanded = false;
+      for (const a of ['tabindex', 'role', 'aria-label', 'title']) box.removeAttribute(a);
+      box.classList.remove('is-expanded');
+      if (ownInputTab === null) input.removeAttribute('tabindex'); else input.setAttribute('tabindex', ownInputTab);
       cancel();
       cancelIdle();
       extMsg = null;

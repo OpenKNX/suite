@@ -1,7 +1,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { deviceLabel } from '../../../../shared/core/device-label.js';
+import { deviceLabel, deviceName } from '../../../../shared/core/device-label.js';
+import { cloudKey } from '../../../../shared/core/cloud-connect.js';
 import { certificatesOfAttrs, IP_SECURITY_KEYS, ipSecureHash, parseCertificate, secureCommissioningLocked } from '../../../../shared/core/device-security.js';
 import { createDomains, gaSecureIn, gaSecureOrNull, gaStateAfter, lineOfAddress, placeOf, plainAfterDeactivation, proxySendersOf } from '../../../core/device-security-impact.js';
 import { groupSendRank, keyBytes, secureTablesOfDevice, sendersOfProject } from '../../../core/secure-tables.js';
@@ -15,7 +16,7 @@ import { gaIndex } from '../../../core/reconstruct-groups.js';
 import { gaAddressText } from '../../../core/group-monitor.js';
 import { associationRows, gaOf, gaSecurity, gaStyleOf, walkGa } from '../../../../shared/core/group-addresses.js';
 import { ipTabVisible } from '../../../../shared/core/ip-config.js';
-import { hardwareCouplerCapabilities, withItemApps } from '../../../../shared/core/meta.js';
+import { withItemApps } from '../../../../shared/core/meta.js';
 import { deviceLine, deviceSegment, findLine } from '../../../../shared/core/topology.js';
 import { backboneSecure, backboneSecurityFromEts, backboneSecurityOf, backboneWantsKey } from '../../../../shared/core/backbone-security.js';
 import { child, kids } from '../../../../shared/core/xml.js';
@@ -32,7 +33,7 @@ import { background, rethrowFrozen } from './xml-doc.js';
 import { journalStats } from './journal.js';
 
 export function createSecurity(ctx) {
-  const { associationModels, updateDevice, updateDeviceTunnel, xmlStageSecure, snapshotRawFiles, rollbackRawFiles, dirOf, findDevice, getProduct, listProjects, rawExtras, rawInfo, rawTree, xmlTree, readIndexShared, readProject, readProjectShared, requireSchemaFeature, saveProject } = late(ctx, 'associationModels', 'updateDevice', 'updateDeviceTunnel', 'xmlStageSecure', 'snapshotRawFiles', 'rollbackRawFiles', 'dirOf', 'findDevice', 'getProduct', 'listProjects', 'rawExtras', 'rawInfo', 'rawTree', 'xmlTree', 'readIndexShared', 'readProject', 'readProjectShared', 'requireSchemaFeature', 'saveProject');
+  const { cloudConnectOf, associationModels, updateDevice, updateDeviceTunnel, xmlStageSecure, snapshotRawFiles, rollbackRawFiles, dirOf, findDevice, couplerCapabilitiesOf, listProjects, rawExtras, rawInfo, rawTree, xmlTree, readIndexShared, readProject, readProjectShared, requireSchemaFeature, saveProject } = late(ctx, 'cloudConnectOf', 'associationModels', 'updateDevice', 'updateDeviceTunnel', 'xmlStageSecure', 'snapshotRawFiles', 'rollbackRawFiles', 'dirOf', 'findDevice', 'couplerCapabilitiesOf', 'listProjects', 'rawExtras', 'rawInfo', 'rawTree', 'xmlTree', 'readIndexShared', 'readProject', 'readProjectShared', 'requireSchemaFeature', 'saveProject');
 
   const stage = (p, patch) => xmlStageSecure(p, patch);
   function saveSecureXml(prj, patch) {
@@ -195,13 +196,16 @@ export function createSecurity(ctx) {
   function backboneSecureOf(prj, p = null) {
     return backboneSecure({ mode: backboneModeOf(prj, p), hasKey: !!backboneKeyOf(prj) });
   }
+  function proxyCandidate(x) {
+    const m = /\.(\d+)$/.exec(x?.address ?? '');
+    return !!m && !!x.pid && !!x.appId && (m[1] === '0' || deviceSegment(x) !== null);
+  }
   function securityFacts(prj, p) {
     const proxyOf = (x) => {
+      if (!proxyCandidate(x)) return false;
       const m = /\.(\d+)$/.exec(x.address ?? '');
-      if (!m || !x.pid || !x.appId || (m[1] !== '0' && deviceSegment(x) === null)) return false;
       try {
-        const product = getProduct(prj, x.pid);
-        const caps = product ? hardwareCouplerCapabilities(product.zip, x.appId) : [];
+        const caps = couplerCapabilitiesOf(prj, x.pid, x.appId) ?? [];
         return caps.includes('SecurityProxy') && (m[1] === '0' || caps.includes('SegmentCoupler'));
       } catch { return false; }
     };
@@ -488,7 +492,7 @@ export function createSecurity(ctx) {
       const num = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : 0; };
       return num(rawTool().sequenceNumber);
     };
-    function tables({ model, values, gas, groupObjectCount }) {
+    function tables({ model, values, gas, groupObjectCount, visible }) {
       const p = readProject(prj);
       const d = findDevice(p, devId);
       const f = securityFacts(prj, p);
@@ -497,7 +501,7 @@ export function createSecurity(ctx) {
       const idOf = new Map([...gaIndex(p.groupAddresses)].map(([number, { id }]) => [number, id]));
       const fact = (num) => f.byId.get(idOf.get(num));
       const me = f.devices.find((x) => x.id === d.id);
-      const { links } = linksOfDevice({ device: d, model, values, gaNumbers: gaNumberMap(p.groupAddresses) });
+      const { links } = linksOfDevice({ device: d, model, values, gaNumbers: gaNumberMap(p.groupAddresses), visible });
       const raw = rawSecrets(prj).groups;
       const devices = p.devices.map((x) => ({ id: x.id, address: x.address ?? null, secure: f.devices.find((y) => y.id === x.id)?.secure === true, links: x.links ?? {}, tunnels: x.tunnels ?? [] }));
       const proxyGas = proxyFacts(prj, p, d).entries.map((e) => e.ga);
@@ -603,6 +607,26 @@ export function createSecurity(ctx) {
     }
     return { groups, tools };
   }
+
+  function cloudEntries(prj) {
+    const p = readProjectShared(prj);
+    const list = p.devices.filter((d) => /^[0-9a-f]{12}$/i.test(d.serialNumber ?? '') && d.ets?.id && d.pid && cloudConnectOf(prj, d.pid, d.appId));
+    if (!list.length) return [];
+    const { tool } = rawSecrets(prj);
+    return list.map((d) => { const s = tool.get(d.ets.id); return { d, key: keyBytes(s?.loadedToolKey) ?? keyBytes(s?.toolKey) }; }).filter((x) => x.key);
+  }
+  function cloudDevices(prj) {
+    return cloudEntries(prj).map(({ d }) => ({ key: cloudKey(d.serialNumber), serial: d.serialNumber.toUpperCase(), name: deviceName(d), individualAddress: d.address ?? null }));
+  }
+  function deviceSerials(prj) {
+    return new Set(readProjectShared(prj).devices.map((d) => String(d.serialNumber ?? '').toUpperCase()).filter((s) => /^[0-9A-F]{12}$/.test(s) && !/^0+$/.test(s)));
+  }
+  function cloudTunnelAccess(prj, serial) {
+    const info = projectInfos().find((p) => p.id === prj);
+    const e = info && cachedAccess(info)?.find((x) => x.serial === serial && x.tunnel);
+    return e ? { ...e.tunnel } : null;
+  }
+  const cloudToolKey = (prj, serial) => cloudEntries(prj).find(({ d }) => d.serialNumber.toUpperCase() === serial)?.key ?? null;
 
   function certificateList(prj) {
     const p = readProjectShared(prj);
@@ -729,5 +753,5 @@ export function createSecurity(ctx) {
     return { applied, conflicts, skipped };
   }
 
-  return { monitorKeys, certificateList, addProjectCertificate, removeDeviceCertificate, importKeyring, ipSecureFacts, proxyFacts, blockingProxies, secureCouplerAccess, groupSendTargets, secureAccess, interfaceAccessOfAsync, warmInterfaceAccess, autoGroupKeys, gasOfDevice, gasAffected, setBackboneKey, renewBackboneKey, applyBackboneSecurity, backboneAfterDeviceSecurity, backboneModeOf, addDeviceCertificate, appSecure, currentPasswords, getDevicePasswords, ipCapable, writePasswordOverrides, getTunnelPassword, tunnelUserOfSlot, secureImpact, tunnelPasswordOf, withCertificates, writeTunnelPassword, backboneKeyOf, backboneSecureOf };
+  return { cloudDevices, deviceSerials, cloudToolKey, cloudTunnelAccess, proxyCandidate, monitorKeys, certificateList, addProjectCertificate, removeDeviceCertificate, importKeyring, ipSecureFacts, proxyFacts, blockingProxies, secureCouplerAccess, groupSendTargets, secureAccess, interfaceAccessOfAsync, warmInterfaceAccess, autoGroupKeys, gasOfDevice, gasAffected, setBackboneKey, renewBackboneKey, applyBackboneSecurity, backboneAfterDeviceSecurity, backboneModeOf, addDeviceCertificate, appSecure, currentPasswords, getDevicePasswords, ipCapable, writePasswordOverrides, getTunnelPassword, tunnelUserOfSlot, secureImpact, tunnelPasswordOf, withCertificates, writeTunnelPassword, backboneKeyOf, backboneSecureOf };
 }

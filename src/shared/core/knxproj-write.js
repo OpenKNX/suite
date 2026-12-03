@@ -22,14 +22,14 @@ export { hardwareRefs, chooseProductRef, withModuleInstance, serialBase64, rando
 export { ETS_USAGE, SPACE_USAGE_ID, etsUsage, usageStyle, CODEPAGE_OF, ATTR_ORDER, setOrdered } from './knxproj-write-maps.js';
 export { baselineFromSnapshot } from './knxproj-baseline.js';
 
-export function writeKnxprojXml({ project, states = new Map(), changedAt = new Map(), raw = null, baseline = null, model = () => null, productRefs = () => null, ids = {}, now = new Date().toISOString(), tool = {}, gaKey = randomKey, toolKey = randomKey, passwordHash = null, spaceUsages = null, schema = null, ets6Schema = ETS6_SCHEMA, t = (s) => s, userFiles = null, keepObjectPaths = false, minIds = null, keepProjectModified = false, dropDefaultValues = false, stats = null } = {}) {
+export function writeKnxprojXml({ project, states = new Map(), changedAt = new Map(), raw = null, baseline = null, model = () => null, productRefs = () => null, ids = {}, now = new Date().toISOString(), tool = {}, gaKey = randomKey, toolKey = randomKey, passwordHash = null, spaceUsages = null, schema = null, ets6Schema = ETS6_SCHEMA, t = (s) => s, userFiles = null, keepObjectPaths = false, minIds = null, keepProjectModified = false, dropDefaultValues = false, stats = null, linkHints = null } = {}) {
   const warnings = [];
   const warn = (code, text, params = null) => warnings.push({ code, text, params });
   const B = raw ? (baseline ?? emptyBaseline()) : emptyBaseline();
 
   const docs = openDocuments({ project, raw, ids, tool, schema, ets6Schema, now, stats });
   const { spliceFailures } = docs;
-  const ctx = createWriteContext({ project, states, changedAt, raw, B, model, productRefs, now, gaKey, toolKey, passwordHash, spaceUsages, schema, ets6Schema, t, minIds, keepObjectPaths, dropDefaultValues, warn, ...docs });
+  const ctx = createWriteContext({ project, states, changedAt, raw, B, model, productRefs, now, gaKey, toolKey, passwordHash, spaceUsages, schema, ets6Schema, t, minIds, keepObjectPaths, dropDefaultValues, warn, linkHints, ...docs });
   const { prjDoc, instDoc, instFiles, prjEl, pi, inst, isNew, ownId, projectId, render, pristineOf, maxId, counts, schemaLabel, insertChild, detach, setReq, secureSkipped } = ctx;
 
   const ga = writeGroupAddresses(ctx);

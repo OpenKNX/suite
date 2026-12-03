@@ -1,5 +1,6 @@
 
 import crypto from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import fs from 'node:fs';
 import path from 'node:path';
 import AdmZip from 'adm-zip';
@@ -19,7 +20,7 @@ import { normalizeTopology } from '../../../../shared/core/topology.js';
 import { CACHE_MAX, NAME_MAX, StoreError } from './base.js';
 import { PROJECT_SCHEMA, validEtsSchema } from './checks.js';
 import { late } from './ctx.js';
-import { assertSameDerived, deriveDevice, deriveLinks, deriveStructure, deviceModifiedOf, getDeriveMode, ModelDeferred, onDropMemory, projectIdOfFiles } from './derive.js';
+import { assertSameDerived, deriveDevice, deriveLinks, deriveStructure, deviceModifiedOf, getDeriveMode, ModelDeferred, onDropMemory, projectIdOfFiles, READER_VERSION, readDerivedFile, writeDerivedFile, xmlDevicesOf } from './derive.js';
 import { isEntry, PLAIN, rawPath, readBytes, readJson, tamperedError } from './io.js';
 import { journalGen } from './journal.js';
 import { joinKeys, statKeys, XmlDoc } from './xml-doc.js';
@@ -199,6 +200,38 @@ export function createXmlRead(ctx) {
   function catalogOf(prj, box, meta) {
     const index = readIndexShared(prj).filter(isEntry);
     const pids = index.map((e) => e.id);
+    const catKey = pids.slice().sort().join('|');
+    let memo = deviceAppMemo.get(prj);
+    const at = { index, meta, box, productPath: (pid) => productFile(prj, pid), outerDir: path.join(dirOf(prj), 'knxproj', 'outer'), stampOf: (pid) => productStamp(prj, pid) };
+    if (memo?.meta !== meta || memo.catKey !== catKey) { memo = { meta, catKey, ...deviceAppsOf(at) }; deviceAppMemo.set(prj, memo); }
+    let c = catalogAt(at, memo);
+    const sig = `${metaSeq(meta)}|${catKey}|${memo.diskKey.cat}`;
+    return {
+      pids,
+      saved: () => {
+        const diskKey = deviceAppsKey(at);
+        if (!isDeepStrictEqual(memo.diskKey, diskKey)) { memo = { meta, catKey, ...deviceAppsOf(at, diskKey) }; deviceAppMemo.set(prj, memo); c = catalogAt(at, memo); }
+        return memo.map.size > 0;
+      },
+      sig,
+      deviceApp: (D) => c.deviceApp(D),
+    };
+  }
+
+  function deviceAppsKey(at) {
+    const sha = (x) => crypto.createHash('sha1').update(x).digest('hex');
+    const outerNames = filesIn(at.outerDir).filter((f) => !f.endsWith('.tmp')).sort().join('|');
+    const stamps = at.index.map((e) => `${e.id}@${at.stampOf(e.id) ?? ''}`).sort().join('|');
+    return { kind: 'device-app', v: 1, reader: READER_VERSION, cat: sha(`${stamps}#${outerNames}`), apps: sha(JSON.stringify(at.meta.apps ?? {})) };
+  }
+  function deviceAppsOf(at, diskKey = deviceAppsKey(at)) {
+    const saved = readDerivedFile(at.box, 'device-app.json', diskKey);
+    const obj = saved && typeof saved === 'object' ? saved : {};
+    return { map: new Map(Object.entries(obj)), obj, diskKey };
+  }
+  function catalogAt(at, memo) {
+    const { index, meta, box } = at;
+    const pids = index.map((e) => e.id);
     let pd = null;
     const open = () => {
       const have = new Set(pids);
@@ -207,23 +240,23 @@ export function createXmlRead(ctx) {
       const sources = [];
       for (const pid of new Set([...built.values()].map((b) => b.pid))) {
         try {
-          const z = new AdmZip(fs.readFileSync(productFile(prj, pid)));
+          const z = new AdmZip(fs.readFileSync(at.productPath(pid)));
           sources.push({ names: z.getEntries().filter((e) => !e.isDirectory).map((e) => e.entryName), read: (n) => z.readFile(n) });
         } catch { built.forEach((b, k) => { if (b.pid === pid) built.delete(k); }); }
       }
-      const outer = path.join(dirOf(prj), 'knxproj', 'outer');
-      sources.push({ names: filesIn(outer).filter((f) => !f.endsWith('.tmp')), read: (n) => readBytes(box, path.join(outer, ...n.split('/'))) });
+      sources.push({ names: filesIn(at.outerDir).filter((f) => !f.endsWith('.tmp')), read: (n) => readBytes(box, path.join(at.outerDir, ...n.split('/'))) });
       return { built, pd: coreProductData(productContainer(sources)) };
     };
-    const catKey = pids.slice().sort().join('|');
-    let memo = deviceAppMemo.get(prj);
-    if (memo?.meta !== meta || memo.catKey !== catKey) { memo = { meta, catKey, map: new Map() }; deviceAppMemo.set(prj, memo); }
     return {
-      pids,
-      sig: `${metaSeq(meta)}|${catKey}`,
       deviceApp: (D) => {
         const k = [D.productRefId, D.hardware2ProgramRefId, D.appId, D.manufacturer, D.additionalAddresses?.length ? 'zusatz' : '', D.busInterfaces?.length ? 'busif' : ''].join('|');
-        if (!memo.map.has(k)) { pd ??= open(); memo.map.set(k, structuredClone(pd.pd.deviceApp(D, pd.built))); }
+        if (!memo.map.has(k)) {
+          pd ??= open();
+          const v = JSON.parse(JSON.stringify(pd.pd.deviceApp(D, pd.built) ?? {}));
+          memo.map.set(k, v);
+          memo.obj[k] = v;
+          writeDerivedFile(box, 'device-app.json', memo.diskKey, memo.obj);
+        }
         const r = structuredClone(memo.map.get(k));
         if (!r.pid && !r.appId && D.hardware2ProgramRefId) {
           const prefix = `${D.hardware2ProgramRefId}_CI-`;
@@ -237,6 +270,12 @@ export function createXmlRead(ctx) {
         return r;
       },
     };
+  }
+  function primeDeviceAppsAt({ dir, box, index, meta, files, structure }) {
+    const at = { index: index.filter(isEntry), meta, box, productPath: (pid) => path.join(dir, 'catalog', `${pid}.knxprod`), outerDir: path.join(dir, 'knxproj', 'outer'),
+      stampOf: (pid) => { try { const st = fs.statSync(path.join(dir, 'catalog', `${pid}.knxprod`)); return `${st.size}/${st.mtimeMs}`; } catch { return null; } } };
+    const c = catalogAt(at, deviceAppsOf(at));
+    for (const D of xmlDevicesOf({ files, structure, box })) c.deviceApp(D);
   }
   const modelOf = (prj, d, memo = null) => {
     const key = `${d.pid}/${d.appId}`;
@@ -336,5 +375,15 @@ export function createXmlRead(ctx) {
     return { box, meta, files: filesOf(prj, box), catalog: catalogOf(prj, box, meta) };
   }
 
-  return { adoptDerived, primeXmlFiles, readXmlProject, xmlDeviceState, xmlDevices, xmlFilesEntry, xmlLinks, xmlParts, xmlTree, xmlModelOf: modelOf };
+  function deviceAppsMissing(prj) {
+    return !xmlParts(prj).catalog.saved();
+  }
+  function primeDeviceApps(prj) {
+    const { box, files, catalog } = xmlParts(prj);
+    if (catalog.saved()) return;
+    const structure = deriveStructure({ files, catalog, box, shared: true });
+    for (const D of xmlDevicesOf({ files, structure, box })) catalog.deviceApp(D);
+  }
+
+  return { adoptDerived, deviceAppsMissing, primeDeviceApps, primeDeviceAppsAt, primeXmlFiles, readXmlProject, xmlDeviceState, xmlDevices, xmlFilesEntry, xmlLinks, xmlParts, xmlTree, xmlModelOf: modelOf };
 }

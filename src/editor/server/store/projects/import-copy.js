@@ -17,11 +17,12 @@ import { discardDeferred } from './deferred.js';
 import { retitleXmlBytes } from '../../knxproj/retitle.js';
 import { deriveStructure, deviceModifiedOf, dropDerived, dropMemory, flushDerived, flushDerivedAsync, primeDevices, primeLinks, projectIdOfFiles, readXmlFiles } from './derive.js';
 import { metaOfImport, projectOf } from './xml-read.js';
+import { primeColorsCheckedAt } from './prepare.js';
 import { commitPlan, coverType, PLAIN, rawPath, readBytes, readJson, safeRel, sealFor, SECRET, stripKnxprojName, writeAtomic, writeJson } from './io.js';
 
 export function createImportCopy(ctx) {
   const { kdf, ROOT, cache, copying, factsChecked, infoCache, keys, rawCache, rekeying, reservedNames, snapshots, xmlFiles, xmlMeta } = ctx;
-  const { adjustImportInfo, boxOf, busyHeavy, checkPid, dirOf, exists, exportBusy, filesIn, finishRekey, finishRestore, finishUpgrade, isStateRel, listProjects, lockState, lockedError, makeCheckpoint, openBox, passwordMismatch, plainFacts, pruneEmptyDirs, readProject, relOf, tick, writeSummary } = late(ctx, 'adjustImportInfo', 'boxOf', 'busyHeavy', 'checkPid', 'dirOf', 'exists', 'exportBusy', 'filesIn', 'finishRekey', 'finishRestore', 'finishUpgrade', 'isStateRel', 'listProjects', 'lockState', 'lockedError', 'makeCheckpoint', 'openBox', 'passwordMismatch', 'plainFacts', 'pruneEmptyDirs', 'readProject', 'relOf', 'tick', 'writeSummary');
+  const { acquireWork, adjustImportInfo, boxOf, busyHeavy, checkPid, dirOf, exists, exportBusy, filesIn, finishRekey, finishRestore, finishUpgrade, isStateRel, listProjects, lockState, lockedError, makeCheckpoint, openBox, passwordMismatch, plainFacts, pruneEmptyDirs, readProject, relOf, tick, writeSummary } = late(ctx, 'acquireWork', 'adjustImportInfo', 'boxOf', 'busyHeavy', 'checkPid', 'dirOf', 'exists', 'exportBusy', 'filesIn', 'finishRekey', 'finishRestore', 'finishUpgrade', 'isStateRel', 'listProjects', 'lockState', 'lockedError', 'makeCheckpoint', 'openBox', 'passwordMismatch', 'plainFacts', 'pruneEmptyDirs', 'readProject', 'relOf', 'tick', 'writeSummary');
 
   const plainOf = (pw) => (pw ? Buffer.from(coreZipPasswordBytes(pw, 'ets5', nodeCodec)) : null);
   async function replaceFromStage(prj, st) {
@@ -37,13 +38,15 @@ export function createImportCopy(ctx) {
     if (oldBox.cipher && st.box.cipher.key !== oldBox.cipher.key && !Buffer.from(st.box.cipher.key).equals(Buffer.from(oldBox.cipher.key))) throw passwordMismatch();
     const toBox = { dir, cipher: st.box.cipher };
     let late = null;
+    const lock = acquireWork(dir, REKEY);
     rekeying.add(prj);
     try {
       makeCheckpoint(prj, oldBox, 'importOverwrite', { prune: false, force: true });
       const root = workDir(dir, REKEY);
       clearWork(root);
-      fs.mkdirSync(path.join(root, 'files'), { recursive: true });
-      const fresh = path.join(root, 'new');
+      const sub = lock.nonce;
+      fs.mkdirSync(path.join(root, sub, 'files'), { recursive: true });
+      const fresh = path.join(root, sub, 'new');
       const moves = [];
       let committed = false;
       try {
@@ -51,7 +54,7 @@ export function createImportCopy(ctx) {
         const newFiles = filesIn(fresh).filter((r) => r !== 'vault.json');
         const keep = new Set(newFiles);
         for (const rel of filesIn(dir)) if (!isStateRel(rel) && rel !== 'vault.json' && !keep.has(rel)) moves.push({ from: rel, to: null, stage: null });
-        for (const rel of newFiles) moves.push({ from: null, to: rel, stage: `new/${rel}` });
+        for (const rel of newFiles) moves.push({ from: null, to: rel, stage: `${sub}/new/${rel}` });
         if (!oldBox.cipher && toBox.cipher) {
           const targetOf = (rel) => {
             const raw = /^knxproj\/project\/(.+)$/.exec(rel)?.[1];
@@ -59,7 +62,7 @@ export function createImportCopy(ctx) {
           };
           let n = 0;
           const put = (bytes) => {
-            const name = `files/${n++}`;
+            const name = `${sub}/files/${n++}`;
             fs.writeFileSync(path.join(root, ...name.split('/')), bytes, { mode: SECRET });
             return name;
           };
@@ -67,15 +70,16 @@ export function createImportCopy(ctx) {
             : { path: targetOf(rel), plain: rel === 'knxproj/import.json' ? adjustImportInfo(buf, true) : buf });
           moves.push(...await snapshots.planRekey(prj, null, toBox.cipher, { put, transform, tick, newZip: st.pw ? Buffer.from(coreZipPasswordBytes(st.pw, 'ets6', nodeCodec)) : null, newPlain: plainOf(st.pw) }));
         }
-        await commitPlan(root, { moves, vault: toBox.cipher ? { stage: 'new/vault.json' } : { remove: true } }, { tick });
+        await commitPlan(root, { moves, vault: toBox.cipher ? { stage: `${sub}/new/vault.json` } : { remove: true } }, { tick, check: () => lock.check() });
         committed = true;
       } catch (e) {
-        if (!committed) clearWork(root);
+        if (!committed && !lock.discard(root)) throw lock.lost();
         throw e;
       }
       try { finishRekey(dir); } catch (e) { late = e; }
     } finally {
       rekeying.delete(prj);
+      lock.release();
     }
     if (!late) {
       try {
@@ -127,6 +131,7 @@ export function createImportCopy(ctx) {
       try { return readBytes(box, file).toString('utf8'); } catch { return null; } finally { fs.rmSync(file, { force: true }); }
     };
     const primeFacts = (id, facts) => { if (facts?.length) { try { ctx.primeComFacts(id, (function* () { for (const j of facts) yield JSON.parse(j); })()); } catch { } } };
+    const primeProduct = (id) => { try { ctx.primeProductFacts(id); } catch { } };
     async function commitStage(index, { log, replace, catalog: cat, links, primed, facts } = {}) {
       let id;
       if (replace) {
@@ -147,6 +152,9 @@ export function createImportCopy(ctx) {
       const factsJson = (facts ?? []).map((x) => takeAside(`f-${x.id}`)).filter(Boolean);
       for (const n of fs.existsSync(path.join(dir, 'cache')) ? fs.readdirSync(path.join(dir, 'cache')) : []) if (n.startsWith('aside-')) fs.rmSync(path.join(dir, 'cache', n), { force: true });
       const meta = metaOfImport(readJson(rawPath(box, 'import.json'), box));
+      try { ctx.primeDeviceAppsAt({ dir, box, index, meta, files, structure }); } catch { }
+      const stageStamp = (pid) => { try { const st = fs.statSync(path.join(dir, 'catalog', `${pid}.knxprod`)); return `${st.size}/${st.mtimeMs}`; } catch { return null; } };
+      try { primeColorsCheckedAt({ files, box, devices: structure.devices, stampOf: stageStamp }); } catch { }
       writeSummary(dir, projectOf({ id, s: structure, meta, links: links ?? {}, projectId: projectIdOfFiles(files), modified: deviceModifiedOf(files) }), !!box.cipher);
       await flushDerivedAsync(dir, { tick });
       dropDerived(dir);
@@ -155,6 +163,7 @@ export function createImportCopy(ctx) {
         done = true;
         const p = readProject(replace);
         primeFacts(replace, factsJson);
+        primeProduct(replace);
         return p;
       }
       await renameAsync(dir, path.join(ROOT, id), log ? { log } : {});
@@ -162,6 +171,7 @@ export function createImportCopy(ctx) {
       if (box.cipher) keys.set(id, { cipher: box.cipher, zip, password: pw, plain: plainOf(pw) });
       const p = readProject(id);
       primeFacts(id, factsJson);
+      primeProduct(id);
       return p;
     }
     return {

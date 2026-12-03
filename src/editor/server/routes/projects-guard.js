@@ -1,17 +1,21 @@
 import { StoreError, ID_RE } from '../store/projects.js';
 import { parseStepHeader } from '../store/projects/history.js';
+import { N_ } from '../../../shared/core/i18n.js';
 import { sendError, windowOf, opOf } from './kit.js';
 
 const P = '/api/projects';
 const NOT_RECORDED = /^\/history\//i;
 
 const PRODUCT_DATA = /^\/(model|icon|baggage|help)\/[^/]+\/[^/]+(\/.*)?$/;
+const UPGRADE_FREE = /^\/upgrade\/jobs\/[^/]+$/;
 export const LOCK_FREE = [
   ['POST', /^\/unlock$/],
   ['POST', /^\/lock$/],
   ['POST', /^\/close$/],
   ['POST', /^\/password(\/jobs)?$/],
   ['GET', /^\/password\/jobs\/[^/]+$/],
+  ['GET', UPGRADE_FREE],
+  ['DELETE', UPGRADE_FREE],
   ['DELETE', /^\/password\/jobs\/[^/]+$/],
   ['DELETE', /^\/?$/],
   ['GET', /^\/cover$/],
@@ -75,6 +79,7 @@ export function projectGuards({ app, projects, deviceBusy, exportLock }) {
     if (!ID_RE.test(prj)) return res.status(400).json({ error: req.t('Ungültige Projektkennung.') });
     if (!projects.exists(prj)) return res.status(404).json({ error: req.t('Projekt nicht gefunden.') });
     const sub = req.path.slice(`${P}/${prj}`.length);
+    if (!((req.method === 'GET' || req.method === 'DELETE') && UPGRADE_FREE.test(sub))) { const busy = projects.workLockError?.(prj); if (busy) return sendError(req, res, busy); }
     if (!req.get('X-OpenKNX-Background') && !/^\/edit-session\/(heartbeat|release)$/.test(sub)) { const at = projects.activityNow(); projects.touchActivity(prj, at); res.on('finish', () => projects.touchActivity(prj, at)); }
     if (req.method === 'POST' && sub === '/edit-session/heartbeat' && projects.closedFor(prj, windowOf(req))) return sendError(req, res, projects.closedError(prj));
     if (!LOCK_FREE.some(([m, re]) => m === req.method && re.test(sub)) && projects.lockState(prj).locked) {
@@ -88,7 +93,12 @@ export function projectGuards({ app, projects, deviceBusy, exportLock }) {
       res.on('finish', done);
       res.on('close', done);
       if (exportLock?.active(prj)) return sendError(req, res, projectExportingError());
-      try { projects.guardEdit(prj, windowOf(req)); } catch (e) { return sendError(req, res, e); }
+      try { projects.guardEdit(prj, windowOf(req)); } catch (e) {
+        if (e?.extra?.code === 'editLocked' && req.method === 'POST' && /^\/upgrade-(schema|ets6)$/.test(sub)) {
+          return sendError(req, res, new StoreError(409, N_('Das Projekt wird in einem anderen Fenster bearbeitet – dort muss es zuerst geschlossen werden, bevor das Schema angehoben werden kann.'), { code: 'upgradeEditLocked', prj }));
+        }
+        return sendError(req, res, e);
+      }
       const busyDev = DEVICE_BUSY_RE.exec(sub)?.[1];
       if (busyDev && deviceBusy?.(prj, decodeURIComponent(busyDev))) return sendError(req, res, deviceBusyError());
       if (!NOT_RECORDED.test(sub)) return projects.historyScope({ prj, win: windowOf(req), op: opOf(req), step: parseStepHeader(req.get('X-OpenKNX-Step')), method: req.method, sub }, res, next);

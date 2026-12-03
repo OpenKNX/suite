@@ -26,6 +26,7 @@ export default {
   'Für alle weiteren Produkte ohne {sprache} übernehmen': 'Apply to all further products without {sprache}',
   'Im Katalog': 'In Catalog',
   'Produktdaten im Schema {schema} ({ets})': 'Product data in schema {schema} ({ets})',
+  'Einträge mit älteren Produktdaten liefert der KNX-Server als Schema 20.': 'The KNX server delivers entries with older product data as schema 20.',
   'Schema der Produktdaten unbekannt – Index aktualisieren': 'Schema of the product data unknown – refresh the index',
   'Bitte warten, bis der laufende Vorgang beendet ist.': 'Please wait until the current operation has finished.',
   'Produkte in der Liste markieren (Mehrfachauswahl mit {mod}/{shift})': 'Select products in the list (multiple selection with {mod}/{shift})',

@@ -10,21 +10,22 @@ import { checkProductSchemaOld } from '../product-schema-old.js';
 import { checkProductBlocked } from '../product-blocked.js';
 import { liftFailureMessage, liftNoteWarnings, productRaisedWarning } from '../../../../shared/core/knxproj-products-lift.js';
 import { ConvertError } from '../../../../shared/knx-convert/src/index.js';
-import { appHeads, hardware2Programs, pickHardware2Program, conflictSummary, entrySummary, fassungAllowed, fassungenOf, findSameVersion, hardwareCouplerCapabilities, hasAppNames, hasIpConfig, hasReconstructable, hasSchema, hasSegmentCoupler, downloadPluginIn, hasDownloadPlugin, withDownloadPlugin, hardwareOf, manufacturerName, mapAppId, metaFields, metaStale, rebuiltEntry, pickFassung, readMeta, schemaInZip, segmentCouplerInZip, securityProxyInZip, rfInZip, withRf, needsRf, withSecurityProxy, needsSecurityProxy, supersededBy, supersedesFor, withAppNames, withIpConfig, withItemApps, withReconstructable, withSchema, withSegmentCoupler } from '../../../../shared/core/meta.js';
+import { META_VERSION, appHeads, hardware2Programs, pickHardware2Program, conflictSummary, entrySummary, fassungAllowed, fassungenOf, findSameVersion, hardwareCouplerCapabilities, hasAppNames, hasIpConfig, hasReconstructable, hasSchema, hasSegmentCoupler, downloadPluginIn, hasDownloadPlugin, withDownloadPlugin, hardwareOf, manufacturerName, mapAppId, metaFields, metaStale, rebuiltEntry, pickFassung, readMeta, schemaInZip, segmentCouplerInZip, securityProxyInZip, rfInZip, withRf, needsRf, withSecurityProxy, needsSecurityProxy, supersededBy, supersedesFor, withAppNames, withIpConfig, needsCloudConnect, withItemApps, withReconstructable, withSchema, withSegmentCoupler } from '../../../../shared/core/meta.js';
 import { etsCaps, productSchemaBlock, SCHEMA_MIN_PRODUCT } from '../../../../shared/core/schema-caps.js';
 import { featureMinSchema } from '../../../../shared/core/schema-need.js';
 import { checkKnxprodFile, translateProductCheck } from '../../knxproj/check.js';
 import { checkZipLimits } from '../../zip-limits.js';
 import { convertKnxprodBuffer } from '../knxprod-schema.js';
+import { checkMainThreadLift } from '../main-lift-guard.js';
 import { CACHE_MAX, now, PID_RE, productId, StoreError } from './base.js';
 import { KEEP, validEtsSchema } from './checks.js';
 import { late } from './ctx.js';
-import { DeriveVerifyError, getDeriveMode, onDropMemory } from './derive.js';
+import { DeriveVerifyError, getDeriveMode, onDropMemory, READER_VERSION, readDerivedFile, writeDerivedFile } from './derive.js';
 import { TEMPLATE_DISK_FACTOR, TEMPLATE_FACTOR, TEMPLATE_LOCALIZED_FACTOR } from './model-cache.js';
 import { baseFileName, fromKnxproj, isEntry, PLAIN, readClearIndex, readJsonOrThrow, stripKnxprojName, withKnxprojName, writeAtomic, writeJson } from './io.js';
 
 export function createProjectCatalog(ctx) {
-  const { catalog, appNamesCache, cache, dptCache, i18nCache, ipConfigCache, keys, masterCache, reconstructableCache, schemaCache, segmentCouplerCache, securityProxyCache, rfCache, downloadPluginCache } = ctx;
+  const { catalog, appNamesCache, cache, couplerCaps, dptBits, dptCache, i18nCache, ipConfigCache, keys, masterCache, reconstructableCache, schemaCache, segmentCouplerCache, securityProxyCache, rfCache, downloadPluginCache, cloudConnectCache } = ctx;
   const { boxOf, checkPid, dirOf, exists, indexFile, isSealedDir, lockedError, productFile, readProject, readProjectShared, saveProject } = late(ctx, 'boxOf', 'checkPid', 'dirOf', 'exists', 'indexFile', 'isSealedDir', 'lockedError', 'productFile', 'readProject', 'readProjectShared', 'saveProject');
 
   const indexMemo = new Map();
@@ -90,6 +91,27 @@ export function createProjectCatalog(ctx) {
     try { list = hardware2Programs(new AdmZip(fs.readFileSync(productFile(prj, pid)))); } catch { list = []; }
     h2pMemo.set(key, { stamp, list });
     return list;
+  }
+  const CAPS_FILE = 'coupler-caps.json';
+  const CAPS_KEY = { kind: 'coupler-caps', v: 1, reader: READER_VERSION, meta: META_VERSION };
+  function capsStore(prj) {
+    let s = couplerCaps.get(prj);
+    if (!s) { s = readDerivedFile(boxOf(prj), CAPS_FILE, CAPS_KEY) ?? {}; couplerCaps.set(prj, s); }
+    return s;
+  }
+  onDropMemory((prj) => { couplerCaps.delete(prj); dptBits.delete(prj); });
+  function couplerCapabilitiesOf(prj, pid, appId) {
+    if (typeof pid !== 'string' || !PID_RE.test(pid) || !publicIndex(prj).some((e) => e.id === pid)) return null;
+    const stamp = productStamp(prj, pid);
+    if (!stamp) return null;
+    const store = capsStore(prj);
+    const hit = store[pid]?.stamp === stamp ? store[pid] : null;
+    if (hit && Object.hasOwn(hit.apps, appId)) return hit.apps[appId];
+    let caps;
+    try { caps = hardwareCouplerCapabilities(new AdmZip(fs.readFileSync(productFile(prj, pid))), appId); } catch { return null; }
+    store[pid] = { stamp, apps: { ...hit?.apps, [appId]: caps } };
+    writeDerivedFile(boxOf(prj), CAPS_FILE, CAPS_KEY, store);
+    return caps;
   }
   function ap2Uses(prj, d, e) {
     if (!d?.pid || !d.appId || d.pid === e.id || !(e.apps ?? []).length || typeof d.pid !== 'string' || !PID_RE.test(d.pid)) return false;
@@ -209,6 +231,21 @@ export function createProjectCatalog(ctx) {
     if (need.proxy) securityProxyCache.set(e.id, structuredClone(meta ? securityProxyInZip(zip, meta) : null));
     if (need.segment) segmentCouplerCache.set(e.id, structuredClone(meta ? segmentCouplerInZip(zip, meta) : null));
   }
+  function cloudConnectOf(prj, pid, appId) {
+    const e = readIndexShared(prj).find((x) => x.id === pid);
+    const a = e && withItemApps(e).apps?.find((x) => x.id === appId);
+    if (!a?.secure) return null;
+    if (a.cloudConnect !== undefined) return a.cloudConnect;
+    if (!needsCloudConnect(e)) return null;
+    if (!cloudConnectCache.has(e.id)) {
+      let found = null;
+      try { found = appHeads(new AdmZip(fs.readFileSync(productFile(prj, e.id))), ['cloudConnect']).cloudConnect; } catch (err) {
+        if (['EBUSY', 'EPERM', 'EACCES', 'EMFILE', 'ENFILE', 'EIO'].includes(err?.code)) throw err;
+      }
+      cloudConnectCache.set(e.id, found);
+    }
+    return cloudConnectCache.get(e.id)?.[appId] ?? null;
+  }
   function withI18n(prj, e) {
     let out = withItemApps(e);
     if (manufacturerName(e.manufacturer) !== e.manufacturer) out = { ...out, manufacturer: manufacturerName(e.manufacturer) };
@@ -258,6 +295,7 @@ export function createProjectCatalog(ctx) {
       let s = null;
       try { checkZipLimits(buffer); s = schemaInZip(new AdmZip(buffer)); } catch { }
       if (s !== null && s >= SCHEMA_MIN_PRODUCT && s < p.etsSchema) {
+        checkMainThreadLift(buffer, { file: fileName, schema: p.etsSchema });
         let r;
         try { r = convertKnxprodBuffer(buffer, p.etsSchema); } catch (e) {
           if (e instanceof ConvertError) { const m = liftFailureMessage(e, p.etsSchema); throw new StoreError(409, m.text, { code: 'productLiftFailed', convertCode: e.code }, m.params); }
@@ -503,15 +541,49 @@ export function createProjectCatalog(ctx) {
     return list;
   }
 
-  function listDpts(prj, { lang } = {}) {
-    readProject(prj);
+  function dptsOfProject(prj, lang, { check = true } = {}) {
+    if (check) readProject(prj);
     const fromProject = publicIndex(prj).map((e) => dptsOf(e.id, () => {
       const f = productFile(prj, e.id);
       return fs.existsSync(f) ? fs.readFileSync(f) : null;
     }, lang));
-    if (fromProject.some((l) => l.length)) return mergeDpts(fromProject);
-    return mergeDpts((catalog?.listProducts() ?? []).map((e) => dptsOf(e.id, () => catalog.getFile(e.id), lang)));
+    if (fromProject.some((l) => l.length)) return { list: mergeDpts(fromProject), own: true };
+    return { list: mergeDpts((catalog?.listProducts() ?? []).map((e) => dptsOf(e.id, () => catalog.getFile(e.id), lang))), own: false };
+  }
+  function listDpts(prj, { lang } = {}) {
+    return dptsOfProject(prj, lang).list;
+  }
+  const DPT_FILE = 'dpt-bits.json';
+  const dptKey = (src) => ({ kind: 'dpt-bits', v: 1, reader: READER_VERSION, meta: META_VERSION, src });
+  const dptSrc = (prj) => crypto.createHash('sha1').update(publicIndex(prj).map((e) => `${e.id}@${productStamp(prj, e.id) ?? ''}`).sort().join('|')).digest('hex');
+  const globalSig = () => crypto.createHash('sha1').update((catalog?.listProducts() ?? []).map((e) => e.id).sort().join('|')).digest('hex');
+  function dptBitsSaved(prj, src) {
+    const hit = dptBits.get(prj);
+    if (hit?.src === src && (hit.own || hit.global === globalSig())) return hit.bits;
+    const v = readDerivedFile(boxOf(prj), DPT_FILE, dptKey(src));
+    if (!v?.bits || (!v.own && v.global !== globalSig())) return null;
+    const bits = new Map(Object.entries(v.bits));
+    dptBits.set(prj, { src, bits, own: !!v.own, global: v.global ?? null });
+    return bits;
+  }
+  function dptBitsOf(prj) {
+    const src = dptSrc(prj);
+    const saved = dptBitsSaved(prj, src);
+    if (saved) return saved;
+    boxOf(prj);
+    const { list, own } = dptsOfProject(prj, undefined, { check: false });
+    const obj = Object.fromEntries(list.filter((x) => Number.isFinite(x.bits)).map((x) => [x.id, x.bits]));
+    const global = own ? null : globalSig();
+    writeDerivedFile(boxOf(prj), DPT_FILE, dptKey(src), { own, global, bits: obj });
+    const bits = new Map(Object.entries(obj));
+    dptBits.set(prj, { src, bits, own, global });
+    return bits;
+  }
+  const dptBitsMissing = (prj) => !dptBitsSaved(prj, dptSrc(prj));
+  function couplerCapsMissing(prj, list) {
+    const store = capsStore(prj);
+    return list.some((x) => { const stamp = productStamp(prj, x.pid); const e = store[x.pid]; return !!stamp && !(e?.stamp === stamp && Object.hasOwn(e.apps, x.appId)); });
   }
 
-  return { addToCatalog, catalogToGlobal, checkProductCapabilities, checkProductSchema, productZip, requireSchemaFeature, chooseFassung, cleanupCatalog, entrySchema, getCatalogEntry, getProduct, localizedTemplate, residentTemplate, productStamp, listCatalog, listDpts, publicIndex, readIndex, readIndexShared, rebuildIndexEntries, removeFromCatalog };
+  return { addToCatalog, catalogToGlobal, checkProductCapabilities, couplerCapabilitiesOf, cloudConnectOf, checkProductSchema, productZip, requireSchemaFeature, chooseFassung, cleanupCatalog, entrySchema, getCatalogEntry, getProduct, localizedTemplate, residentTemplate, productStamp, listCatalog, listDpts, dptBitsOf, dptBitsMissing, couplerCapsMissing, publicIndex, readIndex, readIndexShared, rebuildIndexEntries, removeFromCatalog };
 }

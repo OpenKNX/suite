@@ -18,11 +18,11 @@ const H2P_ID = /^(.*_HP-)([0-9A-Fa-f]{4}-[0-9A-Fa-f]{2})-([0-9A-Fa-f]{4})((?:-O[
 const walk = (e, fn) => { fn(e); for (const c of e.children) walk(c, fn); };
 const baseName = (n) => n.slice(Math.max(n.lastIndexOf('/'), n.lastIndexOf('\\')) + 1);
 const dirOf = (n) => n.slice(0, n.length - baseName(n).length);
-const write = (knx) => writeXml(knx).replace(/(?<!\r)\n/g, '\r\n');
+const write = (knx) => writeXml(knx, { crlf: true });
 const firstApp = (knx) => { let ap = null; walk(knx, (e) => { if (!ap && e.name === 'ApplicationProgram') ap = e; }); return ap; };
 const appPart = (id) => id.slice(id.indexOf('_A-') + 3);
 
-export function rehash11({ files, names }) {
+export function rehash11({ files, names, known = null }) {
   const out = { ...files };
   const notes = [];
   const appIdMap = {};
@@ -67,6 +67,12 @@ export function rehash11({ files, names }) {
   }
   const nameOf = (n) => renamed.get(n) ?? n;
   const newNames = names.map(nameOf);
+  const refMap = { ...appIdMap };
+  for (const [oldId, k] of known ?? []) {
+    if (!k.mid) continue;
+    if (k.mid.id !== oldId) refMap[oldId] = k.mid.id;
+    appHashes.set(k.mid.id, k.fromHash ?? k.hash);
+  }
   const h2pMap = {};
   const h2pCounts = new Map();
   const productCounts = new Map();
@@ -85,7 +91,7 @@ export function rehash11({ files, names }) {
         let id = h2p.attrs.Id;
         const m = id !== undefined ? H2P_ID.exec(id) : null;
         refs.forEach((ref, i) => {
-          const to = appIdMap[ref.attrs.RefId];
+          const to = refMap[ref.attrs.RefId];
           if (!to) return;
           if (m && i < 2 && m[3 + 3 * i] !== undefined) m[3 + 3 * i] = to.slice(17, ID_PREFIX);
           else if (id !== undefined) id = id.split(appPart(ref.attrs.RefId)).join(appPart(to));

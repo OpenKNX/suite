@@ -17,7 +17,7 @@ import { late } from './ctx.js';
 import { instanceModelFor } from './derive.js';
 
 export function createLinks(ctx) {
-  const { autoGroupKeys, comFactsOf, findDevice, findGaOr404, getCatalogEntry, listDpts, localizedTemplate, rawExtras, readProject, readProjectShared, readState, saveProject } = late(ctx, 'autoGroupKeys', 'comFactsOf', 'findDevice', 'findGaOr404', 'getCatalogEntry', 'listDpts', 'localizedTemplate', 'rawExtras', 'readProject', 'readProjectShared', 'readState', 'saveProject');
+  const { autoGroupKeys, comFactsOf, findDevice, findGaOr404, getCatalogEntry, dptBitsOf, localizedTemplate, rawExtras, readProject, readProjectShared, readState, saveProject } = late(ctx, 'autoGroupKeys', 'comFactsOf', 'findDevice', 'findGaOr404', 'getCatalogEntry', 'dptBitsOf', 'localizedTemplate', 'rawExtras', 'readProject', 'readProjectShared', 'readState', 'saveProject');
 
   function checkComKey(com) {
     if (typeof com !== 'string' || !COM_KEY_RE.test(com)) throw new StoreError(400, 'Ungültiges Kommunikationsobjekt.');
@@ -129,7 +129,8 @@ export function createLinks(ctx) {
   }
 
   function planLinks(prj, p, d, comList, found, adoptDpt, modelOf = deviceModels(prj), mixedDpt = false) {
-    const dptBits = new Map(listDpts(prj).map((x) => [x.id, x.bits]));
+    let dptBits = null;
+    const bitsOf = (dpt) => (dpt ? gaBitsOf(dpt, dptBits ??= dptBitsOf(prj)) : null);
     const checks = [];
     for (const f of found) {
       const fresh = comList.filter((c) => !(d.links?.[c] ?? []).includes(f.node.id));
@@ -141,7 +142,7 @@ export function createLinks(ctx) {
       const result = checkLink({
         coms: fresh.map((c) => comFacts(modelOf, d, c)),
         ga: { text: gaLabel(f.text, f.node.name), dpt: f.node.dpt },
-        gaBits: gaBitsOf(f.node.dpt, dptBits),
+        gaBits: bitsOf(f.node.dpt),
         others,
       });
       checks.push({ id: f.node.id, result });

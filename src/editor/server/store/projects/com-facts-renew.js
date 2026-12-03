@@ -27,7 +27,7 @@ export function createComFactsRenew(ctx) {
   const idle = () => new Promise((r) => { setImmediate(r); });
   const stalledOf = (prj) => stalled.get(prj) ?? stalled.set(prj, new Set()).get(prj);
   const track = (prj, id, r) => { if (r === 'pending') stalledOf(prj).add(id); else stalled.get(prj)?.delete(id); };
-  const rebuilding = (prj) => !!(ctx.rekeying?.has(prj) || ctx.restoring?.has(prj) || ctx.upgrading?.has(prj) || ctx.copying?.has(prj) || ctx.exporting?.get?.(prj));
+  const rebuilding = (prj) => !!(ctx.foreignWork?.(prj) || ctx.rekeying?.has(prj) || ctx.restoring?.has(prj) || ctx.upgrading?.has(prj) || ctx.copying?.has(prj) || ctx.exporting?.get?.(prj));
 
   async function modelLoaded(prj, pid, appId) {
     scanning++;

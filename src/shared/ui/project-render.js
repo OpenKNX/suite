@@ -3,7 +3,7 @@ import { multiSelectTip } from './key-chips.js';
 import { setTip } from './tooltip.js';
 import { deviceLabel } from '../core/device-label.js';
 import { $, el } from './dom.js';
-import { createProjectWindow, PANELS, PRODUCTS_PANEL, ADVANCED_PANEL } from './project-window.js';
+import { createProjectWindow, PRODUCTS_PANEL, ADVANCED_PANEL } from './project-window.js';
 import { createProjectBar } from './project-bar.js';
 import { onRegionChange } from './region-mark.js';
 import { isDeviceDrag, deviceDragIds, isComDrag, isGaDrag, isRangeDrag } from './topology-tree.js';
@@ -21,7 +21,7 @@ import { DEVICE_ICON } from './device-icon.js';
 import { slotName, slotIconProps } from './tunnel-slot.js';
 import { tunnelSecure } from '../core/tunnel-security.js';
 import { projectBackboneSecure } from '../core/backbone-security.js';
-import { BUILDING_SELS, RO_PANELS, isDevSel, lineIcon, lineIconFor, deviceIconFor, lineKind, rootOf, segmentIcon, topoLabel } from './project-kit.js';
+import { BUILDING_SELS, extViewOf, panelsOf, isDevSel, lineIcon, lineIconFor, deviceIconFor, lineKind, rootOf, segmentIcon, topoLabel } from './project-kit.js';
 
 const EDIT_CALLBACKS = ['onDeviceDelete', 'onDevicesDelete', 'onTableDrop', 'onGaDrop', 'onGaDpt', 'onAssocUnlink', 'onAssocSend', 'onAssocCut', 'onAssocCopy', 'onBusifDrop', 'onBusifUnlink', 'onCatalogDrop', 'onRemoveEntry', 'onRemoveEntries', 'onCleanup'];
 const stripEdit = (nodes) => nodes.map(({ drop: _a, drag: _b, dragSpace: _c, dropSpace: _d, dragGa: _e, dropCom: _f, refuse: _g, dragFunc: _h, dropFunc: _i, dropGa: _j, dropDevice: _k, dropKo: _l, dragCom: _m, dragRange: _n, dropRange: _o, dragTunnel: _p, ...n }) => ({ ...n, ...(n.kids && { kids: stripEdit(n.kids) }) }));
@@ -108,6 +108,7 @@ export function createProjectRender(sh) {
   function crumbs(d) {
     const id = d.id;
     if (d.panel === 'advanced') return [{ label: t(ADVANCED_PANEL.text), icon: ADVANCED_PANEL.icon }, ...advancedCrumbs(d)];
+    if (extViewOf(ctx, d.panel)) { const ext = extViewOf(ctx, d.panel); return [{ label: t(ext.text), icon: ext.icon }]; }
     if (d.panel === 'catalog') return [{ label: t('Projektkatalog'), icon: 'package-variant-closed' }, ...(pcatCur(d) ? pcatCrumbs(pcatCur(d).split('/')) : [])];
     if (isFolderSel(d.sel)) return SF.crumbs(d, hashOf);
     if (inGroups(d)) return G.crumbs(d);
@@ -384,7 +385,7 @@ export function createProjectRender(sh) {
     return walk(nodes);
   }
 
-  const panelMeta = () => ({ panels: RO ? RO_PANELS : PANELS });
+  const panelMeta = () => ({ panels: panelsOf(ctx, RO) });
   function selOfNodeKey(x, key) {
     const [kind, a, b] = key.split(':');
     return SF.selOf(key, x.panel) || (x.panel === 'buildings' && (B.selOf(key) ?? F.selOf(key))) || (x.panel === 'groups' && G.selOf(key))
@@ -472,6 +473,11 @@ export function createProjectRender(sh) {
     if (x.panel === 'advanced') {
       return { panel: 'advanced', ...(x.isLower && { mode: 'table' }), readonly: ro, ...meta, tree: { nodes: [] }, devices: [], entries: [], lines: [], spaces: [], gas: [], assocs: [],
         centerTabs: [{ key: 'devices', label: t('Geräte'), icon: DEVICE_ICON }], ...cbs, ...advancedProps(x) };
+    }
+    const ext = RO ? null : extViewOf(ctx, x.panel);
+    if (ext) {
+      return { panel: x.panel, ...(x.isLower && { mode: 'table' }), readonly: ro, ...meta, tree: { nodes: [] }, devices: [], entries: [], lines: [], spaces: [], gas: [], assocs: [],
+        centerTabs: [{ key: 'devices', label: t('Geräte'), icon: DEVICE_ICON }], ...cbs, ext, extProps: { project: rootOf(x).id, slot: which, readonly: ro } };
     }
     const pcat = x.panel === 'catalog';
     warmKos(x);

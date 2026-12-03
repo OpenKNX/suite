@@ -1,86 +1,87 @@
-import dgram from 'node:dgram';
 import os from 'node:os';
 import { iaText, KNXIP_MULTICAST } from '../../../shared/core/knxip.js';
-import { buildDisconnectRequest, buildRoutingIndication } from '../../../shared/core/knxip-tunnel.js';
-import { TUNNEL_TIMING } from '../../../shared/server/knxip/tunnel-engine.js';
+import { buildRoutingIndication } from '../../../shared/core/knxip-tunnel.js';
 import { parseCemi, buildGroupCemi, CEMI } from '../../../shared/core/cemi.js';
 import { parseBusmon } from '../../core/busmonitor.js';
 import { DEFAULT_MAX_TELEGRAMS } from '../../../shared/core/diagnostics-settings.js';
-import { IP_SECURE_TIMING } from '../../../shared/server/knx-secure/ip-secure-tunnel.js';
 import { createRoutingSeen, ownOf } from '../../../shared/core/knxip-routing.js';
 import { createTelegramRing } from './telegram-ring.js';
 import { keyIdOf } from './routing-secure.js';
-import { BusError, wait, closeSocket } from './bus-util.js';
+import { CLOUD_FINAL, cloudSerialOf } from '../../../shared/core/cloud-connect.js';
+import { BusError } from './bus-util.js';
 import { TAG, EVENTS, confirmFailed, createTelegramView } from './bus-telegrams.js';
 import { targetFromSearch } from './bus-target.js';
-import { createTunnelLink } from './bus-tunnel.js';
-import { createRoutingLink, routingCardKey } from './bus-routing.js';
+import { routingCardKey } from './bus-routing.js';
 import { createRoutingOwn } from './bus-routing-own.js';
-import { connectionText, closeReason, lostReason, failReason, targetText, openedDetail } from './connection-log.js';
+import { createBusHub, BUS_TIMING } from './bus-hub.js';
+import { transportControl, createTransportClaims } from './transport-claims.js';
+
+let bindClock = Date.now();
+const hasManual = (result, key) => { const m = /^tunnel:([\d.]+):(\d+)$/.exec(key ?? ''); return !m || (result?.devices ?? []).some((d) => !!d.connection && d.control?.ip === m[1] && d.control?.port === Number(m[2])); };
 
 export { BusError };
 export { createRoutingSeen };
-
-export const BUS_TIMING = { checkMs: 3000, connectMs: 3000, lateConnectMs: 10000, disconnectMs: 1000, settleMs: 200, ...TUNNEL_TIMING,
-  routingGapMs: 20, routingListenMs: 1500, routingProbeMs: 700, routingSyncMs: 3000, secure: IP_SECURE_TIMING };
-const FATAL = new Set(['busmonitorUnsupported', 'busmonitorRouter', 'busmonitorBusy', 'secureNoAccess', 'secureNeedsTcp', 'secureLogin', 'secureServer']);
+export { BUS_TIMING };
+const FATAL = new Set(['busmonitorUnsupported', 'busmonitorRouter', 'busmonitorBusy', 'secureNoAccess', 'secureNeedsTcp', 'secureLogin', 'secureServer', ...CLOUD_FINAL]);
 
 export const sameLink = (a, b, forIa = null) => typeof a?.key !== 'function' || typeof b?.key !== 'function' || a.key() === b.key(undefined, { forIa });
 
-export function createBus({ monitor, createSocket = (o) => dgram.createSocket(o), timing = {}, mode = 'group', capacity = DEFAULT_MAX_TELEGRAMS, onGroupValue = null, targetKey = null, chosenKey = null, choiceKey = null, holder = mode, routingSeen = createRoutingSeen(), reserved = null, telegramLog = null, routingKey = null, routingGroup = null, routingConfirmed = null, routingMissing = null, secureAccess = null, secureKeys = null, log = null } = {}) {
+export function createBus({ monitor, createSocket, timing = {}, mode = 'group', capacity = DEFAULT_MAX_TELEGRAMS, onGroupValue = null, targetKey = null, chosenKey = null, choiceKey = null, holder = mode, lane = null, routingSeen = createRoutingSeen(), reserved = null, telegramLog = null, routingKey = null, routingGroup = null, routingConfirmed = null, routingMissing = null, secureAccess = null, secureKeys = null, log = null, hub = null } = {}) {
   const T = { ...BUS_TIMING, ...timing };
   const busmon = mode === 'busmon';
-  const peers = [];
-  const watched = [];
-  let waitingRelease = false;
-  const closing = new Set();
+  const H = hub ?? createBusHub({ timing, ...(createSocket && { createSocket }), secureAccess, routingSeen, routingKey, routingConfirmed, telegramLog, log });
   let running = false;
+  let lostUnseen = false;
+  let bindSeq = ++bindClock;
+  let boundProject;
+  const setBound = (v) => { boundProject = v; bindSeq = ++bindClock; };
+  const bindFrom = (project) => setBound(project === undefined ? undefined : (typeof project === 'string' && project ? project : null));
+  let closed = false;
   let startedAt = null;
   let lastLink = null;
   let stoppedAt = null;
   let leased = false;
   const job = { count: 0, ia: null, pinKey: null, group: null, project: null };
   const wantedGroup = (forIa = null) => forIa?.group ?? (job.count > 0 ? job.group : null) ?? (rec.key && running && !leased ? rec.group : null) ?? (typeof routingGroup === 'function' ? routingGroup() : null) ?? KNXIP_MULTICAST;
-  const rec = { key: null, choice: null, group: null };
-  const unbind = () => { rec.key = null; rec.choice = null; rec.group = null; };
+  const rec = { key: null, choice: null, group: null, manual: false };
+  const unbind = () => { rec.key = null; rec.choice = null; rec.group = null; rec.manual = false; };
+  let absentSince = null;
   const known = new Map();
-  let conn = null;
+  let lease = null;
   let opening = null;
-  let openingKey = null;
   let error = null;
   let check = null;
   let starting = null;
   let tail = false;
+  const cur = () => lease?.conn ?? null;
+  const readyConn = () => { const c = cur(); return c?.ready && !c.closing ? c : null; };
   const tlogOn = () => !!telegramLog && !busmon && (holder === 'tools' || job.count > 0 || tail) && telegramLog.enabled();
-  const ownText = (c) => { const x = c.kind === 'routing' ? ownOf(c.card) : c.ia; return Number.isInteger(x) ? iaText(x) : ''; };
-  function logFrame(c, dir, cemi) { if (tlogOn()) { try { telegramLog.frame({ dir, cemi, conn: c.key, own: ownText(c) }); } catch { } } }
-  const userName = () => (holder === 'tools' ? 'Werkzeuge' : busmon || holder === 'busmon' ? 'Busmonitor' : job.count > 0 || tail ? 'Werkzeuge (Gruppenmonitor-Verbindung)' : 'Gruppenmonitor');
-  let lastFail = null;
+  const userName = () => (holder === 'tools' ? (lane ? `Werkzeuge (${lane})` : 'Werkzeuge') : busmon || holder === 'busmon' ? 'Busmonitor' : job.count > 0 || tail ? 'Werkzeuge (Gruppenmonitor-Verbindung)' : 'Gruppenmonitor');
   let haltReason = null;
-  function progLog(event, c, fields = {}) {
-    if (!log) return;
-    try { log(connectionText(event, { user: c.logUser ?? userName(), target: targetText(c), channel: c.channel, ...fields })); } catch { }
-  }
-  function logConn(event, c, fields) {
-    if (event === 'opened' && c) { c.logUser = userName(); lastFail = null; progLog('opened', c, { detail: openedDetail(c) }); }
-    if (tlogOn()) { try { telegramLog.conn(event, c?.key ?? '', fields); } catch { } } }
   const ring = createTelegramRing({ capacity, slotBytes: busmon ? 48 : 32 });
 
   function record(t, dir) {
-    if (leased) return;
+    if (leased || !running) return;
     ring.push(Date.now(), dir === 'out' ? TAG.out : TAG.in, t.raw);
-    if (onGroupValue && running && !busmon && t.group && !confirmFailed(t)) { try { onGroupValue(t, dir); } catch { } }
+    if (onGroupValue && !busmon && t.group && !confirmFailed(t)) { try { onGroupValue(t, dir); } catch { } }
   }
-
-  function recordBusmon(cemi) {
-    if (parseBusmon(cemi)) ring.push(Date.now(), TAG.in, cemi);
-  }
-
-  function recordEvent(event) {
-    ring.push(Date.now(), TAG.event + EVENTS.indexOf(event), []);
-  }
-
+  function recordEvent(event) { ring.push(Date.now(), TAG.event + EVENTS.indexOf(event), []); }
   const view = createTelegramView({ ring, busmon });
+
+  const sub = {
+    busmon,
+    lastFail: null,
+    user: () => userName(),
+    logs: () => tlogOn(),
+    onFrame(cemi) {
+      if (busmon) { if (running && !leased && parseBusmon(cemi)) ring.push(Date.now(), TAG.in, cemi); return; }
+      const t = parseCemi(cemi);
+      if (t && (t.kind === 'ind' || t.kind === 'con')) record(t, t.kind === 'con' ? 'out' : 'in');
+    },
+    onRouting(t, dir) { record(t, dir); },
+    onBusmonRaw(cemi) { if (running && !leased) ring.push(Date.now(), TAG.in, cemi); },
+    onLoss(code, detail, soft = false) { if (soft && (job.count > 0 || leased || !running)) return; if (!soft) lease = null; error = { code, detail }; if (!soft) releaseClaims(); endRun(); },
+  };
 
   const targetKeyOf = (st, forIa = null) => (targetKey ? targetKey(st, { forIa }) : st.active) ?? null;
   const choiceOf = (st) => (choiceKey ? choiceKey(st) ?? null : targetKeyOf(st));
@@ -92,237 +93,251 @@ export function createBus({ monitor, createSocket = (o) => dgram.createSocket(o)
     }
     return targetKeyOf(st, forIa ?? (job.count > 0 ? job.ia : null));
   }
-  const holdsKey = () => (conn && !conn.closing ? conn.key : null) ?? openingKey;
-  const waiting = () => !!rec.key && running && !leased && !(conn?.ready && !conn.closing);
-  function target(st = monitor?.state?.() ?? {}, forceKey = null, forIa = null) {
+  const holdsKey = () => lease?.key ?? null;
+  const waiting = () => !!rec.key && running && !leased && !readyConn();
+  const snapFor = (forIa = null) => monitor?.state?.(forIa?.project ?? (job.count > 0 ? job.project : null) ?? null) ?? {};
+  function target(st = snapFor(), forceKey = null, forIa = null) {
     const key = forceKey ?? wantKey(st, forIa);
     if (!key) return null;
-    const tg = targetFromSearch(st, key, known);
     const project = forIa?.project ?? (job.count > 0 ? job.project : null) ?? null;
+    const tg = targetFromSearch(st, key, known, project);
     return tg?.kind === 'routing' ? { ...tg, group: wantedGroup(forIa), ...(project && { project }) } : tg;
   }
-
-  const attach = (c) => { conn = c; };
-  const detach = (c) => { if (conn === c) conn = null; };
-  function onTunnelFrame(c, cemi) {
-    logFrame(c, 'in', cemi);
-    for (const fn of [...c.listeners]) { try { fn(cemi); } catch { } }
-    if (busmon) { recordBusmon(cemi); return; }
-    const t = parseCemi(cemi);
-    if (t && (t.kind === 'ind' || t.kind === 'con'))
-      record(t, t.kind === 'con' ? 'out' : 'in');
-  }
-  const tunnel = createTunnelLink({ busmon, T, createSocket, secureAccess, logConn, logFrame, onFrame: onTunnelFrame, drop, attach, detach });
-  const routing = createRoutingLink({ busmon, T, createSocket, routingSeen, routingKey, routingConfirmed, logConn, logFrame, record, recordBusmonRaw: (cemi) => { ring.push(Date.now(), TAG.in, cemi); }, attach });
-  const routingAddress = createRoutingOwn({ T, routingSend: routing.send });
+  const routingAddress = createRoutingOwn({ T, routingSend: H.routing.send });
   const secureChanged = (c, tg) => { const k = typeof routingKey === 'function' ? routingKey(tg) : null; return (k ? keyIdOf(k) : null) !== (c.keyId ?? null); };
-  function disconnect(c) {
-    c.closing = true;
-    const entry = { promise: null, key: c.key };
-    closing.add(entry);
-    entry.promise = new Promise((resolve) => {
-      let over = false;
-      const timer = setTimeout(() => finish(), T.disconnectMs);
-      timer.unref?.();
-      function finish() { if (over) return; over = true; clearTimeout(timer); closeSocket(c.socket); closing.delete(entry); resolve(); }
-      c.onDisconnected = finish;
-      try { c.socket.send(Buffer.from(buildDisconnectRequest(c.channel, c.ctrl)), c.port, c.ip, (e) => { if (e) finish(); }); } catch { finish(); }
-    });
-  }
-  function drop(c, code = null, detail = '', reason = 'switch') {
-    if (!c) return;
-    c.engine?.stop();
-    c.secure?.stop();
-    if (c.ready) { logConn(code ? 'lost' : 'closed', c, code ? { code } : {}); progLog('closed', c, { reason: code ? lostReason(c, code, detail) : closeReason(reason) }); }
-    if (c.kind === 'tunnel' && c.ready && c.closedByPeer) { }
-    else if (c.kind === 'tunnel' && c.ready) disconnect(c);
-    else if (c.connecting && c.onAbortConnect) { c.connecting = false; c.onAbortConnect(); }
-    else closeSocket(c.socket);
-    const wasReady = c.ready;
-    c.ready = false;
-    if (wasReady) for (const x of [...c.errListeners]) { c.errListeners.delete(x); try { x.fn(new BusError(code ?? 'closed', detail)); } catch { } }
-    if (c.card?.pending?.owner === c) { const pe = c.card.pending; c.card.pending = null; pe.abort.abort(); }
-    if (conn === c) { conn = null; if (code) error = { code, detail }; }
+
+  const claimScopes = new Set();
+  const claimsOf = (c) => {
+    const scope = c.kind === 'routing' ? (c.card ?? c.hubEntry ?? c) : (c.hubEntry ?? c);
+    scope.transportClaims ??= createTransportClaims();
+    return scope.transportClaims;
+  };
+  function releaseClaims() { for (const cl of claimScopes) cl.releaseAll(sub); claimScopes.clear(); }
+  function beforeSend(c, cemi) {
+    if (telegramLog) { try { telegramLog.note?.(cemi); } catch { } }
+    let t = null;
+    try { t = transportControl(cemi); } catch { t = null; }
+    if (!t) return null;
+    const claims = claimsOf(c);
+    if (t.kind === 'disconnect') { claims.release(t.ia, sub); return null; }
+    if (!claims.claim(t.ia, sub)) {
+      if (tlogOn()) { try { telegramLog.conn('target-in-use', c.key, { ia: iaText(t.ia) }); } catch { } }
+      return new BusError('targetInUse', iaText(t.ia));
+    }
+    claimScopes.add(claims);
+    return null;
   }
 
-  function endOccupied(by) {
-    if (!leased) { recordEvent('stop'); stoppedAt = Date.now(); }
+  function leave(reason = 'switch') {
+    const l = lease;
+    lease = null;
+    releaseClaims();
+    if (l) { l.left = true; l.release(reason, { logs: tlogOn() }); }
+  }
+
+  function endRun(why = null) {
+    if (!running || leased || job.count > 0) return false;
+    if (why) error = why;
+    recordEvent('stop');
+    stoppedAt = Date.now();
+    lostUnseen = true;
     running = false;
-    leased = false;
+    setBound(undefined);
     unbind();
     clearInterval(check);
     check = null;
-    drop(conn, null, '', 'occupied');
-    error = { code: 'occupied', detail: by };
+    if (lease) leave('stop');
+    return true;
   }
-
   function setError(e) {
     if (waiting() && error && !FATAL.has(e.code)) return;
     error = e;
   }
-
   function tickFailed(e) {
-    try { if (!conn?.ready) setError(e instanceof BusError ? { code: e.code, detail: e.detail } : { code: 'connect', detail: '' }); } catch { }
+    try { if (!readyConn()) setError(e instanceof BusError ? { code: e.code, detail: e.detail } : { code: 'connect', detail: '' }); } catch { }
   }
 
   async function ensure() {
-    if (!running || opening) return;
-    const st = monitor?.state?.() ?? {};
-    if (job.count > 0 && conn?.ready && !conn.closing) return;
-    if (conn?.ready && !conn.closing && chosenKey && chosenKey(st) === conn.key && !(conn.kind === 'routing' && secureChanged(conn, conn))) return;
+    if (!running || closed || opening) return;
+    const st = snapFor();
+    const c = readyConn();
+    if (running && !leased && job.count === 0 && rec.key && choiceKey) {
+      if (choiceOf(st) !== rec.choice) { endRun({ code: 'none', detail: '' }); return; }
+      const absent = (c?.kind === 'routing' && !!st.result?.interfaces && !target(st, rec.key)) || (rec.manual && !!st.result && !hasManual(st.result, rec.key));
+      if (!absent) absentSince = null;
+      else { absentSince ??= Date.now(); if (Date.now() - absentSince >= T.missingMs) { absentSince = null; endRun({ code: 'closed', detail: 'interface' }); return; } }
+    }
+    if (job.count > 0 && c) return;
+    if (c && chosenKey && chosenKey(st) === c.key && !(c.kind === 'routing' && secureChanged(c, c))) return;
     const decided = choiceOf(st);
     const want = wantKey(st);
-    if (conn?.ready && !conn.closing && rec.key && want === rec.key && conn.key === rec.key && !(conn.kind === 'routing' && secureChanged(conn, conn))) return;
+    if (c && rec.key && want === rec.key && c.key === rec.key && !(c.kind === 'routing' && secureChanged(c, c))) return;
     const tg = target(st, want);
-    if (!tg) { if (conn) drop(conn); setError({ code: 'none', detail: '' }); return; }
-    if (conn && conn.key === tg.key && conn.ready && !(conn.kind === 'routing' && (secureChanged(conn, tg) || conn.group !== tg.group))) return;
-    if (conn) drop(conn);
-    const shared = tg.kind === 'routing';
-    const leaving = shared ? [] : [...peers, ...watched].filter((p) => p.releasing?.(tg.key));
-    if (leaving.length) {
-      if (!waitingRelease) {
-        waitingRelease = true;
-        Promise.all(leaving.map((p) => p.settled())).catch(() => {}).then(() => { waitingRelease = false; if (running) ensure().catch(() => {}); });
-      }
-      return;
-    }
-    const other = shared ? null : [...peers, ...watched].find((p) => p.holds() === tg.key);
-    if (other) { endOccupied(other.holderId()); return; }
-    openingKey = tg.key;
-    opening = (tg.kind === 'routing' ? routing.open(tg) : tunnel.open(tg))
+    if (!tg) { if (lease) leave(); setError({ code: 'none', detail: '' }); return; }
+    if (c && c.key === tg.key && !(c.kind === 'routing' && (secureChanged(c, tg) || c.group !== tg.group))) return;
+    if (lease && !c && lease.key === tg.key && lease.opening) return;
+    if (lease) leave();
+    const h = H.attach(tg, sub);
+    lease = h;
+    const p = (async () => { await h.ready; })();
+    opening = p
       .then(() => {
+        if (lease !== h) return;
+        if (closed) { leave('stop'); return; }
         error = null;
         if (job.count > 0 && tg.kind === 'routing' && job.group === null) job.group = tg.group;
         if (job.count > 0 && job.pinKey === null) job.pinKey = tg.key;
-        if (running && !leased && !rec.key) { rec.key = tg.key; rec.choice = decided; rec.group = tg.kind === 'routing' ? tg.group : null; }
+        if (running && !leased && !rec.key) { rec.key = tg.key; rec.choice = decided; rec.group = tg.kind === 'routing' ? tg.group : null; rec.manual = !!tg.manual; }
+        const conn = h.conn;
+        if (conn?.ready) lastLink = linkOf(conn);
       })
       .catch((e) => {
-        const failed = { code: e.code ?? 'connect', detail: e.detail ?? String(e?.message ?? e) };
+        if (h.left) return;
+        if (lease === h) lease = null;
+        const failed = { code: e?.code ?? 'connect', detail: e?.detail ?? String(e?.message ?? e) };
         setError(failed);
-        logConn('open-failed', tg, { code: failed.code, detail: failed.detail });
-        const failKey = `${tg.key}|${failed.code}|${failed.detail}`;
-        if (failKey !== lastFail) { lastFail = failKey; progLog('failed', tg, { user: userName(), reason: failReason(failed.code, failed.detail) }); }
-        if (FATAL.has(failed.code) || (running && !leased && job.count === 0 && !rec.key)) { if (running && !leased) stoppedAt = Date.now(); running = false; unbind(); clearInterval(check); check = null; }
+        if (FATAL.has(failed.code) || (running && !leased && job.count === 0)) { if (running && !leased) stoppedAt = Date.now(); running = false; setBound(undefined); unbind(); clearInterval(check); check = null; }
       })
       .finally(() => {
-        const was = openingKey;
-        opening = null; openingKey = null;
-        if (!running && conn) drop(conn, null, '', 'stop');
-        else if (running && (target()?.key ?? null) !== was) ensure().catch(() => {});
+        opening = null;
+        if ((!running || closed) && lease) leave('stop');
+        else if (running && lease && (target()?.key ?? null) !== lease.key) ensure().catch(() => {});
+        else if (running && !closed && !lease && h.left) ensure().catch(() => {});
       });
     await opening;
   }
+  const linkOf = (c) => ({ kind: c.kind, name: c.name, ...(c.kind === 'tunnel' && { ip: c.ip, port: c.port, transport: c.tcp ? 'tcp' : 'udp', nat: !!c.nat, ...(c.serial && { serial: c.serial }), ...(c.mac && { mac: c.mac }) }) });
 
-  return {
-    async start() {
+  const self = {
+    async start({ project } = {}) {
+      if (closed) throw new BusError('closed');
       if (running) {
-        if (leased && conn?.ready && !conn.closing && !rec.key) { rec.key = conn.key; rec.choice = choiceOf(monitor?.state?.() ?? {}); rec.group = conn.kind === 'routing' ? conn.group : null; }
+        if (leased) bindFrom(project);
+        const c = readyConn();
+        const st = monitor?.state?.() ?? {};
+        if (leased && c && !rec.key && targetKeyOf(st) === c.key) { rec.key = c.key; rec.choice = choiceOf(st); rec.group = c.kind === 'routing' ? c.group : null; }
         if (leased) startedAt = Date.now();
         stoppedAt = null;
         leased = false;
+        if (!rec.key) ensure().catch(() => {});
         return this.status();
       }
-      while (!running && starting) await starting;
-      if (running) return this.start();
-      let startDone; starting = new Promise((resolve) => { startDone = resolve; });
-      try {
+      while (!running && starting) { await starting; if (closed) throw new BusError('closed'); }
+      if (running) return this.start({ project });
       error = null;
-      lastFail = null;
-      const own = this.key();
-      const others = [...new Set([...peers, ...watched])];
-      const shared = own?.startsWith('routing:') ?? false;
-      const wait4 = others.filter((p) => watched.includes(p) || (own !== null && !shared && p.releasing?.(own)));
-      if (wait4.length) { await Promise.all(wait4.map((p) => p.settled())); }
-      const other = own === null || shared ? null : others.find((p) => p.holds() === own || (p.active?.() && p.key() === own));
-      if (other) throw new BusError('occupied', other.holderId());
+      sub.lastFail = null;
       running = true;
-      } finally { starting = null; startDone(); }
+      bindFrom(project);
       startedAt = Date.now(); stoppedAt = null; lastLink = null;
+      unbind();
       check = setInterval(() => { ensure().catch(tickFailed); }, T.checkMs);
       check.unref?.();
-      await ensure();
+      let done; starting = new Promise((r) => { done = r; });
+      try { await ensure(); } finally { starting = null; done(); }
+      if (closed) { this.stop(); throw new BusError('closed'); }
       return this.status();
     },
+    setProject(project) { if (running && !leased) bindFrom(project ?? null); return this.status(); },
+    dropProject(prj) { if (boundProject && boundProject === prj) setBound(null); },
+    lostUnseen: () => lostUnseen,
+    seen() { lostUnseen = false; },
     stop() {
+      lostUnseen = false;
       if (running && !leased) { recordEvent('stop'); stoppedAt = Date.now(); }
       running = false;
       leased = false;
+      setBound(undefined);
       unbind();
       clearInterval(check);
       check = null;
       const why = haltReason ?? 'stop'; haltReason = null;
-      drop(conn, null, '', why);
+      leave(why);
       error = null;
       return this.status();
     },
     clear() { ring.clear(); return this.status(); },
     setCapacity(n) { ring.resize(n); },
-    exclude(other) { if (other && other !== this && !peers.includes(other)) peers.push(other); },
-    watch(other) { if (other && other !== this && !watched.includes(other)) watched.push(other); },
     holderId() { return holder; },
-    async settled() {
-      if (closing.size) { await Promise.all([...closing].map((e) => e.promise)); await wait(T.settleMs); }
-    },
+    laneName() { return lane; },
+    claims() { return [...claimScopes].flatMap((cl) => cl.list().filter((x) => x.owner === sub).map((x) => x.ia)); },
+    settled() { return H.settled(); },
     status(snap, { forIa = null } = {}) {
-      const st = snap ?? monitor?.state?.() ?? {};
+      const st = snap ?? snapFor(forIa);
       const tg = target(st, null, forIa);
-      if (conn?.ready) lastLink = { kind: conn.kind, name: conn.name, ...(conn.kind === 'tunnel' && { ip: conn.ip, port: conn.port, transport: conn.tcp ? 'tcp' : 'udp', nat: !!conn.nat, ...(conn.serial && { serial: conn.serial }), ...(conn.mac && { mac: conn.mac }) }) };
+      const conn = cur();
+      if (conn?.ready && !leased) lastLink = linkOf(conn);
       const run = { link: lastLink, startedAt: startedAt === null ? null : new Date(startedAt).toISOString(), stoppedAt: stoppedAt === null || running ? null : new Date(stoppedAt).toISOString(), host: os.hostname() };
-      const buffer = { lastId: ring.lastId, count: ring.length, capacity: ring.capacity, received: ring.received, dropped: ring.dropped };
-      const own = tg?.kind === 'routing' ? ownOf(conn?.ready && !conn.closing && conn.kind === 'routing' && conn.key === tg.key ? conn.card : routingSeen.card(routingCardKey(tg))) : null;
-      const targetOf = () => (!tg ? null : tg.kind === 'routing' ? { key: tg.key, kind: tg.kind, group: conn?.ready && !conn.closing && conn.key === tg.key && conn.group ? conn.group : tg.group, ia: own !== null ? iaText(own) : null, addresses: own !== null ? [iaText(own)] : [] }
+      const buffer = { bindSeq, lastId: ring.lastId, count: ring.length, capacity: ring.capacity, received: ring.received, dropped: ring.dropped };
+      const rc = readyConn();
+      const own = tg?.kind === 'routing' ? ownOf(rc && rc.kind === 'routing' && rc.key === tg.key ? rc.card : routingSeen.card(routingCardKey(tg))) : null;
+      const targetOf = () => (!tg ? null : tg.kind === 'routing' ? { key: tg.key, kind: tg.kind, group: rc && rc.key === tg.key && rc.group ? rc.group : tg.group, ia: own !== null ? iaText(own) : null, addresses: own !== null ? [iaText(own)] : [] }
         : tg.kind !== 'tunnel' ? { key: tg.key, kind: tg.kind }
         : { key: tg.key, kind: tg.kind, name: tg.name, tunnels: tg.tunnels ?? [], addresses: tg.addresses ?? [], interfaceIa: Number.isInteger(tg.deviceIa) ? iaText(tg.deviceIa) : null, medium: tg.medium ?? null,
           ia: conn?.ready && conn.key === tg.key && Number.isInteger(conn.ia) ? iaText(conn.ia) : null });
-      const use = { inUse: job.count > 0 && !!conn?.ready && !conn.closing, linkKey: conn?.ready && !conn.closing ? conn.key : null, jobKey: job.count > 0 ? (job.pinKey ?? holdsKey()) : null };
+      const use = { inUse: job.count > 0 && !!rc, linkKey: rc ? rc.key : null, jobKey: job.count > 0 ? (job.pinKey ?? holdsKey()) : null, jobProject: job.count > 0 ? job.project : null };
+      const bound = running && !leased && boundProject !== undefined ? { projectBound: true, project: boundProject } : {};
       if (leased) return { mode, running: false, connected: false, connection: null, target: targetOf(), error: null, waiting: false, ...use, ...buffer, ...run, link: null, startedAt: null, stoppedAt: null };
-      return { mode, running, connected: !!conn?.ready, waiting: waiting(), ...use, connection: conn ? { key: conn.key, kind: conn.kind, name: conn.name, ia: !busmon && conn.kind === 'routing' ? (ownOf(conn.card) !== null ? iaText(ownOf(conn.card)) : null) : conn.ia !== null && conn.ia !== undefined && !busmon ? iaText(conn.ia) : null,
-        ...(conn.secure ? { secure: { synced: conn.synced, ...conn.secureStats } } : {}) } : null,
+      const others = lease?.entry ? lease.entry.subs.size - 1 : 0;
+      return { mode, running, connected: !!conn?.ready, waiting: waiting(), ...use, ...bound, ...(others > 0 && { shared: others }),
+        connection: conn ? { key: conn.key, kind: conn.kind, name: conn.name, ia: !busmon && conn.kind === 'routing' ? (ownOf(conn.card) !== null ? iaText(ownOf(conn.card)) : null) : conn.ia !== null && conn.ia !== undefined && !busmon ? iaText(conn.ia) : null,
+          ...(conn.secure ? { secure: { synced: conn.synced, ...conn.secureStats } } : {}) } : null,
         target: targetOf(), error, ...buffer, ...run };
     },
-    telegrams(since = 0, limit = Infinity) {
+    telegrams(since = 0, limit = Infinity, { project = null } = {}) {
       let keys = null;
       let have = false;
-      const keysOf = () => { if (!have) { keys = secureKeys?.() ?? null; have = true; } return keys; };
+      const pinned = running && !leased && boundProject !== undefined;
+      const keysOf = () => { if (!have) { keys = (pinned ? secureKeys?.(boundProject, { exact: true }) : secureKeys?.(project)) ?? null; have = true; } return keys; };
       return ring.since(since, limit).map((e) => view.telegramOf(e, keysOf)).filter(Boolean);
     },
     async send({ ga, service, data = [], small = false, project = null }) {
       if (busmon) throw new BusError('passive');
-      const c = conn;
-      if (!c?.ready) throw new BusError('notConnected');
+      const c = readyConn();
+      if (!c) throw new BusError('notConnected');
       if (c.kind === 'routing') {
         const src = await routingAddress.own(c, { reserved: typeof reserved === 'function' ? reserved(project) : reserved, signal: null });
         const cemi = buildGroupCemi({ code: CEMI.L_DATA_IND, src, dst: ga, service, data, small });
-        await routing.datagram(c, buildRoutingIndication(cemi), routing.conflictGuard(c, src));
-        record(parseCemi(cemi), 'out');
+        await H.routing.datagram(c, buildRoutingIndication(cemi), H.routing.conflictGuard(c, src));
+        const t = parseCemi(cemi);
+        for (const s of [...(c.hubEntry?.subs ?? [sub])]) if (!s.busmon) { try { s.onRouting?.(t, 'out'); } catch { } }
         return;
       }
-      await tunnel.send(c, buildGroupCemi({ code: CEMI.L_DATA_REQ, src: 0, dst: ga, service, data, small }));
+      await H.tunnelSend(c, buildGroupCemi({ code: CEMI.L_DATA_REQ, src: 0, dst: ga, service, data, small }));
     },
     close(reason = 'exit') { haltReason = reason; this.stop(); },
+    dispose(reason = 'stop') { closed = true; haltReason = reason; this.stop(); },
+    disposed() { return closed; },
     active() { return running; },
+    recording() { return running && !leased; },
     reconcile() { if (running) ensure().catch(() => {}); },
-    key(snap, { forIa = null } = {}) { return target(snap, null, forIa)?.key ?? null; },
+    key(snap, { forIa = null } = {}) { return target(snap ?? snapFor(forIa), null, forIa)?.key ?? null; },
     targetFor(key) { const tg = key ? target(undefined, key) : null; return tg ? { key: tg.key, kind: tg.kind, ...(tg.kind === 'tunnel' && { medium: tg.medium ?? null, interfaceIa: Number.isInteger(tg.deviceIa) ? iaText(tg.deviceIa) : null }) } : null; },
     bound() {
       if (job.count > 0) return job.pinKey ?? holdsKey();
       return rec.key && running && !leased ? rec.key : null;
     },
+    connId() { return lease?.id ?? null; },
+    hub() { return H; },
     holds() { return holdsKey(); },
+    jobProject() { return job.count > 0 ? job.project : null; },
     jobs() { return job.count; },
-    routingGroup() { return conn?.kind === 'routing' && conn.ready && !conn.closing ? conn.group : wantedGroup(); },
-    releasing(key) { for (const e of closing) if (e.key === key) return true; return false; },
-    async acquire({ key = null, forIa = null } = {}) {
+    routingGroup() { const c = readyConn(); return c?.kind === 'routing' ? c.group : wantedGroup(); },
+    releasing(key) { return H.releasing(key); },
+    async acquire({ key = null, forIa = null, signal = null } = {}) {
       if (busmon) throw new BusError('passive');
+      if (closed) throw new BusError('closed');
       job.count++;
       if (job.count === 1) { job.ia = forIa ?? null; job.group = forIa?.group ?? null; job.project = forIa?.project ?? null; }
       if (key && job.count === 1) job.pinKey = key;
+      const onAbort = () => { if (job.count === 1 && leased && !readyConn() && cloudSerialOf(holdsKey())) this.stop(); };
+      signal?.addEventListener('abort', onAbort, { once: true });
       let released = false;
       const release = () => {
         if (released) return;
         released = true;
         if (--job.count > 0) return;
         job.pinKey = null; job.ia = null; job.group = null; job.project = null;
+        releaseClaims();
         if (leased) { tail = true; haltReason = 'job'; try { this.stop(); } finally { tail = false; } }
         else if (running) ensure().catch(() => {});
       };
@@ -334,37 +349,41 @@ export function createBus({ monitor, createSocket = (o) => dgram.createSocket(o)
           if (!running && error) throw new BusError(error.code, error.detail);
         }
         await opening;
-        if (job.pinKey === null && job.count > 0) job.pinKey = conn && !conn.closing ? conn.key : null;
-        if (conn?.kind === 'routing' && !conn.closing && routingMissing?.(conn)) throw new BusError('routingKeyMissing');
-        if (conn) logConn('acquired', conn, { sharedWithGroupMonitor: !leased && holder === 'group' ? 1 : null });
-      } catch (e) { release(); throw e; }
+        if (signal?.aborted && !readyConn()) throw Object.assign(new Error('Abgebrochen'), { name: 'AbortError' });
+        const c = cur();
+        if (job.pinKey === null && job.count > 0) job.pinKey = c && !c.closing ? c.key : null;
+        if (c?.kind === 'routing' && !c.closing && routingMissing?.(c)) throw new BusError('routingKeyMissing');
+        if (c && tlogOn()) { try { telegramLog.conn('acquired', c.key, { sharedWithGroupMonitor: !leased && holder === 'group' ? 1 : null }); } catch { } }
+      } catch (e) { release(); throw e; } finally { signal?.removeEventListener('abort', onAbort); }
       return { release };
     },
     async ownAddress({ reserved: res = reserved, signal = null } = {}) {
       if (busmon) throw new BusError('passive');
-      const c = conn;
-      if (!c?.ready) throw error ? new BusError(error.code, error.detail) : new BusError('notConnected');
+      const c = readyConn();
+      if (!c) throw error ? new BusError(error.code, error.detail) : new BusError('notConnected');
       if (c.kind === 'tunnel') return c.ia;
       const own = await routingAddress.own(c, { reserved: typeof res === 'function' ? res() : res, signal });
-      logConn('own-address', c, { ia: iaText(own) });
+      if (tlogOn()) { try { telegramLog.conn('own-address', c.key, { ia: iaText(own) }); } catch { } }
       return own;
     },
     link() {
       if (busmon) throw new BusError('passive');
-      const c = conn;
-      if (!c?.ready) throw error ? new BusError(error.code, error.detail) : new BusError('notConnected');
+      const c = readyConn();
+      if (!c) throw error ? new BusError(error.code, error.detail) : new BusError('notConnected');
       if (c.kind === 'routing') {
         const own = ownOf(c.card);
         if (own === null) throw new BusError('ownAddress');
         c.card.own.ts = Date.now();
         const tg = target();
-        const guard = routing.conflictGuard(c, own);
+        const guard = H.routing.conflictGuard(c, own);
         return {
           ia: own, confirms: false, routing: true, maxApdu: 254, maxApduVia: 'ip', interfaceIa: null, endpoint: null,
           routers: (tg && tg.key === c.key ? tg.routers : c.routers) ?? [],
           send: (cemi) => {
             if (c.card.own?.ia === own) c.card.own.ts = Date.now();
-            return c.ready ? routing.send(c, cemi, own, guard, true) : Promise.reject(new BusError('closed'));
+            if (!c.ready) return Promise.reject(new BusError('closed'));
+            const refused = beforeSend(c, cemi);
+            return refused ? Promise.reject(refused) : H.routing.send(c, cemi, own, guard, true);
           },
           listen: (fn, onError) => {
             c.listeners.add(fn);
@@ -384,8 +403,12 @@ export function createBus({ monitor, createSocket = (o) => dgram.createSocket(o)
         medium: c.medium ?? null,
         tunnelVersion: fresh.tunnelVersion ?? null,
         feature: (id, ms) => (c.ready && c.engine ? c.engine.featureGet(id, ms) : Promise.resolve(null)),
-        endpoint: { key: c.key, ip: c.ip, port: c.port, local: c.local ?? null, nat: !!c.nat, serial: fresh.serial ?? c.serial ?? null, hostIa: fresh.hostIa ?? c.hostIa ?? null, securedMgmt: !!(fresh.securedMgmt ?? c.securedMgmt) },
-        send: (cemi) => (c.ready ? tunnel.send(c, cemi, true) : Promise.reject(new BusError('closed'))),
+        endpoint: { key: c.key, ...(c.cloud && { cloud: true }), ip: c.ip, port: c.port, local: c.local ?? null, nat: !!c.nat, serial: fresh.serial ?? c.serial ?? null, hostIa: fresh.hostIa ?? c.hostIa ?? null, securedMgmt: !!(fresh.securedMgmt ?? c.securedMgmt) },
+        send: (cemi) => {
+          if (!c.ready) return Promise.reject(new BusError('closed'));
+          const refused = beforeSend(c, cemi);
+          return refused ? Promise.reject(refused) : H.tunnelSend(c, cemi, true);
+        },
         listen: (fn, onError) => {
           c.listeners.add(fn);
           const e = typeof onError === 'function' ? { ia: null, fn: onError } : null;
@@ -395,4 +418,5 @@ export function createBus({ monitor, createSocket = (o) => dgram.createSocket(o)
       };
     },
   };
+  return self;
 }

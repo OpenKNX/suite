@@ -7,7 +7,7 @@ import { runLiftJob, transferOf } from './knxprod-lift-jobs.js';
 parentPort.on('message', ({ id, buffer, to, job }) => {
   let out;
   if (job) {
-    try { out = { id, result: runLiftJob(job) }; } catch (e) {
+    try { out = { id, result: runLiftJob(job, { onProgress: (progress) => parentPort.postMessage({ id, progress }) }) }; } catch (e) {
       out = { id, error: { name: e?.name ?? 'Error', code: e?.code ?? null, message: String(e?.message ?? e), details: e?.details ?? null } };
     }
     try { parentPort.postMessage(out, transferOf(out.result)); } catch (e) { parentPort.postMessage({ id, error: { name: 'Error', code: out.error?.code ?? null, message: String(out.error?.message ?? e?.message ?? e), details: null } }); }

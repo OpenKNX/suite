@@ -2,7 +2,7 @@ import { PANELS } from './project-window.js';
 import { isFolderSel } from './project-search-folders.js';
 import { devicePart, applyDevicePart, splitProjectHash } from './routes.js';
 import { replaceUrl } from './nav-control.js';
-import { FIXED_SELS, PANEL_SELS, ROUTE, RO_PANELS, isDevSel } from './project-kit.js';
+import { FIXED_SELS, PANEL_SELS, ROUTE, RO_PANELS, extViewsOf, isDevSel } from './project-kit.js';
 import { tabFor } from './panel-tab.js';
 
 export function createProjectHash(sh) {
@@ -107,8 +107,8 @@ export function createProjectHash(sh) {
     if (isDevSel(sel)) return panel === 'topology' ? '/view/topology' : '';
     return panel !== 'buildings' ? `/view/${panel}` : '';
   };
-  const VIEW_KEYS = [...PANELS.map((x) => x.value), 'products'];
-  const viewFits = (sel, view) => VIEW_KEYS.includes(view) && (!RO || RO_PANELS.some((x) => x.value === view))
+  const viewKeys = () => [...PANELS.map((x) => x.value), 'products', ...(RO ? [] : extViewsOf(ctx).map((x) => x.value))];
+  const viewFits = (sel, view) => viewKeys().includes(view) && (!RO || RO_PANELS.some((x) => x.value === view))
     && (derivedPanel(sel) ? derivedPanel(sel) === view : isDevSel(sel) ? ['buildings', 'topology'].includes(view) : true);
   const lowerPart = (d) => {
     const lo = d.lower;

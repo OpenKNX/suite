@@ -130,7 +130,7 @@ export function createOpsPanel(host, props) {
   const openKeys = new Set();
   const connectionText = (c) => (c ? `${c.kind === 'routing' ? t('KNXnet/IP-Routing') : t('KNXnet/IP-Tunnel')}${c.name ? ` ${c.name}` : ''}${c.ia ? ` (${c.ia})` : ''}` : '–');
   const fallbackHint = (c) => (c?.chosen
-    ? [el('div', 'ops-hint ops-conn-fallback', { text: t('Gewählte Verbindung „{chosen}“ nicht erreichbar – verwendet: {used}', { chosen: String(c.chosen).replace(/^(tunnel|routing):/, ''), used: connectionText({ ...c, chosen: undefined }) }) })]
+    ? [el('div', 'ops-hint ops-conn-fallback', { text: t('Gewählte Verbindung „{chosen}“ nicht erreichbar – verwendet: {used}', { chosen: String(c.chosen).replace(/^(tunnel|routing|cloud):/, ''), used: connectionText({ ...c, chosen: undefined }) }) })]
     : []);
   const detailRow = (label, value) => [el('span', 'ops-detail-label', { text: label }), el('span', 'ops-detail-value', { text: value })];
 

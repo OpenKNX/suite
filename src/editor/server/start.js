@@ -83,11 +83,13 @@ export function startServer({ dataDir, port = PORTS.editor, host, ui, name = 'Op
         await settleJobs(app.locals.program, DEVICE_SETTLE_MS);
         await settleJobs(app.locals.online, DEVICE_SETTLE_MS);
         await settleJobs(app.locals.lineScan, DEVICE_SETTLE_MS);
+        const extraMonitors = app.locals.monitors?.closeAll();
         app.locals.bus?.close();
         app.locals.busmonitor?.close();
-        app.locals.toolBus?.close();
-        const pool = app.locals.toolsPool?.closeAll();
-        await settleTunnels([app.locals.bus, app.locals.busmonitor, app.locals.toolBus].map((b) => b?.settled?.()).concat([pool]));
+        let tools = null;
+        if (app.locals.toolLanes) tools = app.locals.toolLanes.closeAll();
+        else { app.locals.toolBus?.close(); tools = app.locals.toolsPool?.closeAll(); }
+        await settleTunnels([app.locals.bus, app.locals.busmonitor, app.locals.toolBus].map((b) => b?.settled?.()).concat([tools, extraMonitors]));
         await settleLog(app.locals.telegramLog);
         await Promise.all([closeServer(server), settleJobs(app.locals.importJobs), settleJobs(app.locals.passwordJobs), settleJobs(app.locals.restoreJobs), settleJobs(app.locals.upgradeJobs), settleJobs(app.locals.exportJobs), settleJobs(app.locals.prepareJobs), settleJobs(app.locals.catalogImportJobs)]);
         await app.locals.probePool?.close();

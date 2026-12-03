@@ -14,7 +14,7 @@ import { apduRows, apduWayText } from '../../shared/ui/apdu-view.js';
 import { createNotes, conflictNotes, tunnelNotes, progModeNotes } from '../../shared/ui/diag-notes.js';
 import { tunnelCheck } from '../core/tunnel-check.js';
 import { sourceText } from './tool-source.js';
-import { lineScanRows, mergeFound, parseLine, maskInfo } from '../../shared/core/line-scan.js';
+import { lineScanRows, mergeFound, parseLine, maskInfo, IN_USE_TEXT } from '../../shared/core/line-scan.js';
 import { appStateText, appStateDetail } from '../../shared/ui/app-state.js';
 import { createRun, reconstructDevices, deviceReport, withPresets, undoEnv, stateEnv, applicationCell, catalogCell } from '../../shared/ui/reconstruct-run.js';
 import { iaText } from '../../shared/core/knxip.js';
@@ -47,9 +47,9 @@ export { applicationCell, catalogCell };
 export const progModeText = (v) => (v === true ? t('an') : v === false ? t('aus') : '');
 export { appStateText, appStateDetail };
 
-export const deviceStateText = (r) => (r.conflict ? t('Adresskonflikt') : r.tunnel ? t('Tunnel-Adresse') : appStateText(r));
+export const deviceStateText = (r) => (r.conflict ? t('Adresskonflikt') : r.tunnel ? t('Tunnel-Adresse') : r.inUse ? t('in Benutzung') : appStateText(r));
 export function deviceStateDetail(r) {
-  return [...(r.conflict ? [t('Adresskonflikt')] : []), ...(r.tunnel ? [t('Tunnel-Adresse')] : []), appStateDetail(r)].filter(Boolean).join(' · ');
+  return [...(r.conflict ? [t('Adresskonflikt')] : []), ...(r.tunnel ? [t('Tunnel-Adresse')] : []), ...(r.inUse ? [t(r.inUseText || IN_USE_TEXT)] : []), appStateDetail(r)].filter(Boolean).join(' · ');
 }
 
 export const apduDeviceText = (r) => (Number.isInteger(r.apduDevice) && !r.apduFixed ? String(r.apduDevice) : r.apduFixed || r.apdu ? String(APDU_STD) : '');
@@ -130,7 +130,8 @@ export function createLineScanView(ctx, deps) {
   }
 
   function pickWhy(r) {
-    return r.status === 'missing' || r.state === 'missing' ? t('Das Gerät wurde nicht gefunden.') : r.state === 'noreply' ? t('Das Gerät hat nicht auf die Maskenabfrage geantwortet.') : '';
+    return r.status === 'missing' || r.state === 'missing' ? t('Das Gerät wurde nicht gefunden.') : r.state === 'noreply' ? t('Das Gerät hat nicht auf die Maskenabfrage geantwortet.')
+      : r.inUse ? t(r.inUseText || IN_USE_TEXT) : '';
   }
   const isMarked = (ia) => !!st.selection?.has(ia);
   const markedRows = () => rows().filter((r) => isMarked(r.ia) && !pickWhy(r));
@@ -253,7 +254,7 @@ export function createLineScanView(ctx, deps) {
       }
     } catch (e) { fail(`net:${e?.message ?? e}`, e?.message ?? String(e)); }
     if (st.destroyed) return;
-    if ((st.job?.state ?? '') !== st.lastJobState) { st.lastJobState = st.job?.state ?? ''; refreshTarget(); }
+    if ((st.job?.state ?? '') !== st.lastJobState) { st.lastJobState = st.job?.state ?? ''; refreshTarget(); deps.onState?.(); }
     redraw();
     if (running()) ctx.renderProps?.();
     schedule();
@@ -318,7 +319,7 @@ export function createLineScanView(ctx, deps) {
     draw();
     ctx.renderProps?.();
     try {
-      await reconstructDevices({ api: ctx.config.api, project, errorText: deps.errorText, choice, applyChoice: pick, undo: undoEnv(ctx), ...stateEnv(ctx), redraw: draw, renderProps: () => ctx.renderProps?.(), onOk, wantDevice: true }, plans, run);
+      await reconstructDevices({ api: ctx.config.api, project, errorText: deps.errorText, choice, applyChoice: pick, undo: undoEnv(ctx), ...stateEnv(ctx), redraw: draw, renderProps: () => ctx.renderProps?.(), onOk, wantDevice: true, from: 'linescan' }, plans, run);
       run.active = false;
       try { await deps.projectChanged?.(); } catch (e) { fail(`reload:${e?.message ?? e}`, e?.message ?? String(e)); }
       redraw();
@@ -491,6 +492,6 @@ export function createLineScanView(ctx, deps) {
       ...(r.apdu ? [dsec(t('Maximale APDU-Länge'), apduRows(r.apdu))] : []));
   }
 
-  return { tools, main, mount, props, refreshTarget, syncLines, rerender: () => { resetForProject(); syncLines(); redrawBar(); redrawTable(true); },
+  return { tools, main, mount, props, refreshTarget, syncLines, stop, rerender: () => { resetForProject(); syncLines(); redrawBar(); redrawTable(true); },
     destroy() { st.destroyed = true; clearTimeout(st.timer); clearTimeout(st.targetTimer); if (st.run) st.run.cancelled = true; st.selection?.destroy(); st.selection = null; st.table?.destroy(); menu.destroy(); }, state: st };
 }

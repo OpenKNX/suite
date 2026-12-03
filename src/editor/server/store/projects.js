@@ -49,7 +49,7 @@ export { ID_RE, StoreError, newId, isId } from './projects/base.js';
 export { rawPath, coverType } from './projects/io.js';
 export { PROJECT_SCHEMA } from './projects/checks.js';
 
-export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linkedComIds(d), backup = () => ({}), masterFetch = null, kdf = KDF, now = Date.now, historyLimits = null, xmlWriteMode = process.env.OPENKNX_XML_WRITE_MODE || 'held', journalMs = journalIdleMs(), spliceStats = null, koStats = null, facts = {}, calcSpawn, modelDiskOpts = {}, liftWorker, liftRunner } = {}) {
+export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linkedComIds(d), backup = () => ({}), masterFetch = null, kdf = KDF, now = Date.now, historyLimits = null, xmlWriteMode = process.env.OPENKNX_XML_WRITE_MODE || 'held', journalMs = journalIdleMs(), spliceStats = null, koStats = null, facts = {}, calcSpawn, modelDiskOpts = {}, liftWorker, heavyGate, liftRunner, linkHints = true } = {}) {
   if (!dataDir) throw new Error('createProjects: dataDir fehlt');
   const masterSource = createMasterSource({ fetch: masterFetch, ...masterSourceOptions(dataDir) });
   const ROOT = dataLayout(dataDir).editor.projects;
@@ -63,6 +63,8 @@ export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linked
   const modelDisk = createModelDiskCache({ dir: dataLayout(dataDir).editor.modelCache, versions: { reader: READER_VERSION, parser }, maxBytes: diskMax, log: diskLog, ...diskOpts });
   if (modelDisk.reason === 'noParserSum') diskLog('aus – die Fassung des Parsers ist unbekannt (weder beim Bauen eingesetzt noch aus den Quellen ermittelbar)');
   const dptCache = new Map();
+  const dptBits = new Map();
+  const couplerCaps = new Map();
   const masterCache = new Map();
   const rawCache = new Map();
   const infoCache = new Map();
@@ -75,6 +77,7 @@ export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linked
   const schemaCache = new Map();
   const ipConfigCache = new Map();
   const downloadPluginCache = new Map();
+  const cloudConnectCache = new Map();
   const rfCache = new Map();
   const securityProxyCache = new Map();
   const segmentCouplerCache = new Map();
@@ -90,7 +93,7 @@ export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linked
   const exporting = new Map();
   const copying = new Set();
   const editLocks = new Map();
-  const koTable = { keys: new Map(), init: new WeakMap(), deps: new WeakMap(), model: new WeakMap(), warned: false };
+  const koTable = { init: new WeakMap(), deps: new WeakMap(), model: new WeakMap(), warned: false };
   const histories = new Map();
   const reservedNames = new Set();
   const zipHealed = new Map();
@@ -99,16 +102,17 @@ export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linked
 
   const ctx = {
     dataDir, catalog, linkedComs, backup, masterFetch, kdf, masterSource, ROOT,
-    cache, modelDisk, dptCache, masterCache, rawCache, infoCache, openProjects, writtenProjects,
-    i18nCache, replacesCache, appNamesCache, reconstructableCache, schemaCache, ipConfigCache, segmentCouplerCache, securityProxyCache, rfCache, downloadPluginCache,
+    cache, modelDisk, dptCache, dptBits, couplerCaps, masterCache, rawCache, infoCache, openProjects, writtenProjects,
+    i18nCache, replacesCache, appNamesCache, reconstructableCache, schemaCache, ipConfigCache, segmentCouplerCache, securityProxyCache, rfCache, downloadPluginCache, cloudConnectCache,
     xmlFiles, xmlMeta, xmlEnds, keys, factsChecked, rekeying, restoring, upgrading, exporting, copying,
     reservedNames, zipHealed, prepareChecked, prepareFailed, upgradeRun, editLocks, editNow: now, histories, koTable, historyLimits,
     journalMs,
     koStats,
     spliceStats,
-    liftRunner: liftRunner ?? createLiftRunner({ ...(liftWorker && { workerFile: liftWorker }) }),
+    liftRunner: liftRunner ?? createLiftRunner({ ...(liftWorker && { workerFile: liftWorker }), ...(heavyGate && { gate: heavyGate }) }),
     calcSpawn,
     factsOpts: facts,
+    linkHints,
     xmlWriteMode,
   };
   ctx.snapshots = createSnapshots({ dirOf: (prj) => ctx.dirOf(prj), StoreError, tampered: tamperedError, backup, clearBuf, exportBackup: (prj) => ctx.exportBackup(prj) });
@@ -152,12 +156,12 @@ export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linked
     updateTodo, removeTodo, removeProject, duplicateProject, stageImport, findByEtsId, importPlan, assertOverwriteAllowed, uniqueCopyName,
     newEtsProjectId, exportPaths, lockState, unlockProject, lockProject, setPassword, zipPassword, getCover, setCover, coverTag, listCatalog,
     getCatalogEntry, catalogHardware, addToCatalog, removeFromCatalog, cleanupCatalog, catalogToGlobal, getProduct, localizedTemplate, listDevices, getDevice, addDevice,
-    updateDevice, certificateList, importKeyring, addDeviceCertificate, addProjectCertificate, removeDeviceCertificate, secureImpact, secureAccess, blockingProxies, secureCouplerAccess, proxyFacts, interfaceAccessOfAsync, warmInterfaceAccess, monitorKeys, groupSendTargets, getDevicePasswords, backboneKeyOf, backboneSecureOf, backboneModeOf, duplicateDevice, getDeviceState, putDeviceState, previewApplication, updateDeviceCom, updateDeviceTunnel, updateTunnelGroups, getTunnelPassword, tunnelUserOfSlot, listEtsApps, listAttachments, attachmentFile, addAttachment, removeAttachment, setAttachmentComment, etsAppIcon,
+    updateDevice, certificateList, importKeyring, addDeviceCertificate, addProjectCertificate, removeDeviceCertificate, secureImpact, secureAccess, blockingProxies, secureCouplerAccess, proxyFacts, interfaceAccessOfAsync, warmInterfaceAccess, cloudDevices, deviceSerials, cloudToolKey, cloudTunnelAccess, monitorKeys, groupSendTargets, getDevicePasswords, backboneKeyOf, backboneSecureOf, backboneModeOf, duplicateDevice, getDeviceState, putDeviceState, previewApplication, updateDeviceCom, updateDeviceTunnel, updateTunnelGroups, getTunnelPassword, tunnelUserOfSlot, listEtsApps, listAttachments, attachmentFile, addAttachment, removeAttachment, setAttachmentComment, etsAppIcon,
     memoryTarget, infoTarget, programInputs, getImage, setLoaded, routerApduOf, hasDeviceAt, segmentCouplers, rememberRouterApdu, hasLine, backboneAddresses, backboneConnection, backboneMulticast,
     rememberDeviceApdu, rememberDeviceApdus, reconstructDevice, reconstructDeviceCalc, removeDevice, changeApplication, changeApplicationCalc, previewApplicationCalc, raiseSchema, raiseCheck, upgradeEts6, beginExport,
     listSnapshots, createBackup, backupFile, removeBackup, removeCheckpoint, restoreSnapshot, runScheduled, settlePrune, checkpoint, noteClosed, closedFor, closedError, acquireEdit, heartbeatEdit, releaseEdit, guardEdit, isHolderOrFree, editHolder, touchActivity, idleSweep, activityNow,
     historyScope, historyExit, historyList, historyUndo, historyRedo, historyGoto, historyClear, historyIdle, historyStats, historyState, historyRecordXml, getProjectView, putProjectView,
-    preparePlan, runPrepare,
+    preparePlan, runPrepare, upgradeLockError, workLockError, foreignWork, acquireWork, finishRekey,
   } = ctx;
 
   removeStaleStages();
@@ -174,7 +178,7 @@ export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linked
     lockState, unlockProject, lockProject, setPassword, zipPassword, getCover, setCover, coverTag,
     listCatalog, getCatalogEntry, catalogHardware, addToCatalog: guarded('importCatalog', addToCatalog), removeFromCatalog: guardedBatch('removeCatalogEntry', removeFromCatalog),
     cleanupCatalog: guarded('removeCatalogEntry', cleanupCatalog), catalogToGlobal, getProduct, localizedTemplate,
-    listDevices, getDevice, addDevice, updateDevice, certificateList, importKeyring, addDeviceCertificate, addProjectCertificate, removeDeviceCertificate, secureImpact, secureAccess, blockingProxies, secureCouplerAccess, proxyFacts, interfaceAccessOfAsync, warmInterfaceAccess, monitorKeys, groupSendTargets, getDevicePasswords, backboneKeyOf, backboneSecureOf, backboneModeOf, duplicateDevice, getDeviceState, putDeviceState, previewApplication,
+    listDevices, getDevice, addDevice, updateDevice, certificateList, importKeyring, addDeviceCertificate, addProjectCertificate, removeDeviceCertificate, secureImpact, secureAccess, blockingProxies, secureCouplerAccess, proxyFacts, interfaceAccessOfAsync, warmInterfaceAccess, cloudDevices, deviceSerials, cloudToolKey, cloudTunnelAccess, monitorKeys, groupSendTargets, getDevicePasswords, backboneKeyOf, backboneSecureOf, backboneModeOf, duplicateDevice, getDeviceState, putDeviceState, previewApplication,
     updateDeviceCom, updateDeviceTunnel, updateTunnelGroups, getTunnelPassword, tunnelUserOfSlot, listEtsApps, listAttachments, attachmentFile, addAttachment, setAttachmentComment,
     removeAttachment: guarded('removeAttachment', removeAttachment), etsAppIcon, memoryTarget, infoTarget, programInputs, getImage, setLoaded, routerApduOf, hasDeviceAt, segmentCouplers, rememberRouterApdu, hasLine, backboneAddresses, backboneConnection, backboneMulticast, rememberDeviceApdu, rememberDeviceApdus, reconstructDevice, reconstructDeviceCalc,
     removeDevice: guardedBatch('removeDevice', removeDevice), changeApplication: guarded('changeApplication', changeApplication),
@@ -182,7 +186,7 @@ export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linked
     upgradeSchema: raiseSchema, upgradeCheck: raiseCheck, upgradeEts6, beginExport, listSnapshots, createBackup, backupFile, removeBackup, removeCheckpoint, restoreSnapshot,
     runScheduled, settlePrune, checkpoint, noteClosed, closedFor, closedError, acquireEdit, heartbeatEdit, releaseEdit, guardEdit, isHolderOrFree, editHolder, touchActivity, idleSweep, activityNow,
     historyScope, historyExit, historyList, historyUndo, historyRedo, historyGoto, historyClear, historyIdle, historyStats, historyState, historyRecordXml, getProjectView, putProjectView,
-    preparePlan, runPrepare,
+    preparePlan, runPrepare, upgradeLockError, workLockError, foreignWork, acquireWork, finishRekey,
     runLiftJob: (job) => ctx.liftRunner.run(job),
   };
   api.modelDisk = modelDisk;

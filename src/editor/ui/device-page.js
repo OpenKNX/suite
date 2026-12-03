@@ -18,6 +18,7 @@ import { tunnelCheck } from '../core/tunnel-check.js';
 import { sourceText } from './tool-source.js';
 
 const TARGET_POLL_MS = 2000;
+const FROM = 'device';
 export function createDevicePage(ctx, deps) {
   const st = { host: null, address: '', state: null, busy: false, text: '', destroyed: false, seenJob: null, buttons: {}, toggle: null, input: null, hint: null,
     recon: null };
@@ -105,7 +106,7 @@ export function createDevicePage(ctx, deps) {
     sync();
     let failed = '';
     try {
-      const s = await api().check(address, { application: true, project: deps.project() });
+      const s = await api().check(address, { application: true, project: deps.project(), from: FROM });
       if (st.destroyed) return;
       st.state = s;
       renderState();
@@ -156,7 +157,7 @@ export function createDevicePage(ctx, deps) {
     redraw();
     let failed = '';
     try {
-      await reconstructDevices({ api: ctx.config.api, project: prj, errorText: deps.errorText, choice: sel.choice, applyChoice: sel.applyChoice, undo: undoEnv(ctx), ...stateEnv(ctx), redraw, renderProps: () => ctx.renderProps?.(), wantDevice: true }, plans, run);
+      await reconstructDevices({ api: ctx.config.api, project: prj, errorText: deps.errorText, choice: sel.choice, applyChoice: sel.applyChoice, undo: undoEnv(ctx), ...stateEnv(ctx), redraw, renderProps: () => ctx.renderProps?.(), wantDevice: true, from: FROM }, plans, run);
       run.active = false;
       if (st.destroyed) return;
       try { await deps.projectChanged?.(); } catch (e) { failed = e?.message ?? String(e); }
@@ -225,10 +226,10 @@ export function createDevicePage(ctx, deps) {
     const prog = s.progMode === null ? '' : t(', Programmiermodus {state}', { state: progModeText(s.progMode) });
     return t('{address}: erreichbar – Maskenversion {mask}, Hersteller {man}{prog}', { address: s.address, mask: maskText(s.mask), man: manufacturerText(s.manufacturer), prog });
   }
-  const check = () => run(t('Prüfe {address} …', { address: st.address }), (a) => api().check(a, { project: deps.project() }));
+  const check = () => run(t('Prüfe {address} …', { address: st.address }), (a) => api().check(a, { project: deps.project(), from: FROM }));
   const setProg = (on) => run(on ? t('Schalte den Programmiermodus von {address} ein …', { address: st.address }) : t('Schalte den Programmiermodus von {address} aus …', { address: st.address }),
-    async (a) => { const s = await api().setProgMode(a, on, { project: deps.project() }); return s; });
-  async function startBlink() { if (!why('blink')) { say(t('{address}: Blinken …', { address: st.address })); await deps.blink.start(st.address, { project: deps.project() }); sync(); } }
+    async (a) => { const s = await api().setProgMode(a, on, { project: deps.project(), from: FROM }); return s; });
+  async function startBlink() { if (!why('blink')) { say(t('{address}: Blinken …', { address: st.address })); await deps.blink.start(st.address, { project: deps.project(), from: FROM }); sync(); } }
 
   function onBlink() {
     if (st.destroyed) return;
@@ -285,7 +286,7 @@ export function createDevicePage(ctx, deps) {
 
   function tools() {
     const btn = (kind, action, icon, text, tip, onClick) => {
-      const b = el('button', 'tool-btn', { type: 'button', 'data-action': action, title: tip, 'data-tip': tip }, el('span', `mdi mdi-${icon}`), el('span', '', { text }));
+      const b = el('button', 'tool-btn', { type: 'button', 'data-action': action, title: tip, 'data-tip': tip }, el('span', `mdi mdi-${icon}`), el('span', 'tool-btn-text', { text }));
       b.addEventListener('click', onClick);
       st.buttons[kind] = b;
       return b;

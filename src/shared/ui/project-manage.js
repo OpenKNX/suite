@@ -5,8 +5,8 @@ import { createProjectHome } from './project-home.js';
 import { prepareCover, CoverError, COVER_ACCEPT } from './cover-image.js';
 import { createProjectTransfer, isLocked } from './project-transfer.js';
 import { createProjectSnapshots, reasonText } from './project-snapshots.js';
-import { schemaText } from './project-tags.js';
-import { etsCaps, etsClassOf, upgradeTarget, schemaChoiceLabel, ETS5_SCHEMA, ETS6_SCHEMA, NEW_PROJECT_SCHEMAS, PROJECT_NAME_MAX } from '../core/schema-caps.js';
+import { schemaOfNamespace, schemaText } from './project-tags.js';
+import { etsCaps, upgradeTarget, schemaChoiceLabel, ETS5_SCHEMA, ETS6_SCHEMA, NEW_PROJECT_SCHEMAS, PROJECT_NAME_MAX } from '../core/schema-caps.js';
 import { t, tn, locale } from './i18n.js';
 import { createImportDialog } from './import-dialog.js';
 import { commentPlain, commentText } from '../core/rtf.js';
@@ -111,8 +111,7 @@ export function createProjectManage(sh) {
   async function refreshHome() {
     if (ctx.view === 'projects') await showHome(); else ctx.renderProps();
   }
-  const etsSchemaText = (p) => { const c = etsClassOf(p?.etsSchema); return c === 'ETS5' ? t('ETS5 (Schema {schema})', { schema: Number(p.etsSchema) }) : c === 'ETS6' ? t('ETS6 (Schema {schema})', { schema: Number(p.etsSchema) }) : null; };
-  const schemaLine = (p) => schemaText(p?.namespace) || etsSchemaText(p);
+  const schemaLine = (p) => schemaText(schemaOfNamespace(p?.namespace) ?? p?.etsSchema);
   const tagOffer = (p) => () => [...P.projects.flatMap((x) => x.tags ?? []), ...(p.tags ?? [])];
   let tagRestore = null;
   const tagJobs = new Map();
@@ -187,13 +186,18 @@ export function createProjectManage(sh) {
       t('Projekt „{name}“ hat Schema {from} und wird auf {target} angehoben.', { name, from, target: schemaChoiceLabel(to, t) }),
       news,
       ...(classChange ? [t('Das Projekt wird danach ein ETS6-Projekt und lässt sich nicht mehr in der ETS5 öffnen.')] : []),
-      t('Die Projektdateien und alle Produktdaten des Projektkatalogs werden umgeschrieben; die Signatur kommt extern wie bisher.'),
+      t('Die Projektdateien und alle Produktdaten des Projektkatalogs werden umgeschrieben.'),
+      t('Das Projekt wird dafür geschlossen und ist bis zum Ende des Anhebens für alle gesperrt; offene Änderungen werden vorher gespeichert. Danach wird es nicht von selbst wieder geöffnet.'),
       t('Vorher wird automatisch ein Checkpoint angelegt; über „Sicherungen …“ und „Zurücksetzen …“ kommt das Projekt auf Schema {schema} zurück.', { schema: from }),
     ].join(' ');
     const v = await askForm({ title: t('Schema anheben'), icon: 'alert-outline', okLabel: t('Anheben'), safeCancel: true, text,
-      note: { text: t('Das Anheben bildet die Umwandlung der ETS nach. Es ist nicht garantiert, dass das Projekt danach in jedem Punkt identisch arbeitet. Wenn Sie eine ETS6 haben (auch die Demo), heben Sie das Projekt besser dort an: in der ETS6 importieren, exportieren und danach hier importieren.'), warn: true },
+      note: { text: t('Das Anheben bildet die Umwandlung der ETS nach. Es ist nicht garantiert, dass das Projekt danach in jedem Punkt identisch arbeitet. Wenn Sie eine ETS6 mit Lizenz haben, heben Sie das Projekt besser dort an: in der ETS6 importieren, exportieren und danach hier importieren. Um das hier angehobene Projekt wieder in der ETS zu öffnen, brauchen Sie ein externes Signierprogramm, das das Projekt signieren kann.'), warn: true },
       fields: [] });
     if (!v) return;
+    if (P.open.some((o) => o.id === id)) {
+      try { await sh.flushView?.(id); } catch { }
+      if (!(await flushProject(id))) { setStatus(t('Das Schema wurde nicht angehoben: Offene Änderungen an Geräten konnten nicht gespeichert werden.'), 'hint'); return; }
+    }
     const stepList = [
       { id: 'master', label: t('Stammdaten für Schema {to} laden', { to }) },
       { id: 'raw', label: t('Projektdateien umwandeln') },
@@ -438,6 +442,7 @@ export function createProjectManage(sh) {
       if (await ask(t('Das Projekt „{name}“ liegt im Archiv und lässt sich nur ansehen. Aus dem Archiv holen, um es zu öffnen?', { name: cur.name }), { title: t('Aus dem Archiv holen'), icon: 'archive-arrow-up-outline', buttons: YES_NO_SAFE() })) await setArchived(id, false);
       return;
     }
+    if (cur?.upgrading) { setStatus(t('Das Schema des Projekts wird gerade angehoben – bitte warten.'), 'hint'); return; }
     if (cur?.damaged) { setStatus(t('Projektdateien beschädigt – bitte eine Sicherung wiederherstellen oder neu importieren'), 'hint'); return; }
     if (cur?.journalConflict && !conflictShown.has(id)) { conflictShown.add(id); setStatus(t('Nicht übernommene Änderungen gefunden (das Änderungsprotokoll passte nicht zur Projektdatei). Sie sind gesichert in „{file}“ im Ordner knxproj des Projekts.', { file: cur.journalConflict }), 'note'); }
     location.hash = openHashOf(id);

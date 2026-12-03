@@ -245,10 +245,12 @@ export function createProjectDeviceProps(sh) {
     const ip = hit.ipCurConfig?.ip && hit.ipCurConfig.ip !== '0.0.0.0' ? hit.ipCurConfig.ip : hit.control?.ip;
     return { ip: ip || undefined, mac: hit.mac ? String(hit.mac).replace(/:/g, '-').toUpperCase() : undefined };
   }
-  function refreshLiveIp(dv) {
-    const state = ctx.config.api?.diagnostics?.state;
-    if (RO || !state || liveIp.busy || Date.now() - liveIp.at < 5000) return;
+  function refreshLiveIp(d, dv) {
+    const diag = ctx.config.api?.diagnostics;
+    const state = diag?.projectConnection?.get && d?.id ? () => diag.projectConnection.get(d.id) : diag?.state;
+    if (RO || !state || liveIp.busy || (Date.now() - liveIp.at < 5000 && liveIp.prj === d?.id)) return;
     liveIp.busy = true;
+    liveIp.prj = d?.id ?? null;
     const before = JSON.stringify([liveIpOf(dv), liveIp.target]);
     Promise.resolve().then(() => state()).then((s) => { liveIp.devices = Array.isArray(s?.result?.devices) ? s.result.devices : []; liveIp.target = s?.tools?.target ?? null; }, () => {})
       .finally(() => { liveIp.busy = false; liveIp.at = Date.now(); if (JSON.stringify([liveIpOf(dv), liveIp.target]) !== before && !editingProps()) ctx.renderProps(); });
@@ -282,7 +284,7 @@ export function createProjectDeviceProps(sh) {
     const read = ctx.config.api.diagnostics?.device?.readIp;
     if (RO || !read) return [];
     const why = !dv.address ? t('Das Gerät hat keine physikalische Adresse.')
-      : liveIp.target === null ? t('Keine Verbindung gewählt oder gefunden – siehe Auswahl rechts in der Werkzeugleiste.') : '';
+      : liveIp.target === null ? t('Keine Verbindung gewählt oder gefunden – siehe die Verbindungsauswahl.') : '';
     return [{ key: 'readIp', kind: 'button', text: t('Aus Gerät lesen'), disabled: !!why || ipRead.busy, title: why || t('Die zugewiesene IP-Adresse aus dem Gerät lesen (nur lesende Telegramme).'), onClick: () => readIpFromDevice(d, dv) }];
   }
   async function readIpFromDevice(d, dv) {
@@ -302,7 +304,7 @@ export function createProjectDeviceProps(sh) {
   function deviceIp(d, dv) {
     const app = entryOf(d, dv)?.apps?.find((a) => a.id === dv.appId);
     const custom = !ipToolManaged({ mask: app?.mask, ipEnabled: itemOf(entryOf(d, dv), dv)?.product?.ipEnabled === true, ipConfig: app?.ipConfig ?? null, hasConfig: !!dv.ipConfig });
-    refreshLiveIp(dv);
+    refreshLiveIp(d, dv);
     const live = liveIpOf(dv);
     const cfg = dv.ipConfig ?? { assign: 'Auto' };
     const liveCfg = { ...cfg, ...(live?.ip && { ip: live.ip }), ...(live?.mac && { mac: live.mac }) };

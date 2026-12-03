@@ -15,7 +15,7 @@ import { createContextMenu } from './context-menu.js';
 import { VIEWS_MAX, viewLabels } from '../core/project-views-format.js';
 import { PANELS, PRODUCTS_PANEL } from './project-window.js';
 import { viewTooltipContent } from './view-tooltip.js';
-import { isDevSel } from './project-kit.js';
+import { extViewOf, isDevSel } from './project-kit.js';
 import { viewStorage } from '../platform/view-storage.js';
 import { setShellTabState } from './shell-tab.js';
 
@@ -235,17 +235,19 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
       if (typeof id !== 'string' || P.open.some((o) => o.id === id)) continue;
       const row = listed?.get(id);
       if (row) {
-        if (row.locked) locked.add(id); else if (!row.archived) P.open.push({ id, name: row.name });
+        if (row.locked) locked.add(id); else if (row.upgrading) P.unrestored.push(id); else if (!row.archived) P.open.push({ id, name: row.name });
         continue;
       }
       try { const p = await api.projects.get(id); if (!p.archived) P.open.push({ id, name: p.name }); } catch (e) {
         if (isLocked(e)) locked.add(id);
+        else if (e?.data?.code === 'upgradeBusy') P.unrestored.push(id);
         else if (e?.status !== 404) P.unrestored.push(id);
       }
     }
     const id = routeId(location.hash);
     P.restoredLocked = id && locked.has(id) && !sb.dev ? location.hash : null;
     P.restoredDiscarded = id && discarded.has(id) ? location.hash : null;
+    P.listLoaded = true;
     saveOpen();
     if (api.projects.view?.get && sh.views?.preload) {
       await Promise.all(P.open.map((o) => Promise.resolve().then(() => api.projects.view.get(o.id)).then((v) => { sh.views.preload(o.id, v?.views); }, () => {})));
@@ -307,14 +309,15 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
 
   function tabIconOf(prj, view) {
     const d = P.data.get(prj) ?? { id: prj };
-    return viewTabIcon(view ? sh.views?.upperPanelOf?.(d, view) : null);
+    const kind = view ? sh.views?.upperPanelOf?.(d, view) : null;
+    return extViewOf(ctx, kind)?.icon ?? viewTabIcon(kind);
   }
   const TAB_TEXTS = { params: N_('Parameter'), coms: N_('Kommunikationsobjekte'), channels: N_('Kanäle'), memory: N_('Speicher') };
   function paneTip(d, p) {
-    const kind = PANELS.find((x) => x.value === p?.panel);
+    const kind = PANELS.find((x) => x.value === p?.panel) ?? extViewOf(ctx, p?.panel);
     if (!kind) return null;
     const out = { kind: t(kind.text), selection: null, tab: null, page: null };
-    const free = p.panel === 'catalog' || p.panel === 'advanced';
+    const free = p.panel === 'catalog' || p.panel === 'advanced' || !!extViewOf(ctx, p.panel);
     if (!d?.project) {
       const sel = p.sel && typeof p.sel === 'object' ? p.sel : null;
       if (sel && sel.kind !== 'root' && !free && p.panel !== 'products') out.selection = Object.entries(sel).find(([k, v]) => k !== 'kind' && (typeof v === 'string' || typeof v === 'number'))?.[1] ?? null;
@@ -464,6 +467,8 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
 
   const closing = new Set();
   function forgetOpen(id) {
+    for (const pane of [P.win?.upper, P.win?.lower]) pane?.dropExt?.(id);
+    ctx.diagnostics?.projectClosed?.(id);
     P.open = P.open.filter((o) => o.id !== id);
     P.data.delete(id);
     saveOpen();
@@ -495,12 +500,12 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
     } finally { setTimeout(() => closing.delete(id), 0); }
     if (wasActive) location.hash = RO ? roHome() : '#/prj'; else ctx.renderTabs();
   }
-  async function onProjectClosed(data) {
+  async function onProjectClosed(data, { upgrade = false } = {}) {
     const id = data?.prj;
     if (RO || typeof id !== 'string' || closing.has(id)) return null;
     const open = P.open.find((o) => o.id === id);
     const row = P.projects?.find((x) => x.id === id);
-    if (row && (row.encrypted || P.enc.get(id))) row.locked = true;
+    if (row && !upgrade && (row.encrypted || P.enc.get(id))) row.locked = true;
     if (!open) {
       if (row && ctx.view === 'projects') await showHome();
       return null;
@@ -518,8 +523,22 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
       sh.views?.closed?.(id);
     } finally { setTimeout(() => closing.delete(id), 0); }
     if (wasShown) location.hash = '#/prj'; else ctx.renderTabs();
-    setStatus(t('Das Projekt „{name}“ wurde in einem anderen Fenster geschlossen.', { name }), 'hint');
+    setStatus(upgrade ? t('Das Schema des Projekts „{name}“ wird angehoben – das Projekt wurde geschlossen.', { name }) : t('Das Projekt „{name}“ wurde in einem anderen Fenster geschlossen.', { name }), 'hint');
     if (!wasShown && ctx.view === 'projects') await showHome();
+    return undefined;
+  }
+
+  async function onProjectUpgrade(data) {
+    const id = data?.prj;
+    if (RO || typeof id !== 'string') return null;
+    const row = P.projects?.find((x) => x.id === id);
+    if (data.state === 'start') {
+      if (row) row.upgrading = true;
+      if (P.open.some((o) => o.id === id)) return onProjectClosed({ prj: id }, { upgrade: true });
+    } else if (data.state === 'end') {
+      if (row) row.upgrading = false;
+    } else return null;
+    if (ctx.view === 'projects') { if (data.state === 'end') await showHome(); else P.home?.update({ projects: P.projects, selected: P.homeSel, open: openIds() }); }
     return undefined;
   }
 
@@ -530,6 +549,7 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
     if (!P.open.some((o) => o.id === id) || !P.data.has(id)) return null;
     const run = (async () => {
       ctx.deviceUndo?.forgetProject(id);
+      ctx.diagnostics?.projectClosed?.(id);
       P.data.delete(id);
       forgetNav(id);
       P.enc.set(id, true);
@@ -627,5 +647,5 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
     return d;
   }
 
-  return { onProjectIdleLock, onProjectClosed, editSession, editReadOnly, frozen, refuseBusyDevices, refuseBusyGroup, deviceBusy, deviceFrozen, refuseBusy, syncDeviceBusy, syncLockBar, takeOverEdit, openIds, saveOpen, restoreProjectTabs, isActive, projectTabs, syncTabIcons, moveProjectTab, flushProject, flushFailedText, forgetHistory, dropDeviceTabs, closeProject, refresh, ensureProject };
+  return { onProjectIdleLock, onProjectClosed, onProjectUpgrade, editSession, editReadOnly, frozen, refuseBusyDevices, refuseBusyGroup, deviceBusy, deviceFrozen, refuseBusy, syncDeviceBusy, syncLockBar, takeOverEdit, openIds, saveOpen, restoreProjectTabs, isActive, projectTabs, syncTabIcons, moveProjectTab, flushProject, flushFailedText, forgetHistory, dropDeviceTabs, closeProject, refresh, ensureProject };
 }

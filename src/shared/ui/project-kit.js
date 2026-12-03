@@ -18,6 +18,20 @@ export const FIXED_SELS = ['none', 'noroom', 'gunassigned', 'dlreq', 'bdlreq'];
 export const GROUP_SELS = ['ga', 'gunassigned', 'gfolder'];
 export const PANEL_SELS = { buildings: BUILDING_SELS, topology: TOPOLOGY_SELS, groups: GROUP_SELS };
 export const RO_PANELS = PANELS.filter((x) => ['buildings', 'topology', 'groups', 'catalog', 'advanced'].includes(x.value));
+export const extViewsOf = (ctx) => (Array.isArray(ctx?.extraPanels) ? ctx.extraPanels : []);
+export const extViewOf = (ctx, v) => extViewsOf(ctx).find((x) => x.value === v) ?? null;
+export function panelsOf(ctx, ro = false) {
+  if (ro) return RO_PANELS;
+  const list = [...PANELS];
+  const last = new Map();
+  for (const { value, text, icon, after } of extViewsOf(ctx)) {
+    const anchor = after ? (last.get(after) ?? after) : null;
+    const i = anchor ? list.findIndex((x) => x.value === anchor) : -1;
+    list.splice(i < 0 ? list.length : i + 1, 0, { value, text, icon });
+    if (after && i >= 0) last.set(after, value);
+  }
+  return list;
+}
 export const hostsCatalog = (v) => v === 'products' || v === 'catalog';
 export const isDevSel = (s) => s?.kind === 'dev' || s?.kind === 'page';
 export const rootOf = (x) => (x?.isLower ? Object.getPrototypeOf(x) : x);

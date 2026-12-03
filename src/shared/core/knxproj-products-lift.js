@@ -27,10 +27,10 @@ export function mergeIdMaps(into, from) {
   return into;
 }
 
-export function liftProductPackage({ files, embedded = [], baggages = null, to = ETS6_SCHEMA, extraSteps = null, deflateRaw = null, applicationHash = true, onProgress = null, knownApplications = null }) {
+export function liftProductPackage({ files, embedded = [], baggages = null, to = ETS6_SCHEMA, extraSteps = null, deflateRaw = null, applicationHash = true, onProgress = null, knownApplications = null, ownApplications = null, pluginState = null }) {
   const input = { ...files };
   for (const n of embedded) input[n] = '';
-  const options = { ...(to <= ETS5_SCHEMA && { head: null }), ...(applicationHash === false && { applicationHash: false }), ...(baggages && { baggages }), ...(deflateRaw && { deflateRaw }), ...(onProgress && { onProgress }), ...(knownApplications && { knownApplications }) };
+  const options = { ...(to <= ETS5_SCHEMA && { head: null }), ...(applicationHash === false && { applicationHash: false }), ...(baggages && { baggages }), ...(deflateRaw && { deflateRaw }), ...(onProgress && { onProgress }), ...(knownApplications && { knownApplications }), ...(ownApplications && { ownApplications }), ...(pluginState && { pluginState }) };
   const r = convertProducts({ files: input, to, extraSteps, options });
   const order = Object.keys(files).filter((n) => PRODUCT_NAME.test(n) && !EMBEDDED_PROJECT.test(n));
   const moves = r.results.length === order.length

@@ -1,6 +1,6 @@
 import { ConvertError } from './errors.js';
 import { decode } from './xml.js';
-import { write7BitString, base64Encode, base64Decode, concatBytes, deriveApplicationProgramFingerprint } from './hash.js';
+import { write7BitString, base64Encode, base64Decode, deriveApplicationProgramFingerprint } from './hash.js';
 import { APP_TABLE_TEXT, NLS_WEIGHTS_TEXT } from './apphash-data.js';
 import { NLS_RUNS_TEXT } from './nls-cjk-data.js';
 import { APP_TABLE_TEXT_11 } from './apphash-data-11.js';
@@ -14,23 +14,17 @@ export const appHashTableSchema = (schema) => (TABLE_TEXT[schema] ? schema : 0);
 const MD5_S = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21];
 const MD5_K = Array.from({ length: 64 }, (_, i) => Math.floor(Math.abs(Math.sin(i + 1)) * 0x100000000) >>> 0);
 
-export function md5(data) {
-  const n = data.length;
-  const padLen = Math.ceil((n + 9) / 64) * 64;
-  const msg = new Uint8Array(padLen);
-  msg.set(data);
-  msg[n] = 0x80;
-  const dv = new DataView(msg.buffer);
-  dv.setUint32(padLen - 8, (n * 8) >>> 0, true);
-  dv.setUint32(padLen - 4, Math.floor(n / 0x20000000), true);
-  let a0 = 0x67452301;
-  let b0 = 0xefcdab89 | 0;
-  let c0 = 0x98badcfe | 0;
-  let d0 = 0x10325476;
-  const m = new Int32Array(16);
-  for (let o = 0; o < padLen; o += 64) {
-    for (let i = 0; i < 16; i++) m[i] = dv.getInt32(o + i * 4, true);
-    let a = a0; let b = b0; let c = c0; let d = d0;
+export class Md5 {
+  constructor() {
+    this.a = 0x67452301; this.b = 0xefcdab89 | 0; this.c = 0x98badcfe | 0; this.d = 0x10325476;
+    this.buf = new Uint8Array(64); this.n = 0; this.len = 0;
+    this.m = new Int32Array(16);
+  }
+
+  block(x, o) {
+    const m = this.m;
+    for (let i = 0; i < 16; i++, o += 4) m[i] = x[o] | (x[o + 1] << 8) | (x[o + 2] << 16) | (x[o + 3] << 24);
+    let a = this.a; let b = this.b; let c = this.c; let d = this.d;
     for (let i = 0; i < 64; i++) {
       let f; let g;
       if (i < 16) { f = (b & c) | (~b & d); g = i; }
@@ -42,13 +36,42 @@ export function md5(data) {
       a = d; d = c; c = b;
       b = (b + ((t << s) | (t >>> (32 - s)))) | 0;
     }
-    a0 = (a0 + a) | 0; b0 = (b0 + b) | 0; c0 = (c0 + c) | 0; d0 = (d0 + d) | 0;
+    this.a = (this.a + a) | 0; this.b = (this.b + b) | 0; this.c = (this.c + c) | 0; this.d = (this.d + d) | 0;
   }
-  const out = new Uint8Array(16);
-  const ov = new DataView(out.buffer);
-  ov.setInt32(0, a0, true); ov.setInt32(4, b0, true); ov.setInt32(8, c0, true); ov.setInt32(12, d0, true);
-  return out;
+
+  update(data, start = 0, end = data.length) {
+    this.len += end - start;
+    let pos = start;
+    if (this.n > 0) {
+      const take = Math.min(64 - this.n, end - pos);
+      this.buf.set(data.subarray(pos, pos + take), this.n);
+      this.n += take; pos += take;
+      if (this.n < 64) return this;
+      this.block(this.buf, 0); this.n = 0;
+    }
+    for (; end - pos >= 64; pos += 64) this.block(data, pos);
+    if (pos < end) { this.buf.set(data.subarray(pos, end), 0); this.n = end - pos; }
+    return this;
+  }
+
+  digest() {
+    const bits = this.len;
+    const buf = this.buf;
+    buf[this.n++] = 0x80;
+    if (this.n > 56) { buf.fill(0, this.n, 64); this.block(buf, 0); this.n = 0; }
+    buf.fill(0, this.n, 56);
+    const dv = new DataView(buf.buffer);
+    dv.setUint32(56, (bits * 8) >>> 0, true);
+    dv.setUint32(60, Math.floor(bits / 0x20000000), true);
+    this.block(buf, 0);
+    const out = new Uint8Array(16);
+    const ov = new DataView(out.buffer);
+    ov.setInt32(0, this.a, true); ov.setInt32(4, this.b, true); ov.setInt32(8, this.c, true); ov.setInt32(12, this.d, true);
+    return out;
+  }
 }
+
+export const md5 = (data) => new Md5().update(data).digest();
 
 const cache = { tables: new Map(), weights: null };
 function appTable(schema = 0) {
@@ -186,42 +209,83 @@ function compareBytes(a, b) {
 
 export const nlsCompare = (a, b) => compareBytes(nlsSortKey(a), nlsSortKey(b));
 
-const TOKEN_RE = /<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!\[CDATA\[([\s\S]*?)\]\]>|<(\/?)([\w:.-]+)((?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|([^<]+)/g;
+const TOKEN_SRC = /<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!\[CDATA\[([\s\S]*?)\]\]>|<(\/?)([\w:.-]+)((?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|([^<]+)/g;
 const ATTR_RE = /([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
 const HAS_CONTENT = /[^ \t\r\n]/;
+const lines = (s) => (s.indexOf('\r') < 0 ? s : s.replace(/\r\n?/g, '\n'));
+const ATTR_SPACE = /\r\n|[\r\n\t]/g;
+
+export class TokenReader {
+  constructor(xml) {
+    this.src = typeof xml === 'function' ? xml : null;
+    if (this.src) xml = this.src() ?? '';
+    this.s = xml.charCodeAt(0) === 0xfeff ? xml.slice(1) : xml;
+    this.re = new RegExp(TOKEN_SRC.source, 'g');
+    this.q = [];
+    this.qi = 0;
+    this.txt = null;
+    this.done = false;
+  }
+
+  exec() {
+    for (;;) {
+      const m = this.re.exec(this.s);
+      if (m || !this.src) return m;
+      const p = this.src();
+      if (p === null) return null;
+      this.s = p;
+      this.re.lastIndex = 0;
+    }
+  }
+
+  flush() {
+    if (this.txt !== null && HAS_CONTENT.test(this.txt)) this.q.push({ t: 'X', text: this.txt });
+    this.txt = null;
+  }
+
+  next() {
+    if (this.qi < this.q.length) return this.q[this.qi++];
+    this.q.length = 0; this.qi = 0;
+    if (this.done) return null;
+    let m;
+    while ((m = this.exec())) {
+      if (m[1] !== undefined) { this.txt = (this.txt ?? '') + lines(m[1]); continue; }
+      if (m[6] !== undefined) { this.txt = (this.txt ?? '') + decode(lines(m[6])); continue; }
+      if (!m[3]) continue;
+      this.flush();
+      if (m[2]) { this.q.push({ t: 'E', name: m[3] }); break; }
+      const attrs = {};
+      if (m[4]) {
+        ATTR_RE.lastIndex = 0;
+        let a;
+        while ((a = ATTR_RE.exec(m[4]))) attrs[a[1]] = decode((a[2] ?? a[3]).replace(ATTR_SPACE, ' '));
+      }
+      this.q.push({ t: 'S', name: m[3], attrs, empty: m[5] === '/' });
+      break;
+    }
+    if (!m) { this.done = true; this.flush(); }
+    return this.qi < this.q.length ? this.q[this.qi++] : null;
+  }
+
+  peek() {
+    const t = this.next();
+    if (t) this.qi--;
+    return t;
+  }
+}
 
 export function tokenize(xml) {
-  let s = xml.charCodeAt(0) === 0xfeff ? xml.slice(1) : xml;
-  s = s.replace(/\r\n?/g, '\n');
+  const rd = new TokenReader(xml);
   const T = [];
-  let txt = null;
-  const flush = () => { if (txt !== null && HAS_CONTENT.test(txt)) T.push({ t: 'X', text: txt }); txt = null; };
-  TOKEN_RE.lastIndex = 0;
-  let m;
-  while ((m = TOKEN_RE.exec(s))) {
-    if (m[1] !== undefined) { txt = (txt ?? '') + m[1]; continue; }
-    if (m[6] !== undefined) { txt = (txt ?? '') + decode(m[6]); continue; }
-    if (!m[3]) continue;
-    flush();
-    if (m[2]) { T.push({ t: 'E', name: m[3] }); continue; }
-    const attrs = {};
-    if (m[4]) {
-      ATTR_RE.lastIndex = 0;
-      let a;
-      while ((a = ATTR_RE.exec(m[4]))) attrs[a[1]] = decode((a[2] ?? a[3]).replace(/[\t\n]/g, ' '));
-    }
-    T.push({ t: 'S', name: m[3], attrs, empty: m[5] === '/' });
-  }
-  flush();
+  for (let t = rd.next(); t; t = rd.next()) T.push(t);
   return T;
 }
 
-function typeMaps(T, from) {
+function typeMaps(first, rd) {
   const ptKind = new Map();
   const pType = new Map();
   const stack = [];
-  for (let i = from; i < T.length; i++) {
-    const k = T[i];
+  for (let k = first; k; k = rd.next()) {
     if (k.t === 'E') { stack.pop(); continue; }
     if (k.t !== 'S') continue;
     const parent = stack[stack.length - 1];
@@ -235,99 +299,121 @@ function typeMaps(T, from) {
   return { ptKind, pType };
 }
 
-const md5b64 = (b) => base64Encode(md5(b));
+class Arena {
+  constructor() { this.a = new Uint8Array(1 << 16); this.top = 0; }
 
-function innerContent(info, text) {
-  const parts = [Uint8Array.of(info.tag.charCodeAt(0) & 0xff)];
-  if (text === '') return parts;
-  if (info.kind === 'B') parts.push(base64Decode(text.trim()));
-  else parts.push(write7BitString(text));
-  return parts;
+  ensure(n) {
+    if (this.top + n <= this.a.length) return;
+    let cap = this.a.length * 2;
+    while (cap < this.top + n) cap *= 2;
+    const b = new Uint8Array(cap);
+    b.set(this.a.subarray(0, this.top));
+    this.a = b;
+  }
+
+  put(bytes) { this.ensure(bytes.length); this.a.set(bytes, this.top); this.top += bytes.length; }
+}
+
+const md5b64 = (a, s, e) => base64Encode(new Md5().update(a, s, e).digest());
+
+function innerContent(info, text, A) {
+  A.put(Uint8Array.of(info.tag.charCodeAt(0) & 0xff));
+  if (text === '') return;
+  if (info.kind === 'B') A.put(base64Decode(text.trim()));
+  else A.put(write7BitString(text));
 }
 
 const isEts4Plugin = (v) => typeof v === 'string' && v !== '' && !(v.startsWith('{') && v.endsWith('}'));
 const baggageFileName = (refId) => String(refId).slice(String(refId).lastIndexOf('-') + 1).replace(/\.([0-9A-Fa-f]{2})/g, (m, h) => String.fromCharCode(parseInt(h, 16)));
-function extension(T, i, info, table, maps) {
-  const tok = T[i];
+function extension(tok, info, c) {
+  const rd = c.rd;
   const refs = [];
-  let pos = i + 1;
-  while (pos < T.length && T[pos].t !== 'E') {
-    const k = T[pos];
+  for (let k = rd.next(); k && k.t !== 'E'; k = rd.next()) {
     if (k.t === 'S' && /\.(msi|exe|dll)$/.test(baggageFileName(k.attrs.RefId ?? '').toLowerCase())) refs.push(k.attrs.RefId);
-    pos++;
   }
-  pos++;
   refs.sort(nlsCompare);
   let text = '';
-  for (const r of refs) { const fi = maps.baggages?.get(r); if (fi !== undefined) text += r + fi; }
-  const own = [Uint8Array.of(info.tag.charCodeAt(0) & 0xff)];
-  if (text !== '') own.push(write7BitString(text));
-  if (tok.empty) return { bytes: concatBytes(own), next: pos, ordered: false };
-  return { ...childBytes(T, pos, table, maps, tok, own), ordered: false };
+  for (const r of refs) { const fi = c.maps.baggages?.get(r); if (fi !== undefined) text += r + fi; }
+  const s = c.ar.top;
+  c.ar.put(Uint8Array.of(info.tag.charCodeAt(0) & 0xff));
+  if (text !== '') c.ar.put(write7BitString(text));
+  if (tok.empty) return { s, e: c.ar.top, ordered: false };
+  return { ...childBytes(tok, s, c), ordered: false };
 }
 
-function procTok(T, i, table, maps) {
-  const tok = T[i];
-  const info = table.get(tok.name);
+function procTok(tok, c) {
+  const A = c.ar;
+  const info = c.table.get(tok.name);
+  const s = A.top;
   if (info && info.kind === 'X') {
     const a = tok.attrs;
-    if ([a.EtsUiPlugin, a.EtsDownloadPlugin, a.EtsDataHandler].some(isEts4Plugin)) return extension(T, i, info, table, maps);
+    if ([a.EtsUiPlugin, a.EtsDownloadPlugin, a.EtsDataHandler].some(isEts4Plugin)) return extension(tok, info, c);
   } else if (info && info.kind !== 'E') {
-    let k = i + 1;
-    while (k < T.length && T[k].t !== 'X') k++;
-    const text = k < T.length ? T[k].text : '';
-    let pos = k < T.length ? k + 1 : T.length;
-    if (!tok.empty && pos < T.length && T[pos].t === 'E' && T[pos].name === tok.name) pos++;
-    return { bytes: concatBytes(innerContent(info, text)), next: pos };
+    let k;
+    do { k = c.rd.next(); } while (k && k.t !== 'X');
+    if (k && !tok.empty) { const p = c.rd.peek(); if (p && p.t === 'E' && p.name === tok.name) c.rd.next(); }
+    innerContent(info, k ? k.text : '', A);
+    return { s, e: A.top };
   }
-  const parts = [];
   if (info) {
     for (const a of info.attrs) {
       const raw = tok.attrs[a.name];
       const v = raw === undefined || raw === '' ? a.def : raw;
-      parts.push(write7BitString(a.short));
+      A.put(write7BitString(a.short));
       if (a.type === 'DynamicValue') {
         const pid = tok.name === 'ParameterRef' ? tok.attrs.RefId : tok.attrs.Id;
-        parts.push(encodeDynamic(maps.ptKind.get(maps.pType.get(pid)), v));
-      } else parts.push(encodeAttr(a.type, v));
+        A.put(encodeDynamic(c.maps.ptKind.get(c.maps.pType.get(pid)), v));
+      } else A.put(encodeAttr(a.type, v));
     }
   }
-  if (tok.empty) return { bytes: concatBytes(parts), next: i + 1 };
-  return childBytes(T, i + 1, table, maps, tok, parts);
+  if (tok.empty) return { s, e: A.top };
+  return childBytes(tok, s, c);
 }
 
-function childBytes(T, start, table, maps, tok, parts) {
+function childBytes(tok, s, c) {
+  const A = c.ar;
   const kids = [];
-  let pos = start;
-  while (pos < T.length) {
-    const c = T[pos];
-    if (c.t === 'E') { pos++; break; }
-    if (c.t === 'X') { pos++; continue; }
-    const r = procTok(T, pos, table, maps);
-    pos = r.next;
-    if (!r.bytes.length) continue;
-    const ci = table.get(c.name);
-    const ordered = r.ordered ?? (ci?.ordered && !(c.name === 'ParameterRefRef' && (tok.name === 'LParameters' || tok.name === 'RParameters')));
+  for (let ch = c.rd.next(); ch; ch = c.rd.next()) {
+    if (ch.t === 'E') break;
+    if (ch.t === 'X') continue;
+    const r = procTok(ch, c);
+    if (r.e === r.s) continue;
+    const ci = c.table.get(ch.name);
+    const ordered = r.ordered ?? (ci?.ordered && !(ch.name === 'ParameterRefRef' && (tok.name === 'LParameters' || tok.name === 'RParameters')));
     let key = null;
     if (!ordered) {
-      const sv = ci?.sortAttr ? c.attrs[ci.sortAttr.name] : undefined;
-      key = sv !== undefined && sv !== '' ? (ci.sortAttr.type === 'ApplProgId' ? normalizeApplicationProgramId(sv) : sv) : md5b64(r.bytes);
+      const sv = ci?.sortAttr ? ch.attrs[ci.sortAttr.name] : undefined;
+      key = sv !== undefined && sv !== '' ? (ci.sortAttr.type === 'ApplProgId' ? normalizeApplicationProgramId(sv) : sv) : md5b64(A.a, r.s, r.e);
     }
-    kids.push({ b: r.bytes, key, ordered });
+    kids.push({ s: r.s, e: r.e, key, ordered });
   }
   if (kids.length > 1 && !kids.some((k) => k.ordered)) {
     for (const k of kids) k.sk = nlsSortKey(k.key);
+    const from = kids[0].s;
+    const copy = A.a.slice(from, A.top);
     kids.sort((x, y) => compareBytes(x.sk, y.sk));
+    let pos = from;
+    for (const k of kids) { A.a.set(copy.subarray(k.s - from, k.e - from), pos); pos += k.e - k.s; }
   }
-  for (const k of kids) parts.push(k.b);
-  return { bytes: concatBytes(parts), next: pos };
+  return { s, e: A.top };
 }
 
 export function computeApplicationProgramHash(xmlText, { schema = 0, baggages = null } = {}) {
-  const T = tokenize(String(xmlText));
-  const start = T.findIndex((t) => t.t === 'S' && t.name === 'ApplicationProgram');
-  if (start < 0) throw new ConvertError('xmlInvalid', 'Kein ApplicationProgram-Element gefunden.');
-  const bytes = procTok(T, start, appTable(schema), { ...typeMaps(T, start), baggages }).bytes;
-  const raw = md5(bytes);
+  const xml = xmlText && typeof xmlText === 'object' && xmlText.pieces ? xmlText.pieces : String(xmlText);
+  const open = () => new TokenReader(typeof xml === 'function' ? xml() : xml);
+  const first = open();
+  const start = untilApplicationProgram(first);
+  if (!start) throw new ConvertError('xmlInvalid', 'Kein ApplicationProgram-Element gefunden.');
+  const maps = { ...typeMaps(start, first), baggages };
+  const rd = open();
+  const tok = untilApplicationProgram(rd);
+  const c = { rd, table: appTable(schema), maps, ar: new Arena() };
+  const r = procTok(tok, c);
+  const raw = new Md5().update(c.ar.a, r.s, r.e).digest();
   return { hash: base64Encode(raw), fingerprint: deriveApplicationProgramFingerprint(raw) };
+}
+
+function untilApplicationProgram(rd) {
+  for (let k = rd.next(); k; k = rd.next()) if (k.t === 'S' && k.name === 'ApplicationProgram') return k;
+  return null;
 }

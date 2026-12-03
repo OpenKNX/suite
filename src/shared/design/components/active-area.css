@@ -6,15 +6,17 @@
 
 .cat-body > .is-last-region::after { content: none; }
 :has(> .cat-body > .cat-tree-pane.is-last-region) > .cat-top > .cat-pane-head,
-:has(> .cat-body > .cat-main.is-last-region) > .cat-top > .cat-toolbar { position: relative; }
+:has(> .cat-body > .cat-main.is-last-region) > .cat-top > :is(.cat-toolbar, .split-tabs) { position: relative; }
 :has(> .cat-body > .cat-tree-pane.is-last-region) > .cat-top > .cat-pane-head::after,
-:has(> .cat-body > .cat-main.is-last-region) > .cat-top > .cat-toolbar::after {
+:has(> .cat-body > .cat-main.is-last-region) > .cat-top > :is(.cat-toolbar, .split-tabs)::after {
   content: ''; position: absolute; top: 0; left: 0; right: 0; height: 2px; z-index: 4; pointer-events: none; background: var(--color-accent);
 }
 
 .project-window.is-split .project-pane:not(.is-active) :is(tr.selected td, .topology-row.is-selected, .cat-tree-item.selected),
 .device:not(.project-pane .device):has(> .split-pane:not([hidden])) > .device-tabs.is-inactive-area ~ .workspace :is(tr.selected td, .topology-row.is-selected),
-.split-pane:not(.project-pane .split-pane):has(.split-tabs.is-inactive-area) :is(tr.selected td, .topology-row.is-selected) { background: var(--color-surface-panel); color: var(--color-text); }
+.split-pane:not(.project-pane .split-pane):has(.split-tabs.is-inactive-area) :is(tr.selected td, .topology-row.is-selected),
+.diag-splitview-main:has(> .view-frame > .cat-top > .split-tabs.is-inactive-area) tr.selected td,
+.cat-body:has(> .cat-main.is-last-region) > .cat-tree-pane .cat-tree-item.selected { background: var(--color-surface-panel); color: var(--color-text); }
 
 .splitter:not(.project-window > .splitter, .workspace > .splitter, .split-main > .splitter)::before { content: ''; position: absolute; pointer-events: none; }
 .splitter--right:not(.project-window > .splitter, .workspace > .splitter, .split-main > .splitter) { margin: 0 0 0 -2px; }

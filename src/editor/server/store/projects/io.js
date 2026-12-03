@@ -69,12 +69,14 @@ export function syncDir(dir) {
   }
 }
 
-export async function commitPlan(root, plan, { tick } = {}) {
+export async function commitPlan(root, plan, { tick, check } = {}) {
   try { await fsyncTree(root, { tick }); } catch (e) {
     if (e instanceof StoreError) throw e;
     throw new StoreError(500, N_('Die Dateien konnten nicht dauerhaft gespeichert werden – das Projekt bleibt unverändert: {detail}'), { code: 'syncFailed' }, { detail: e?.code ?? String(e?.message ?? e) });
   }
+  check?.();
   writeFileDurable(path.join(root, 'COMMIT.tmp'), JSON.stringify(plan));
+  check?.();
   renameSync(path.join(root, 'COMMIT.tmp'), path.join(root, 'COMMIT'));
   try { syncDir(root); } catch { }
 }

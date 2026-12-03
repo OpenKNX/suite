@@ -1,8 +1,19 @@
+import { t } from './i18n.js';
+
 export const TOOLBAR_FIT_HYSTERESIS = 8;
 const ICONS = 'is-icons';
 const ALL = 'is-fit-icons';
+const FIELDS = 'is-fit-fields';
+const WRAP = 'is-fit-wrap';
+const NOLABEL = 'is-fit-nolabel';
+const CONN = 'is-fit-conn';
+const SEARCH = 'is-fit-search';
+const NOCHEV = 'is-fit-nochev';
+const COMPACT = 'is-fit-compact';
+const MEASURE = 'is-fit-measure';
 const num = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? n : 0; };
 
+export const fitLast = (b) => b.dataset.fitLast !== undefined;
 export const fitPrio = (b) => { const n = Number(b.dataset.fitPrio); return b.dataset.fitPrio != null && Number.isFinite(n) ? n : 0; };
 
 const MARGIN_MAX = 32;
@@ -18,6 +29,7 @@ export function measureRow(row) {
   const gap = num(cs.columnGap);
   let sum = num(cs.paddingLeft) + num(cs.paddingRight) + num(cs.borderLeftWidth) + num(cs.borderRightWidth);
   let n = 0;
+  const searchRow = !!row.querySelector(':scope > .search-box');
   for (const k of row.children) {
     if (k.hidden) continue;
     const kcs = getComputedStyle(k);
@@ -25,6 +37,13 @@ export function measureRow(row) {
     n++;
     sum += margin(k, kcs, 'left') + margin(k, kcs, 'right');
     if (k.classList.contains('spacer')) continue;
+    if (searchRow && !row.classList.contains(ALL) && !row.classList.contains(FIELDS) && (k.classList.contains('search-box') || (num(kcs.flexShrink) > 0 && kcs.minWidth.endsWith('px') && !k.classList.contains('tool-btn')))) {
+      const keep = k.style.flexShrink;
+      k.style.flexShrink = '0';
+      const nominal = Math.ceil(k.getBoundingClientRect().width);
+      k.style.flexShrink = keep;
+      if (nominal > 0) { sum += nominal; continue; }
+    }
     const shrinks = num(kcs.flexShrink) > 0 && kcs.minWidth.endsWith('px') && !k.classList.contains('tool-btn');
     const own = Math.max(k.getBoundingClientRect().width, k.scrollWidth + num(kcs.borderLeftWidth) + num(kcs.borderRightWidth));
     sum += shrinks ? num(kcs.minWidth) : Math.ceil(own);
@@ -39,11 +58,17 @@ function nameOf(textEl) {
   return (shown ?? kids[0]).textContent.trim();
 }
 
-export function createToolbarFit(host, { grow = null, room = null, watch = [], keepMin = false, hysteresis = TOOLBAR_FIT_HYSTERESIS, after = null, measure = measureRow } = {}) {
+export function createToolbarFit(host, { grow = null, room = null, watch = [], wrap = false, keepMin = false, hysteresis = TOOLBAR_FIT_HYSTERESIS, after = null, measure = measureRow } = {}) {
   let destroyed = false;
   let stage = 0;
   let items = [];
   let levels = [];
+  let lastBtn = false;
+  let boxes = [];
+  let hasConn = false;
+  let hasLabel = false;
+  let hasChev = false;
+  let plan = [{}];
   let needs = null;
   let raf = 0;
   const meta = new WeakMap();
@@ -55,17 +80,46 @@ export function createToolbarFit(host, { grow = null, room = null, watch = [], k
   const hiddenIn = (b) => { for (let n = b; n && n !== host; n = n.parentElement) if (n.hidden) return true; return false; };
   const collect = () => {
     items = [...host.querySelectorAll('.tool-btn')].filter((b) => !b.classList.contains('icon-only') && b.querySelector(':scope > .tool-btn-text'));
-    levels = [...new Set(items.filter((b) => !hiddenIn(b)).map(fitPrio))].sort((a, b) => a - b);
+    const shown = items.filter((b) => !hiddenIn(b));
+    levels = [...new Set(shown.filter((b) => !fitLast(b)).map(fitPrio))].sort((a, b) => a - b);
+    lastBtn = shown.some(fitLast);
+    boxes = [...host.querySelectorAll(':scope > .search-box')].filter((b) => !hiddenIn(b));
+    hasConn = [...host.querySelectorAll('[data-fit-conn]')].some((c) => !hiddenIn(c));
+    hasLabel = [...host.querySelectorAll('.diag-field-label')].some((c) => !hiddenIn(c));
+    hasChev = shown.some((b) => b.querySelector(':scope > .mdi-chevron-down'));
+    plan = buildPlan();
   };
-  const last = () => levels.length;
+  function buildPlan() {
+    const L = levels.length;
+    const out = [];
+    for (let k = 0; k < L; k++) out.push({ cut: levels[k] });
+    if (L === 0) out.push({});
+    if (L > 0) out.push({ all: true, fin: !lastBtn });
+    if (lastBtn) out.push({ all: L > 0, fields: true }, { all: L > 0, fields: true, last: true, fin: true });
+    else if (L === 0 && (hasConn || hasLabel || boxes.length)) out.push({ fields: true });
+    if (hasLabel) out.push({ ...out.at(-1), label: true });
+    if (hasConn) out.push({ ...out.at(-1), conn: true });
+    if (boxes.length) out.push({ ...out.at(-1), search: true });
+    if (hasChev && out.length > 1) out.push({ ...out.at(-1), nochev: true });
+    if (wrap && measured && !after && !keepMin) out.push({ ...out.at(-1), wrap: true });
+    return out;
+  }
+  const last = () => plan.length - 1;
   function setStage(s) {
-    const cut = s >= last() ? Infinity : levels[s];
+    const d = plan[Math.min(s, last())] ?? {};
     for (const b of items) {
-      const icon = s >= last() ? last() > 0 : fitPrio(b) < cut;
+      const icon = fitLast(b) ? !!d.last : !!d.all || (d.cut !== undefined && fitPrio(b) < d.cut);
       if (!icon && b.classList.contains(ICONS)) b.style.width = '';
       b.classList.toggle(ICONS, icon);
     }
-    host.classList.toggle(ALL, last() > 0 && s >= last());
+    host.classList.toggle(ALL, !!d.fin);
+    host.classList.toggle(FIELDS, !!d.fields);
+    host.classList.toggle(NOLABEL, !!d.label);
+    host.classList.toggle(CONN, !!d.conn);
+    host.classList.toggle(SEARCH, !!d.search);
+    host.classList.toggle(NOCHEV, !!d.nochev);
+    host.classList.toggle(WRAP, !!d.wrap);
+    for (const b of boxes) b.classList.toggle(COMPACT, !!d.search);
   }
   const unpin = (b) => { b.style.minWidth = ''; b.style.width = ''; };
   function pin() {
@@ -104,6 +158,18 @@ export function createToolbarFit(host, { grow = null, room = null, watch = [], k
     }
   }
 
+  function connLabels() {
+    for (const c of host.querySelectorAll('[data-fit-conn] .conn-sel')) {
+      const text = c.querySelector('.ui-sel-text')?.textContent.trim() ?? '';
+      const compact = host.classList.contains(CONN) && text;
+      if (compact && c.dataset.fitAria === undefined) c.dataset.fitAria = c.getAttribute('aria-label') ?? '';
+      if (compact) { const base = c.dataset.fitAria; c.setAttribute('aria-label', base ? t('{label}: {name}', { label: base, name: text }) : text); } else if (c.dataset.fitAria !== undefined) {
+        if (c.dataset.fitAria) c.setAttribute('aria-label', c.dataset.fitAria); else c.removeAttribute('aria-label');
+        delete c.dataset.fitAria;
+      }
+    }
+  }
+
   function measureAll() {
     collect();
     const keep = Math.min(stage, last());
@@ -112,7 +178,11 @@ export function createToolbarFit(host, { grow = null, room = null, watch = [], k
       for (const b of items) unpin(b);
       pinned.clear();
       if (keepMin) host.style.minWidth = '';
-      for (let s = 0; s <= last(); s++) { setStage(s); pin(); needs.push(Math.ceil(measure(host))); }
+      for (const b of boxes) b.classList.add(MEASURE);
+      const wraps = !!plan[last()].wrap;
+      for (let s = 0; s <= last() - (wraps ? 1 : 0); s++) { setStage(s); pin(); needs.push(Math.ceil(measure(host))); }
+      if (wraps) needs.push(0);
+      for (const b of boxes) b.classList.remove(MEASURE);
       if (keepMin) host.style.minWidth = `${needs[last()]}px`;
     }
     stage = keep;
@@ -145,6 +215,7 @@ export function createToolbarFit(host, { grow = null, room = null, watch = [], k
     stage = to;
     pin();
     titles();
+    connLabels();
     mo?.takeRecords();
     return true;
   }
@@ -174,6 +245,7 @@ export function createToolbarFit(host, { grow = null, room = null, watch = [], k
   const titleOnly = (records) => records.some((r) => r.type === 'attributes' && r.attributeName === 'title');
   const mo = typeof MutationObserver === 'function' ? new MutationObserver((records) => {
     if (destroyed) return;
+    if (hasConn && records.some((r) => (r.target.nodeType === 1 ? r.target : r.target.parentElement)?.closest?.('[data-fit-conn]'))) { connLabels(); mo.takeRecords(); }
     if (relevant(records)) { later.measure = true; soon(flush); } else if (titleOnly(records)) { titles(); mo.takeRecords(); }
   }) : null;
   mo?.observe(host, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'title'] });
@@ -203,7 +275,9 @@ export function createToolbarFit(host, { grow = null, room = null, watch = [], k
         if (m.hint) b.setAttribute('title', m.hint); else b.removeAttribute('title');
         if (m.aria !== null && b.getAttribute('aria-label') === m.aria) b.removeAttribute('aria-label');
       }
-      host.classList.remove(ALL);
+      host.classList.remove(ALL, FIELDS, NOLABEL, CONN, SEARCH, NOCHEV, WRAP);
+      connLabels();
+      for (const b of boxes) b.classList.remove(COMPACT, MEASURE);
     },
   };
 }

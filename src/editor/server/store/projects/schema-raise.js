@@ -11,7 +11,10 @@ import { ownAppsOnly, rebuiltEntry } from '../../../../shared/core/meta.js';
 import { namespaceOfSchema } from '../../../../shared/core/project-tags.js';
 import { ETS5_SCHEMA, etsCaps, upgradeTarget, SCHEMA_MIN, SCHEMA_MIN_PRODUCT } from '../../../../shared/core/schema-caps.js';
 import { ConvertError, schemaOfXml } from '../../../../shared/knx-convert/src/index.js';
+import { openZip } from '../../../../shared/core/knxproj-container.js';
+import { nodeCodec } from '../../knxproj/codec.js';
 import { addKnownApplication } from '../knxprod-schema.js';
+import { liftApplications } from '../knxprod-lift-parts.js';
 import { renameSync } from '../../fs-retry.js';
 import { forApps } from '../../../../shared/core/knxproj-products.js';
 import { liftFailureMessage, mergeIdMaps } from '../../../../shared/core/knxproj-products-lift.js';
@@ -25,9 +28,9 @@ import { commitPlan, PLAIN, rawPath, readBytes, readJson, safeRel, sealFor, SECR
 
 export function createSchemaRaise(ctx) {
   const { cache, factsChecked, infoCache, masterSource, rawCache, schemaCache, upgradeRun, upgrading, xmlFiles, xmlMeta } = ctx;
-  const { boxOf, busyCheck, dirOf, exportBusy, finishUpgrade, indexFile, listFacts, makeCheckpoint, plainFacts, preparePlan, productFile, readIndex, readProject, relOf, runPrepare, saveProject, segmentCouplerIdsOf, tick } = late(ctx, 'saveProject', 'segmentCouplerIdsOf', 'boxOf', 'busyCheck', 'dirOf', 'exportBusy', 'finishUpgrade', 'indexFile', 'listFacts', 'makeCheckpoint', 'plainFacts', 'preparePlan', 'productFile', 'readIndex', 'readProject', 'relOf', 'runPrepare', 'tick');
+  const { acquireWork, boxOf, busyCheck, dirOf, exportBusy, finishUpgrade, indexFile, listFacts, makeCheckpoint, plainFacts, preparePlan, productFile, readIndex, readProject, relOf, runPrepare, saveProject, segmentCouplerIdsOf, tick } = late(ctx, 'acquireWork', 'saveProject', 'segmentCouplerIdsOf', 'boxOf', 'busyCheck', 'dirOf', 'exportBusy', 'finishUpgrade', 'indexFile', 'listFacts', 'makeCheckpoint', 'plainFacts', 'preparePlan', 'productFile', 'readIndex', 'readProject', 'relOf', 'runPrepare', 'tick');
 
-  const raisePending = new Set();
+  const raisePending = ctx.raisePending;
   const resetAfterRaise = new Map();
   const factsAfterRaise = new Map();
   function markFactsAfterRaise(prj) {
@@ -58,21 +61,39 @@ export function createSchemaRaise(ctx) {
     } catch (err) { console.warn(`Abgeleitete Daten nach dem Anheben nicht vorbereitet (${err?.message ?? err}).`); }
   }
   async function raiseSchema(prj, opts = {}) {
-    const { to } = raiseCheck(prj, opts.to);
+    const closeAfter = () => { if (opts.close) { try { ctx.lockProject(prj); } catch (err) { console.warn(`Projekt nach dem Anheben nicht geschlossen (${err?.message ?? err}).`); } } };
     const progress = opts.progress ?? (() => {});
+    let to;
+    let lock;
+    try {
+      ({ to } = raiseCheck(prj, opts.to));
+      lock = acquireWork(dirOf(prj), UPGRADE);
+    } catch (e) {
+      if (!raisePending.has(prj)) closeAfter();
+      throw e;
+    }
     raisePending.add(prj);
+    upgrading.add(prj);
+    const lockRoot = workDir(dirOf(prj), UPGRADE);
     try {
       progress({ step: 'master', cancellable: false });
       await tick();
       const { master, error } = await masterSource.official(to);
       if (!master) throw new StoreError(409, N_('Die Stammdaten (knx_master.xml) für Schema {to} sind nicht verfügbar ({reason}) – Anheben nicht möglich. Ohne Internet: die Datei von {url} laden und als {file} im Datenordner ablegen.'), { code: 'masterMissing' }, { to, reason: error ?? '?', ...masterSource.manualHint?.(to) });
-      const result = await raiseRun(prj, { ...opts, master });
+      const result = await raiseRun(prj, { ...opts, master, lock });
       persistCouplerReset(prj);
       markFactsAfterRaise(prj);
       await prepareAfterRaise(prj);
       flushDeferred(dirOf(prj));
       return result;
-    } finally { raisePending.delete(prj); }
+    } finally {
+      upgrading.delete(prj);
+      if (upgradeRun.prj === prj) upgradeRun.prj = null;
+      try { lock.discard(lockRoot, { keepCommit: true }); } catch { }
+      lock.release();
+      raisePending.delete(prj);
+      closeAfter();
+    }
   }
   function raiseChecks(prj, target) {
     busyCheck(prj);
@@ -90,7 +111,8 @@ export function createSchemaRaise(ctx) {
     }
     return { p, box, dir, from, to: target };
   }
-  async function raiseRun(prj, { t = KEEP, progress = () => {}, to: target, master = null, checkpoint: withCheckpoint = true } = {}) {
+  async function raiseRun(prj, { t = KEEP, progress = () => {}, to: target, master = null, checkpoint: withCheckpoint = true, lock = null } = {}) {
+    upgradeRun.prj = prj;
     const { p, box, dir, from, to } = raiseChecks(prj, target);
     flushDeferred(dir);
     const fail = (e) => {
@@ -99,6 +121,7 @@ export function createSchemaRaise(ctx) {
     };
     const liftFail = (e) => { const m = liftFailureMessage(e, to); return new StoreError(409, m.text, { code: 'productLiftFailed', convertCode: e.code }, m.params); };
     const root = workDir(dir, UPGRADE);
+    const sub = lock?.nonce ?? 'local';
     upgrading.add(prj);
     upgradeRun.prj = prj;
     const pause = async () => { upgradeRun.prj = null; await tick(); upgradeRun.prj = prj; };
@@ -106,18 +129,18 @@ export function createSchemaRaise(ctx) {
     let committed = false;
     try {
       clearWork(root);
-      fs.mkdirSync(path.join(root, 'files'), { recursive: true });
+      fs.mkdirSync(path.join(root, sub, 'files'), { recursive: true });
       const moves = [];
       let n = 0;
       const stage = (file, bytes) => {
         if (bytes === null) { moves.push({ from: relOf(dir, file), to: null, stage: null }); return; }
-        const name = `files/${n++}`;
+        const name = `${sub}/files/${n++}`;
         fs.writeFileSync(path.join(root, ...name.split('/')), bytes, { mode: SECRET });
         const rel = relOf(dir, file);
         moves.push({ from: rel, to: rel, stage: name });
       };
       const stageFile = (file, src) => {
-        const name = `files/${n++}`;
+        const name = `${sub}/files/${n++}`;
         const dest = path.join(root, ...name.split('/'));
         renameSync(src, dest);
         fs.chmodSync(dest, SECRET);
@@ -230,10 +253,16 @@ export function createSchemaRaise(ctx) {
             const all = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
             fs.rmSync(metaFile, { force: true });
             index[index.indexOf(e)] = rebuiltEntry(e, ownAppsOnly(e) ? forApps(all) : all);
-          } catch { throw new StoreError(409, N_('Die Produktdatei „{file}“ im Projektkatalog ist nicht lesbar – das Schema wurde nicht angehoben.'), { code: 'productUnreadable' }, { file: e.file ?? e.id }); }
+          } catch (err) { throw liftCause(e, err); }
         }
       };
       const unreadable = (e) => new StoreError(409, N_('Die Produktdatei „{file}“ im Projektkatalog ist nicht lesbar – das Schema wurde nicht angehoben.'), { code: 'productUnreadable' }, { file: e.file ?? e.id });
+      const fileReadable = (e) => { try { openZip(fs.readFileSync(productFile(prj, e.id)), { codec: nodeCodec }); return true; } catch { return false; } };
+      const liftCause = (e, err) => {
+        console.error(`Anheben der Produktdatei ${e.file ?? e.id} gescheitert:`, err);
+        if (!fileReadable(e)) return unreadable(e);
+        return new StoreError(409, N_('Beim Anheben der Produktdatei „{file}“ ist ein Fehler aufgetreten: {detail} – das Schema wurde nicht angehoben.'), { code: 'productLiftError' }, { file: e.file ?? e.id, detail: String(err?.message ?? err) });
+      };
       const liftError = (e, err) => {
         if (err instanceof StoreError) return err;
         if (err instanceof ConvertError && err.code === 'schemaTooOld') {
@@ -242,10 +271,10 @@ export function createSchemaRaise(ctx) {
             { code: 'productSchemaOld', schema: e.schema }, { schema: e.schema, min: SCHEMA_MIN_PRODUCT });
         }
         if (err instanceof ConvertError) return liftFail(err);
-        return unreadable(e);
+        return liftCause(e, err);
       };
       const appLoc = new Map();
-      const prodDir = path.join(root, 'products');
+      const prodDir = path.join(root, sub, 'products');
       fs.mkdirSync(prodDir, { recursive: true });
       const known = {};
       const live = index.filter((x) => fs.existsSync(productFile(prj, x.id)));
@@ -287,22 +316,20 @@ export function createSchemaRaise(ctx) {
           step += 2;
           continue;
         }
-        const runs = new Map();
-        for (const a of plan.apps) {
-          if (a.schema >= to) { runs.set(a.name, null); addKnownApplication(known, { oldId: a.id, id: a.id, hash: a.hash, fromHash: a.hash }); continue; }
-          await pause();
-          const out = path.join(prodDir, `${seq++}.xml`);
-          let meta;
-          try { meta = await offThread({ kind: 'app', file: productFile(prj, e.id), name: a.name, to, out, facts: needApps.has(a.id) }); } catch (err) {
-            const x = liftError(e, err);
-            if (x === true) throw unreadable(e);
-            throw x;
-          }
-          if (meta.facts) factsByApp.set(a.id, meta.facts);
-          if (!meta.changed) { runs.set(a.name, null); addKnownApplication(known, { oldId: a.id, id: a.id, hash: a.hash, fromHash: a.hash }); continue; }
-          runs.set(a.name, { ...meta, out });
-          addKnownApplication(known, meta);
-        }
+        const runs = await liftApplications({
+          plan, file: productFile(prj, e.id), to, known,
+          exec: async (job) => {
+            try { return await offThread(job); } catch (err) {
+              const x = liftError(e, err);
+              if (x === true) throw unreadable(e);
+              throw x;
+            }
+          },
+          outFor: (ext) => path.join(prodDir, `${seq++}.${ext}`),
+          beforeJob: () => pause(),
+          wantFacts: (a) => needApps.has(a.id),
+          onMeta: (a, meta) => { if (meta.facts) factsByApp.set(a.id, meta.facts); },
+        });
         lifted.set(e.id, runs);
         step += 1;
       }
@@ -314,7 +341,7 @@ export function createSchemaRaise(ctx) {
         const out = path.join(prodDir, `p${seq++}.knxprod`);
         let r;
         try {
-          r = await offThread({ kind: 'package', file: productFile(prj, e.id), to, apps: plan.apps.map((a) => ({ name: a.name, lifted: lifted.get(e.id)?.get(a.name) ?? null })), known, out, dropEmptyBaggages: to > ETS5_SCHEMA });
+          r = await offThread({ kind: 'package', file: productFile(prj, e.id), to, apps: plan.apps.map((a) => ({ name: a.name, lifted: lifted.get(e.id)?.get(a.name) ?? null })), known, ownIds: plan.apps.map((a) => a.id), out, dropEmptyBaggages: to > ETS5_SCHEMA });
         } catch (err) {
           const x = liftError(e, err);
           if (x === true) { kept += 1; step += 1; continue; }
@@ -425,12 +452,12 @@ export function createSchemaRaise(ctx) {
       await pause();
       const checkpoint = withCheckpoint ? makeCheckpoint(prj, box, 'upgradeSchema') : null;
       const next = { ...p, etsSchema: to, namespace: namespaceOfSchema(to), modified: now() };
-      fs.writeFileSync(path.join(root, 'summary.clear'), JSON.stringify((box.cipher ? listFacts : plainFacts)({ ...next, id: prj }), null, 2));
-      moves.push({ from: 'summary.json', to: 'summary.json', stage: 'summary.clear' });
+      fs.writeFileSync(path.join(root, sub, 'summary.clear'), JSON.stringify((box.cipher ? listFacts : plainFacts)({ ...next, id: prj }), null, 2));
+      moves.push({ from: 'summary.json', to: 'summary.json', stage: `${sub}/summary.clear` });
       progress({ step: 'finish', cancellable: false });
       await pause();
       upgradeRun.prj = null;
-      try { await commitPlan(root, { moves }, { tick }); } finally { upgradeRun.prj = prj; }
+      try { await commitPlan(root, { moves }, { tick, check: () => lock?.check() }); } finally { upgradeRun.prj = prj; }
       committed = true;
       finishUpgrade(dir);
       const was = { ...p };
@@ -480,7 +507,7 @@ export function createSchemaRaise(ctx) {
       factsAfterRaise.set(prj, (p.devices ?? []).filter((d) => d.appId).map((d) => d.id));
       return { etsSchema: to, from, to, checkpoint, report };
     } catch (e) {
-      if (!committed) clearWork(root);
+      if (!committed) { if (lock) { if (!lock.discard(root)) throw lock.lost(); } else clearWork(root); }
       if (committed && e && typeof e === 'object') { if (e instanceof StoreError) e.extra = { ...e.extra, committed: true }; else e.upgradeCommitted = true; }
       throw e;
     } finally {

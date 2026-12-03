@@ -4,11 +4,11 @@ import { computeApplicationProgramHash } from './apphash.js';
 import { recomputeProductHashes, recomputeHardware2ProgramHashes } from './steps/step20to21.js';
 import { rehash11 } from './rehash11.js';
 
-const APP_TAG = /<ApplicationProgram\s(?:[^>"']|"[^"]*"|'[^']*')*>/;
+export const APP_TAG = /<ApplicationProgram\s(?:[^>"']|"[^"]*"|'[^']*')*>/;
 const CATALOG_ITEM_TAG = /<CatalogItem\s(?:[^>"']|"[^"]*"|'[^']*')*>/g;
 const BAGGAGE_TAG = /<Baggage\s(?:[^>"']|"[^"]*"|'[^']*')*>/g;
-const APP_ID = /^(M-[0-9A-Fa-f]{4}_A-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{2})-([0-9A-Fa-f]{4})(.*)$/;
-const attrOf = (tag, name) => new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1];
+export const APP_ID = /^(M-[0-9A-Fa-f]{4}_A-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{2})-([0-9A-Fa-f]{4})(.*)$/;
+export const attrOf = (tag, name) => new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1];
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const walkEls = (e, fn) => { fn(e); for (const c of e.children) walkEls(c, fn); };
 
@@ -23,7 +23,7 @@ const APP_ID_ATTRIBUTES = {
 };
 const START_TAG = /<([A-Za-z][\w.-]*)(\s(?:[^>"']|"[^"]*"|'[^']*')*)>/g;
 
-function setFingerprintInIdAttributes(text, prefix, fingerprint) {
+export function setFingerprintInIdAttributes(text, prefix, fingerprint) {
   const idRe = new RegExp(`(${escapeRe(prefix)}-)[0-9A-Fa-f]{4}(?![0-9A-Fa-f])`, 'g');
   if (!new RegExp(`${escapeRe(prefix)}-(?!${fingerprint}(?![0-9A-Fa-f]))[0-9A-Fa-f]{4}(?![0-9A-Fa-f])`).test(text)) return text;
   return text.replace(START_TAG, (tag, name, rest) => {
@@ -43,7 +43,7 @@ export function applyIdMap(text, map) {
   return text.replace(new RegExp(`(?<![0-9A-Za-z-])(?:${keys.join('|')})(?![0-9A-Za-z-])`, 'g'), (m) => lookup.get(m));
 }
 
-function fingerprintRenamer(renames) {
+export function fingerprintRenamer(renames) {
   if (!renames.size) return (s) => s;
   const alt = [...renames.keys()].map(escapeRe).join('|');
   const re = new RegExp(`(?<=-)(?:${alt})(?![0-9A-Fa-f])`, 'g');
@@ -51,7 +51,7 @@ function fingerprintRenamer(renames) {
 }
 
 export function rehashApplications({ files, names, changedNames, schema = 0, allHardware = false, idsOnly = false, catalogItemIds = false, known = null }) {
-  if (schema === 11) return rehash11({ files, names: [...changedNames] });
+  if (schema === 11) return rehash11({ files, names: [...changedNames], known });
   if (idsOnly) {
     const out = { ...files };
     const changed = new Set(changedNames);
@@ -210,7 +210,7 @@ export function rehashApplications({ files, names, changedNames, schema = 0, all
         count += recomputeHardware2ProgramHashes(e, hashes, { schema, strict: true, file: n }).computed;
       });
       if (!count && !products) continue;
-      const next = writeXml(knx).replace(/(?<!\r)\n/g, '\r\n');
+      const next = writeXml(knx, { crlf: true });
       if (next !== text) { out[n] = next; changed.add(n); }
       if (count) h2pCounts.set(n, count);
       if (products) productCounts.set(n, products);

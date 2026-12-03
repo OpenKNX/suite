@@ -5,16 +5,32 @@ import { jobRoutes, internalFailure } from './jobs.js';
 import { StoreError, ID_RE } from '../store/projects.js';
 import { N_ } from '../../../shared/core/i18n.js';
 
-export function backupRoutes({ app, json, P, projects, startOut, restoreJobs, upgradeJobs }) {
+export function backupRoutes({ app, json, P, projects, startOut, restoreJobs, upgradeJobs, projectBusy, writesRunning }) {
   const withMessages = (list, t) => ({ ...list, backups: list.backups.map((b) => (b.notes ? { ...b, notes: b.notes.map((n) => ({ ...n, message: n.text ? t(n.text, n.params ?? undefined) : null })) } : b)) });
   app.get(`${P}/:prj/snapshots`, handle((req, res) => res.json(withMessages(projects.listSnapshots(req.params.prj), req.t))));
-  const startUpgrade = handle((req, res) => {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const startUpgrade = handle(async (req, res) => {
     const prj = req.params.prj;
     const to = req.body?.to ?? undefined;
     projects.upgradeCheck(prj, to);
+    if (projectBusy?.(prj)) throw new StoreError(409, N_('Eine Online-Funktion läuft gerade'), { code: 'onlineBusy' });
+    const started = Date.now();
+    const max = app.locals.closeMaxMs ?? 3000;
+    while ((writesRunning?.(prj) ?? 0) > 1 && Date.now() - started < max) await sleep(25);
+    projects.upgradeCheck(prj, to);
+    if (projectBusy?.(prj)) throw new StoreError(409, N_('Eine Online-Funktion läuft gerade'), { code: 'onlineBusy' });
+    const win = projects.editHolder(prj)?.win;
+    projects.lockProject(prj, { keepKey: true });
+    if (win) projects.noteClosed(prj, win);
+    app.locals.projectConnections?.forget(prj);
     const t = req.t;
-    const job = startOut(upgradeJobs, ({ progress }) => projects.upgradeSchema(prj, { t, progress, to })
-      .catch((e) => { if (!(e instanceof StoreError)) console.error(e); throw e; }));
+    const events = app.locals.events;
+    const job = startOut(upgradeJobs, ({ progress }) => {
+      const run = projects.upgradeSchema(prj, { t, progress, to, close: true });
+      events?.send('projectUpgrade', { prj, state: 'start' });
+      return run.then((r) => { events?.send('projectUpgrade', { prj, state: 'end', ok: true }); return r; })
+        .catch((e) => { events?.send('projectUpgrade', { prj, state: 'end', ok: !!(e?.upgradeCommitted || e?.extra?.committed) }); if (!(e instanceof StoreError)) console.error(e); throw e; });
+    });
     job.prj = prj;
     job.cancellable = false;
     res.status(202).json(upgradeJobs.view(job));

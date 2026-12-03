@@ -21,7 +21,8 @@ export class ConnectionError extends Error {
 const MAX_NAME = 80;
 const ACTIVE_RE = /^(tunnel:[0-9.]{7,15}:\d{1,5}|routing:[^\0\r\n]{1,200})$/;
 export const PROTOCOLS = ['auto', 'udp', 'tcp'];
-const MONITOR_MODES = ['group', 'busmon'];
+export const MONITOR_ID_RE = /^[a-z0-9-]{1,24}$/;
+export const validId = (id) => typeof id === 'string' && MONITOR_ID_RE.test(id) && !Object.prototype.hasOwnProperty.call(Object.prototype, id);
 const LOCK_STALE_MS = 10000;
 const validKey = (k) => typeof k === 'string' && ACTIVE_RE.test(k);
 const now = () => new Date().toISOString();
@@ -53,6 +54,12 @@ function readObject(file) {
   const text = file ? readText(file, true) : null;
   if (text === null) return null;
   try { const v = JSON.parse(text); return v && typeof v === 'object' && !Array.isArray(v) ? v : null; } catch { return null; }
+}
+
+function monitorsOf(m) {
+  const out = { group: validKey(m.group) ? m.group : null, busmon: validKey(m.busmon) ? m.busmon : null };
+  for (const [id, k] of Object.entries(m)) if (validId(id) && !(id in out) && (k === null || validKey(k))) out[id] = k;
+  return out;
 }
 
 const clean = (list) => list.filter((c) => c && typeof c.id === 'string' && typeof c.name === 'string' && typeof c.ip === 'string' && Number.isInteger(c.port))
@@ -92,7 +99,7 @@ export function createConnectionStore({ file, bak, dataDir, legacyFile = null, l
     const m = f?.monitors && typeof f.monitors === 'object' ? f.monitors : {};
     const { connections: _c, active: _a, monitors: _m, apduMax: _p, savedAt: _s, ...extra } = f ?? {};
     return { connections: clean(f?.connections ?? []), active: f?.active === CONNECTION_AUTO || validKey(f?.active) ? f.active : null,
-      monitors: { group: validKey(m.group) ? m.group : null, busmon: validKey(m.busmon) ? m.busmon : null },
+      monitors: monitorsOf(m),
       apduMax: isApduMax(f?.apduMax) ? f.apduMax : null, extra };
   }
 
@@ -169,7 +176,7 @@ export function createConnectionStore({ file, bak, dataDir, legacyFile = null, l
       entry = { id, ...c };
       const was = `tunnel:${old.ip}:${old.port}`;
       const follow = (k) => (k === was ? `tunnel:${c.ip}:${c.port}` : k);
-      return { ...s, connections: s.connections.map((x) => (x.id === id ? entry : x)), active: follow(s.active), monitors: { group: follow(s.monitors.group), busmon: follow(s.monitors.busmon) } };
+      return { ...s, connections: s.connections.map((x) => (x.id === id ? entry : x)), active: follow(s.active), monitors: Object.fromEntries(Object.entries(s.monitors).map(([m, k]) => [m, follow(k)])) };
     });
     return entry;
   }
@@ -190,13 +197,25 @@ export function createConnectionStore({ file, bak, dataDir, legacyFile = null, l
     return key;
   }
 
-  const getMonitorChoice = (mode) => (MONITOR_MODES.includes(mode) ? load().monitors[mode] : null);
+  const getMonitorChoice = (id) => (validId(id) ? load().monitors[id] ?? null : null);
 
-  function setMonitorChoice(mode, key) {
+  function setMonitorChoice(id, key) {
     if (key === CONNECTION_AUTO) key = null;
-    if (!MONITOR_MODES.includes(mode) || (key !== null && !validKey(key))) throw new ConnectionError(400, 'Ungültige Verbindung.', { code: 'active' });
-    mutate((s) => (s.monitors[mode] !== key ? { ...s, monitors: { ...s.monitors, [mode]: key } } : null));
+    if (!validId(id) || (key !== null && !validKey(key))) throw new ConnectionError(400, 'Ungültige Verbindung.', { code: 'active' });
+    mutate((s) => (s.monitors[id] !== key || !(id in s.monitors) ? { ...s, monitors: { ...s.monitors, [id]: key } } : null));
     return key;
+  }
+
+  function removeMonitorChoice(id) {
+    if (!validId(id) || id === 'group' || id === 'busmon') return false;
+    let removed = false;
+    mutate((s) => {
+      if (!(id in s.monitors)) return null;
+      const { [id]: _gone, ...rest } = s.monitors;
+      removed = true;
+      return { ...s, monitors: rest };
+    });
+    return removed;
   }
 
   function setApduMax(v) {
@@ -232,5 +251,5 @@ export function createConnectionStore({ file, bak, dataDir, legacyFile = null, l
     return () => { stopped = true; clearTimeout(timer); clearInterval(poll); try { watcher?.close(); } catch { } };
   }
 
-  return { list, add, update, remove, getActive, setActive, getMonitorChoice, setMonitorChoice, apduMax, setApduMax, wayCap: () => wayCapOf({ apduMax: apduMax() }), snapshot, watch };
+  return { list, add, update, remove, getActive, setActive, getMonitorChoice, setMonitorChoice, removeMonitorChoice, apduMax, setApduMax, wayCap: () => wayCapOf({ apduMax: apduMax() }), snapshot, watch };
 }

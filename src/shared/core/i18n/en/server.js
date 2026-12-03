@@ -305,6 +305,12 @@ export default {
     'Device "{device}": 1 module instance has allocator arguments that differ from the packed values – they are repacked when saving (like ETS6), the values of the file stay unchanged until then.',
   'Gerät „{device}“: Bei {count} Modul-Instanzen weichen die Allocator-Argumente von den gepackten Werten ab – sie werden beim Speichern neu gepackt (wie ETS6), die Werte der Datei bleiben bis dahin unverändert.':
     'Device "{device}": {count} module instances have allocator arguments that differ from the packed values – they are repacked when saving (like ETS6), the values of the file stay unchanged until then.',
+  'Gerät „{device}“: 1 Farbwert in einer Schreibweise, die die ETS beim Speichern ablehnt, wurde ins Format der ETS gebracht („RRGGBB“).':
+    'Device "{device}": 1 color value in a notation that ETS rejects when saving was converted to the ETS format ("RRGGBB").',
+  'Gerät „{device}“: {count} Farbwerte in einer Schreibweise, die die ETS beim Speichern ablehnt, wurden ins Format der ETS gebracht („RRGGBB“).':
+    'Device "{device}": {count} color values in a notation that ETS rejects when saving were converted to the ETS format ("RRGGBB").',
+  'Gerät „{device}“: Farbwerte in einer Schreibweise, die die ETS beim Speichern ablehnt, konnten nicht sicher ins Format der ETS gebracht werden und bleiben unverändert.':
+    'Device "{device}": color values in a notation that ETS rejects when saving could not be converted to the ETS format safely and remain unchanged.',
   "Gerät „{device}“: 1 Verknüpfung mit einer nicht übernommenen Gruppenadresse – unverändert aufbewahrt.":
     "Device \"{device}\": 1 link to a group address that was not imported – kept unchanged.",
   'Gerät „{device}“: {count} Verknüpfungen mit nicht übernommenen Gruppenadressen – unverändert aufbewahrt.':
@@ -472,6 +478,9 @@ export default {
   'Das Projekt wird gerade exportiert – bitte warten, bis der Export fertig ist.': 'The project is currently being exported – please wait until the export has finished.',
   'Die Rohdatei „{file}“ des Imports ist nicht lesbar – das Schema wurde nicht angehoben.': 'The raw file "{file}" of the import is not readable – the schema was not upgraded.',
   'Die Produktdatei „{file}“ im Projektkatalog ist nicht lesbar – das Schema wurde nicht angehoben.': 'The product file "{file}" in the project catalog is not readable – the schema was not upgraded.',
+  'Beim Anheben der Produktdatei „{file}“ ist ein Fehler aufgetreten: {detail} – das Schema wurde nicht angehoben.': 'An error occurred while upgrading the product file "{file}": {detail} – the schema was not upgraded.',
+  'Am Projekt läuft gerade ein anderer Vorgang – bitte warten.': 'Another operation is currently running on the project – please wait.',
+  'Das Projekt wird in einem anderen Fenster bearbeitet – dort muss es zuerst geschlossen werden, bevor das Schema angehoben werden kann.': 'The project is being edited in another window – it must be closed there first before the schema can be upgraded.',
   'Beim Umschreiben nach Schema {to} entfällt 1 Attribut, das es dort nicht gibt.': '1 attribute that does not exist in schema {to} is dropped while rewriting.',
   '1 Herstellerdatei der Produktdaten hat ein Schema älter als {min} (ETS4) und bleibt unverändert im Originalschema (ungeprüft).': '1 manufacturer file of the product data has a schema older than {min} (ETS4) and stays unchanged in the original schema (unchecked).',
   'Keine Stammdaten (knx_master.xml) für Schema {schema} verfügbar (vorhanden sind nur andere Schemata) – Datei ohne Stammdaten exportiert, um keine Schemata zu mischen.':
@@ -648,7 +657,7 @@ export default {
   'Zurücksetzen fehlgeschlagen – das Projekt bleibt unverändert.': 'Resetting failed – the project remains unchanged.',
   'Der Sicherungsstand ist unvollständig.': 'The restore point is incomplete.',
   'Das Projekt hat schon das höchste Schema.': 'The project already has the highest schema.',
-  'Das Projekt wurde beim Import von Schema {from} auf {to} angehoben. Das Anheben bildet die Umwandlung der ETS nach; dass das Projekt in jedem Punkt identisch arbeitet, ist nicht garantiert. Mit einer ETS (auch Demo) angehoben ist vorzuziehen.': 'The project was upgraded from schema {from} to {to} during import. The upgrade imitates the conversion of the ETS; it is not guaranteed that the project works identically in every respect. An upgrade done with an ETS (the demo will do) is preferable.',
+  'Das Projekt wurde beim Import von Schema {from} auf {to} angehoben. Das Anheben bildet die Umwandlung der ETS nach; dass das Projekt in jedem Punkt identisch arbeitet, ist nicht garantiert. Mit einer lizenzierten ETS angehoben ist vorzuziehen.': 'The project was upgraded from schema {from} to {to} during import. The upgrade imitates the conversion of the ETS; it is not guaranteed that the project works identically in every respect. An upgrade done with a licensed ETS is preferable.',
   'Das Projekt konnte beim Import nicht von Schema {from} auf {to} angehoben werden ({reason}) – es bleibt in Schema {from}; „Schema anheben“ holt das nach.': 'The project could not be upgraded from schema {from} to {to} during import ({reason}) – it stays in schema {from}; "Upgrade schema" catches up on this.',
   'Die Produktdaten wurden von Schema {from} auf {to} angehoben. Das Anheben bildet die Umwandlung der ETS nach; dass das Gerät damit in jedem Punkt identisch arbeitet, ist nicht garantiert. Mit einer ETS (auch Demo) angehobene Produktdaten sind vorzuziehen.': 'The product data was upgraded from schema {from} to {to}. The upgrade imitates the conversion of the ETS; it is not guaranteed that the device works identically in every respect. Product data upgraded with an ETS (the demo will do) is preferable.',
   'Schema {to} ist kein Ziel für dieses Projekt (Schema {from}) – möglich ist nur Schema {only}.': 'Schema {to} is not a target for this project (schema {from}) – only schema {only} is possible.',
@@ -842,7 +851,8 @@ export default {
   'Das Umwandeln der Produktdaten ist abgebrochen ({reason}) – das Schema wurde nicht angehoben.': 'Converting the product data was aborted ({reason}) – the schema was not raised.',
   'Der Export braucht mehr Arbeitsspeicher, als dafür vorgesehen ist – es wurde nichts erzeugt.': 'The export needs more memory than is allowed for it – nothing was created.',
   'Der Export wurde abgebrochen ({reason}) – es wurde nichts erzeugt.': 'The export was aborted ({reason}) – nothing was created.',
-  'Die Prüfung der Datei „{file}“ braucht mehr Arbeitsspeicher, als dafür vorgesehen ist ({mb} MB) – nichts wurde gespeichert. Die Datei lässt sich auf diesem Rechner nicht prüfen.': 'Checking the file "{file}" needs more memory than is allowed for it ({mb} MB) – nothing was saved. The file cannot be checked on this machine.',
+  'Die Prüfung der Datei „{file}“ braucht mehr Arbeitsspeicher, als dafür vorgesehen ist ({mb} MB) – nichts wurde gespeichert. Die Grenze richtet sich nach dem Arbeitsspeicher des Rechners (Standard höchstens 2048 MB) und lässt sich über OPENKNX_MEMORY_MB ändern.': 'Checking the file "{file}" needs more memory than is allowed for it ({mb} MB) – nothing was saved. The limit depends on the memory of the machine (at most 2048 MB by default) and can be changed with OPENKNX_MEMORY_MB.',
+  'Die Produktdaten „{file}“ sind zu groß, um sie hier auf das Schema {schema} umzuwandeln: Das braucht mehr Arbeitsspeicher, als der Server hat ({mb} MB, abhängig vom Rechner bzw. Container) – nichts wurde geändert.': 'The product data "{file}" is too large to be converted to schema {schema} here: it needs more memory than the server has ({mb} MB, depending on the machine or container) – nothing was changed.',
   'Die Prüfung der Datei „{file}“ ist abgebrochen ({reason}) – nichts wurde gespeichert.': 'Checking the file "{file}" was interrupted ({reason}) – nothing was saved.',
   'Import abgebrochen – die Datei wurde nicht aufgenommen.': 'Import cancelled – the file was not added.',
   'Eingebettete Projekte der knxprod ({projects}) wurden nicht übernommen, importiert werden nur die Produktdaten.': 'Embedded projects of the knxprod ({projects}) were not imported; only the product data is imported.',

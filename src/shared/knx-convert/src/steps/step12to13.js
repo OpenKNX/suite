@@ -3,6 +3,8 @@ import { schemaOfXml } from '../schema.js';
 import { setRoot, emptyReport } from './step20to21.js';
 import { headOf, unchanged, walk, rewriteProduct } from './legacy.js';
 import { hardwareAndCatalog } from './step11to12.js';
+import { legacyHandler, repCollector, normalizeTree, writeLegacy, streamResult, StreamUnsupported } from './legacy-stream.js';
+import { WINDOW, DROP } from '../stream.js';
 
 const FROM = 12;
 const TO = 13;
@@ -61,7 +63,7 @@ function emptyTransformations(app) {
   }
 }
 
-function product(text, ctx = {}) {
+function productTree(text, ctx = {}) {
   return rewriteProduct(text, ctx, {
     from: FROM, to: TO,
     edit(knx, rep) {
@@ -78,6 +80,58 @@ function product(text, ctx = {}) {
       }
     },
   });
+}
+
+const REFUSE = new Set(['Hardware', 'Catalog', 'Product']);
+function productStream(text, ctx, opts = {}) {
+  const { rep, report } = repCollector();
+  let manuRef = null;
+  let appsInManu = 0;
+  let cur = null;
+  const handler = legacyHandler({
+    to: TO, nsFrom: NS_FROM, nsTo: NS_TO, ctx, refuse: REFUSE,
+    own(el, path) {
+      const parent = path[path.length - 1];
+      if (el.name === 'Manufacturer' && path.length === 2) { manuRef = el.attrs.RefId; appsInManu = 0; }
+      else if (el.name === 'ApplicationProgram' && parent === 'ApplicationPrograms' && ++appsInManu === 1) {
+        if (listed(EMPTY_VALUE_APPS.concat(BROKEN_APPS), appKey({ attrs: { RefId: manuRef } }, el))) throw new StreamUnsupported('Applikation mit Wertetabelle');
+        cur = { pre: isTrue(el.attrs.PreEts4Style) || isTrue(el.attrs.ConvertedFromPreEts4Data), compare: 0, options: [], optionsSeen: false };
+      } else if (cur && parent === 'ApplicationProgram' && path.length === 5 && cur.static === undefined && el.name === 'Static') cur.static = true;
+      else if (cur && cur.pre && el.name === 'DeviceCompare' && parent === 'Static' && cur.static) {
+        if (++cur.compare > 1) throw new StreamUnsupported('mehrere DeviceCompare');
+        return DROP;
+      } else if (cur && cur.pre && el.name === 'Options' && parent === 'Static' && cur.static && !cur.optionsSeen) {
+        cur.optionsSeen = true;
+        for (const a of ['Reconstructable', 'Comparable']) if (el.attrs[a] !== undefined) { delete el.attrs[a]; cur.options.push(a); }
+      } else if (cur && el.name === 'ParameterCalculation' && parent === 'ParameterCalculations' && cur.static) return WINDOW;
+      return undefined;
+    },
+    ownWindow(tree) {
+      normalizeTree(tree, NS_FROM, NS_TO);
+      for (const t of tree.children) {
+        if (t.name !== 'RLTransformation' && t.name !== 'LRTransformation') continue;
+        if (t.children.length || (typeof t.text === 'string' && !blank(t.text))) continue;
+        const vbs = tree.attrs.Language === undefined || tree.attrs.Language === 'VBScript';
+        t.text = vbs ? EMPTY_SCRIPT_VBS : EMPTY_SCRIPT_OTHER;
+      }
+      return [tree];
+    },
+    end(el, info, path) {
+      if (el.name === 'Static' && cur && path[path.length - 1] === 'ApplicationProgram') cur.static = false;
+      if (el.name === 'ApplicationProgram' && cur && path[path.length - 1] === 'ApplicationPrograms' && appsInManu === 1) {
+        if (cur.compare) rep.drop('DeviceCompare', '');
+        for (const a of cur.options) rep.drop('Options', a);
+        cur = null;
+      }
+    },
+  });
+  return streamResult(writeLegacy(text, handler, opts), report());
+}
+
+function product(text, ctx = {}) {
+  if (schemaOfXml(text) !== FROM) return unchanged(text);
+  try { return productStream(text, ctx); } catch (e) { if (!(e instanceof StreamUnsupported)) throw e; }
+  return productTree(text, ctx);
 }
 
 function project(text, ctx = {}) {
@@ -101,4 +155,4 @@ function project(text, ctx = {}) {
   return { text: writeXml(knx), changed: true, report };
 }
 
-export const step12to13 = { id: 'step12to13', from: FROM, to: TO, project, product };
+export const step12to13 = { id: 'step12to13', from: FROM, to: TO, project, product, productTree, productStream };

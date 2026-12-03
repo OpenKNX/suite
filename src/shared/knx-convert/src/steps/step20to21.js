@@ -1,8 +1,8 @@
 import { parseXml, child, writeXml } from '../xml.js';
+import { streamRewrite, StreamUnsupported } from '../stream.js';
 import { schemaOfXml, ns, ETS6_HEAD } from '../schema.js';
 import { ConvertError, withApplication } from '../errors.js';
 import { computeProductHash, computeHardware2ProgramHash } from '../hash.js';
-import { collapseBlankElements } from './bump21to22.js';
 
 const LINE_KEEP = ['Id', 'Name', 'Address', 'Comment', 'CompletionStatus', 'Description', 'Puid'];
 const SEGMENT_KIDS = ['DeviceInstance', 'BusAccess', 'AdditionalGroupAddresses'];
@@ -199,7 +199,7 @@ function project(text, ctx) {
   return ctx.role === 'project' ? projectInfo(text, ctx, head) : installation(text, ctx, head);
 }
 
-function product(text, ctx = {}) {
+function productTree(text, ctx = {}) {
   if (schemaOfXml(text) !== 20) return unchanged(text);
   const head = ctx.options?.head === undefined ? ETS6_HEAD : ctx.options.head;
   const knx = child(parseXml(text, { normalizeAttrSpace: true }), 'KNX');
@@ -241,7 +241,31 @@ function product(text, ctx = {}) {
   if (hashComputed) report.notes.push({ code: 'productHashComputed', params: { count: hashComputed } });
   if (h2pComputed) report.notes.push({ code: 'hardware2ProgramHashComputed', params: { count: h2pComputed } });
   if (h2pSkipped) report.notes.push({ code: 'hardware2ProgramHashSkipped', params: { count: h2pSkipped } });
-  return { text: collapseBlankElements(writeXml(knx).replace(/(?<!\r)\n/g, '\r\n')), changed: true, report };
+  return { text: writeXml(knx, { crlf: true, collapse: true }), changed: true, report };
 }
 
-export const step20to21 = { id: 'step20to21', from: 20, to: 21, project, product };
+function productStream(text, ctx, opts = {}) {
+  const head = ctx.options?.head === undefined ? ETS6_HEAD : ctx.options.head;
+  let dropped = 0;
+  const handler = {
+    start(el, path) {
+      if (!path.length) { setRoot(el, 21, head); return undefined; }
+      if (el.name === 'Hardware' || el.name === 'Catalog' || el.name === 'Product') throw new StreamUnsupported(el.name);
+      if (el.name === 'ApplicationProgram' && el.attrs.MaxSecurityProxyIndividualAddressTableEntries !== undefined) { delete el.attrs.MaxSecurityProxyIndividualAddressTableEntries; dropped++; }
+      return undefined;
+    },
+    leaf(el, t) { return t.replace(/\r\n/g, '\n'); },
+  };
+  const out = streamRewrite(text, handler, { crlf: true, collapse: true, normalizeAttrSpace: true, ...opts });
+  const report = emptyReport();
+  if (dropped) report.dropped.push({ element: 'ApplicationProgram', attribute: 'MaxSecurityProxyIndividualAddressTableEntries', count: dropped });
+  return typeof out === 'string' ? { text: out, changed: true, report } : { chunks: out, changed: true, report };
+}
+
+function product(text, ctx = {}) {
+  if (schemaOfXml(text) !== 20) return unchanged(text);
+  try { return productStream(text, ctx); } catch (e) { if (!(e instanceof StreamUnsupported)) throw e; }
+  return productTree(text, ctx);
+}
+
+export const step20to21 = { id: 'step20to21', from: 20, to: 21, project, product, productTree, productStream };

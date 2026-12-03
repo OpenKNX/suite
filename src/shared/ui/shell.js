@@ -268,6 +268,7 @@ export function createShell(ctx) {
   }
 
   function renderTabs() {
+    ctx.syncConnectionSelect?.();
     const host = $('#shell-tabs');
     if (scrollerHost !== host) {
       scroller?.destroy();
@@ -351,10 +352,12 @@ export function createShell(ctx) {
     ctx.renderProps();
   }
 
-  const diagHash = () => {
-    const area = ctx.diagnostics?.state?.area;
-    return viewHash('diagnostics', diagKeyOf(area), area === 'device' ? ctx.diagnostics.deviceAddress?.() || undefined : undefined);
+  const diagParam = () => {
+    const d = ctx.diagnostics;
+    if (d?.routeParam) return d.routeParam() || undefined;
+    return d?.state?.area === 'device' ? d.deviceAddress?.() || undefined : undefined;
   };
+  const diagHash = () => viewHash('diagnostics', diagKeyOf((ctx.diagnostics?.activeView?.() ?? ctx.diagnostics)?.state?.area), diagParam());
   ctx.navigateArea = (view, key, param) => {
     if (view === 'settings') ctx.settingsShown = key;
     const h = viewHash(view, key, param);
@@ -369,8 +372,12 @@ export function createShell(ctx) {
     let host = $('#diagnostics');
     if (!host) { host = el('section', 'diag-host', { id: 'diagnostics' }); $('.shell-main').append(host); }
     host.hidden = false;
-    const same = !want || want === st.area;
-    if (!same) ctx.diagnostics.switchArea(want);
+    let same;
+    if (ctx.diagnostics.showRoute) same = !want || !ctx.diagnostics.showRoute(want, param);
+    else {
+      same = !want || want === st.area;
+      if (!same) ctx.diagnostics.switchArea(want);
+    }
     if (st.area === 'device' && param) ctx.diagnostics.setDeviceAddress?.(param);
     replaceHash(diagHash());
     if (wasShown && same) { renderDiagnosticsContext(); return; }
@@ -421,11 +428,11 @@ export function createShell(ctx) {
   function renderDiagnosticsContext() {
     if (ctx.view !== 'diagnostics') return;
     $('#toolbar-context').textContent = t('Diagnose');
-    showToolbarContext();
+    $('#toolbar-context').hidden = true;
+    const sep = document.querySelector('.shell-toolbar .tool-sep');
+    if (sep) sep.hidden = true;
     const path = $('#toolbar-path');
-    if (!path) return;
-    path.textContent = ctx.diagnostics.areaTitle?.() ?? '';
-    path.hidden = !path.textContent;
+    if (path) path.hidden = true;
   }
   ctx.renderDiagnosticsContext = renderDiagnosticsContext;
 

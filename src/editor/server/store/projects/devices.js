@@ -14,8 +14,7 @@ import { N_ } from '../../../../shared/core/i18n.js';
 import { applyIpConfig, isIPv4 } from '../../../../shared/core/ip-config.js';
 import { initialValues, restoreOverlay, VALUES_SCHEMA } from '../../../../shared/core/logic.js';
 import { activeComRefsKey, comRelevantKey, comRelevantRefs } from '../../../core/device-tables.js';
-import { hashValues } from './xml-read.js';
-import { instanceModelFor, onDropMemory } from './derive.js';
+import { instanceModelFor } from './derive.js';
 import { catalogItemRefs, hardware2ProgramMedia, hardwareFlagsOfProduct, hardwareProducts, manufacturerName, withItemApps } from '../../../../shared/core/meta.js';
 import { COMPLETION_DEFAULT } from '../../../../shared/core/project-info.js';
 import { etsCaps } from '../../../../shared/core/schema-caps.js';
@@ -29,7 +28,7 @@ import { checkAddress, checkComment, checkDeviceSegment, checkIndex, checkLineTa
 import { late } from './ctx.js';
 
 export function createDevices(ctx) {
-  const { localizedTemplate, productStamp, xmlDeviceState, fastAckAround, fastAckRelease, fastAckSlots, deviceModels, loadDeviceModel, xmlStageValues, xmlStageView, writeView, appSecure, applyAssignedIp, checkAppId, checkComKey, checkPid, checkProductCapabilities, checkProductSchema, checkpoint, currentPasswords, entrySchema, findSpaceOr404, getCatalogEntry, getProduct, ipCapable, listDpts, pidOfApp, productFile, rawExtras, readIndex, readProject, readProjectShared, readState, requireSchemaFeature, saveProject, backboneAfterDeviceSecurity, autoGroupKeys, gasAffected, proxyFacts, stateFile, tunnelPasswordOf, writePasswordOverrides, writeTunnelPassword } = late(ctx, 'localizedTemplate', 'productStamp', 'xmlDeviceState', 'fastAckAround', 'fastAckRelease', 'fastAckSlots', 'deviceModels', 'loadDeviceModel', 'xmlStageValues', 'xmlStageView', 'writeView', 'appSecure', 'applyAssignedIp', 'checkAppId', 'checkComKey', 'checkPid', 'checkProductCapabilities', 'checkProductSchema', 'checkpoint', 'currentPasswords', 'entrySchema', 'findSpaceOr404', 'getCatalogEntry', 'getProduct', 'ipCapable', 'listDpts', 'pidOfApp', 'productFile', 'rawExtras', 'readIndex', 'readProject', 'readProjectShared', 'readState', 'requireSchemaFeature', 'saveProject', 'backboneAfterDeviceSecurity', 'autoGroupKeys', 'gasAffected', 'proxyFacts', 'stateFile', 'tunnelPasswordOf', 'writePasswordOverrides', 'writeTunnelPassword');
+  const { activeFor, activeOf, activeRekey, storeActive, localizedTemplate, xmlDeviceState, fastAckAround, fastAckRelease, fastAckSlots, deviceModels, loadDeviceModel, xmlStageValues, xmlStageView, writeView, appSecure, applyAssignedIp, checkAppId, checkComKey, checkPid, checkProductCapabilities, checkProductSchema, checkpoint, currentPasswords, entrySchema, findSpaceOr404, getCatalogEntry, getProduct, ipCapable, listDpts, pidOfApp, productFile, rawExtras, readIndex, readProject, readProjectShared, readState, requireSchemaFeature, saveProject, backboneAfterDeviceSecurity, autoGroupKeys, gasAffected, proxyFacts, stateFile, tunnelPasswordOf, writePasswordOverrides, writeTunnelPassword } = late(ctx, 'activeFor', 'activeOf', 'activeRekey', 'storeActive', 'localizedTemplate', 'xmlDeviceState', 'fastAckAround', 'fastAckRelease', 'fastAckSlots', 'deviceModels', 'loadDeviceModel', 'xmlStageValues', 'xmlStageView', 'writeView', 'appSecure', 'applyAssignedIp', 'checkAppId', 'checkComKey', 'checkPid', 'checkProductCapabilities', 'checkProductSchema', 'checkpoint', 'currentPasswords', 'entrySchema', 'findSpaceOr404', 'getCatalogEntry', 'getProduct', 'ipCapable', 'listDpts', 'pidOfApp', 'productFile', 'rawExtras', 'readIndex', 'readProject', 'readProjectShared', 'readState', 'requireSchemaFeature', 'saveProject', 'backboneAfterDeviceSecurity', 'autoGroupKeys', 'gasAffected', 'proxyFacts', 'stateFile', 'tunnelPasswordOf', 'writePasswordOverrides', 'writeTunnelPassword');
 
   function findDevice(p, dev) {
     if (!isId(dev)) throw new StoreError(400, 'Ungültige Gerätekennung.');
@@ -594,10 +593,7 @@ export function createDevices(ctx) {
     fs.rmSync(f.replace(/\.json$/, '.bak.json'), { force: true });
   }
 
-  { const keys = new WeakRef(ctx.koTable.keys); onDropMemory((prj) => { const k = keys.deref(); if (k) for (const key of [...k.keys()]) if (key.startsWith(`${prj}/`)) k.delete(key); }); }
-
   function removeDevice(prj, dev) {
-    ctx.koTable.keys.delete(`${prj}/${dev}`);
     const p = readProject(prj);
     const d = findDevice(p, dev);
     const affected = gasAffected(prj, p, d);
@@ -614,9 +610,14 @@ export function createDevices(ctx) {
     return xmlDeviceState(prj, findDevice(p, dev));
   }
 
-  function activeComsChanged(prj, d, oldValues, newValues, lang) {
+  function settleActive(prj, d, oldValues, ko) {
+    if (!ko.model && !ko.rekey) return;
+    const saved = readState(prj, d)?.values ?? {};
+    if (ko.model) activeFor(prj, d, saved, ko.model, { init: ko.init });
+    else activeRekey(prj, d, oldValues ?? {}, saved);
+  }
+  function activeComsChanged(prj, d, oldValues, newValues, lang, { out = null } = {}) {
     const mem = ctx.koTable;
-    const cacheKey = `${prj}/${d.id}`;
     try {
       const tpl = d.pid && d.appId ? localizedTemplate(prj, d.pid, d.appId, lang) : null;
       let deps = null;
@@ -629,7 +630,12 @@ export function createDevices(ctx) {
       if (deps) {
         let touched = false;
         for (const k of new Set([...Object.keys(o), ...Object.keys(n)])) if (o[k] !== n[k] && comRelevantKey(deps, k)) { touched = true; break; }
-        if (!touched) { if (ctx.koStats) ctx.koStats.skipped += 1; return false; }
+        if (!touched) {
+          if (ctx.koStats) ctx.koStats.skipped += 1;
+          if (out) out.rekey = true;
+          else activeRekey(prj, d, oldValues ?? {}, newValues ?? {});
+          return false;
+        }
       }
       const modelOf = (values) => {
         if (!tpl || !deps || deps.known) return loadDeviceModel(prj, d, { values, lang });
@@ -638,20 +644,21 @@ export function createDevices(ctx) {
         return m;
       };
       const initOf = (m) => { let v = mem.init.get(m); if (!v) { v = initialValues(m); mem.init.set(m, v); } return v; };
+      let lastModel = null;
       const keyOf = (values) => {
         const m = modelOf(values);
+        lastModel = m;
         if (!m) return null;
         if (ctx.koStats) ctx.koStats.evaluated += 1;
         return crypto.createHash('sha1').update(activeComRefsKey(m, restoreOverlay(m, values, initOf(m)))).digest('hex');
       };
-      const stamp = productStamp(prj, d.pid);
-      const sigOf = (values) => (stamp ? `${d.appId}|${lang ?? ''}|${stamp}|${hashValues(values ?? {})}` : null);
-      const hit = mem.keys.get(cacheKey);
-      const oldSig = sigOf(oldValues);
-      const before = hit && oldSig && hit.sig === oldSig ? hit.key : keyOf(oldValues);
-      const newSig = sigOf(newValues);
+      const listed = activeOf(prj, d, oldValues ?? {});
+      const before = listed ? listed.refsKey : keyOf(oldValues);
       const after = keyOf(newValues);
-      if (after !== null && newSig) mem.keys.set(cacheKey, { sig: newSig, key: after });
+      if (after !== null && lastModel) {
+        if (out) Object.assign(out, { model: lastModel, init: initOf(lastModel) });
+        else { try { storeActive(prj, d, newValues ?? {}, lastModel, { init: initOf(lastModel), refsKey: after }); } catch { } }
+      }
       return before === null || after === null || before !== after;
     } catch (e) {
       if (!mem.warned) { mem.warned = true; console.warn(`KO table check failed, reloading the group objects with the parameters: ${e?.message ?? e}`); }
@@ -676,6 +683,7 @@ export function createDevices(ctx) {
     const at = nextAt(old?.savedAt, old?.changedAt);
     let loaded = d.loaded;
     const writes = changed || gone.length > 0;
+    const ko = {};
     if (writes) {
       const p = p0;
       const pd = d;
@@ -686,10 +694,11 @@ export function createDevices(ctx) {
         fastAckSlots(prj, p, deviceModels(prj, p), freed.map((ga) => ({ device: pd.id, ga })));
         autoGroupKeys(prj, p, freed);
       }
-      if (changed) { resetLoaded(pd, 'parameters'); if (pd.loaded?.groups && activeComsChanged(prj, pd, old?.values, state.values, old?.lang)) resetLoaded(pd, 'groups'); xmlStageValues(p, pd.id, { values: state.values ?? {}, changedAt: at }); }
+      if (changed) { resetLoaded(pd, 'parameters'); if (pd.loaded?.groups && activeComsChanged(prj, pd, old?.values, state.values, old?.lang, { out: ko })) resetLoaded(pd, 'groups'); xmlStageValues(p, pd.id, { values: state.values ?? {}, changedAt: at }); }
       xmlStageView(p, dev, view, { savedAt: at, strict: true });
       saveProject(p);
       loaded = pd.loaded;
+      if (changed) { try { settleActive(prj, pd, old?.values, ko); } catch { } }
     } else writeView(prj, dev, view, { savedAt: at });
     if ((changed || (view.lang ?? null) !== (old?.lang ?? null))) ctx.refreshFacts?.(prj, [dev]);
     const now1 = writes ? readProjectShared(prj).devices.find((x) => x.id === dev) : d;

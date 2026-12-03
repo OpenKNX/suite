@@ -108,6 +108,9 @@ export default {
 
   'Suche löschen': 'Clear search',
   'Letzte Suchbegriffe': 'Recent searches',
+  'Suchbegriff löschen': 'Delete search term',
+  'Suche: {text}': 'Search: {text}',
+  '{label}: {name}': '{label}: {name}',
 
   'Ziehen': 'Drag',
   'Verschieben': 'Move',

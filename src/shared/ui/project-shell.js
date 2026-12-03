@@ -108,7 +108,7 @@ export function createProjectShell(ctx) {
   Object.assign(sh, createProjectHistory(sh));
   sh.views = createProjectViews(sh);
 
-  const { projectShown, restoreProjectTabs, projectTabs, moveProjectTab, act, fullHash, openProjectFiles, openProjectDeviceAt, pageLinkFor, pickInput, unlockFor, focusPane, centerOf, renderWindow, syncTakeButton, catalogWhere, syncLayout, lowerDevOf, deviceAreas, tunnelOf, renderTunnelAssocs, routeProjects, addDevices, projectChannelFunctions, projectLinks, jumpServer, afterServerUndo, adoptLoaded, linkGuard, markedDeviceIds, projectTodos, todoUndoApi, projectPropsTabs, projectProps } = sh;
+  const { projectShown, restoreProjectTabs, projectTabs, moveProjectTab, act, fullHash, openProjectFiles, openProjectDeviceAt, pageLinkFor, pickInput, unlockFor, focusPane, centerOf, renderWindow, syncTakeButton, catalogWhere, syncLayout, lowerDevOf, deviceAreas, tunnelOf, renderTunnelAssocs, routeProjects, addDevices, projectChannelFunctions, projectLinks, jumpServer, afterServerUndo, adoptLoaded, linkGuard, markedDeviceIds, projectTodos, todoUndoApi, projectPropsTabs, extPropsView, projectProps } = sh;
 
   return {
     navKeyStep: () => { const k = !!P.keyNavHash && location.hash === P.keyNavHash; P.keyNavHash = null; return k; },
@@ -133,11 +133,14 @@ export function createProjectShell(ctx) {
     projectModel: (id) => P.data.get(id)?.project ?? null,
     onEditLock: (data) => sh.editSession?.handleEvent({ type: 'editLock', data }),
     onProjectClosed: (data) => sh.onProjectClosed?.(data),
+    onProjectUpgrade: (data) => sh.onProjectUpgrade?.(data),
     onProjectIdleLock: (data) => sh.onProjectIdleLock?.(data),
-    routeProjects, restoreProjectTabs, projectTabs, moveProjectTab, layoutProject: syncLayout, projectPropsTabs, projectTodos, todoUndo: todoUndoApi, projectProps, projectSettings: (d) => sh.projectSettings(d ?? P.data.get(P.active)), projectSettingsInfo: (d) => sh.projectSettingsInfo(d ?? P.data.get(P.active)), projectLinks, projectChannelFunctions, linkGuard,
+    routeProjects, restoreProjectTabs, projectTabs, moveProjectTab, layoutProject: syncLayout, projectPropsTabs, extPropsView, projectTodos, todoUndo: todoUndoApi, projectProps, projectSettings: (d) => sh.projectSettings(d ?? P.data.get(P.active)), projectSettingsInfo: (d) => sh.projectSettingsInfo(d ?? P.data.get(P.active)), projectLinks, projectChannelFunctions, linkGuard,
     projectCharset: (id) => P.data.get(id)?.project?.charset,
     monitorProjects: () => P.open.map((o) => ({ id: o.id, name: o.name })),
+    monitorProjectsLoaded: (id) => P.listLoaded === true && !(P.unrestored ?? []).includes(id),
     activeProjectId: () => P.active ?? null,
+    shownProjectId: () => (projectShown() ? P.active : null),
     unlockProjectFor: (id, info) => unlockFor(id, info),
     reloadProject: (id) => { P.data.delete(id); },
     deviceStateOf: (prj, dev) => ctx.tabs.find((x) => x.key === tabKey(prj, dev))?.state ?? null,
