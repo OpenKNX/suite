@@ -319,7 +319,7 @@ export function createProjectPropsTabs(sh) {
     const inst = pane?.extInstance?.() ?? null;
     return typeof inst?.props === 'function' ? inst : null;
   }
-  const projectPropsTabs = () => (extPropsView() ? null : attachmentPane() ? sh.advancedAttachmentTabs() : tunnelTarget() ? [TAB_SETTINGS(), TAB_COMMENT(), TAB_INFO()] : rootTabs() ?? withIp(projectPropsTabsBase()));
+  const projectPropsTabs = () => (sh.prepFront?.() ? [TAB_INFO()] : extPropsView() ? null : attachmentPane() ? sh.advancedAttachmentTabs() : tunnelTarget() ? [TAB_SETTINGS(), TAB_COMMENT(), TAB_INFO()] : rootTabs() ?? withIp(projectPropsTabsBase()));
   function projectPropsTabsBase() {
     if (RO) {
       const d = P.data.get(P.active);
@@ -512,15 +512,18 @@ export function createProjectPropsTabs(sh) {
 
   const assocProps = (d, tab) => (tab === 'info' || tab === 'comment' || centerOf(d) !== 'assocs' ? null : sh.assocComForm?.(d) ?? null);
 
+  function homeProjectInfo(p) {
+    if (!p) return emptyNote(t('Projekt wählen'));
+    const node = projectInfo(p, p.devices, { counts: p.locked ? null : countsOfRow(p), withCover: false });
+    if (p.locked && !p.archived) node.append(el('p', 'muted', { text: t('Das Projekt ist verschlüsselt – zum Anzeigen und Bearbeiten bitte öffnen.') }));
+    return node;
+  }
+
   function projectProps(tab) {
     if (tab === 'details') tab = 'info';
-    if (ctx.view === 'projects') {
-      const p = P.projects.find((x) => x.id === P.homeSel);
-      if (!p) return emptyNote(t('Projekt wählen'));
-      const node = projectInfo(p, p.devices, { counts: p.locked ? null : countsOfRow(p), withCover: false });
-      if (p.locked && !p.archived) node.append(el('p', 'muted', { text: t('Das Projekt ist verschlüsselt – zum Anzeigen und Bearbeiten bitte öffnen.') }));
-      return node;
-    }
+    const prep = sh.prepFront?.() ?? null;
+    if (prep) return homeProjectInfo(P.projects?.find((x) => x.id === prep));
+    if (ctx.view === 'projects') return homeProjectInfo(P.projects.find((x) => x.id === P.homeSel));
     const root = P.data.get(P.active);
     if (!root?.project) return emptyNote();
     const d = act(root);

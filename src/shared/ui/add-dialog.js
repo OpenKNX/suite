@@ -139,7 +139,7 @@ export function createAddDialog(host, initial = {}) {
       el('label', 'add-dialog-label is-name', { for: `add-${uid}-name-0`, text: t('Name') }),
       ...(props.usages ? [el('label', 'add-dialog-label is-usage', { for: `add-${uid}-usage-0`, text: t('Nutzung') })] : []),
       ...(props.medias ? [el('span', 'add-dialog-label', { text: t('Medientyp') })] : []),
-      el('span', 'add-dialog-label is-rows', { text: t('Reihen') }));
+      el('span', 'add-dialog-label is-rows', { 'aria-hidden': 'true' }));
     const lines = rows.map((r, i) => {
       const name = el('input', 'add-dialog-name', { id: `add-${uid}-name-${i}`, type: 'text', value: r.name, spellcheck: 'false', 'aria-label': t('Name'), ...NO_AUTOFILL });
       name.addEventListener('input', () => { r.name = name.value; });

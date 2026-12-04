@@ -53,7 +53,7 @@ function distinctAnswers(bc, ignored = () => new Set()) {
   };
 }
 
-function context({ link, timing = {}, signal = null, sleep, secure = null, ignoreIas = null, keep = [], quiet = null }) {
+function context({ link, timing = {}, signal = null, sleep, secure = null, ignoreIas = null, keep = [], quiet = null, beforeRestart = null }) {
   const T = { ...PROG_TIMING, repeats: 3, ...IA_TIMING, ...timing };
   if (timing.rfTimeoutMs === undefined && timing.timeoutMs !== undefined) T.rfTimeoutMs = timing.timeoutMs;
   if (timing.rfVerifyMs === undefined && timing.verifyTries !== undefined) T.rfVerifyMs = 0;
@@ -68,6 +68,7 @@ function context({ link, timing = {}, signal = null, sleep, secure = null, ignor
       return new Set(list.filter((x) => Number.isInteger(x) && !keep.includes(x)));
     }),
     secure,
+    beforeRestart: typeof beforeRestart === 'function' && !secure ? beforeRestart : null,
     session: (ia, { secure: hook = null } = {}) => createDeviceSession({ link, ia, own: link.ia, timing: T, maxApdu: 15, signal, sleep, queue, ...(hook ? { secure: hook } : {}) }),
     iaWrite: (ia) => (typeof quiet === 'function' ? quiet(() => bc.iaWrite(ia)) : bc.iaWrite(ia)),
     dispose() { bc.dispose(); queue.dispose(); },
@@ -118,6 +119,7 @@ async function finish(ctx, ia, { restart, onState, progModeOff = false, masterRe
         if (cur.on) await writeProgMode(session, access, false, cur);
       }
     }
+    if (ctx.beforeRestart) await ctx.beforeRestart(session, { ia, mask });
     if (restart && masterReset) {
       onState({ phase: 'restarting', ia });
       try {
@@ -245,9 +247,9 @@ async function searchCouplerSnp(ctx, { ia, occupied, onState, doa }) {
   const { silent } = await writeCouplerDoa(ctx, { sn: hit.serial, doa, onState, ia });
   return { ...hit, doaSilent: silent };
 }
-async function viaButton({ link, ia, signal, timing, sleep, onState = () => {}, restart = true, serialInProgMode = null, secure = null, rf = null, couplerSnp = null, serial: knownSerial = null, ignoreIas = null, quiet = null }, { unload }) {
+async function viaButton({ link, ia, signal, timing, sleep, onState = () => {}, restart = true, serialInProgMode = null, secure = null, rf = null, couplerSnp = null, serial: knownSerial = null, ignoreIas = null, quiet = null, beforeRestart = null }, { unload }) {
   checkIa(ia, { allowFactory: unload, own: link.ia });
-  const ctx = context({ link, timing, signal, sleep, secure, ignoreIas, quiet });
+  const ctx = context({ link, timing, signal, sleep, secure, ignoreIas, quiet, beforeRestart: unload ? null : beforeRestart });
   try {
     if (rf && typeof rf.open === 'function' && (!secure || !unload)) {
       if (unload) return await unloadRfButton(ctx, { ia, rf, onState });
@@ -478,12 +480,12 @@ async function serialRf(ctx, { sn: knownSn, ia, rf, onState, restart, button = f
   return { via: button ? 'progMode' : 'serial', serial: sn, ia, previousIa, written, mask, restarted, rf: { doa }, ...(linkLost && { linkLost: true }) };
 }
 
-async function viaSerial({ link, ia, serial, signal, timing, sleep, onState = () => {}, restart = true, secure = null, expectPrevious = null, rf = null, couplerDoa = null }, { unload }) {
+async function viaSerial({ link, ia, serial, signal, timing, sleep, onState = () => {}, restart = true, secure = null, expectPrevious = null, rf = null, couplerDoa = null, beforeRestart = null }, { unload }) {
   const sn = serialHex(serial);
   if (!sn) throw new IaProgramError('serialInvalid', { serial: String(serial) });
   if (!serialUsable(sn)) throw new IaProgramError('serialUnusable', { serial: sn });
   checkIa(ia, { allowFactory: unload, own: link.ia });
-  const ctx = context({ link, timing, signal, sleep, secure });
+  const ctx = context({ link, timing, signal, sleep, secure, beforeRestart: unload ? null : beforeRestart });
   try {
     if (rf && !unload && (!secure || expectPrevious === null)) {
       return await withRfCoupler(rf, () => serialRf(ctx, { sn, ia, rf, onState, restart }));
@@ -630,10 +632,10 @@ async function setProgModeAt(ctx, ia, on) {
   } finally { await s.close().catch(() => {}); }
 }
 
-export async function overwriteIa({ link, oldIa, ia, signal, timing, sleep, onState = () => {}, restart = true, ignoreIas = null, quiet = null }) {
+export async function overwriteIa({ link, oldIa, ia, signal, timing, sleep, onState = () => {}, restart = true, ignoreIas = null, quiet = null, beforeRestart = null }) {
   checkIa(ia, { own: link.ia });
   checkIa(oldIa, { own: link.ia });
-  const ctx = context({ link, timing, signal, sleep, ignoreIas, keep: [oldIa], quiet });
+  const ctx = context({ link, timing, signal, sleep, ignoreIas, keep: [oldIa], quiet, beforeRestart });
   let progModeOn = false;
   let at = oldIa;
   try {

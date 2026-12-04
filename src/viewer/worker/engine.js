@@ -10,7 +10,6 @@ import { dptLang } from '../../shared/core/dpt.js';
 import { KnxprojError } from '../../shared/core/knxproj-read.js';
 import { KnxprojFileError } from '../../shared/core/knxproj-container.js';
 import { openProjectSession, SessionError } from './project-session.js';
-import { changePreview } from '../../shared/core/upgrade.js';
 import { jobKey } from '../../shared/core/calc/inline.js';
 import { createBrowserCodec } from './knxproj-codec.js';
 import { createImportJobs } from '../../shared/core/import-jobs.js';
@@ -470,7 +469,9 @@ export function createEngine({ indexedDB = globalThis.indexedDB, crypto = global
     if (rest === 'upgrade-schema' || rest === 'upgrade-ets6') return readonly();
     if (rest === 'duplicate') return readonly();
     if (m === 'POST' && (x = /^catalog\/([^/]+)\/global$/.exec(rest))) return toGlobalRoute(session, decodeURIComponent(x[1]), t);
-    if (m === 'POST' && (x = /^devices\/([^/]+)\/(duplicate|application|application\/preview)$/.exec(rest))) return editRoute(req, session, decodeURIComponent(x[1]), x[2], t);
+    if (m === 'POST' && (x = /^devices\/([^/]+)\/(duplicate|application)$/.exec(rest))) return editRoute(req, session, decodeURIComponent(x[1]), x[2], t);
+    if (m === 'POST' && (x = /^devices\/([^/]+)\/application\/check$/.exec(rest))) return editRoute(req, session, decodeURIComponent(x[1]), 'application/check', t);
+    if (/^devices\/[^/]+\/application\/(check\/)?jobs(\/|$)/.test(rest)) return status(405);
     if ((x = /^todos(?:\/([^/]+))?$/.exec(rest))) return todoRoute(req, session, x[1] === undefined ? null : decodeURIComponent(x[1]), m, t);
     if (/^share\/jobs(\/|$)/.test(rest)) return shareJobRoute(req, session, rest, m, t);
     if (rest === 'share') {
@@ -614,6 +615,7 @@ export function createEngine({ indexedDB = globalThis.indexedDB, crypto = global
       let body;
       try { body = await req.json(); } catch { return json({ error: t('Ungültiges JSON.') }, 400); }
       body = body && typeof body === 'object' ? body : {};
+      if (kind === 'application') return await ticketRoute(req, session, dev, body);
       let external = null;
       if (body.global === true) {
         const entry = (await loadIndex()).find((e) => e.id === body.pid);
@@ -636,15 +638,30 @@ export function createEngine({ indexedDB = globalThis.indexedDB, crypto = global
         missing.set(k, job);
         return undefined;
       };
-      const planned = session.planChange(dev, body, { ...opts, calc: exec });
-      if (missing.size && round < CALC_ROUNDS) return json({ calcJobs: [...missing].map(([key, job]) => ({ key, job })), calcScript: planned.newModel?.script ?? '' });
-      if (kind === 'application/preview') return json(changePreview(planned));
-      const r = session.changeApplication(dev, body, { ...opts, planned });
-      return json({ device: r.d, mapped: r.mapped.length, dropped: r.dropped, warnings: r.warnings, coms: r.coms, comSettings: r.comSettings, unlinked: r.unlinked, compat: r.compat, migrate: r.migrate });
+      if (kind === 'application/check') {
+        const r = session.checkApplication(dev, body, { ...opts, calc: exec, more: () => missing.size > 0 && round < CALC_ROUNDS });
+        if (r.more) return json({ calcJobs: [...missing].map(([key, job]) => ({ key, job })), calcScript: r.plan.newModel?.script ?? '' });
+        return json(r);
+      }
     } catch (e) {
-      if (e instanceof SessionError) return json({ error: t(e.text, e.params ?? undefined) }, e.status);
+      if (e instanceof SessionError) return json({ error: t(e.text, e.params ?? undefined), ...e.extra }, e.status);
       throw e;
     }
+  }
+
+  async function ticketRoute(req, session, dev, body) {
+    const info = session.ticketInfo(body.ticket, dev);
+    let external = null;
+    if (info?.global) {
+      const entry = (await loadIndex()).find((e) => e.id === info.to.pid);
+      const f = entry ? await findApp(info.to.pid, info.to.appId) : null;
+      const tpl = f ? templateOf(f) : null;
+      if (tpl) external = { entry, app: tpl, zip: f.p.zip, buffer: f.p.buf };
+    }
+    const known = await catalogVersions(session, session.project.devices.find((d) => d.id === dev));
+    const lang = new URL(req.url).searchParams.get('lang') || undefined;
+    const r = session.changeWithTicket(dev, { ticket: body.ticket, variant: body.variant }, { external, known, lang });
+    return json({ device: r.d, mapped: r.mapped.length, dropped: r.dropped, warnings: r.warnings, coms: r.coms, comSettings: r.comSettings, unlinked: r.unlinked, compat: r.compat, migrate: r.migrate });
   }
 
   async function undoRoute(req, session, dev, m, t, readonly, readVariant) {

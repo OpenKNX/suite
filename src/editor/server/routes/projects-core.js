@@ -1,5 +1,5 @@
 import express from 'express';
-import { handle, sendError, sendConditionalJson, CONTENT_HEADERS, NO_CACHE } from './kit.js';
+import { handle, sendError, sendConditionalJson, pageOf, CONTENT_HEADERS, NO_CACHE } from './kit.js';
 import { StoreError } from '../store/projects.js';
 import { COVER_MAX, COVER_UPLOAD_EXTS } from '../../../shared/core/image-type.js';
 import { jobOut, jobRoutes } from './jobs.js';
@@ -52,6 +52,7 @@ export function coreRoutes({ app, json, P, projects, upload, lastValues, startOu
       job.prj = prj;
       preparing.set(prj, job);
       job.settled.finally(() => { if (preparing.get(prj) === job) preparing.delete(prj); });
+      app.locals.events?.send('projectPrepare', { prj, job: job.id, from: pageOf(req) });
       res.status(202).set('Cache-Control', 'no-store').json(prepareOut(req, job));
     }));
     jobRoutes(app, { path: `${P}/:prj/prepare/jobs`, jobs: prepareJobs });

@@ -121,6 +121,8 @@ export const INLINE_GLOBALS = [
   'isFinite', 'isNaN', 'parseFloat', 'parseInt', 'decodeURI', 'decodeURIComponent', 'encodeURI', 'encodeURIComponent', 'escape', 'unescape', 'Infinity', 'NaN', 'undefined',
 ];
 
+export const INLINE_LOG_NAMES = ['info', 'warn', 'warning', 'error', 'debug', 'trace', 'log', 'print'];
+
 export const MAX_OUTPUT_LENGTH = 200000;
 
 export const INLINE_RUNNER_SOURCE = `(function (G) {
@@ -129,6 +131,7 @@ export const INLINE_RUNNER_SOURCE = `(function (G) {
   var create = O.create, freeze = O.freeze, getProto = O.getPrototypeOf, setProto = O.setPrototypeOf, gopd = O.getOwnPropertyDescriptor, defProp = O.defineProperty, apply = R.apply, ownKeys = R.ownKeys,
       del = R.deleteProperty, hasOwn = O.prototype.hasOwnProperty, sSlice = G.String.prototype.slice, SetC = G.Set, setHas = G.Set.prototype.has, setAdd = G.Set.prototype.add;
   var NAMES = ${JSON.stringify(INLINE_GLOBALS)};
+  var LOGS = ${JSON.stringify(INLINE_LOG_NAMES)};
   var relax = ${JSCRIPT_RELAX_SOURCE};
   var SNAP = create(null);
   for (var n = 0; n < NAMES.length; n++) if (apply(hasOwn, G, [NAMES[n]])) SNAP[NAMES[n]] = G[NAMES[n]];
@@ -207,6 +210,9 @@ export const INLINE_RUNNER_SOURCE = `(function (G) {
       try { F(src); } catch (e0) { var rx = relax(code); if (rx === code) throw e0; F(rx); src = rx; }
       var fn = F('$okxScope', 'with ($okxScope) {\\n' + src + '\\n}');
       var t = create(null);
+      var noop = function () {}, lg = create(null);
+      for (var li = 0; li < LOGS.length; li++) { lg[LOGS[li]] = noop; t[LOGS[li]] = noop; }
+      t.Log = lg;
       for (var i = 0; i < names.length; i++) t[names[i]] = vals[i];
       var hd = create(null);
       hd.has = function (o, k) { return typeof k === 'string'; };

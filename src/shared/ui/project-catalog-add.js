@@ -66,6 +66,7 @@ export function createProjectCatalogAdd(sh) {
     if (!usableProjects().some((o) => o.id === id)) return null;
     try {
       const d = P.data.get(id)?.project ? P.data.get(id) : await sh.ensureProject(id);
+      sh.releasePrepare?.(id);
       return await openAddDialog(d, { fromTab: true });
     } catch (e) { if (!e?.editCancelled) ctx.setStatus?.(e.message, e); return null; }
   }

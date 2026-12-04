@@ -8,7 +8,8 @@ import { fmt } from '../core/logic.js';
 import { diffWritten, entriesTouching } from '../core/written-diff.js';
 import { createSplitter } from './splitter.js';
 import { isOkxmemName, OKXMEM_ACCEPT } from '../core/memory-export.js';
-import { sortState, sortHeader, sortList } from './column-table.js';
+import { createColumnTable, columnState, sortList } from './column-table.js';
+import { viewStorage } from '../platform/view-storage.js';
 import { t, tn, locale, decSep } from './i18n.js';
 import { N_ } from '../core/i18n.js';
 import { reconstructCheck, reconstructCheckDetails } from '../core/reconstruct-check.js';
@@ -142,10 +143,29 @@ function loadWritten(state, written, rerender) {
 }
 
 const splitters = new WeakMap();
+const memTables = new WeakMap();
+const COLS_KEY = 'openknx.cols.memory';
+const hostIds = new WeakMap();
+const hostId = (host) => { if (!hostIds.has(host)) hostIds.set(host, Math.random().toString(36).slice(2, 8)); return hostIds.get(host); };
+const OLD_SORT_KEY = 'openknx.sort.memory';
+export function adoptMemorySort() {
+  try {
+    const store = viewStorage();
+    if (store.getItem(COLS_KEY)) return;
+    const old = JSON.parse(store.getItem(OLD_SORT_KEY) || 'null');
+    if (old && typeof old.key === 'string' && (old.dir === 1 || old.dir === -1)) store.setItem(COLS_KEY, JSON.stringify({ sort: { key: old.key, dir: old.dir } }));
+  } catch { }
+}
 export function releaseMemory(host) {
   splitters.get(host)?.destroy();
   splitters.delete(host);
+  memTables.get(host)?.destroy();
+  memTables.delete(host);
 }
+const MEM_COLUMNS = [
+  { key: 'addr', title: N_('Adresse'), cls: 'mono' }, { key: 'bits', title: N_('Bits'), cls: 'num' }, { key: 'name', title: N_('Name'), cls: 'mono' },
+  { key: 'text', title: N_('Text'), cls: 'name' }, { key: 'value', title: N_('Wert') }, { key: 'hex', title: N_('Hex'), cls: 'mono' }, { key: 'status', title: N_('Status'), cls: 'status' },
+];
 
 export function renderMemory(host, model, values, state, rerender, opts = {}) {
   const { charset: cs, actions = null, check = null } = opts;
@@ -268,34 +288,28 @@ ${diff.changed.get(n) === null ? t('Kein bekannter Stand') : `${t('Zuletzt gesch
     };
     rows = rows.filter((e) => q.match((k) => memValue(e, k)));
   }
-  const ss = sortState('openknx.sort.memory');
+  adoptMemorySort();
+  const columns = MEM_COLUMNS.map((c) => ({ ...c, title: t(c.title) }));
+  const ss = columnState(COLS_KEY, columns);
   rows = sortList(rows, ss.sort, (e, k) => ({ addr: e.bit, bits: e.size, name: e.name, text: textOf(e).trim(), value: displayRaw(e), hex: e.hex, status: status(e)[1] })[k]);
 
-  const table = el('table', 'data-table mem-table');
-  const heads = [['addr', t('Adresse')], ['bits', t('Bits')], ['name', t('Name')], ['text', t('Text')], ['value', t('Wert')], ['hex', t('Hex')], ['status', t('Status')]].map(([k, h]) => {
-    const th = el('th', k === 'bits' ? 'num' : '', { text: h });
-    sortHeader(th, k, ss, rerender);
-    return th;
-  });
-  table.append(el('thead', '', {}, el('tr', '', {}, ...heads)));
   const selIdx = state.sel ? rows.findIndex((e) => e.pid === state.sel) : -1;
   const start = selIdx >= ROW_LIMIT ? Math.min(selIdx - Math.floor(ROW_LIMIT / 2), rows.length - ROW_LIMIT) : 0;
-  const tb = el('tbody', '', { 'data-tooltip-at': 'mouse' });
-  for (const e of rows.slice(start, start + ROW_LIMIT)) {
-    const [cls, txt] = status(e);
-    const tr = el('tr', `mem-entry is-${cls}` + (changedEntries?.has(e.pid) ? ' is-changed' : '') + (e.pid === state.sel ? ' selected' : ''), { 'data-pid': e.pid },
-      el('td', 'mono', { text: addr(e.bit) }),
-      el('td', 'num', { text: e.size }),
-      el('td', 'mono', { text: singleLine(e.name) }),
-      el('td', 'name', { text: singleLine(textOf(e)) }),
-      el('td', '', { text: displayRaw(e) }),
-      el('td', 'mono', { text: e.hex }),
-      el('td', 'status', { text: txt, title: statusTitle(e, cls, info, model) }));
-    tr.addEventListener('click', () => { state.sel = state.sel === e.pid ? null : e.pid; state.byte = null; state.scrollToSel = true; rerender(); });
-    tb.append(tr);
-  }
-  table.append(tb);
-  const list = el('div', 'mem-list', {}, table);
+  const list = el('div', 'mem-list', { 'data-mem-scope': hostId(host) });
+  const table = createColumnTable(list, {
+    storeKey: COLS_KEY, scope: `[data-mem-scope="${hostId(host)}"]`, cls: 'data-table mem-table', columns, fitCells: true, presorted: true, value: () => '',
+    items: rows.slice(start, start + ROW_LIMIT), onChange: rerender,
+    row: (e) => {
+      const [cls, txt] = status(e);
+      const tr = el('tr', `mem-entry is-${cls}` + (changedEntries?.has(e.pid) ? ' is-changed' : '') + (e.pid === state.sel ? ' selected' : ''), { 'data-pid': e.pid });
+      tr.addEventListener('click', () => { state.sel = state.sel === e.pid ? null : e.pid; state.byte = null; state.scrollToSel = true; rerender(); });
+      return { tr, cells: {
+        addr: addr(e.bit), bits: String(e.size),
+        name: singleLine(e.name), text: singleLine(textOf(e)), value: String(displayRaw(e) ?? ''), hex: e.hex,
+        status: txt,
+      }, titles: { status: statusTitle(e, cls, info, model) } };
+    },
+  });
   if (start > 0) list.prepend(el('p', 'mem-more', { text: `… ${t('{n} vorherige – Suche oder Byte-Auswahl verwenden.', { n: num(start) })}` }));
   if (rows.length > start + ROW_LIMIT) list.append(el('p', 'mem-more', { text: `… ${t('{n} weitere – Suche oder Byte-Auswahl verwenden.', { n: num(rows.length - start - ROW_LIMIT) })}` }));
   if (!rows.length) list.append(el('p', 'empty', { text: t('Keine Parameter für diese Auswahl.') }));
@@ -306,7 +320,10 @@ ${diff.changed.get(n) === null ? t('Kein bekannter Stand') : `${t('Zuletzt gesch
   }
 
   art.append(el('div', 'mem-body', {}, dump, list));
-  releaseMemory(host);
+  splitters.get(host)?.destroy();
+  splitters.delete(host);
+  memTables.get(host)?.destroy();
+  memTables.set(host, table);
   splitters.set(host,createSplitter(dump, { key: 'memdump', edge: 'right', min: 160, max: () => art.clientWidth - 200 }));
   host.replaceChildren(art);
 

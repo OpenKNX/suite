@@ -7,6 +7,7 @@ import { chipOf, chipRows, chipMismatchText, chipReadChoice } from './chip-info-
 import { MANUAL_ADD_ICON, MANUAL_REMOVE_ICON, updateFor, updateRow, updateTitle, UPDATE_ICON, mergeFound, enrichPorts, foundLabel, foundOwnName, firmwareOfProject, nodeTitle, noNameText, foundFields, sourcesText, driveRows, portRows, usbRows, USB_ICON, NET_ICON, PROJECT_ICON, serialErrorText, serialKey, deviceKey, deviceLabel, chipName, mergeAddress } from './devices-found.js';
 import { normalizeKnxSerial, reportedName, displayName } from '../core/identity.mjs';
 import { DEVICE_ICON } from '../../shared/ui/device-icon.js';
+import { spaceType } from '../../shared/core/space-types.js';
 
 export { deviceKey, deviceLabel };
 export const GROUP_AUTO = 'group:auto';
@@ -87,7 +88,16 @@ function iconsOf(found) {
   return { icon: found.mdns ? NET_ICON : (found.port || found.usb || found.drive) ? USB_ICON : PROJECT_ICON, badges: [] };
 }
 
-const locationLines = (project) => (Array.isArray(project?.locations) ? project.locations : []).filter(Boolean).map((path) => t('Ort im Gebäude: {path}', { path }));
+const placesOf = (project) => (Array.isArray(project?.locations) ? project.locations : [])
+  .map((levels) => (Array.isArray(levels) ? levels : []).filter((l) => l?.name).map((l) => { const type = spaceType(l.type); return [type ? t(type.label) : null, l.name]; }))
+  .filter((levels) => levels.length);
+const locationLines = (project) => placesOf(project).flatMap((levels, i) => [...(i ? [''] : []), ...levels.map(([kind, name]) => (kind ? `${kind}: ${name}` : name))]);
+const locationRows = (project) => placesOf(project).flatMap((levels, i) => [...(i ? [['', '']] : []), ...levels.map(([kind, name]) => [kind ?? t('Ort'), name])]);
+const tipOf = (head, rows, project, notes = []) => ({
+  title: head,
+  rows: [...rows.filter(([, v]) => v), ...(project ? [[t('Projekt'), project.projectName ?? ''], [t('Name in der ETS'), project.name && project.name !== head ? project.name : '']].filter(([, v]) => v) : []), ...locationRows(project)],
+  ...(notes.filter(Boolean).length ? { note: notes.filter(Boolean).join('\n') } : {}),
+});
 
 const titleOf = (found) => {
   const lines = [foundLabel(found) || noNameText(), t('Erkannt über: {sources}', { sources: sourcesText(found) })];
@@ -97,6 +107,8 @@ const titleOf = (found) => {
   lines.push(...locationLines(found.project));
   return lines.join('\n');
 };
+const liveRows = (found) => [[t('IP-Adresse'), found.mdns?.addresses?.join(', ') ?? ''], [t('Anschluss'), found.port?.path ?? '']];
+const foundTip = (found) => tipOf(foundLabel(found) || noNameText(), [[t('Erkannt über'), sourcesText(found)], ...liveRows(found)], found.project);
 
 export function uniqueLabels(found) {
   const out = new Map(found.map((f) => [f, foundLabel(f)]));
@@ -177,11 +189,11 @@ export function buildTree(state, tab = null) {
   ];
   const withUpdate = (node, { firmware, version }) => {
     const update = updateFor(state.catalogModel ?? null, firmware, version);
-    return update ? { ...node, update, badges: [...(node.badges ?? []), UPDATE_ICON], title: `${node.title}\n${updateTitle(update)}` } : node;
+    return update ? { ...node, update, badges: [...(node.badges ?? []), UPDATE_ICON], title: `${node.title}\n${updateTitle(update)}`, tip: { ...node.tip, note: [node.tip.note, updateTitle(update)].filter(Boolean).join('\n') } } : node;
   };
   const foundNode = (e) => {
     const f = e.found;
-    return withUpdate({ key: f.key, kind: 'device', label: e.label, standardName: e.standard, ...iconsOf(f), found: f, chip: chipOf(state, { serials: [f.serial], path: f.port?.path, usbId: f.usb?.id ?? null }), ...(f.mdns ? { device: f.mdns } : {}), title: titleOf(f), kids: [], origins: originsOf(f, null) }, foundFields(f));
+    return withUpdate({ key: f.key, kind: 'device', label: e.label, standardName: e.standard, ...iconsOf(f), found: f, chip: chipOf(state, { serials: [f.serial], path: f.port?.path, usbId: f.usb?.id ?? null }), ...(f.mdns ? { device: f.mdns } : {}), title: titleOf(f), tip: foundTip(f), kids: [], origins: originsOf(f, null) }, foundFields(f));
   };
   const managedNode = (e) => {
     const m = e.managed;
@@ -191,6 +203,7 @@ export function buildTree(state, tab = null) {
     return withUpdate({
       key: managedKey(m.id), kind: 'device', label: e.label, standardName: e.standard, icon: DEVICE_ICON, managed: m, live, chip: chipOf(state, { serials: [m.serial, live?.serial], path: live?.port?.path, usbId: live?.usb?.id ?? null, managedChip: m.chipInfo }), badges: [], kids: [], origins: originsOf(live, m),
       title: `${nodeTitle(e)}\n${originText(m.origin)}${reachable}${e.conflict ? `\n${e.conflict.text}` : ''}${locationLines(live?.project).map((l) => `\n${l}`).join('')}`,
+      tip: tipOf(nodeTitle(e), [[t('Herkunft'), originText(m.origin)], ...(isReal(live) ? [[t('Gerade erreichbar über'), sourcesText({ ...live, sources: live.sources.filter((s) => s !== 'project') })]] : []), ...(live ? liveRows(live) : [])], live?.project, [e.conflict?.text]),
     }, { firmware: now?.firmware ?? m.firmware, version: now?.version ?? m.version });
   };
   const status = state.status;
@@ -383,6 +396,7 @@ export const DEVICE_SEARCH_FIELDS = [
   { key: 'ip', kind: 'text' },
   { key: 'serial', kind: 'text' },
   { key: 'port', kind: 'text' },
+  { key: 'place', kind: 'text' },
 ];
 export const DEVICE_SEARCH_OPTIONS = { named: false };
 
@@ -400,6 +414,7 @@ export function searchValues(node, state = {}) {
     ip: ips,
     serial: [m?.serial, now?.serial, live?.project?.serial].filter(Boolean),
     port: path ?? '',
+    place: placesOf(live?.project).flatMap((levels) => levels.map(([, name]) => name)),
   };
 }
 
@@ -460,7 +475,7 @@ export function propsSections(node, formatTime = (v) => new Date(v).toISOString(
     ...(node.chip ? {} : { empty: t('Noch nicht gelesen – „Gerätedaten lesen …“') }),
   };
   if (live?.project) sections.push({ id: 'project', tab: 'general', title: t('Projekt'), rows: [[t('Projekt'), live.project.projectName ?? null], [t('Name in der ETS'), live.project.name ?? null],
-    ...(live.project.locations?.length ? [[t('Ort im Gebäude'), live.project.locations.join('\n')]] : [])] });
+    ...(locationLines(live.project).length ? [[t('Ort im Gebäude'), locationLines(live.project).join('\n')]] : [])] });
   const used = PROPS_USED();
   if (!m) used.delete(t('Name'));
   const rest = old.filter(([k]) => !used.has(k) && k !== up?.[0]);

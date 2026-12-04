@@ -14,6 +14,7 @@ export function createMonitor({ discovery, connections, pauseMs = BACKGROUND_PAU
   let cloudOf = () => [];
   let serialsOf = () => null;
   let jobsOf = () => [];
+  let monitorCloud = () => null;
   const seenAt = new Map();
   const keyOfTunnel = (d) => (d?.control ? `tunnel:${d.control.ip}:${d.control.port}` : null);
   const noteSeen = (r) => { for (const d of r?.devices ?? []) { const k = keyOfTunnel(d); if (k && !d.unreachable) seenAt.set(k, { serial: foundSerial(d), at: now(), device: d }); } };
@@ -34,11 +35,11 @@ export function createMonitor({ discovery, connections, pauseMs = BACKGROUND_PAU
   let boundKeys = () => [];
   let monitorList = () => [];
   const instances = () => {
-    const out = new Map([['group', 'group'], ['busmon', 'busmon']]);
+    const out = new Map([['group', { mode: 'group' }], ['busmon', { mode: 'busmon' }]]);
     let more = [];
     try { more = monitorList() ?? []; } catch { more = []; }
-    for (const x of more) if (x && validId(x.id) && (x.mode === 'group' || x.mode === 'busmon') && !out.has(x.id)) out.set(x.id, x.mode);
-    return [...out].map(([id, mode]) => ({ id, mode }));
+    for (const x of more) if (x && validId(x.id) && (x.mode === 'group' || x.mode === 'busmon') && (!out.has(x.id) || x.project !== undefined)) out.set(x.id, { mode: out.get(x.id)?.mode ?? x.mode, project: x.project, tool: x.tool === true });
+    return [...out].map(([id, x]) => ({ id, ...x }));
   };
   const modeOf = (id) => instances().find((x) => x.id === id)?.mode ?? (id === 'busmon' ? 'busmon' : 'group');
   const seen = new Set();
@@ -173,14 +174,14 @@ export function createMonitor({ discovery, connections, pauseMs = BACKGROUND_PAU
       const fx = (() => { try { return result ? fixedKey(result) ?? null : null; } catch { return null; } })();
       return stable(id, automaticFor(mode, result, id), fx);
     };
-    const of = (id, mode) => {
+    const ofLocal = (id, mode) => {
       const k = own[id];
       if (!k) { const a = autoOf(id, mode); return { chosen: null, active: a.key, auto: false, ...(a.held && { unreachable: true }) }; }
       const h = k === chosen ? g : (seen.has(k) || bound.has(k) || connectionAvailable(result, k)) ? hold(k) : 'gone';
       return h === 'ok' ? { chosen: k, active: k, auto: false } : h === 'held' ? { chosen: k, active: k, auto: false, unreachable: true }
         : { chosen: k, active: autoOf(id, mode).key, auto: true };
     };
-    const cloudPicker = (prj, list, fx) => {
+    const cloudPicker = (prj, list, fx, { avoid: skip = avoid, exclude = [], shared = false } = {}) => {
       let serials = null;
       try { serials = serialsOf(prj); } catch { serials = null; }
       let jobs = [];
@@ -192,23 +193,50 @@ export function createMonitor({ discovery, connections, pauseMs = BACKGROUND_PAU
       const here = (key) => (result?.devices ?? []).some((d) => !d.unreachable && keyOfTunnel(d) === key);
       const present = own.filter(([k, e]) => fresh(e) && here(k)).map(([, e]) => e.device);
       const lost = own.filter(([k, e]) => fresh(e) && !here(k)).map(([, e]) => e.device);
-      const fixedOk = !!fx && !avoid.includes(fx) && fresh(seenAt.get(fx));
+      const fixedUse = !!fx && !exclude.includes(fx) && fresh(seenAt.get(fx));
+      const fixedOk = fixedUse && !skip.includes(fx);
       const fixedHere = fixedOk && connectionAvailable(result, fx);
       const taken = routingInterfaces(result).map((i) => `routing:${i.name}`);
-      return (target = null) => (fixedHere ? fx : null) ?? pickOwn(present, result?.interfaces, { target, avoid }) ?? (fixedOk ? fx : null) ?? pickOwn(lost, result?.interfaces, { target, avoid, exclude: taken }) ?? pickCloud(list, target);
+      return (target = null) => (fixedHere ? fx : null) ?? pickOwn(present, result?.interfaces, { target, avoid: skip, exclude }) ?? ((shared ? fixedUse : fixedOk) ? fx : null) ?? pickOwn(lost, result?.interfaces, { target, avoid: skip, exclude: [...taken, ...exclude] }) ?? pickCloud(list, target);
+    };
+    const infos = new Map();
+    const cloudInfo = (prj) => {
+      if (infos.has(prj)) return infos.get(prj);
+      let cl = null;
+      try { cl = cloudOf(prj); } catch { cl = null; }
+      const info = { list: Array.isArray(cl) ? cl : null, fx: () => { try { return result ? fixedKey(result, prj) ?? null : null; } catch { return null; } } };
+      infos.set(prj, info);
+      return info;
+    };
+    const fixedChoice = (k, cl) => ({ chosen: k, active: k, auto: false, ...(hold(k) !== 'ok' && { unreachable: true }), cloud: cl });
+    const of = ({ id, mode, project, tool }) => {
+      const prj = project === undefined ? askProject : project;
+      if (typeof prj !== 'string' || !prj) return ofLocal(id, mode);
+      const { list: cl, fx } = cloudInfo(prj);
+      const c = monitorCloud(id);
+      if (c?.project === prj) return { chosen: c.key, active: c.key, auto: false, ...(!cl?.some((x) => x.key === c.key) && { unreachable: true }), ...(cl?.length && { cloud: cl }) };
+      if (!cl) return tool ? Object.defineProperty({ ...ofLocal(id, mode) }, 'pick', { value: () => CLOUD_UNKNOWN }) : ofLocal(id, mode);
+      if (!cl.length) return ofLocal(id, mode);
+      const k = own[id];
+      if (k) return fixedChoice(k, cl);
+      let skip = [];
+      try { skip = result ? [...new Set(avoidKeys(result, id, mode) ?? [])] : []; } catch { skip = []; }
+      const exclude = mode === 'busmon' ? (result?.devices ?? []).map(keyOfTunnel).filter((x) => x && isRouterTunnel(result, x)) : [];
+      const pick = cloudPicker(prj, cl, fx(), { avoid: skip, exclude, shared: true });
+      const active = pick();
+      return Object.defineProperty({ chosen: null, active, auto: false, ...(!active.startsWith('cloud:') && !connectionAvailable(result, active) && { unreachable: true }), cloud: cl }, 'pick', { value: pick });
     };
     const ofProject = (prj) => {
       const k = projOwn[prj] ?? null;
-      let list = [];
-      try { list = cloudOf(prj); } catch { list = null; }
-      const unknown = !Array.isArray(list);
+      const { list, fx: fixedOf } = cloudInfo(prj);
+      const unknown = !list;
       const cloud = !unknown && list.length ? { cloud: list } : {};
       if (k?.startsWith('cloud:')) return { chosen: k, active: k, auto: false, ...(!list?.some((c) => c.key === k) && { unreachable: true }), ...cloud };
+      if (k && list?.length) return fixedChoice(k, list);
       const h = k ? hold(k) : 'gone';
       if (h === 'ok') return { chosen: k, active: k, auto: false, ...cloud };
       if (h === 'held') return { chosen: k, active: k, auto: false, unreachable: true, ...cloud };
-      let fx = null;
-      try { fx = result ? fixedKey(result, prj) ?? null : null; } catch { fx = null; }
+      const fx = fixedOf();
       if (unknown || list.length) {
         const pick = unknown ? () => CLOUD_UNKNOWN : cloudPicker(prj, list, fx);
         const active = unknown ? null : pick();
@@ -221,16 +249,17 @@ export function createMonitor({ discovery, connections, pauseMs = BACKGROUND_PAU
     const prjList = [...new Set([...Object.keys(projOwn), ...(typeof askProject === 'string' && askProject ? [askProject] : [])])];
     let multicast = null;
     try { multicast = multicastOf() || null; } catch { multicast = null; }
-    return { result, revision, running, error, ...global, ...(avoid.length && { avoid }), ...(multicast && { multicast }), chosen, monitors: Object.fromEntries(list.map((x) => [x.id, of(x.id, x.mode)])), ...(prjList.length && { projects: Object.fromEntries(prjList.map((p) => [p, ofProject(p)])) }) };
+    return { result, revision, running, error, ...global, ...(avoid.length && { avoid }), ...(multicast && { multicast }), chosen, monitors: Object.fromEntries(list.map((x) => [x.id, of(x)])), ...(prjList.length && { projects: Object.fromEntries(prjList.map((p) => [p, cloudInfo(p).list ? ofProject(p) : Object.defineProperty(ofProject(p), 'cloudUnknown', { value: true })])) }) };
   };
   const setAvoid = (fn) => { avoidKeys = typeof fn === 'function' ? fn : () => []; };
   const setFixed = (fn) => { fixedKey = typeof fn === 'function' ? fn : () => null; };
   const setCloud = (fn, serials = null, jobs = null) => { cloudOf = typeof fn === 'function' ? fn : () => []; serialsOf = typeof serials === 'function' ? serials : () => null; jobsOf = typeof jobs === 'function' ? jobs : () => []; };
+  const setMonitorCloud = (fn) => { monitorCloud = typeof fn === 'function' ? fn : () => null; };
   const setMulticast = (fn) => { multicastOf = typeof fn === 'function' ? fn : () => null; };
   const setBound = (fn) => { boundKeys = typeof fn === 'function' ? fn : () => []; };
   const forgetProject = (prj) => { lastAuto.delete(`prj:${prj}`); };
   const setProjectChoices = (fn) => { projectChoices = typeof fn === 'function' ? fn : () => ({}); };
   const setMonitors = (fn) => { monitorList = typeof fn === 'function' ? fn : () => []; };
 
-  return { start, stop, run, state, automaticKey, effectiveKey, setBound, setAvoid, setFixed, setCloud, setMulticast, setMonitors, setProjectChoices, forgetProject };
+  return { start, stop, run, state, automaticKey, effectiveKey, setBound, setAvoid, setFixed, setCloud, setMonitorCloud, setMulticast, setMonitors, setProjectChoices, forgetProject };
 }

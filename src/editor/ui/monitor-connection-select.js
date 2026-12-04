@@ -1,13 +1,13 @@
 import { el } from '../../shared/ui/dom.js';
 import { t } from '../../shared/ui/i18n.js';
 import { N_ } from '../../shared/core/i18n.js';
+import { SECURE_BADGE_CLS } from '../../shared/ui/secure-shield.js';
 import { createToolMenu } from '../../shared/ui/tool-menu.js';
-import { connectionOptions, secureRow, MANUAL_OFF_ICON, LIVE_POLL_MS, createLivePoll } from '../../shared/ui/connection-select.js';
+import { connectionOptions, secureRow, isCloud, linkIcons, offIcon, plainKey, LIVE_POLL_MS, createLivePoll } from '../../shared/ui/connection-select.js';
 
 const AUTOMATIC = '__auto';
 const AUTOMATIC_ICON = 'auto-fix';
 const MANAGE = '__manage';
-const plainKey = (k) => String(k).replace(/^(tunnel|routing):/, '');
 const TIPS = {
   monitor: {
     autoUnreach: N_('Schnittstelle dieses Monitors: Automatisch ({name}) – zurzeit nicht erreichbar. Sie bleibt; erst nach längerer Zeit ohne Antwort nimmt die Automatik eine andere.'),
@@ -31,6 +31,7 @@ const TIPS = {
 
 export function createMonitorConnectionSelect(host, { mode = 'group', id = mode, getState, setConnection, onManage = null, onError = null, pollMs = 3000, livePollMs = LIVE_POLL_MS, shown = () => true } = {}) {
   let alive = true;
+  let rounds = 0;
   let locked = false;
   let state = { chosen: null, active: null, bound: null, auto: false, unreachable: false, options: [], links: {}, busmonitorKey: null };
   const names = new Map();
@@ -53,7 +54,7 @@ export function createMonitorConnectionSelect(host, { mode = 'group', id = mode,
     const a = state.chosen;
     if (a && !list.some((o) => o.key === a)) {
       const text = t('{name} (nicht verfügbar)', { name: names.get(a) ?? plainKey(a) });
-      list.push({ id: `own:${a}`, key: a, label: text, name: text, icon: a.startsWith('routing:') ? 'lan-disconnect' : MANUAL_OFF_ICON, own: true });
+      list.push({ id: `own:${a}`, key: a, label: text, name: text, icon: offIcon(a), own: true, ...(isCloud(a) && { secure: 'tunnel' }) });
     }
     return list;
   }
@@ -76,7 +77,8 @@ export function createMonitorConnectionSelect(host, { mode = 'group', id = mode,
     const shownName = automatic ? '' : (entries().find((o) => o.key === state.chosen)?.name ?? plainKey(state.chosen));
     const ls = state.active ? state.links[state.active] : null;
     const st = !state.active ? null : ls === 'busy' ? 'busy' : ls === 'open' ? 'on' : ls === 'error' || state.unreachable ? 'err' : 'idle';
-    icon.className = `mdi mdi-${st === 'err' ? 'lan-disconnect' : st === 'busy' ? 'lan-pending' : st ? 'lan-connect' : AUTOMATIC_ICON} conn-ic`;
+    const [on, busy, off] = linkIcons(state.active);
+    icon.className = `mdi mdi-${st === 'err' ? off : st === 'busy' ? busy : st ? on : AUTOMATIC_ICON} conn-ic${isCloud(state.active) ? ` ${SECURE_BADGE_CLS}` : ''}`;
     button.classList.remove('st-on', 'st-busy', 'st-idle', 'st-err');
     if (st) button.classList.add(`st-${st}`);
     const unreach = !automatic && state.unreachable;
@@ -89,6 +91,7 @@ export function createMonitorConnectionSelect(host, { mode = 'group', id = mode,
     const stText = { on: t('verbunden'), busy: t('verbunden – in Benutzung'), idle: t('nicht verbunden'), err: t('gestört') }[st];
     const base = automatic && effective && state.unreachable ? t(tips.autoUnreach, { name: effective })
       : automatic ? (effective ? t(tips.auto, { name: effective }) : t(tips.autoNone))
+      : unreach && isCloud(state.chosen) ? t('Gewählte Verbindung über die KNX Cloud: {name} – das Gerät steht nicht mehr im Projekt. Bitte eine andere Verbindung wählen.', { name: nameOf(state.chosen) })
       : unreach ? t(tips.unreach, { name: nameOf(state.chosen) })
       : state.auto ? (effective
         ? t(tips.fallback, { name: plainName, active: effective })
@@ -103,11 +106,13 @@ ${info}` : info;
 
   async function refresh() {
     if (!alive || !shown()) return;
+    const round = ++rounds;
     try {
       const s = await getState();
+      if (round !== rounds) return;
       const m = s?.monitors?.[id];
       if (!alive || !m) return;
-      const options = connectionOptions(s?.result, { multicast: s?.multicast });
+      const options = connectionOptions(s?.result, { multicast: s?.multicast, cloud: m.cloud });
       for (const o of options) if (!o.own || !names.has(o.key)) names.set(o.key, o.name);
       state = { chosen: m.chosen ?? null, active: m.active ?? null, bound: m.bound ?? null, auto: !!m.auto, unreachable: !!m.unreachable, options, links: s?.links ?? {}, busmonitorKey: s?.busmonitorKey ?? null };
       apply();

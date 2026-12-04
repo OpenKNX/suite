@@ -125,10 +125,12 @@ export function createMonitorCore({ api, shown = null, capacity = DEFAULT_MAX_TE
     if (!anyShown() || m.removed || m.blocked) { m.polling = false; return; }
     m.polling = true;
     const gen = m.gen;
+    const at = m.statusAt;
     let more = false;
     try {
       const r = await call(m, (x) => (m.project ? x.status(m.lastId, m.project) : x.status(m.lastId)));
       if (m.removed) return;
+      if (m.statusAt !== at) { m.again = true; return; }
       if (m.gen !== gen) { m.again = true; return; }
       if (Number.isFinite(r.bindSeq)) {
         const top = seqSeen.get(m.id) ?? 0;
@@ -231,7 +233,7 @@ export function createMonitorCore({ api, shown = null, capacity = DEFAULT_MAX_TE
     setProject: (id, project) => act(id, (x) => x.setProject(project)),
     bound: boundOf, projectClosed, stop: (id) => act(id, (x) => x.stop()), clear,
     send: (id, body) => call(get(id), (x) => x.send(body)),
-    setConnection: (id, key) => call(get(id), (x) => x.setConnection(key)).then((r) => { for (const m of ringsOf(id)) emit(id, { connection: true }, m.project); return r; }),
+    setConnection: (id, key, project = '') => call(get(id), (x) => (project ? x.setConnection(key, project) : x.setConnection(key))).then((r) => { for (const m of ringsOf(id)) emit(id, { connection: true }, m.project); return r; }),
     remove, forget, retry, resecure,
     running: (id) => ringsOf(id).some((m) => m.status?.running),
     blocked: (id) => map.get(id)?.blocked ?? null,

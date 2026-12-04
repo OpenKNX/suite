@@ -12,3 +12,5 @@ export function cloudCredentials(toolKey, now = Date.now()) {
 }
 
 export const cloudAuthorization = (toolKey, now) => `Basic ${Buffer.from(cloudCredentials(toolKey, now)).toString('base64')}`;
+
+export const cloudBearer = (token) => `Bearer ${token}`;

@@ -86,8 +86,8 @@ export function createProbePool({ workerFile = DEFAULT_WORKER, size = defaultPoo
     const go = (release) => {
       if (slot.task !== task) { release(); return; }
       slot.release = release;
-      try { spawn(slot, task); } catch (e) {
-        finish(slot, (t) => t.reject(failure('probeFailed', N_('Die Prüfung der Datei „{file}“ ist abgebrochen ({reason}) – nichts wurde gespeichert.'), { file: t.file, reason: e?.code ?? e?.message ?? 'spawn' })));
+      try { startWorker(slot, task); } catch (e) {
+        finish(slot, (t) => t.reject(failure('probeFailed', N_('Die Prüfung der Datei „{file}“ ist abgebrochen ({reason}) – nichts wurde gespeichert.'), { file: t.file, reason: e?.code ?? e?.message ?? 'start' })));
         if (!slot.worker) release();
       }
     };
@@ -95,7 +95,7 @@ export function createProbePool({ workerFile = DEFAULT_WORKER, size = defaultPoo
     if (now) go(now); else gate.acquire().then(go);
   }
 
-  function spawn(slot, task) {
+  function startWorker(slot, task) {
     const limit = task.heapMb ?? heapMb;
     slot.worker = new WorkerClass(workerFile, { resourceLimits: { maxOldGenerationSizeMb: limit } });
     task.timer = setTimeout(() => {

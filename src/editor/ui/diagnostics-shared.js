@@ -12,8 +12,27 @@ function createShared(ctx, store) {
   globalThis.addEventListener?.('storage', (e) => { if (e.key === TABS_KEY || e.key === null) tabs.reload(); }, { signal: life.signal });
   let restored = null;
   const closedFns = new Set();
+  const startingN = new Map();
+  const reported = new Map();
+  const watchers = new Set();
+  const reports = {
+    begin(id) { startingN.set(id, (startingN.get(id) ?? 0) + 1); },
+    end(id) { const n = (startingN.get(id) ?? 1) - 1; if (n > 0) startingN.set(id, n); else startingN.delete(id); },
+    starting: (id) => startingN.has(id),
+    watch(watching) { watchers.add(watching); return () => watchers.delete(watching); },
+    release(id) { reported.delete(id); },
+    claim(id, text, { force = false, watching = null } = {}) {
+      if (!text) { reported.delete(id); return false; }
+      if (!force) {
+        if (reported.get(id) === text) return false;
+        if (watching && !watching(id) && [...watchers].some((w) => w !== watching && w(id))) return false;
+      }
+      reported.set(id, text);
+      return true;
+    },
+  };
   return {
-    tabs, core, users: 0, closedFns,
+    tabs, core, users: 0, closedFns, reports,
     restore() {
       if (restored) return Promise.resolve([]);
       const list = tabs.list().filter((x) => isMonitorArea(x.area));
@@ -32,7 +51,7 @@ export function acquireDiag(ctx, { storage = null } = {}) {
   s.users++;
   let done = false;
   return {
-    tabs: s.tabs, core: s.core, restore: () => s.restore(),
+    tabs: s.tabs, core: s.core, reports: s.reports, restore: () => s.restore(),
     onProjectClosed(fn) { s.closedFns.add(fn); return () => s.closedFns.delete(fn); },
     projectClosed(id) { for (const fn of [...s.closedFns]) { try { fn(id); } catch { } } },
     release() {

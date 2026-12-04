@@ -23,6 +23,8 @@
 .shell-toolbar { min-width: 0; overflow: hidden; }
 .shell-toolbar > .connection-tools { flex: 0 0 auto; }
 .shell-toolbar > .device-tools, .shell-toolbar > .view-tools-host { min-width: 0; overflow: hidden; }
+.shell-toolbar:has(> #devices-tools.is-fit-icons) > #devices-tools { flex: none; }
+.shell-toolbar:has(> #devices-tools.is-fit-icons) > .connection-tools { flex: 0 1 auto; min-width: var(--size-conn-sel-compact-w); }
 
 .flash-content { display: flex; flex-direction: column; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
 .flash-content p { margin: 0; }

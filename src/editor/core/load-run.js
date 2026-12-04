@@ -374,7 +374,7 @@ const elementSizeOf = (propDesc, key, s, write, types = null) => planPdt(propDes
 export const FILL_RUN_MAX = 31;
 export const minFillRun = (apdu = 15) => Math.min(FILL_RUN_MAX, Math.max(1, apdu - 7));
 
-export function maskedRuns(data, { offset = 0, active = null, range = null, apdu = 15 } = {}) {
+export function maskedRuns(data, { offset = 0, active = null, range = null, apdu = 15, kept = null } = {}) {
   const n = data.length;
   const drop = new Uint8Array(n);
   let any = false;
@@ -388,13 +388,23 @@ export function maskedRuns(data, { offset = 0, active = null, range = null, apdu
     let inRun = startEdge;
     let runStart = -1;
     for (let i = 0; i < hi; i++) {
-      if (data[i] === fill) {
+      if (data[i] === fill && !kept?.[i]) {
         if (inRun) { drop[i] = 1; any = true; continue; }
         if (runStart < 0) runStart = i;
         if (i - runStart + 1 >= minRun) { for (let j = runStart; j <= i; j++) drop[j] = 1; any = true; inRun = true; }
       } else { runStart = -1; inRun = false; }
     }
     if (runStart >= 0 && endEdge) { for (let j = runStart; j < hi; j++) drop[j] = 1; any = true; }
+    const isFill = (i) => data[i] === fill && !kept?.[i];
+    for (let a = 0; a < hi; a++) {
+      if (drop[a]) continue;
+      let b = a;
+      while (b < n && !drop[b]) b++;
+      let x = a;
+      while (x < b && x < hi && isFill(x)) { drop[x] = 1; any = true; x++; }
+      if (b <= hi) { let y = b; while (y > x && isFill(y - 1)) { y--; drop[y] = 1; any = true; } }
+      a = b;
+    }
   }
   return any ? runsOfSkip(drop) : null;
 }
@@ -409,6 +419,28 @@ function fillRangeBefore(steps, index) {
   return null;
 }
 
+function keptBefore(entries, e) {
+  const key = objectKey(e.step);
+  const at = entries.indexOf(e);
+  let alloc = -1;
+  for (let k = at - 1; k >= 0; k--) if (entries[k].op === 'RelSegment' && objectKey(entries[k].step) === key) { alloc = k; break; }
+  if (alloc < 0) return null;
+  const base = e.step.Offset ?? 0;
+  let kept = null;
+  for (let k = alloc + 1; k < at; k++) {
+    const w = entries[k];
+    if (w.skip || w.op !== 'WriteRelMem' || objectKey(w.step) !== key || !w.data) continue;
+    const o = w.step.Offset ?? 0;
+    for (const [a, b] of w.runs ?? [[0, w.data.length]]) {
+      for (let p = a; p < b; p++) {
+        const i = o + p - base;
+        if (i >= 0 && i < e.data.length) { kept ??= new Uint8Array(e.data.length); kept[i] = 1; }
+      }
+    }
+  }
+  return kept;
+}
+
 function applyMaskedRuns(plan, apdu, memoryApdu = apdu) {
   for (const e of plan.entries) {
     if (e.filterCleared && !e.skip) {
@@ -419,7 +451,8 @@ function applyMaskedRuns(plan, apdu, memoryApdu = apdu) {
     }
     if (!e.masked || e.skip) continue;
     const before = runBytes(e.runs, e.data.length);
-    e.runs = maskedRuns(e.data, { ...e.masked, apdu });
+    e.runs = maskedRuns(e.data, { ...e.masked, apdu, kept: keptBefore(plan.entries, e) });
+    e.paramRuns = e.masked.range ? maskedRuns(e.data, { ...e.masked, range: null, apdu }) : e.runs;
     plan.plannedBytes += runBytes(e.runs, e.data.length) - before;
   }
 }
@@ -849,6 +882,7 @@ export async function runProcedure(steps, session, options = {}) {
   reportProcedure(c, emit, 'plan');
   try {
     if (expectMask !== null) familyChecks(c, expectMask, expect);
+    if (options.negotiate === true && expectMask !== null) { c.wayApdu = wayApdu; await negotiateApdu(c, expectMask); }
     if (expect.securityCheck === true && !sec && !plan.entries.every((x) => x.skip)) await verifySecurityMode(c);
   } catch (e) {
     if (e instanceof LoadRunError) e.issues = c.issues;
@@ -1087,6 +1121,17 @@ function familyChecks(c, mask, expect) {
     }
   }
   return expect;
+}
+export function stepsUnsupported(steps, mask, expect = {}) {
+  const m = maskNumber(mask);
+  try {
+    const plan = planProcedure(steps, { image: null, tables: null, values: {}, part: null });
+    if (m !== null) familyChecks({ plan, lsmVia: 'auto', propExt: expect.propertyExt === true }, m, expect);
+    return null;
+  } catch (e) {
+    if (e instanceof LoadRunError) return e;
+    throw e;
+  }
 }
 function indexOf(c, e) {
   if (e.search) {
@@ -2676,7 +2721,7 @@ function runsAgainstBlock(entry, block) {
   let start = 0;
   if (Number.isInteger(block.offset)) start = block.offset - offset;
   else if (active && block.data.length !== data.length) { const k = Array.from(active).findIndex((x, i) => i >= offset && x); start = k < 0 ? 0 : k - offset; }
-  const base = entry.runs ?? [[0, data.length]];
+  const base = (entry.paramRuns !== undefined ? entry.paramRuns : entry.runs) ?? [[0, data.length]];
   const out = [];
   for (const [from, to] of base) {
     let at = -1;
@@ -2688,7 +2733,29 @@ function runsAgainstBlock(entry, block) {
   }
   return out;
 }
-function preferApply(c) {
+function groupMatchesStand(c, obj, group, blocks) {
+  if (!c.planArgs || group.some((e) => !e.data) || !blocks.length || blocks.some((b) => !Number.isInteger(b.offset))) return false;
+  const image = c.planArgs.image;
+  const segs = (Array.isArray(image) ? image : image?.segments ?? []).filter((x) => x.kind === 'RelativeSegment' && x.lsm === obj);
+  if (segs.length > 1 || segs.some((x) => (x.offset ?? 0) !== 0)) return false;
+  const end = Math.max(...group.map((e) => (e.step.Offset ?? 0) + e.data.length));
+  const val = new Int16Array(end).fill(-1);
+  for (const b of blocks) {
+    for (let j = 0; j < b.data.length; j++) {
+      const i = b.offset + j;
+      if (i >= 0 && i < end && (b.mask ? b.mask[j] === 0xff : b.complete !== false)) val[i] = b.data[j];
+    }
+  }
+  const baseOf = (e) => (e.paramRuns !== undefined ? e.paramRuns : e.runs) ?? [[0, e.data.length]];
+  const last = new Int32Array(end).fill(-1);
+  group.forEach((e, k) => { const o = e.step.Offset ?? 0; for (const [x, y] of baseOf(e)) for (let i = x; i < y; i++) last[o + i] = k; });
+  return group.every((e, k) => {
+    const o = e.step.Offset ?? 0;
+    for (const [x, y] of baseOf(e)) for (let i = x; i < y; i++) if (last[o + i] === k && val[o + i] !== e.data[i]) return false;
+    return true;
+  });
+}
+export function preferApply(c) {
   const st = c.preferState;
   if (!st?.checked) return;
   const diff = st.ok && st.mcb ? c.prefer.loadedImage : null;
@@ -2696,9 +2763,24 @@ function preferApply(c) {
   const keyOf = (s) => { const o = s.object ?? s.target; return o ? (o.index !== undefined ? o.index : o.lsm) : undefined; };
   const prune = new Set();
   const fillMode = new Set(c.plan.entries.filter((e) => !e.skip && e.op === 'RelSegment' && (e.step.Mode ?? 0) === 1).map((e) => keyOf(e.step)));
+  const groups = new Map();
+  for (const e of diff ? c.plan.entries : []) {
+    if (e.skip || e.op !== 'WriteRelMem') continue;
+    const k = keyOf(e.step);
+    if (k !== undefined) groups.set(k, [...(groups.get(k) ?? []), e]);
+  }
+  const groupDone = new Set();
   for (const e of diff ? c.plan.entries : []) {
     if (e.skip || e.op !== 'WriteRelMem' || !(e.step.dataFrom === 'image' || (e.step.placeholder?.kind === 'tableData' && e.step.placeholder.table !== 'filter'))) continue;
     const obj = keyOf(e.step);
+    const group = groups.get(obj) ?? [];
+    if (group.length > 1) {
+      if (groupDone.has(obj) || !st.mcb.has(obj)) continue;
+      groupDone.add(obj);
+      if (groupMatchesStand(c, obj, group, li.blocks.filter((x) => x.obj === obj && x.space !== 'mem' && x.data?.length > 0))) prune.add(obj);
+      else if (fillMode.has(obj)) c.issues.push({ code: 'preferPartialFill', object: obj });
+      continue;
+    }
     const block = li.blocks.find((b) => b.obj === obj);
     if (!st.mcb.has(obj) || !block || (e.step.Offset ?? 0) !== 0) continue;
     const before = runBytes(e.runs, e.data.length);

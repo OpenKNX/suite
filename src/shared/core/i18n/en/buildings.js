@@ -196,7 +196,6 @@ export default {
   '{n} von {total} Geräten zugeordnet, dann abgebrochen: {error}': '{n} of {total} devices assigned, then stopped: {error}',
   'Gerät „{device}“ dem Gewerk „{trade}“ zugeordnet.': 'Assigned device "{device}" to the trade "{trade}".',
   'Gerät „{device}“ aus dem Gewerk „{trade}“ entfernt.': 'Removed device "{device}" from the trade "{trade}".',
-  'Reihen': 'Rows',
   'Adresse erzeugen': 'Generate Address',
   'Auffüllen (erste freie)': 'Fill Up (First Free)',
   'Anhängen': 'Append',

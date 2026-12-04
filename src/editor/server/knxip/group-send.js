@@ -44,10 +44,10 @@ export function createGroupSendService({ bus, timing = {}, reserved = null, tele
   let running = 0;
   const busy = () => running > 0;
 
-  function gate(forIa = null) {
+  function gate(forIa = null, key = null) {
     if (busy()) throw new GroupSendError(409, 'busy');
-    const b = busOf(null, forIa);
-    const target = b.status(undefined, { forIa }).target;
+    const b = busOf(key, forIa);
+    const target = key ?? b.status(undefined, { forIa }).target;
     if (!target) throw new GroupSendError(409, 'none');
     return b;
   }
@@ -123,25 +123,26 @@ export function createGroupSendService({ bus, timing = {}, reserved = null, tele
     try { return await run(); } finally { await white?.close(); }
   }
 
-  const send = ({ project = null, ga, text = '', data = [], small = false, targets = [] } = {}) => order({ project, text, targets, command: sendWriteCommand(ga, data, small === true) });
-  const read = ({ project = null, ga, text = '', targets = [], objectsOf = () => [] } = {}) => order({ project, text, targets, command: sendReadCommand(ga), objectsOf });
+  const send = ({ project = null, ga, text = '', data = [], small = false, targets = [], key = null, group = null } = {}) => order({ project, text, targets, key, group, command: sendWriteCommand(ga, data, small === true) });
+  const read = ({ project = null, ga, text = '', targets = [], key = null, group = null, objectsOf = () => [] } = {}) => order({ project, text, targets, key, group, command: sendReadCommand(ga), objectsOf });
 
-  async function order({ project, text, targets, command, objectsOf = null }) {
+  async function order({ project, text, targets, key, group = null, command, objectsOf = null }) {
     if (!targets.length) throw new GroupSendError(409, 'noDevice', { ga: text });
     const prj = typeof project === 'string' && project ? project : null;
-    const forIa = forTarget(targets[0]?.address ?? null, fixedOf?.(prj) ?? null, multicastOf?.(prj) ?? null, prj);
+    const forIa = forTarget(targets[0]?.address ?? null, fixedOf?.(prj) ?? null, group ?? multicastOf?.(prj) ?? null, prj);
     let proxies = [];
     if (prj && typeof proxiesOf === 'function') { try { proxies = proxiesOf(prj) ?? []; } catch { proxies = []; } }
     const segments = proxies.length ? segmentCouplersOf(segmentCouplers, prj, []) : [];
-    const b = gate(forIa);
+    const b = gate(forIa, key);
     running++;
     try {
       const run = async () => {
         let lease = null;
         let guard = null;
         try {
-          lease = await b.acquire({ forIa });
+          lease = await b.acquire({ key, forIa });
           const opened = await openToolLink(b, { reserved, project });
+          const used = b.holds?.() ?? key;
           guard = guardLink(opened.link);
           let link = opened.link;
           if (interfaceLink) { try { link = await interfaceLink(link, guard.signal); } catch (e) { if (guard.signal.aborted) throw e; } }
@@ -152,7 +153,7 @@ export function createGroupSendService({ bus, timing = {}, reserved = null, tele
           try {
             for (const t of targets) {
               const r = await behindProxies(t, { link, guard, proxies, segments }, () => tryDevice(t, { link, guard, way, command, gos: objectsOf ? objectsOf(t) : null }));
-              if (r.state === 'ok') return { ok: true, device: t.address, ia: t.ia, source: opened.source, ...(objectsOf && { value: r.value ?? null }) };
+              if (r.state === 'ok') return { ok: true, device: t.address, ia: t.ia, key: used, source: opened.source, ...(objectsOf && { value: r.value ?? null }) };
               if (r.state === 'rejected') rejected = { device: t.address, returnCode: r.returnCode };
               else if (r.state === 'proxyRejected') rejected ??= { device: r.device ?? t.address, returnCode: r.returnCode };
               else silent.push(t.address);

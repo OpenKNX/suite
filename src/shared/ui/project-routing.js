@@ -128,10 +128,13 @@ export function createProjectRouting(sh) {
 
   async function routeProjects(hash) {
     const start = P.routeSeq = (P.routeSeq ?? 0) + 1;
+    const prj = sh.routeId?.(hash) || null;
+    if (prj) (P.routeSeqOf ??= new Map()).set(prj, start);
     const full = sh.views?.take?.(hash) ?? null;
     try { return await routeProjectsRun(hash, full); } finally {
       if (P.forceParams && start > P.forceParams.seq) endForce();
       releaseRouteWaiters(hash);
+      if (prj && P.routeSeqOf?.get(prj) === start) { P.routeSeqOf.delete(prj); sh.releasePrepare?.(prj); }
       if (full) sh.views?.routed?.(full);
     }
   }
@@ -172,6 +175,7 @@ export function createProjectRouting(sh) {
     if (!restored && !full && !staleView && await showOnOpen(id, split, m, hash, part, stepKind)) { if (forced) endForce(); return; }
     let d;
     const kept = full ? P.data.get(id) : null;
+    const loadSeq = P.loadSeq = (P.loadSeq ?? 0) + 1;
     try { d = await (kept?.project && !kept.loaded ? ensureKept(kept, id) : ensureProject(id)); } catch (e0) {
       let e = e0;
       if (e0?.status === 409 && e0.data?.code === 'projectExporting') {
@@ -196,7 +200,7 @@ export function createProjectRouting(sh) {
         if (location.hash === hash) return redirect('#/prj');
         return;
       }
-      if (e0?.editCancelled) {
+      if (e0?.editCancelled || e0?.prepareClosed) {
         P.open = P.open.filter((o) => o.id !== id);
         P.data.delete(id);
         saveOpen();
@@ -237,7 +241,7 @@ export function createProjectRouting(sh) {
         return redirect(RO ? roHome() : '#/prj');
       }
     }
-    if (location.hash !== hash) return;
+    if (location.hash !== hash || P.loadSeq !== loadSeq) return;
     const ru = d.restoreUpper;
     d.restoreUpper = null;
     const rv = d.restoreView;

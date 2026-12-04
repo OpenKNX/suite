@@ -39,7 +39,8 @@ export const EDIT_FREE = [
   ['POST', /^\/catalog\/[^/]+\/global$/],
   ['POST', /^\/keyring$/],
   ['POST', /^\/devices\/[^/]+\/tunnels\/[^/]+\/keyring$/],
-  ['POST', /^\/devices\/[^/]+\/application\/preview$/],
+  ['POST', /^\/devices\/[^/]+\/application\/check(\/jobs)?$/],
+  ['DELETE', /^\/devices\/[^/]+\/application\/check\/jobs\/[^/]+$/],
   ['POST', /^\/prepare$/],
   ['DELETE', /^\/prepare\/jobs\/[^/]+$/],
   ['POST', /^\/group-addresses\/references$/],
@@ -78,15 +79,18 @@ export function projectGuards({ app, projects, deviceBusy, exportLock }) {
   app.param('prj', (req, res, next, prj) => {
     if (!ID_RE.test(prj)) return res.status(400).json({ error: req.t('Ungültige Projektkennung.') });
     if (!projects.exists(prj)) return res.status(404).json({ error: req.t('Projekt nicht gefunden.') });
-    const sub = req.path.slice(`${P}/${prj}`.length);
-    if (!((req.method === 'GET' || req.method === 'DELETE') && UPGRADE_FREE.test(sub))) { const busy = projects.workLockError?.(prj); if (busy) return sendError(req, res, busy); }
-    if (!req.get('X-OpenKNX-Background') && !/^\/edit-session\/(heartbeat|release)$/.test(sub)) { const at = projects.activityNow(); projects.touchActivity(prj, at); res.on('finish', () => projects.touchActivity(prj, at)); }
-    if (req.method === 'POST' && sub === '/edit-session/heartbeat' && projects.closedFor(prj, windowOf(req))) return sendError(req, res, projects.closedError(prj));
-    if (!LOCK_FREE.some(([m, re]) => m === req.method && re.test(sub)) && projects.lockState(prj).locked) {
+    const base = `${P}/${prj}`.toLowerCase();
+    const lower = req.path.toLowerCase();
+    const inside = lower === base || lower.startsWith(`${base}/`);
+    const sub = inside ? req.path.slice(base.length) : null;
+    if (!((req.method === 'GET' || req.method === 'DELETE') && sub !== null && UPGRADE_FREE.test(sub))) { const busy = projects.workLockError?.(prj); if (busy) return sendError(req, res, busy); }
+    if (!req.get('X-OpenKNX-Background') && !(sub !== null && /^\/edit-session\/(heartbeat|release)$/.test(sub))) { const at = projects.activityNow(); projects.touchActivity(prj, at); res.on('finish', () => projects.touchActivity(prj, at)); }
+    if (inside && req.method === 'POST' && sub === '/edit-session/heartbeat' && projects.closedFor(prj, windowOf(req))) return sendError(req, res, projects.closedError(prj));
+    if (!(sub !== null && LOCK_FREE.some(([m, re]) => m === req.method && re.test(sub))) && projects.lockState(prj).locked) {
       try { projects.getProject(prj); } catch (e) { return sendError(req, res, e); }
     }
-    if (req.method === 'POST' && (sub === '/edit-session' || sub === '/close') && exportLock?.active(prj)) return sendError(req, res, projectExportingError());
-    if (!isEditFree(req.method, sub)) {
+    if (inside && req.method === 'POST' && (sub === '/edit-session' || sub === '/close') && exportLock?.active(prj)) return sendError(req, res, projectExportingError());
+    if (inside && !isEditFree(req.method, sub)) {
       writing.set(prj, writesRunning(prj) + 1);
       let counted = true;
       const done = () => { if (!counted) return; counted = false; const n = writesRunning(prj) - 1; if (n > 0) writing.set(prj, n); else writing.delete(prj); };

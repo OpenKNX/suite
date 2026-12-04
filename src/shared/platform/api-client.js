@@ -104,6 +104,7 @@ export function workerTransport({ worker, base = globalThis.document?.baseURI ??
 }
 
 const POLL_MS = 300;
+const CHECK_CALC_ROUNDS = 8;
 const POLL_GRACE_MS = 60_000;
 const POLL_BACKOFF_MS = 3000;
 const POLL_RETRIES = 5;
@@ -153,16 +154,29 @@ export function encodeStepHeader(info) {
   return null;
 }
 
-export async function withPageCalcs(send, body, { lang } = {}) {
+export async function withPageCalcs(send, body, { lang, signal = null, cancelled = null, onCalc = null } = {}) {
   let results = null;
   const state = { spent: 0, stopped: false };
+  const stop = () => { if (signal?.aborted) throw (cancelled ? cancelled() : new Error('aborted')); };
   for (let round = 1; ; round++) {
+    stop();
     const r = await send(results ? { ...body, calcResults: results, calcRound: round } : body);
     if (!r || !Array.isArray(r.calcJobs)) return r;
+    stop();
     const { runCalcJobs } = await import('./sandbox.js');
-    results = { ...(results ?? {}), ...await runCalcJobs(r.calcJobs, { script: typeof r.calcScript === 'string' ? r.calcScript : '', lang, state }) };
+    onCalc?.(round, { done: 0, total: r.calcJobs.length });
+    results = { ...(results ?? {}), ...await runCalcJobs(r.calcJobs, { script: typeof r.calcScript === 'string' ? r.calcScript : '', lang, state, ...(onCalc && { onProgress: (x) => onCalc(round, x) }) }) };
   }
 }
+
+export const CHECK_BANDS = { compat: [0, 5], plan: [5, 30], calc: [30, 70], reset: [70, 80], paths: [80, 100] };
+export function checkPct(step, done, total) {
+  const b = CHECK_BANDS[step];
+  if (!b) return 0;
+  const f = Number.isFinite(done) && Number.isFinite(total) && total > 0 ? Math.min(1, Math.max(0, done / total)) : 0;
+  return Math.round(b[0] + (b[1] - b[0]) * f);
+}
+const jobResult = ({ id: _id, state: _state, step: _step, cancellable: _c, steps: _steps, server: _server, ...rest }) => rest;
 
 export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOURCE_LANG, auth = authSession, identity = null }) {
   const enc = encodeURIComponent;
@@ -470,6 +484,50 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
       signal?.removeEventListener('abort', onAbort);
     }
   };
+  const cancelledCheck = () => new ApiError(409, t('Abgebrochen – die Applikation wurde nicht geprüft.'), { code: 'cancelled', state: 'cancelled' });
+  async function checkApplication(prj, dev, { pid, appId, global = false, charset } = {}, { onProgress, signal, pollMs } = {}) {
+    let top = 0;
+    const emit = (step, done = null, total = null, pct = checkPct(step, done, total)) => {
+      top = Math.max(top, pct);
+      try { onProgress?.({ step, done, total, pct: top, cancellable: true }); } catch { }
+    };
+    if (signal?.aborted) throw cancelledCheck();
+    const body = { pid, appId, ...(global && { global: true }), ...(charset && { charset }) };
+    const D = prjPath(prj, `/devices/${enc(dev)}/application/check`);
+    if (transport.kind === 'http') {
+      return runJob(`${D}/jobs${langQuery(lang())}`, (id) => `${D}/jobs/${enc(id)}`, body, {
+        signal, ...(pollMs !== undefined && { pollMs }),
+        onProgress: ({ step, state, steps }) => {
+          if (state === 'done') return emit(step ?? 'paths', null, null, 100);
+          if (!step) return emit('compat');
+          const x = steps?.[step] ?? {};
+          return emit(step, Number.isFinite(x.done) ? x.done : null, Number.isFinite(x.total) ? x.total : null);
+        },
+      }, (data) => jobResult(data));
+    }
+    emit('compat');
+    emit('plan');
+    const r = await withPageCalcs((b) => call('POST', `${D}${langQuery(lang())}`, b), body, {
+      lang: ui, signal, cancelled: cancelledCheck,
+      onCalc: (round, { done, total }) => {
+        const n = Math.min(round, CHECK_CALC_ROUNDS);
+        emit('calc', n, CHECK_CALC_ROUNDS, checkPct('calc', (n - 1) + (total ? done / total : 1), CHECK_CALC_ROUNDS));
+      },
+    });
+    emit('paths', 1, 1, 100);
+    return r;
+  }
+  async function changeWithTicket(prj, dev, { ticket, variant } = {}, { onProgress, pollMs } = {}) {
+    const emit = (pct) => { try { onProgress?.({ step: 'apply', done: null, total: null, pct, cancellable: false }); } catch { } };
+    const D = prjPath(prj, `/devices/${enc(dev)}/application`);
+    const body = { ticket, variant };
+    emit(0);
+    const r = transport.kind === 'http'
+      ? await runJob(`${D}/jobs${langQuery(lang())}`, (id) => `${D}/jobs/${enc(id)}`, body, { ...(pollMs !== undefined && { pollMs }) }, (data) => jobResult(data))
+      : await call('POST', `${D}${langQuery(lang())}`, body);
+    emit(100);
+    return r?.device ? { ...r, device: await shownDevices(prj, r.device) } : r;
+  }
   const jobEnded = (prj) => { for (const f of [...historySubs]) { try { f(prj, {}); } catch { } } };
   const afterJob = (prj, p) => p.finally(() => jobEnded(prj));
   const setPassword = (prj, { password, newPassword } = {}, opts) => afterJob(prj, runJob(prjPath(prj, '/password/jobs'), (id) => prjPath(prj, `/password/jobs/${enc(id)}`),
@@ -790,14 +848,14 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
     diagnostics: {
       interfaces: () => call('GET', 'diagnostics/interfaces'),
       setProject: (id) => call('PUT', 'diagnostics/project', { id: id || null }, { background: true }),
-      state: () => call('GET', 'diagnostics/state', undefined, { background: true }),
+      state: (project = '') => call('GET', `diagnostics/state${project ? `?project=${encodeURIComponent(project)}` : ''}`, undefined, { background: true }),
       monitor: {
         status: (since = 0, project = '') => call('GET', `diagnostics/monitor?since=${Number(since) || 0}${project ? `&project=${encodeURIComponent(project)}` : ''}`, undefined, { background: true }),
         start: (project) => call('POST', 'diagnostics/monitor/start', projectBody(project)),
         setProject: (project) => call('PUT', 'diagnostics/monitor/project', projectBody(project ?? null)),
         stop: () => call('POST', 'diagnostics/monitor/stop'),
         clear: () => call('POST', 'diagnostics/monitor/clear'),
-        setConnection: (key) => call('PUT', 'diagnostics/monitor/connection', { key }),
+        setConnection: (key, project = '') => call('PUT', 'diagnostics/monitor/connection', { key, ...(project && { project }) }),
         send: (body) => call('POST', 'diagnostics/monitor/send', body),
       },
       busmonitor: {
@@ -806,7 +864,7 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
         setProject: (project) => call('PUT', 'diagnostics/busmonitor/project', projectBody(project ?? null)),
         stop: () => call('POST', 'diagnostics/busmonitor/stop'),
         clear: () => call('POST', 'diagnostics/busmonitor/clear'),
-        setConnection: (key) => call('PUT', 'diagnostics/busmonitor/connection', { key }),
+        setConnection: (key, project = '') => call('PUT', 'diagnostics/busmonitor/connection', { key, ...(project && { project }) }),
       },
       monitorList: () => call('GET', 'diagnostics/monitors', undefined, { background: true }),
       monitors: (id) => {
@@ -819,7 +877,7 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
           setProject: (project) => call('PUT', `${base}/project`, projectBody(project ?? null)),
           stop: () => call('POST', `${base}/stop`),
           clear: () => call('POST', `${base}/clear`),
-          setConnection: (key) => call('PUT', `${base}/connection`, { key }),
+          setConnection: (key, project = '') => call('PUT', `${base}/connection`, { key, ...(project && { project }) }),
           send: (body) => call('POST', `${base}/send`, body),
         };
       },
@@ -829,10 +887,10 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
         get: (id) => call('GET', `diagnostics/linescan/jobs/${encodeURIComponent(id)}`, undefined, { background: true }),
         cancel: (id) => call('DELETE', `diagnostics/linescan/jobs/${encodeURIComponent(id)}`),
         recheck: (address, { project = null } = {}) => call('POST', 'diagnostics/linescan/recheck', { address, ...(project && { project }) }),
-        setConnection: (key) => call('PUT', 'diagnostics/linescan/connection', { key }),
+        setConnection: (key, project = '') => call('PUT', 'diagnostics/linescan/connection', { key, ...(project && { project }) }),
       },
       device: {
-        setConnection: (key) => call('PUT', 'diagnostics/device/connection', { key }),
+        setConnection: (key, project = '') => call('PUT', 'diagnostics/device/connection', { key, ...(project && { project }) }),
         check: (address, { application = false, project = null, from = null } = {}) => call('POST', 'diagnostics/device/check', { address, ...(application && { application: true }), ...(project && { project }), ...(from && { from }) }),
         readIp: (address, { project = null, from = null } = {}) => call('POST', 'diagnostics/device/ip', { address, ...(project && { project }), ...(from && { from }) }),
         setProgMode: (address, on, { project = null, from = null } = {}) => call('POST', 'diagnostics/device/progmode', { address, on, ...(project && { project }), ...(from && { from }) }),
@@ -843,7 +901,7 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
           cancel: (id) => call('DELETE', `diagnostics/device/blink/jobs/${encodeURIComponent(id)}`),
         },
         memory: {
-          start: (project, device, { params, from = null } = {}) => call('POST', 'diagnostics/device/memory/jobs', { project, device, ...(typeof params === 'boolean' && { params }), ...(from && { from }) }),
+          start: (project, device, { params, from = null, op = null } = {}) => call('POST', 'diagnostics/device/memory/jobs', { project, device, ...(typeof params === 'boolean' && { params }), ...(from && { from }), ...(op && { op }) }),
           latest: () => call('GET', 'diagnostics/device/memory', undefined, { background: true }),
           get: (id) => call('GET', `diagnostics/device/memory/jobs/${encodeURIComponent(id)}`, undefined, { background: true }),
           cancel: (id) => call('DELETE', `diagnostics/device/memory/jobs/${encodeURIComponent(id)}`),
@@ -889,6 +947,10 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
       secureSession: {
         pending: () => call('GET', 'diagnostics/secure-access/session/pending', undefined, { background: true }),
         put: (body) => call('PUT', 'diagnostics/secure-access/session', body),
+      },
+      cloudToken: {
+        set: (prj, serial, token) => call('PUT', `diagnostics/projects/${enc(prj)}/cloud/${enc(serial)}/token`, { token }),
+        remove: (prj, serial) => call('DELETE', `diagnostics/projects/${enc(prj)}/cloud/${enc(serial)}/token`),
       },
       routingSecureSession: {
         put: (body) => call('PUT', 'diagnostics/routing-secure/session', body),
@@ -1046,8 +1108,8 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
         addCertificate: (prj, dev, certificate, { takeOver = false } = {}) => call('POST', prjPath(prj, `/devices/${enc(dev)}/certificate`), { certificate, ...(takeOver && { takeOver: true }) }),
         secureImpact: (prj, dev) => call('GET', prjPath(prj, `/devices/${enc(dev)}/secure-impact`)),
         passwords: (prj, dev) => call('GET', prjPath(prj, `/devices/${enc(dev)}/passwords`)),
-        previewApplication: (prj, dev, { pid, appId, global = false, charset, migrate }) => withPageCalcs((b) => call('POST', prjPath(prj, `/devices/${enc(dev)}/application/preview${langQuery(lang())}`), b), { pid, appId, global, ...(charset && { charset }), ...(migrate !== undefined && { migrate }) }, { lang: ui }),
-        changeApplication: async (prj, dev, { pid, appId, charset, migrate, global, unlinkDropped }) => { const r = await withPageCalcs((b) => call('POST', prjPath(prj, `/devices/${enc(dev)}/application${langQuery(lang())}`), b), { pid, appId, ...(charset && { charset }), ...(migrate !== undefined && { migrate }), ...(global && { global: true }), ...(unlinkDropped && { unlinkDropped: true }) }, { lang: ui }); return r?.device ? { ...r, device: await shownDevices(prj, r.device) } : r; },
+        checkApplication: (prj, dev, body = {}, opts = {}) => checkApplication(prj, dev, body, opts),
+        changeWithTicket: (prj, dev, body = {}, opts = {}) => changeWithTicket(prj, dev, body, opts),
         reconstruct: (prj, dev, { image, parts, charset, params }) => call('POST', prjPath(prj, `/devices/${enc(dev)}/reconstruct`), { image, ...(parts && { parts }), ...(charset && { charset }), ...(typeof params === 'boolean' && { params }) }),
         duplicate: async (prj, dev, data = {}) => shownDevices(prj, await call('POST', prjPath(prj, `/devices/${enc(dev)}/duplicate`), data)),
         channels: (prj, dev) => call('GET', prjPath(prj, `/devices/${enc(dev)}/channels`)),

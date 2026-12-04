@@ -14,6 +14,7 @@ import { gaAddressText } from '../../core/group-monitor.js';
 import { etsVersion } from '../../../shared/core/format.js';
 import { DeviceReadError } from '../../../shared/core/reconstruct-memory.js';
 import { BusError } from './bus.js';
+import { createOperationLinks } from './operation-links.js';
 import { openToolLink, guardLink, forTarget } from './tool-link.js';
 import { TUNNEL_FEATURE } from '../../../shared/core/knxip-tunnel.js';
 import { normalizeApdu } from '../../../shared/core/apdu.js';
@@ -36,10 +37,11 @@ export const NEGATIVE_MS = 2 * 60 * 1000;
 const FEATURE_MAX_APDU = TUNNEL_FEATURE.MAX_APDU_LENGTH;
 export const BLINK_TIMING = { ...PROG_TIMING, restoreTries: 6, restoreWaitMs: 1500 };
 export const QUIET_WAIT_MS = 3000;
-export function createDeviceService({ bus, buses = null, ignoreProgMode = null, timing = {}, newId = () => crypto.randomBytes(12).toString('base64url'), ttlMs = 6000, watchMs = 1000, now = () => Date.now(), interfaceProbe = null, interfaceSecure = null, reserved = null, telegramLog = null, secureOf = null, maxWay = null, routerApdu = null, routerEts: sharedRouterEts = null, lineKnown = null, deviceAt = null, segmentCouplers = null, fixedOf = null, multicastOf = null, rfOf = null, proxiesOf = null } = {}) {
+export function createDeviceService({ bus, buses = null, chosenKey = null, ignoreProgMode = null, timing = {}, newId = () => crypto.randomBytes(12).toString('base64url'), ttlMs = 6000, watchMs = 1000, now = () => Date.now(), interfaceProbe = null, interfaceSecure = null, reserved = null, telegramLog = null, secureOf = null, maxWay = null, routerApdu = null, routerEts: sharedRouterEts = null, lineKnown = null, deviceAt = null, segmentCouplers = null, fixedOf = null, multicastOf = null, rfOf = null, proxiesOf = null } = {}) {
   const segmentsFor = (project) => segmentCouplersOf(segmentCouplers, project);
   const logged = (meta, fn) => (telegramLog ? telegramLog.run(meta, fn) : fn(null));
   const fnOf = (x) => (typeof x === 'function' ? x : () => x);
+  const operations = createOperationLinks({ now });
   const busOf = fnOf(bus);
   const busFor = (from) => (typeof from === 'string' && buses && Object.hasOwn(buses, from) && buses[from] ? fnOf(buses[from]) : busOf);
   const jobs = createImportJobs({ newId });
@@ -67,13 +69,13 @@ export function createDeviceService({ bus, buses = null, ignoreProgMode = null, 
   const infoRunning = () => !!lastInfo && lastInfo.state === 'running';
   const busy = () => blinking() || reading() || infoRunning() || short > 0;
 
-  function gate(address, project = null, from = null) {
+  function gate(address, project = null, from = null, key = null) {
     const ia = parseAddress(address);
     if (ia === null) throw new DeviceError(400, 'invalid');
     if (busy()) throw new DeviceError(409, 'busy');
     const forIa = forTarget(address, fixedOf?.(project) ?? null, multicastOf?.(project) ?? null, project);
-    const b = busFor(from)(null, forIa);
-    const target = b.status(undefined, { forIa }).target;
+    const b = busFor(from)(key, forIa);
+    const target = key ?? b.status(undefined, { forIa }).target;
     if (!target) throw new DeviceError(409, 'none');
     return { ia, b, forIa };
   }
@@ -314,8 +316,12 @@ export function createDeviceService({ bus, buses = null, ignoreProgMode = null, 
     return found ? { ...out, maxApdu: found.apdu, maxApduVia: found.via } : out;
   }
 
-  function startRead(address, model, { params = true, project = null, from = null } = {}) {
-    const { ia, b, forIa } = gate(address, project, from);
+  function startRead(address, model, { params = true, project = null, from = null, op = null } = {}) {
+    const id = op ? `${project ?? ''}|${op}` : null;
+    const choice = id ? chosenKey?.(project, from) ?? null : null;
+    const bound = operations.keyOf(id, choice);
+    const { ia, b, forIa } = gate(address, project, from, bound);
+    const first = id ? bound ?? b.status(undefined, { forIa }).target?.key ?? null : null;
     const meta = { address, appId: model?.id ?? null, params: params !== false, startedAt: new Date().toISOString(), source: null, failure: null, from: busFor(from) !== busOf ? from : null };
     const job = jobs.start(({ progress, signal }) => logged({ id: job.id, kind: 'read-memory', device: address, app: model ? `${model.name ?? ''} ${etsVersion(model.version)}`.trim() : null, project, params: params !== false ? 1 : 0 }, () => body(progress, signal)));
     async function body(progress, signal) {
@@ -325,9 +331,11 @@ export function createDeviceService({ bus, buses = null, ignoreProgMode = null, 
       let plainLink = null;
       let secureOn = false;
       try {
-        lease = await b.acquire({ forIa, signal });
+        operations.bind(id, first, { choice, connected: operations.connected(id), active: true });
+        lease = await b.acquire({ ...(first && { key: first }), forIa, signal });
         const opened = await openToolLink(b, { reserved, signal, project });
         meta.source = opened.source;
+        operations.bind(id, first ?? b.holds?.(), { choice, active: true });
         guard = guardLink(opened.link, signal);
         plainLink = opened.link;
         const plain = await linkWithInterface(opened.link, guard.signal);
@@ -346,9 +354,11 @@ export function createDeviceService({ bus, buses = null, ignoreProgMode = null, 
         }
         throw e;
       } finally {
-        await sec?.finish();
-        guard?.stop();
-        lease?.release();
+        try { await sec?.finish(); } finally {
+          guard?.stop();
+          lease?.release();
+          operations.done(id);
+        }
       }
     }
     job.meta = meta;

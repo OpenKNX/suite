@@ -230,7 +230,10 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
     P.unrestored = [];
     P.restoredOrder = Array.isArray(ids) ? ids.filter((x) => typeof x === 'string') : [];
     let listed = null;
-    try { const l = await api.projects.list(); if (Array.isArray(l)) listed = new Map(l.map((x) => [x.id, x])); } catch { }
+    try {
+      const l = await api.projects.list();
+      if (Array.isArray(l)) { listed = new Map(l.map((x) => [x.id, x])); if (!P.projects?.length) P.projects = l; }
+    } catch { }
     for (const id of Array.isArray(ids) ? ids : []) {
       if (typeof id !== 'string' || P.open.some((o) => o.id === id)) continue;
       const row = listed?.get(id);
@@ -295,9 +298,11 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
       const l = viewLabels(list, names.get(o.id), (name, n) => t('{name} [{n}]', { name, n }));
       texts.set(o.id, new Map(list.map((v, i) => [v.id, l[i]])));
     }
+    syncPrepareViews();
+    const front = prepFront();
     return syncTabOrder().map(({ prj, view }) => {
       const d = P.data.get(prj);
-      const active = isActive(prj) && (!view || !d?.project || sh.views?.current(d) === view);
+      const active = (front ? prj === front : isActive(prj)) && (!view || (d?.project ? sh.views?.current(d) === view : (sh.views?.chosen?.(prj) ?? view) === view));
       const label = texts.get(prj)?.get(view) ?? names.get(prj);
       const name = names.get(prj);
       const suffix = label !== name && label.startsWith(name) ? label.slice(name.length) : '';
@@ -467,6 +472,7 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
 
   const closing = new Set();
   function forgetOpen(id) {
+    endPrepare(id);
     for (const pane of [P.win?.upper, P.win?.lower]) pane?.dropExt?.(id);
     ctx.diagnostics?.projectClosed?.(id);
     P.open = P.open.filter((o) => o.id !== id);
@@ -476,7 +482,7 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
   }
   async function closeProject(id) {
     if (ctx.onlineRunning?.(id)) { setStatus(t(RUN_ACTIVE), 'hint'); return false; }
-    const wasActive = isActive(id);
+    const wasActive = isActive(id) || routeId(location.hash) === id;
     sh.views?.closing?.(P.data.get(id));
     closing.add(id);
     try {
@@ -600,6 +606,90 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
     api.busy?.subscribe?.((n, label, k) => { const was = wasOffline; wasOffline = !!k.offline; if (was && !k.offline) { syncLocks(true); noteBoot(true); } });
   }
 
+  const preps = new Map();
+  const holds = new Map();
+  const prepFront = () => { const id = routeId(location.hash); return id && (preps.get(id)?.view || holds.has(id)) ? id : null; };
+  function releaseHold(id, render = true) {
+    const view = holds.get(id);
+    if (!view) return;
+    holds.delete(id);
+    view.destroy();
+    if (render) syncPrepareViews();
+  }
+  function releasePrepare(id = null) {
+    const ids = id ? [id] : [...holds.keys()];
+    for (const x of ids) releaseHold(x, false);
+    syncPrepareViews();
+  }
+  let panelFor = null;
+  function syncPrepareViews() {
+    const front = routeId(location.hash);
+    for (const [id, p] of preps) p.view?.setShown(id === front);
+    for (const [id, v] of holds) v.setShown(id === front);
+    const now = prepFront();
+    if (now !== panelFor) { panelFor = now; ctx.renderProps?.(); }
+  }
+  function keyGuard(e) {
+    if (!prepFront()) return;
+    const tg = e.target;
+    if (tg === document.body || tg === document.documentElement || !tg?.closest || tg.closest('.shell-main, #props, #props-rail')) e.stopImmediatePropagation();
+  }
+  function runPrepare(id) {
+    const had = preps.get(id);
+    if (had) return had;
+    const p = { run: null, view: null, ctl: new AbortController() };
+    preps.set(id, p);
+    if (!P.projects?.some((x) => x.id === id) && typeof api.projects?.list === 'function') {
+      Promise.resolve().then(() => api.projects.list()).then((l) => { if (Array.isArray(l)) { P.projects = l; if (prepFront() === id) ctx.renderProps?.(); } }, () => {});
+    }
+    p.run = prepareProject({
+      api, prj: id, host: document.querySelector('.shell-main'), onError: (m) => setStatus(m, true), signal: p.ctl.signal, keepView: true,
+      visible: () => routeId(location.hash) === id,
+      onView: (view) => {
+        p.view = view;
+        if (!P.open.some((o) => o.id === id)) { P.open.push({ id, name: P.projects?.find((x) => x.id === id)?.name ?? id }); saveOpen(); }
+        syncPrepareViews();
+        ctx.renderTabs();
+      },
+    }).finally(() => {
+      if (preps.get(id) === p) preps.delete(id);
+      if (p.view && !p.ctl.signal.aborted) { if (holds.get(id) !== p.view) holds.get(id)?.destroy(); holds.set(id, p.view); } else p.view?.destroy();
+      syncPrepareViews();
+    });
+    return p;
+  }
+  function endPrepare(id) {
+    releaseHold(id, false);
+    const p = preps.get(id);
+    if (!p) { syncPrepareViews(); return; }
+    preps.delete(id);
+    p.ctl.abort();
+    syncPrepareViews();
+  }
+  function onProjectPrepare(data) {
+    const id = data?.prj;
+    if (RO || typeof id !== 'string' || typeof api.projects?.prepare !== 'function' || preps.has(id) || !P.open.some((o) => o.id === id)) return null;
+    if (data.from && data.from === api.identity?.pageId) return null;
+    const d0 = P.data.get(id)?.project ? P.data.get(id) : null;
+    const p = runPrepare(id);
+    return p.run.then(async (result) => {
+      const d = P.data.get(id);
+      if (p.ctl.signal.aborted || !d0 || d !== d0) return;
+      if (!result?.colors || result.colors.fixed > 0) {
+        try { await dropDeviceTabs(id, null, { forget: false }); } catch { }
+        try { await sh.reloadProject?.(id); } catch { }
+        return;
+      }
+      try { await refresh(d); } catch { return; }
+      if (isActive(id) && ctx.view === 'project') sh.renderWindow?.(d);
+      ctx.renderTabs();
+    }).finally(() => { if (!p.joined) releaseHold(id); });
+  }
+  if (!RO) {
+    globalThis.addEventListener?.('hashchange', () => { syncPrepareViews(); if (preps.size) ctx.renderTabs(); });
+    globalThis.addEventListener?.('keydown', keyGuard, true);
+  }
+
   function refresh(x) {
     const d = rootOf(x);
     const req = (d.refreshReq = (d.refreshReq ?? 0) + 1);
@@ -634,18 +724,25 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
     }
     const again = !!d.loaded && !!d.project;
     const viewReq = d.fresh && !RO && api.projects.view ? Promise.resolve(api.projects.view.get(id)).catch(() => null) : undefined;
-    if (!again && !RO && d.fresh && typeof api.projects?.prepare === 'function') await prepareProject({ api, prj: id, host: document.querySelector('.shell-main'), onError: (m) => setStatus(m, true) });
-    if (!again) await refresh(d);
-    if (d.fresh) {
-      d.fresh = false;
-      for (const b of d.project.buildings?.spaces ?? []) { d.expanded.add(`space:${b.id}`); d.lower.expanded.add(`space:${b.id}`); }
-      restorePanes(d, await viewReq);
-      sh.views?.opened?.(d);
+    if (!again && !RO && d.fresh && !holds.has(id) && typeof api.projects?.prepare === 'function') {
+      const p = runPrepare(id);
+      p.joined = true;
+      await p.run;
+      if (p.ctl.signal.aborted) { releaseHold(id); throw Object.assign(new Error('project closed while preparing'), { prepareClosed: true }); }
     }
-    if (!P.open.some((o) => o.id === id)) { P.open.push({ id, name: d.project.name }); saveOpen(); }
-    if (!again && ctx.projectUndo && !d.project.archived && (!editSession || editSession.isHolder(id))) ctx.projectUndo.load(id);
-    return d;
+    try {
+      if (!again) await refresh(d);
+      if (d.fresh) {
+        d.fresh = false;
+        for (const b of d.project.buildings?.spaces ?? []) { d.expanded.add(`space:${b.id}`); d.lower.expanded.add(`space:${b.id}`); }
+        restorePanes(d, await viewReq);
+        sh.views?.opened?.(d);
+      }
+      if (!P.open.some((o) => o.id === id)) { P.open.push({ id, name: d.project.name }); saveOpen(); }
+      if (!again && ctx.projectUndo && !d.project.archived && (!editSession || editSession.isHolder(id))) ctx.projectUndo.load(id);
+      return d;
+    } catch (e) { releaseHold(id); throw e; }
   }
 
-  return { onProjectIdleLock, onProjectClosed, onProjectUpgrade, editSession, editReadOnly, frozen, refuseBusyDevices, refuseBusyGroup, deviceBusy, deviceFrozen, refuseBusy, syncDeviceBusy, syncLockBar, takeOverEdit, openIds, saveOpen, restoreProjectTabs, isActive, projectTabs, syncTabIcons, moveProjectTab, flushProject, flushFailedText, forgetHistory, dropDeviceTabs, closeProject, refresh, ensureProject };
+  return { onProjectIdleLock, onProjectClosed, onProjectUpgrade, onProjectPrepare, prepFront, releasePrepare, editSession, editReadOnly, frozen, refuseBusyDevices, refuseBusyGroup, deviceBusy, deviceFrozen, refuseBusy, syncDeviceBusy, syncLockBar, takeOverEdit, openIds, saveOpen, restoreProjectTabs, isActive, projectTabs, syncTabIcons, moveProjectTab, flushProject, flushFailedText, forgetHistory, dropDeviceTabs, closeProject, refresh, ensureProject };
 }

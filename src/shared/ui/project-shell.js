@@ -135,6 +135,8 @@ export function createProjectShell(ctx) {
     onProjectClosed: (data) => sh.onProjectClosed?.(data),
     onProjectUpgrade: (data) => sh.onProjectUpgrade?.(data),
     onProjectIdleLock: (data) => sh.onProjectIdleLock?.(data),
+    onProjectPrepare: (data) => sh.onProjectPrepare?.(data),
+    preparingFront: () => sh.prepFront?.() ?? null,
     routeProjects, restoreProjectTabs, projectTabs, moveProjectTab, layoutProject: syncLayout, projectPropsTabs, extPropsView, projectTodos, todoUndo: todoUndoApi, projectProps, projectSettings: (d) => sh.projectSettings(d ?? P.data.get(P.active)), projectSettingsInfo: (d) => sh.projectSettingsInfo(d ?? P.data.get(P.active)), projectLinks, projectChannelFunctions, linkGuard,
     projectCharset: (id) => P.data.get(id)?.project?.charset,
     monitorProjects: () => P.open.map((o) => ({ id: o.id, name: o.name })),

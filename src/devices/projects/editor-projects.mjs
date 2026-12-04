@@ -86,17 +86,16 @@ function serialOf(D) {
   return /^00FA[0-9A-F]{8}$/i.test(hex) ? normalizeKnxSerial(`00FA:${hex.slice(4)}`) : null;
 }
 
-const LOCATION_SEP = ' › ';
 function locationsOf(buildings) {
   const out = new Map();
   const walk = (spaces, trail) => {
     for (const S of spaces ?? []) {
-      const here = S.name ? [...trail, S.name] : trail;
+      const here = S.name ? [...trail, { type: typeof S.type === 'string' ? S.type : '', name: S.name }] : trail;
       for (const id of S.devices ?? []) {
         if (!id || !here.length) continue;
         const list = out.get(id) ?? [];
-        const path = here.join(LOCATION_SEP);
-        if (!list.includes(path)) list.push(path);
+        const key = JSON.stringify(here);
+        if (!list.some((l) => JSON.stringify(l) === key)) list.push(here.map((l) => ({ ...l })));
         out.set(id, list);
       }
       walk(S.spaces, here);

@@ -266,12 +266,14 @@ export async function withCalcs(model, run, { rounds = 8, lang: wantLang } = {})
   }
 }
 
-export async function runCalcJobs(list, { script = '', lang: wantLang, state = { spent: 0, stopped: false }, budget = 10000 } = {}) {
+export async function runCalcJobs(list, { script = '', lang: wantLang, state = { spent: 0, stopped: false }, budget = 10000, onProgress = null } = {}) {
   const lang = calcLang(wantLang);
   const out = {};
   if (typeof Worker !== 'function') state.stopped = true;
+  let done = 0;
+  const tick = () => { done++; try { onProgress?.({ done, total: list.length }); } catch { } };
   for (const { key, job } of list) {
-    if (state.stopped || state.spent >= budget) { out[key] = false; continue; }
+    if (state.stopped || state.spent >= budget) { out[key] = false; tick(); continue; }
     const t0 = Date.now();
     try { out[key] = await execInline(job, lang, false, script); }
     catch (e) {
@@ -280,6 +282,7 @@ export async function runCalcJobs(list, { script = '', lang: wantLang, state = {
       else { out[key] = false; if (!e?.tool) state.stopped = true; }
     }
     state.spent += Date.now() - t0;
+    tick();
   }
   return out;
 }

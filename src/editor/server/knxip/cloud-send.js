@@ -1,9 +1,9 @@
 import { parseCemi } from '../../../shared/core/cemi.js';
-import { forTarget } from './tool-link.js';
+import { forTarget, openToolLink } from './tool-link.js';
 
 const HOLD_MS = 6000;
 
-export function createCloudSend({ bus, multicastOf = null, onResponse = null, holdMs = HOLD_MS }) {
+export function createCloudSend({ bus, multicastOf = null, reserved = null, onResponse = null, holdMs = HOLD_MS }) {
   let open = null;
   let queue = Promise.resolve();
 
@@ -14,22 +14,23 @@ export function createCloudSend({ bus, multicastOf = null, onResponse = null, ho
     s.off?.();
     s.lease.release();
   }
-  async function connection(project, key) {
-    if (open?.project === project && open.key === key) { clearTimeout(open.timer); return open; }
+  async function connection(project, key, group) {
+    if (open?.project === project && open.key === key && open.group === group) { clearTimeout(open.timer); return open; }
     drop();
-    const lease = await bus.acquire({ key, forIa: forTarget(null, null, multicastOf?.(project) ?? null, project) });
-    const s = { project, key, lease, off: null, timer: null, reads: new Set() };
+    const lease = await bus.acquire({ key, forIa: forTarget(null, null, group ?? multicastOf?.(project) ?? null, project) });
+    const s = { project, key, group, lease, off: null, timer: null, reads: new Set() };
     open = s;
     try {
-      s.off = bus.link().listen((cemi) => {
+      const { link } = await openToolLink(bus, { reserved, project });
+      s.off = link.listen((cemi) => {
         const t = parseCemi(cemi);
         if (t?.kind === 'ind' && t.group && t.service === 'response' && s.reads.delete(t.dst)) onResponse?.(s.project, t);
       }, () => drop(s));
     } catch (e) { drop(s); throw e; }
     return s;
   }
-  async function run({ project, key, ga, service, data = [], small = false }) {
-    const s = await connection(project, key);
+  async function run({ project, key, group = null, ga, service, data = [], small = false }) {
+    const s = await connection(project, key, group);
     try {
       if (service === 'read') s.reads.add(ga);
       await bus.send({ ga, service, data, small, project });

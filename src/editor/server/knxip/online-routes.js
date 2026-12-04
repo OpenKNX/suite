@@ -31,7 +31,7 @@ const TEXT = {
   secureNoSync: N_('Das Gerät antwortet nicht auf den gesicherten Zugriff – der Tool Key des Projekts passt nicht. Bitte das Gerät in den Werkszustand zurücksetzen oder das Projekt prüfen.'),
   secureApduTooSmall: N_('Der Weg zum Gerät erlaubt nur {apdu} Oktette je Telegramm; für KNX Secure sind mindestens {minimum} nötig.'),
   connectionLessUnsupported: N_('Verbindungslose Online-Zugriffe werden noch nicht unterstützt.'),
-  busy: N_('Es läuft bereits ein Scan oder eine Geräteaktion.'),
+  busy: N_('Es läuft bereits eine Online-Funktion.'),
   none: N_('Keine Verbindung gewählt oder gefunden – siehe die Verbindungsauswahl.'),
   busmonitorActive: N_('Der Busmonitor läuft – bitte erst anhalten.'),
   internal: N_('Interner Fehler.'),

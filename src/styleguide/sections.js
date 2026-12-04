@@ -40,6 +40,8 @@ import { createKeyringDialog } from '../shared/ui/keyring-dialog.js';
 import { createSecureAccessDialog } from '../shared/ui/secure-access-dialog.js';
 import { createBackboneKeyDialog } from '../shared/ui/backbone-key-dialog.js';
 import { createImportDialog } from '../shared/ui/import-dialog.js';
+import { changeWays } from '../shared/core/upgrade.js';
+import { createAppChangeDialog } from '../shared/ui/app-change-dialog.js';
 import { createReconstructDialog } from '../shared/ui/reconstruct-dialog.js';
 import { lineScanRows } from '../shared/core/line-scan.js';
 import { createSnapshotDialog } from '../shared/ui/snapshot-dialog.js';
@@ -414,6 +416,13 @@ function writeValueShot(opts, pressed) {
   return frame('sg-scrim', 'width:592px', copy);
 }
 
+const KO_DEMO_COLUMNS = [{ key: 'nr', title: 'Nummer', cls: 'nr' }, { key: 'name', title: 'Name' }, { key: 'k', title: 'K', cls: 'flag' }, { key: 'l', title: 'L', cls: 'flag' }, { key: 'dpt', title: 'Datentyp' }];
+const koDemoRow = (r) => ({
+  tr: el('tr', [r.selected && 'selected', r.cls].filter(Boolean).join(' '), r.hover ? { 'data-force': 'hover' } : {}),
+  cells: { nr: el('span', '', {}, el('span', 'mdi mdi-swap-horizontal'), r.nr), name: r.name, k: r.k ?? '', l: r.l ?? '', dpt: r.dpt },
+  changed: new Set(r.changed ?? []),
+});
+
 export const SECTIONS = [
   { name: 'tokens-farben', group: 'Grundlagen', title: 'Farben', css: 'src/shared/design/tokens.css', api: '--color-…',
     intro: 'Alle Farb-Tokens aus src/shared/design/tokens.css (aus dem geladenen CSS gelesen). Komponenten verwenden nur diese Variablen.',
@@ -640,11 +649,36 @@ export const SECTIONS = [
         createToolbarFit(tools, { grow });
         return frame('sg-wide sg-fit-devices', `width:${width}px`, t);
       };
+      const monFit = (width, { wrap = false, expand = false } = {}) => {
+        const exp = fitBtn('file-export-outline', 'Export', 0, 'Telegramme exportieren');
+        exp.append(el('span', 'mdi mdi-chevron-down', { 'aria-hidden': 'true' }));
+        const box = el('div', 'search-box', {}, el('input', '', { type: 'text', placeholder: 'Suchen', 'aria-label': 'Suchen', autocomplete: 'off', spellcheck: 'false' }));
+        createSearchBox(box, { history: false });
+        const conn = el('span', 'diag-conn-host', { 'data-fit-conn': '' },
+          el('div', 'ui-sel tool-select conn-sel monitor-conn-sel st-on', { role: 'combobox', tabindex: '0', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': 'Schnittstelle', title: 'Aktiv genutzte Verbindung (KNXnet/IP): OpenKNX: IP-Router (Dev) – verbunden' },
+            el('span', 'ui-sel-body', {}, el('span', 'mdi conn-ic mdi-lan-connect', { 'aria-hidden': 'true' }), el('span', 'ui-sel-text', { text: 'OpenKNX: IP-Router (Dev)' }))));
+        const bar = el('div', 'cat-toolbar', {}, fitBtn('play', 'Start', 2, 'Aufzeichnung starten'), fitBtn('delete-outline', 'Leeren', 1, 'Liste leeren'), exp, el('span', 'spacer'), box, el('span', 'tool-sep'), conn);
+        createToolbarFit(bar, wrap ? { wrap: true } : {});
+        if (expand) box.classList.add('is-expanded');
+        return frame('sg-fit-mon', `width:${width}px`, el('div', 'view-frame diag-frame is-monitor', { style: 'height:auto' }, el('div', 'cat-top', {}, bar)));
+      };
+      const wrapBar = (width) => {
+        const bar = el('div', 'cat-toolbar', {}, fitBtn('plus', 'Neues Projekt', 3, 'Ein neues Projekt anlegen'), fitBtn('tray-arrow-down', 'Importieren', 2), fitBtn('tray-arrow-up', 'Exportieren', 1),
+          fitBtn('share-variant-outline', 'Projekt teilen', 0, 'Projekt für den Support teilen'), el('span', 'spacer'), html('<div class="search-box"><input type="text" placeholder="Suchen" aria-label="Suchen"></div>'));
+        createSearchBox(bar.querySelector('.search-box'), { history: false });
+        createToolbarFit(bar, { wrap: true });
+        return frame('sg-fit-wrap', `width:${width}px`, el('div', 'cat-top', {}, bar), el('div', 'sg-wrap-below', { text: 'Inhalt darunter rückt nach', style: 'padding:6px 8px;color:var(--color-text-muted)' }));
+      };
       body.append(
         sample('Schrumpfende Knopfleiste (toolbar-fit.js, BED-40) in fünf Breiten (700 · 580 · 500 · 430 · 380 px; wie weit eine Breite reicht, hängt von der Schrift ab – „Neues Projekt“ als höchste Priorität behält den Text, solange er passt; schmaler als alle Symbole samt Suchfeld – rund 370 px – ist der Mindestplatz, das Suchfeld der Katalogleiste schrumpft nicht): Text, solange er passt; schmaler verliert zuerst „Projekt teilen“ (Priorität 0) den Text, dann „Exportieren“, „Importieren“, zuletzt „Neues Projekt“ (Name im Tooltip und aria-label)', frame('sg-pad', '',
           ...[700, 580, 500, 430, 380].map(fitBar))),
         sample('Werkzeugleiste „Geräte“ des Gerätemanagers (DEV-14.12) in drei Breiten (1100 · 640 · 520 px): Text, solange er passt; schmaler zuerst Remote-USB und die Pings nur Symbol, „Manuelles Gerät anlegen“ behält den Text am längsten; die Verbindungsauswahl bleibt ganz', frame('sg-pad', '',
-          ...[1100, 640, 520].map(devicesBar))));
+          ...[1100, 640, 520].map(devicesBar))),
+        sample('Sehr schmale Leiste eines Diagnose-Monitors (BED-40.9, echter Baustein, Breiten 560 · 420 · 340 · 300 · 228 · 220 · 212 px, Leiste ohne Seitenmenü): Texte weg (Priorität 0 Export, 1 Leeren, 2 Start), Suchfeld und Verbindungswahl auf Mindestbreite, dann die Verbindungswahl nur Symbol + Pfeil (is-fit-conn, 44 px, Name im Tooltip und aria-label), das Suchfeld als Lupe (is-fit-search, 33 px), zuletzt die Menüpfeile weg (is-fit-nochev, hier ab 220 px); in allen Breiten ragt nichts heraus. Die Breite je Stufe hängt von der Schrift ab', frame('sg-pad', '',
+          ...[560, 420, 340, 300, 228, 220, 212].map((w) => monFit(w)))),
+        sample('Lupe aufgeklappt (BED-40.10): Klick, Tab oder Strg+F auf die Lupe legt das Feld über die ganze Leiste (4 px Rand rundum, Rahmen in Akzentfarbe), mit Kreuz, Zusammensteller und ▾; Esc bei leerem Feld oder Fokus außerhalb klappt zu', frame('sg-pad', '', monFit(250, { expand: true }))),
+        sample('Umbruch in eine zweite Zeile (BED-40.9/40.11, Option wrap): reicht auch die Lupe nicht, bricht die Leiste um – jede Zeile 4 + 24 + 4 px, der Behälter wächst mit, der Inhalt darunter rückt nach (Katalogleiste, Ansichtsrahmen, Bereichsleiste; nicht in festen Behältern wie dem Gerätemanager); Katalogleiste 150 px, Monitor 190 px', frame('sg-pad', '',
+          ...[150].map(wrapBar), monFit(190, { wrap: true }))));
     } },
 
   { name: 'buttons', group: 'Rahmen', title: 'Schaltflächen', css: 'src/shared/design/components/buttons.css', api: 'param-page.js: buttonEl(n) · .tool-btn/.icon-btn im Markup · split-button.js: createSplitButton(props) → { element, button, drop, update, destroy }',
@@ -945,24 +979,26 @@ export const SECTIONS = [
         sample('Parameterseite mit geänderten Werten (Betriebsart, Einschalthelligkeit, Soft-Ein)', frame('', 'width:600px', content)),
         sample('Baum: geänderte Seiten', frame('sg-flex', 'height:300px', el('aside', 'sidebar', {}, el('div', 'tree', { role: 'tree' }, ctxH.treeList(ctxH.S.pages, describePage(ctxH))))))));
       ctxH.renderParamsContent(content, 'split');
-      const ko = html(`<article class="page page--table"><table class="data-table"><thead><tr><th>Nummer</th><th>Name</th><th class="flag">K</th><th class="flag">L</th><th>Datentyp</th></tr></thead><tbody>
-        <tr><td class="nr"><span class="mdi mdi-swap-horizontal"></span>1</td><td class="is-changed">Heartbeat (normal)</td><td class="flag is-changed">K</td><td class="flag"></td><td>1.002</td></tr>
-        <tr data-force="hover"><td class="nr"><span class="mdi mdi-swap-horizontal"></span>10</td><td class="is-changed">Kanal A: Schalten (unter der Maus)</td><td class="flag is-changed"></td><td class="flag">L</td><td>1.001</td></tr>
-        <tr class="selected"><td class="nr"><span class="mdi mdi-swap-horizontal"></span>12</td><td class="is-changed">Kanal A: Helligkeit (gewählt)</td><td class="flag is-changed">K</td><td class="flag is-changed">L</td><td>5.001</td></tr>
-      </tbody></table></article>`);
+      const ko = el('article', 'page page--table');
+      createColumnTable(ko, { simple: true, cls: 'data-table', columns: KO_DEMO_COLUMNS, items: [
+        { nr: '1', name: 'Heartbeat (normal)', k: 'K', l: '', dpt: '1.002', changed: ['name', 'k'] },
+        { nr: '10', name: 'Kanal A: Schalten (unter der Maus)', k: '', l: 'L', dpt: '1.001', changed: ['name', 'k'], hover: true },
+        { nr: '12', name: 'Kanal A: Helligkeit (gewählt)', k: 'K', l: 'L', dpt: '5.001', changed: ['name', 'k', 'l'], selected: true },
+      ], row: koDemoRow });
       body.append(sample('KO-Tabelle Projektgerät: geänderte Zellen (Name, Flag) · normal · unter der Maus (ohne Rahmen) · gewählt (Rahmen oben/unten/links, zwei gelbe Flag-Zellen K und L nebeneinander mit 1 px)', frame('', 'width:600px', ko)));
       return () => ctxH.paintHighlights();
     } },
 
-  { name: 'table', group: 'Tabellen', title: 'Einfache Tabelle', css: 'src/shared/design/components/table.css', api: 'Klasse .data-table (KO-Tabelle mit .col-table, Speichertabelle .mem-table)',
-    intro: 'Zeilen 26 px, Kopf 30 px (Semibold, fest beim Bildlauf), Linien #f2f2f2; Zeile unter der Maus #f5f6f7, gewählt #c3d0dd; Flag-Spalten 24 px mittig.',
+  { name: 'column-table-simple', group: 'Tabellen', title: 'Vereinfachte Spaltentabelle (ohne Speichern)', css: 'src/shared/design/components/column-table.css', api: 'column-table.js: createColumnTable(host, { simple: true, … }) · Speicher: memoryColumnStore, simpleState',
+    intro: 'Optik, Polster und Kopf der Spaltentabelle, Sortieren per Klick auf den Kopf (zweiter Klick dreht um); nichts wird gespeichert – kein Ansichtsspeicher, kein storeKey, im Spaltenmenü kein „Standardeinstellung“. Eine eigene einfache Tabelle gibt es nicht mehr.',
     build(body) {
-      const t = html(`<article class="page page--table"><table class="data-table"><thead><tr><th>Nummer</th><th>Name</th><th class="flag">K</th><th class="flag">L</th><th>Datentyp</th></tr></thead><tbody>
-        <tr><td class="nr"><span class="mdi mdi-swap-horizontal"></span>1</td><td>Heartbeat</td><td class="flag">K</td><td class="flag"></td><td>1.002</td></tr>
-        <tr data-force="hover"><td class="nr"><span class="mdi mdi-swap-horizontal"></span>10</td><td>Kanal A: Schalten (unter der Maus)</td><td class="flag">K</td><td class="flag"></td><td>1.001</td></tr>
-        <tr class="selected"><td class="nr"><span class="mdi mdi-swap-horizontal"></span>12</td><td>Kanal A: Helligkeit (gewählt)</td><td class="flag">K</td><td class="flag">L</td><td>5.001</td></tr>
-      </tbody></table></article>`);
-      body.append(sample('normal · unter der Maus · gewählt', frame('', 'width:600px', t)));
+      const host = el('section', 'content', { style: 'height:150px' });
+      const ct = createColumnTable(host, { simple: true, cls: 'data-table', columns: KO_DEMO_COLUMNS, defaultSort: { key: 'nr', dir: 1 }, value: (r, k) => (k === 'nr' ? Number(r.nr) : r[k]), onChange: () => ct.update({}), items: [
+        { nr: '1', name: 'Heartbeat', k: 'K', l: '', dpt: '1.002' },
+        { nr: '10', name: 'Kanal A: Schalten (unter der Maus)', k: 'K', l: '', dpt: '1.001', hover: true },
+        { nr: '12', name: 'Kanal A: Helligkeit (gewählt)', k: 'K', l: 'L', dpt: '5.001', selected: true },
+      ], row: koDemoRow });
+      body.append(sample('sortiert nach „Nummer“ (Pfeil im Kopf) · unter der Maus · gewählt; Klick auf einen Kopf sortiert, zweiter Klick dreht um', frame('', 'width:600px', host)));
     } },
 
   { name: 'column-table', group: 'Tabellen', title: 'Spaltentabelle (KO), Spaltenmenü, Gruppenzeilen, Flags', css: 'src/shared/design/components/column-table.css', api: 'column-table.js: createColumnTable(host, props) → { table, update, destroy }, wireColumns · ko-table.js: renderComsContent',
@@ -1842,15 +1878,32 @@ export const SECTIONS = [
     } },
 
   { name: 'search-box', group: 'Überlagerungen', title: 'Suchfeld', css: 'src/shared/design/components/search-box.css', api: 'search-box.js: createSearchBox(box, { onChange, value, history, theme, themeFields, fields, gaStyle }) → { set, update, destroy } · search-builder.js: createSearchBuilder() → { open({ anchor, owner, fields, gaStyle, text, onApply }), close, isOpen, element, destroy }',
-    intro: '192×24 px, Rahmen #cccccc; Lupe 14 px, Text ab 34 px, Löschen-Kreuz 8 px, Dropdown 23 px mit Chevron #5e88be; aktiver Filter: nur das Textfeld hellblau.',
+    intro: '192×24 px, Rahmen #cccccc; Lupe 14 px, Text ab 34 px, Dropdown 23 px mit Chevron #5e88be; aktiver Filter: nur das Textfeld hellblau. Tab-Reihenfolge (EINST-5.10): Textfeld, ✕ (wenn sichtbar), Zusammensteller (wenn vorhanden), ▾ (ohne Verlauf gesperrt, nicht fokussierbar). ✕ (EINST-5.11): eckiger Knopf 23 px × volle Höhe, das Zeichen sitzt wie zuvor 10 px hinter dem Textende, Tastaturfokus als 1-px-Rahmen innen in Akzentfarbe. Verlaufsmenü (EINST-5.12): je Eintrag ✕ rechts (Entf auf dem per Tastatur markierten Eintrag löscht ebenso). Bei schmaler Leiste (BED-40.9/40.10) zugeklappt auf die Lupe, 33 px.',
     build(body) {
       const hover = searchBox('catalog');
       force(hover.querySelector('.search-drop'), 'hover');
       body.append(row(
         sample('leer (Platzhalter)', frame('sg-pad', '', searchBox('device'))),
-        sample('mit Text: aktiv (gelb) + Löschen-Kreuz', frame('sg-pad', '', searchBox('memory', 'Dimmer'))),
+        sample('mit Text: aktiv (gelb) + Kreuz ✕ (löscht den Text)', frame('sg-pad', '', searchBox('memory', 'Dimmer'))),
         sample('Dropdown unter der Maus', frame('sg-pad', '', hover)),
         sample('in einer Leiste: 4 px von oben (Geräte-Reiter)', frame('', 'width:420px', (() => { const n = el('nav', 'device-tabs', {}, el('span', 'spacer'), searchBox('device', 'Kanal')); return n; })()))));
+      const focusX = searchBox('memory', 'Dimmer');
+      force(focusX.querySelector('.search-clear'), 'focus-visible');
+      const focusDrop = helpBox('ga:4/1/');
+      focusDrop.querySelector('.search-drop').disabled = false;
+      force(focusDrop.querySelector('.search-drop'), 'focus-visible');
+      const histRow = (text, hover) => {
+        const trash = el('button', 'tool-menu-remove', { type: 'button', tabindex: '-1', title: 'Suchbegriff löschen', 'aria-label': 'Suchbegriff löschen' }, el('span', 'mdi mdi-close'));
+        if (hover) force(trash, 'hover');
+        return el('div', 'tool-menu-item' + (hover ? ' is-active' : ''), { role: 'menuitem' }, el('span', 'tool-menu-icon mdi mdi-history'), el('span', '', { text }), trash);
+      };
+      const history = el('div', 'tool-menu search-menu', { role: 'menu', style: 'position:static;display:block;width:260px' }, histRow('ga:4/1/'), histRow('name:Licht || name:Dimmer', true), histRow('Dimmer'));
+      const compact = (value, state) => { const b = searchBox('catalog', value); b.classList.add('is-fit-compact'); if (state) force(b, state); return b; };
+      body.append(row(
+        sample('Tastaturfokus am ✕: eckiger Rahmen 1 px innen in Akzentfarbe (Knopf 23 px breit, volle Höhe)', frame('sg-pad', '', focusX)),
+        sample('Tastaturfokus an ▾ (mit Verlauf; Pfeil ist per Tab erreichbar)', frame('sg-pad', '', focusDrop)),
+        sample('Suchverlauf: ✕ je Eintrag rechts (24 × 24, eckig, gedämpft), unter der Maus --color-surface-pressed; Entf löscht den per Tastatur markierten Eintrag', frame('sg-pad', 'width:290px', history))));
+      body.append(sample('als Lupe zugeklappt (is-fit-compact, bei schmaler Leiste): 33 × 24 px, Rahmen und Fläche durchsichtig · unter der Maus: Fläche und Rand wie ein Symbolknopf · mit aktivem Suchtext: Fläche --color-search-head, Rand --color-search-hit', frame('sg-pad', 'display:flex;gap:16px;align-items:center', compact('', ''), compact('', 'hover'), compact('Dimmer', ''))));
       const hoverHelp = helpBox('');
       force(hoverHelp.querySelector('.search-help'), 'hover');
       const openHelp = helpBox('ga:4/1/');
@@ -2257,6 +2310,45 @@ export const SECTIONS = [
       const col = el('div', 'sg-col');
       body.append(col);
       return async () => { col.append(sample('Treffer für „o“, erste Zeile gewählt, „In den Katalog laden“ frei; zweite Zeile „Im Katalog“', frame('sg-scrim', '', await shot()))); };
+    } },
+
+  { name: 'app-change-dialog', group: 'Überlagerungen', title: 'Dialog „Applikationsprogramm ändern“', css: 'src/shared/design/components/app-change-dialog.css', api: 'app-change-dialog.js: createAppChangeDialog(doc, { deviceLabel, fromName, toName, onCancel }) → { step(n), progress({ pct, title, sub }), showResult(result) → Promise (migrate | reset | null), stale(note), error(text), destroy() }',
+    intro: 'Applikationsprogramm ändern in vier Schritten (APP-40; Gerüst, Größe L): Vorabprüfung → Ergebnis → Übernehmen → Applikation laden, Schrittleiste mit Ladekreisel, Fortschrittsbalken mit Prozent und Unterzeile. Ergebnis: zwei Wahlkarten (Datenübernahme / Standardeinstellung) mit Plakette „empfohlen“, darunter bei Datenübernahme die Reiter „Nicht übernommene Einstellungen“ und „Wegfallende Kommunikationsobjekte“ (Pfad als reiner Text). Fußleiste nur „Fortfahren“ und „Abbrechen“; Abbrechen nur in Schritt 1 und 2.',
+    build(body) {
+      const shot = (fill, opts = {}) => {
+        const d = createAppChangeDialog(document, { deviceLabel: '1.0.49 RC04 SZ OpenKNX: RaumController', fromName: 'RaumController V5.6', toName: 'RaumController V5.7', ...opts });
+        fill(d);
+        const copy = document.querySelector('dialog.app-change-dialog').cloneNode(true);
+        const live = document.querySelectorAll('dialog.app-change-dialog input');
+        copy.querySelectorAll('input').forEach((inp, i) => { if (live[i]?.checked) inp.setAttribute('checked', ''); if (live[i]?.disabled) inp.setAttribute('disabled', ''); });
+        d.destroy();
+        copy.setAttribute('open', '');
+        return copy;
+      };
+      const path = (...names) => names.map((text, i) => ({ id: String(i), text }));
+      const liveDialog = (fill, opts = {}) => {
+        const d = createAppChangeDialog(document, { deviceLabel: '1.0.49 RC04 SZ OpenKNX: RaumController', fromName: 'RaumController V5.6', toName: 'RaumController V5.7', ...opts });
+        fill(d);
+        const dlg = document.querySelector('dialog.app-change-dialog');
+        dlg.remove();
+        dlg.setAttribute('open', '');
+        return dlg;
+      };
+      const dropped = [
+        { text: 'Verfügbare Kanäle', display: '10', reason: 'gibt es in der neuen Version nicht', path: path('Logiken', 'Allgemein') },
+        { text: 'Verfügbare Kanäle', display: '99', reason: 'gibt es in der neuen Version nicht', path: path('Präsenzmelder', 'Allgemein') },
+        { text: 'Transfer-String', display: 'OpenKNX,cv1,0xAC0D:0x8/LOG:0x40/17', reason: 'Berechnung beim Übernehmen fehlgeschlagen', path: path('Konfigurationstransfer', 'Import') },
+      ];
+      const migrate = { dropped, warnings: [], coms: [], comSettings: [], mapped: [] };
+      const result = (compat, mig) => ({ compat, ways: changeWays(compat), variants: { migrate: mig, reset: { links: 14 } } });
+      const run = (n, p) => (d) => { d.step(n); d.progress(p); };
+      body.append(el('div', 'sg-col', {},
+        sample('Schritt 1: Vorabprüfung (Abbrechen)', frame('sg-scrim', '', shot(run(1, { pct: 45, title: 'Update-Pfad wird ermittelt …', sub: 'Werte übertragen, Durchgang 2 von 3' })))),
+        sample('Ergebnis, Upgrade: Datenübernahme empfohlen und gewählt, Reiter mit Listen', frame('sg-scrim', '', liveDialog((d) => { void d.showResult(result('upgrade', migrate)); }))),
+        sample('Ergebnis, Downgrade: Standardeinstellung empfohlen, Datenübernahme „nicht vorgesehen“ mit Warnzeile', frame('sg-scrim', '', liveDialog((d) => { void d.showResult(result('revert', migrate)); }, { fromName: 'RaumController V5.7', toName: 'RaumController V5.6' }))),
+        sample('Ergebnis ohne Migrationsweg: Datenübernahme ausgegraut, nur Standardeinstellung', frame('sg-scrim', '', liveDialog((d) => { void d.showResult(result('incompatible', null)); }))),
+        sample('Schritt 3: Übernehmen (nicht schließbar, Abbrechen gesperrt)', frame('sg-scrim', '', shot(run(3, { pct: 60, title: 'Einstellungen werden übernommen …', sub: 'Berechnungen ausführen …' })))),
+        sample('Schritt 4: Applikation laden', frame('sg-scrim', '', shot(run(4, { pct: 85, title: 'Applikation wird geladen …', sub: 'Parameter und Kommunikationsobjekte werden aufgebaut' }))))));
     } },
 
   { name: 'share-dialog', group: 'Überlagerungen', title: 'Dialog „Projekt teilen“', css: 'src/shared/design/components/share-dialog.css', api: 'share-dialog.js: createShareDialog(host, { project, selected, name, onClose }) → { result, element, update, destroy } · askShare(opts) → Promise ({ devices, name } | null)',
@@ -2957,8 +3049,8 @@ export const SECTIONS = [
         sample('„Weitere Farben …“ aufgeklappt: Fläche Sättigung × Helligkeit, Farbtonleiste, Vorschau neu/alt und R/G/B des vorhandenen Farbwählers; freie Farbe ohne Häkchen', popupFrame('#123456', more, 620))));
       return () => { for (const x of shots) x(); };
     } },
-  { name: 'ga-input', group: 'Projekte (Editor)', title: 'Gruppenadress-Eingabefeld', css: 'src/shared/design/components/ga-input.css', api: 'ga-input.js: createGaInput({ style, value, max, onInput, drop }) → { element, getValue(), setValue(v), focus(), select(), setReadOnly(bool), setInvalid(bool), destroy() } · link-dialog.js (Adressfeld mit layout)',
-    intro: 'Eingabe einer Gruppenadresse in Teilfeldern mit festem „/“ (GA-3.13–3.15): dreistufig H/M/U, zweistufig H/U, frei eine Zahl. Nur Ziffern; Tab, „/“ und „.“ springen weiter, ein volles Teilfeld springt selbst, Rücktaste im leeren Feld zurück, Einfügen („1/2/5“) verteilt. Höhe 40 px, Rahmen --color-border, Fokus --color-accent, ungültig --color-error-border auf --color-error-bg.',
+  { name: 'ga-input', group: 'Projekte (Editor)', title: 'Gruppenadress-Eingabefeld', css: 'src/shared/design/components/ga-input.css', api: 'ga-input.js: createGaInput({ style, value, max, onInput, drop }) → { element, getValue(), setValue(v), focus(), select(), setReadOnly(bool), setInvalid(bool), setWarning(bool), destroy() } · link-dialog.js (Adressfeld mit layout)',
+    intro: 'Eingabe einer Gruppenadresse in Teilfeldern mit festem „/“ (GA-3.13–3.15): dreistufig H/M/U, zweistufig H/U, frei eine Zahl. Nur Ziffern; Tab, „/“, „.“ und Leerzeichen springen gleichwertig weiter (ein leeres Teilfeld bekommt eine 0, im letzten nichts), ein volles Teilfeld springt selbst, Rücktaste im leeren Feld zurück, Einfügen („1/2/5“) verteilt. Höhe 40 px, Rahmen --color-border, Fokus --color-accent, ungültig --color-error-border auf --color-error-bg, Warnung --color-warning-border auf --color-warning-bg (Vorrang: ungültig vor Warnung vor Fokus).',
     build(body) {
       const field = (opts, setup) => {
         const g = createGaInput(opts);
@@ -2971,6 +3063,7 @@ export const SECTIONS = [
           sample('dreistufig, gefüllt', field({ style: 'ThreeLevel', value: '5/0/1' })),
           sample('dreistufig, Fokus (Rahmen Akzent)', (() => { const f = field({ style: 'ThreeLevel', value: '1/2/14' }); force(f.querySelector('.ga-input'), 'focus-within'); return f; })()),
           sample('dreistufig, ungültig (.is-invalid)', field({ style: 'ThreeLevel', value: '0/0/2' }, (g) => g.setInvalid(true))),
+          sample('dreistufig, Warnung (.is-warning, gültig, aber nicht im Projekt)', field({ style: 'ThreeLevel', value: '1/2/200' }, (g) => g.setWarning(true))),
           sample('dreistufig, schreibgeschützt (.is-readonly)', field({ style: 'ThreeLevel', value: '0/0/3' }, (g) => g.setReadOnly(true)))),
         row(
           sample('zweistufig H/U (Untergruppe bis 2047)', field({ style: 'TwoLevel', value: '12/345' })),
@@ -2986,11 +3079,12 @@ export const SECTIONS = [
         a.style.position = 'static';
         return a;
       };
-      const tbl = html(`<article class="page page--table"><table class="data-table"><thead><tr><th>Nummer</th><th>Name</th><th>Datentyp</th></tr></thead><tbody>
-        <tr><td class="nr"><span class="mdi mdi-swap-horizontal"></span>72</td><td>Temperatur - Ausgabe</td><td>9.001</td></tr>
-        <tr class="is-link-target"><td class="nr"><span class="mdi mdi-swap-horizontal"></span>73</td><td>Temperatur - Messwert senden (Ziel)</td><td>9.001</td></tr>
-        <tr><td class="nr"><span class="mdi mdi-swap-horizontal"></span>74</td><td>Helligkeit - Messwert senden</td><td>9.004</td></tr>
-      </tbody></table></article>`);
+      const tbl = el('article', 'page page--table');
+      createColumnTable(tbl, { simple: true, cls: 'data-table', columns: KO_DEMO_COLUMNS.filter((c) => ['nr', 'name', 'dpt'].includes(c.key)), items: [
+        { nr: '72', name: 'Temperatur - Ausgabe', dpt: '9.001' },
+        { nr: '73', name: 'Temperatur - Messwert senden (Ziel)', dpt: '9.001', cls: 'is-link-target' },
+        { nr: '74', name: 'Helligkeit - Messwert senden', dpt: '9.004' },
+      ], row: koDemoRow });
       const treeHost = el('div', '', { style: 'width:300px' });
       createTopologyTree(treeHost, { selected: 'a', expanded: new Set(), nodes: [{ key: 'root', label: 'Gruppenadressen', icon: 'view-grid-outline', kids: [
         { key: 'a', label: 'Beleuchtung', icon: 'view-grid-outline' }, { key: 'b', label: 'Heizung', icon: 'view-grid-outline' }] }] });

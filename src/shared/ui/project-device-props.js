@@ -535,8 +535,8 @@ export function createProjectDeviceProps(sh) {
     const loaded = dv.loaded ?? {};
     return dsec(t('Programmierung'), [
       ...(RO ? [[t('Status'), optionLabel(COMPLETION_STATUS, dv.status || COMPLETION_DEFAULT)], [t('Seriennummer'), serialText(dv.serialNumber) || null]] : []),
-      [t('Letzte Programmierung'), dv.lastDownload ? fmtDate(dv.lastDownload) : t('nie')],
-      ...LOADED_FLAGS.map((f) => [`${f.short} – ${t(f.label)}`, loaded[f.key] ? t('geladen') : t('nicht geladen')]),
+      [t('Zuletzt'), dv.lastDownload ? fmtDate(dv.lastDownload) : t('nie'), t('Letzte Programmierung')],
+      ...LOADED_FLAGS.map((f) => [f.short, loaded[f.key] ? t('geladen') : t('nicht geladen'), t(f.label)]),
     ]);
   }
 

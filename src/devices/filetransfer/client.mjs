@@ -66,7 +66,7 @@ export function createFileTransferClient({ transport, pkg: defaultPkg = FILE_TIM
     };
   }
 
-  async function packet(step, { recover = null, signal = null, first = false } = {}) {
+  async function packet(step, { recover = null, signal = null, first = false, at = null } = {}) {
     let errors = 0;
     let recovered = 0;
     let last = null;
@@ -81,13 +81,15 @@ export function createFileTransferClient({ transport, pkg: defaultPkg = FILE_TIM
         if (!TRANSIENT.has(e.code)) throw e;
         last = e;
         errors += 1;
+        const what = `${at ? `packet ${at.seq} (byte ${at.pos}) ` : ''}${e.code}${e.code === 'noReply' ? (e.acked === true ? ' (acked)' : e.acked === false ? ' (not acked)' : '') : ''}`;
         if (errors > T.retries) {
+          log(`file transfer: ${what}, giving up after ${T.retries} retries`);
           const out = new FileTransferError('tooManyErrors', { params: null });
           out.cause = last;
           out.firstPacket = first;
           throw out;
         }
-        log(`file transfer: ${e.code}, retry ${errors}/${T.retries}`);
+        log(`file transfer: ${what}, retry ${errors}/${T.retries}`);
         await sleep(T.retryPauseMs, signal);
       }
     }
@@ -97,6 +99,8 @@ export function createFileTransferClient({ transport, pkg: defaultPkg = FILE_TIM
     const v = parseVersion(await invoke(CMD.version, NONE, { reply: 'required' }));
     return { ...v, compatible: v.major === CLIENT_MAJOR };
   }
+
+  const forgetFeatures = () => { featuresCache = null; };
 
   async function features() {
     if (featuresCache) return featuresCache;
@@ -221,7 +225,7 @@ export function createFileTransferClient({ transport, pkg: defaultPkg = FILE_TIM
       while (received < total) {
         const want = Math.min(n, total - received);
         const data = await packet(async () => parseDownloadPacket(await invoke(CMD.download, downloadRequest(seq), { signal }), seq), {
-          signal, first: seq === from / n + 1,
+          signal, first: seq === from / n + 1, at: { seq, pos: received },
           recover: async () => { await begin(); },
         });
         if (data.length === 0 || (data.length < want && received + data.length < total)) throw new FileTransferError('badResponse');
@@ -287,7 +291,7 @@ export function createFileTransferClient({ transport, pkg: defaultPkg = FILE_TIM
         const payload = buf.subarray(sent, Math.min(total, sent + n));
         const frame = uploadPacket(seq, payload);
         await packet(async () => checkUploadAck(await invoke(CMD.upload, frame, { signal }), seq, frame), {
-          signal, first: seq === from / n + 1,
+          signal, first: seq === from / n + 1, at: { seq, pos: sent },
           recover: f.resume ? async () => { await begin(true); } : null,
         });
         sent += payload.length;
@@ -315,5 +319,5 @@ export function createFileTransferClient({ transport, pkg: defaultPkg = FILE_TIM
     await send(CMD.fwUpdate, pathBytes(path), signal);
   }
 
-  return { version, features, probe, exists, list, info, download, upload, remove, removeTree, rename, mkdir, rmdir, format, cancel, fwUpdate };
+  return { version, features, forgetFeatures, probe, exists, list, info, download, upload, remove, removeTree, rename, mkdir, rmdir, format, cancel, fwUpdate };
 }

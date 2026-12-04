@@ -17,15 +17,17 @@ export function prepareCountText(step, done, total) {
   return '';
 }
 
-export function createProjectPrepare(host) {
+const syncHost = (host) => host?.classList.toggle('is-preparing', [...host.children].some((c) => c.classList.contains('project-prepare') && !c.hidden));
+
+export function createProjectPrepare(host, { shown = true } = {}) {
   const box = loadingBox(t(START_TEXT));
   const text = box.querySelector('.devinfo-loading-text');
   const fill = el('div', 'import-bar-fill');
   const bar = el('div', 'import-bar project-prepare-bar', { role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '0', hidden: '' }, fill);
   const count = el('div', 'project-prepare-count', { hidden: '' });
-  const element = el('div', 'project-prepare', { 'aria-busy': 'true' }, el('div', 'project-prepare-stack', {}, box, bar, count));
-  host?.classList.add('is-preparing');
+  const element = el('div', 'project-prepare', { 'aria-busy': 'true', ...(!shown && { hidden: '' }) }, el('div', 'project-prepare-stack', {}, box, bar, count));
   host?.append(element);
+  syncHost(host);
   let alive = true;
   return {
     element,
@@ -45,26 +47,49 @@ export function createProjectPrepare(host) {
       bar.setAttribute('aria-valuenow', String(pct));
       count.textContent = prepareCountText(step, done, total);
     },
+    setShown(on) {
+      if (!alive) return;
+      if (host && element.parentNode !== host) host.append(element);
+      element.hidden = !on;
+      syncHost(host);
+    },
     destroy() {
       if (!alive) return;
       alive = false;
       element.remove();
-      host?.classList.remove('is-preparing');
+      syncHost(host);
     },
   };
 }
 
-export async function prepareProject({ api, prj, host, onError = () => {}, delay = LOAD_DELAY_MS } = {}) {
-  if (typeof api?.projects?.prepare !== 'function') return;
+export async function prepareProject({ api, prj, host, onError = () => {}, delay = LOAD_DELAY_MS, visible = () => true, onView = null, signal = null, keepView = false } = {}) {
+  if (typeof api?.projects?.prepare !== 'function') return undefined;
   let view = null;
   let last = null;
-  const timer = setTimeout(() => { view = createProjectPrepare(host); if (last) view.update(last); }, delay);
+  const timer = setTimeout(() => {
+    if (signal?.aborted) return;
+    view = createProjectPrepare(host, { shown: !!visible() });
+    if (last) view.update(last);
+    onView?.(view);
+  }, delay);
+  let offAbort = () => {};
+  const aborted = new Promise((resolve) => {
+    if (!signal) return;
+    if (signal.aborted) { resolve(); return; }
+    const f = () => resolve();
+    signal.addEventListener('abort', f, { once: true });
+    offAbort = () => signal.removeEventListener('abort', f);
+  });
   try {
-    await api.projects.prepare(prj, { onProgress: (x) => { last = x; view?.update(x); } });
+    const run = api.projects.prepare(prj, { onProgress: (x) => { last = x; view?.update(x); } });
+    run.catch(() => {});
+    return await Promise.race([run, aborted.then(() => undefined)]);
   } catch (e) {
     if (e?.status !== 423 && e?.status !== 404) onError(t('Das Projekt ließ sich nicht vorbereiten: {error}', { error: e?.message ?? String(e) }));
+    return undefined;
   } finally {
+    offAbort();
     clearTimeout(timer);
-    view?.destroy();
+    if (!keepView || signal?.aborted) view?.destroy();
   }
 }

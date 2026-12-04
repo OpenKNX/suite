@@ -1,9 +1,10 @@
 import { createSecureAccessDialog } from './secure-access-dialog.js';
 import { t } from './i18n.js';
 import { ROUTING_KEY_MISSING, handleBackboneKeyError } from './backbone-key-prompt.js';
+import { isCloudTokenCode, askCloudToken } from './cloud-token-prompt.js';
 
 const CODES = new Set(['secureNoAccess', 'secureLogin', ROUTING_KEY_MISSING]);
-export const isSecureAccessCode = (code) => CODES.has(code);
+export const isSecureAccessCode = (code) => CODES.has(code) || isCloudTokenCode(code);
 
 const shared = { running: null };
 
@@ -38,8 +39,13 @@ async function askOnce({ api, host, forceWrong, keyringWrong = false, keyringNot
   return 'saved';
 }
 
-export async function handleSecureError({ api, code, retry, host = null, unlockProject = null } = {}) {
+export async function handleSecureError({ api, code, retry, host = null, unlockProject = null, project = '' } = {}) {
   if (!isSecureAccessCode(code)) return false;
+  if (isCloudTokenCode(code)) {
+    const outcome = await askCloudToken({ api, project, code, host });
+    if (outcome === 'saved') await retry?.();
+    return outcome === 'saved';
+  }
   if (code === ROUTING_KEY_MISSING) return handleBackboneKeyError({ api, retry, host, unlockProject });
   if (!shared.running) shared.running = ask({ api, host, forceWrong: code === 'secureLogin' }).finally(() => { shared.running = null; });
   let outcome = 'none';

@@ -34,6 +34,7 @@ import { createMonitorRegistry, TOOL_CHOICE_IDS } from './knxip/monitor-registry
 import { createBus, createRoutingSeen } from './knxip/bus.js';
 import { createBusHub } from './knxip/bus-hub.js';
 import { createCloudConnect } from './knxip/cloud-socket.js';
+import { createCloudTokens } from './knxip/cloud-tokens.js';
 import { projectTargetKey, choiceTargetKey, monitorKeys } from './knxip/tool-link.js';
 import { createProjectConnections } from './knxip/project-connections.js';
 import { createSecureAccess } from './knxip/secure-access.js';
@@ -177,6 +178,8 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
   const upgradeJobs = createImportJobs({ newId: () => crypto.randomBytes(12).toString('base64url') });
   const exportJobs = createImportJobs({ newId: () => crypto.randomBytes(12).toString('base64url') });
   const prepareJobs = createImportJobs({ newId: () => crypto.randomBytes(12).toString('base64url') });
+  const appCheckJobs = createImportJobs({ newId: () => crypto.randomBytes(12).toString('base64url') });
+  const appChangeJobs = createImportJobs({ newId: () => crypto.randomBytes(12).toString('base64url') });
   const { getState, putState, removeStates } = stateStore;
 
   const app = express();
@@ -366,6 +369,7 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
   app.locals.monitor = monitor;
   app.locals.projectConnections = projectConnections;
   monitor.setProjectChoices(() => projectConnections.choices());
+  monitor.setMonitorCloud(projectConnections.monitorCloud);
   const keyring = createKeyringStore({ file: dataLayout(dataDir).shared.keyring, bak: dataLayout(dataDir).shared.keyringBak, lock: dataLayout(dataDir).shared.keyringLock, damaged: dataLayout(dataDir).shared.keyringDamaged, rename: renameSync });
   app.locals.keyring = keyring;
   keyringRoutes(app, createKeyringApi(keyring));
@@ -401,9 +405,14 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
     monitorKeyCache.set(id, { at: Date.now(), keys });
     return keys;
   };
-  const hub = createBusHub({ timing: timing?.bus, cloudConnect: createCloudConnect({ toolKey: projects.cloudToolKey }), routingSeen, routingKey: (tg) => routingSecure.key(tg), routingConfirmed: (id) => routingSecure.confirmed(id), telegramLog, log, secureAccess: (tg) => (tg.cloud ? projects.cloudTunnelAccess(tg.project, tg.serial) : secureAccess.resolve(tg)) });
+  const cloudTokens = createCloudTokens();
+  const hub = createBusHub({ timing: timing?.bus, cloudConnect: createCloudConnect({ toolKey: projects.cloudToolKey, tokens: cloudTokens }), routingSeen, routingKey: (tg) => routingSecure.key(tg), routingConfirmed: (id) => routingSecure.confirmed(id), telegramLog, log, secureAccess: (tg) => (tg.cloud ? projects.cloudTunnelAccess(tg.project, tg.serial) : secureAccess.resolve(tg)) });
   let monitors = null;
-  const groupValueOf = (inst) => (t, dir) => { if (monitors?.countsValues(inst) ?? true) lastValues.record(t, dir); };
+  const groupValueOf = (inst) => (t, dir) => {
+    if (!(monitors?.countsValues(inst) ?? true)) return;
+    const prj = inst.cloudProject();
+    if (!prj) lastValues.record(t, dir); else if (t.service === 'write' || t.service === 'response') lastValues.receive(prj, t, dir);
+  };
   const bus = createBus({ monitor, onGroupValue: (t, dir) => groupValueOf(bus)(t, dir), capacity: maxTelegrams(), ...monitorKeys('group'), routingSeen, routingKey: (tg) => routingSecure.key(tg), routingGroup: diagMulticast, routingConfirmed: (id) => routingSecure.confirmed(id), routingMissing: (tg) => routingSecure.missingFor(tg), reserved: (prj) => reservedOf(prj), telegramLog, log, timing: timing?.bus, secureAccess: secureAccess.resolve, hub, secureKeys: monitorKeysOfProject });
   const busmonitor = createBus({ monitor, mode: 'busmon', capacity: maxTelegrams(), ...monitorKeys('busmon'), routingSeen, routingKey: (tg) => routingSecure.key(tg), routingGroup: diagMulticast, routingConfirmed: (id) => routingSecure.confirmed(id), routingMissing: (tg) => routingSecure.missingFor(tg), log, timing: timing?.bus, secureAccess: secureAccess.resolve, hub, secureKeys: monitorKeysOfProject });
   const toolOptions = { monitor, capacity: 1000, holder: 'tools', routingSeen, routingKey: (tg) => routingSecure.key(tg), routingConfirmed: (id) => routingSecure.confirmed(id), routingMissing: (tg) => routingSecure.missingFor(tg), reserved: (prj) => reservedOf(prj), telegramLog, log, timing: timing?.bus, secureAccess: secureAccess.resolve, hub };
@@ -446,7 +455,7 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
     return inst;
   };
   monitors = createMonitorRegistry({ group: bus, busmon: busmonitor, create: createMonitorInstance, connections, ...(timing?.monitors ?? {}) });
-  monitor.setMonitors(() => [...monitors.list(), ...TOOL_CHOICE_IDS.map((id) => ({ id, mode: 'group' }))]);
+  monitor.setMonitors(() => [...monitors.list().map((x) => ({ ...x, project: monitors.get(x.id)?.linkProject?.() })), ...TOOL_CHOICE_IDS.map((id) => ({ id, mode: 'group', tool: true }))]);
   function applyDiagnostics() { for (const b of monitors.all()) b.setCapacity(maxTelegrams()); telegramLogOn = settings.getSettings().telegramLog === true; }
   monitor.setBound(() => [...monitors.all(), ...toolLanes.all()].map((b) => b.bound()).filter(Boolean));
   monitor.setMulticast?.(diagMulticast);
@@ -454,14 +463,15 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
     const map = new Map();
     return (prj) => {
       const m = map.get(prj);
-      if (m && Date.now() - m.at <= 2000) return m.value;
+      if (m && m.value !== null && Date.now() - m.at <= 2000) return m.value;
       let value = null;
       try { value = projects.exists(prj) ? read(prj) : []; } catch { value = m?.value ?? null; }
       map.set(prj, { at: Date.now(), value });
       return value;
     };
   };
-  monitor.setCloud(memoByProject((prj) => projects.cloudDevices(prj)), memoByProject((prj) => projects.deviceSerials(prj)),
+  const cloudListOf = memoByProject((prj) => projects.cloudDevices(prj));
+  monitor.setCloud((prj) => cloudListOf(prj)?.map((c) => (cloudTokens.has(c.serial) ? { ...c, token: true } : c)) ?? null, memoByProject((prj) => projects.deviceSerials(prj)),
     (prj) => toolLanes.global().filter((b) => b.jobProject() === prj).map((b) => b.bound()).filter(Boolean));
   const fixedMemo = { prj: null, key: null, at: 0 };
   const fixedByProject = new Map();
@@ -510,7 +520,7 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
       return k.loaded || k.toolKey ? { id: d.id, access } : null;
     } catch { return null; }
   };
-  const device = createDeviceService({ bus: lanes.project.pick, buses: { device: lanes.device.pick, linescan: lanes.linescanDevice.pick }, ignoreProgMode: blinkingIas, fixedOf, multicastOf, timing: timing?.device, interfaceProbe: (endpoint, o) => interfaceProbe(endpoint, { ...o, onEvent: sharedEventLog(log, 'Schnittstellenabfrage', 'Device Management') }), interfaceSecure: createInterfaceSecure({ access: secureAccess.resolve, timing: timing?.bus?.secure }), reserved: reservedOf, telegramLog, secureOf, maxWay, lineKnown: (prj, line) => projects.hasLine(prj, line), deviceAt: (prj, address) => projects.hasDeviceAt(prj, address), segmentCouplers: (prj) => projects.segmentCouplers(prj), routerEts, rfOf: (prj, address, local) => rfOnlineContextOf({ projects, project: prj, address, local }), proxiesOf: (prj) => projects.blockingProxies(prj) });
+  const device = createDeviceService({ chosenKey: (prj, from) => (TOOL_CHOICE_IDS.includes(from) ? monitor.state().monitors?.[from]?.chosen : projectConnections.get(prj)) ?? null, bus: lanes.project.pick, buses: { device: lanes.device.pick, linescan: lanes.linescanDevice.pick }, ignoreProgMode: blinkingIas, fixedOf, multicastOf, timing: timing?.device, interfaceProbe: (endpoint, o) => interfaceProbe(endpoint, { ...o, onEvent: sharedEventLog(log, 'Schnittstellenabfrage', 'Device Management') }), interfaceSecure: createInterfaceSecure({ access: secureAccess.resolve, timing: timing?.bus?.secure }), reserved: reservedOf, telegramLog, secureOf, maxWay, lineKnown: (prj, line) => projects.hasLine(prj, line), deviceAt: (prj, address) => projects.hasDeviceAt(prj, address), segmentCouplers: (prj) => projects.segmentCouplers(prj), routerEts, rfOf: (prj, address, local) => rfOnlineContextOf({ projects, project: prj, address, local }), proxiesOf: (prj) => projects.blockingProxies(prj) });
   app.locals.device = device;
   const program = createProgramService({ bus: toolsBus, fixedOf, multicastOf, timing: timing?.program, reserved: reservedOf, telegramLog, interfaceLink: (link, signal) => device.linkWithInterface(link, signal), lineKnown: (prj, line) => projects.hasLine(prj, line), deviceAt: (prj, address) => projects.hasDeviceAt(prj, address), segmentCouplers: (prj) => projects.segmentCouplers(prj), maxWay,
     chosenKey: (prj) => projectConnections.get(prj),
@@ -521,14 +531,14 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
   const groupSend = createGroupSendService({ bus: lanes.groupSend.pick, fixedOf, multicastOf, timing: timing?.groupSend ?? timing?.program, reserved: reservedOf, telegramLog, interfaceLink: (link, signal) => device.linkWithInterface(link, signal), maxWay,
     proxiesOf: (prj) => projects.blockingProxies(prj), segmentCouplers: (prj) => projects.segmentCouplers(prj) });
   app.locals.groupSend = groupSend;
-  const cloudSend = createCloudSend({ bus: lanes.cloudSend.bus, multicastOf, onResponse: (project, t) => lastValues.receive(project, t) });
+  const cloudSend = createCloudSend({ bus: lanes.cloudSend.bus, multicastOf, reserved: reservedOf, onResponse: (project, t) => lastValues.receive(project, t) });
   const online = createOnlineService({ bus: lanes.online.pick, fixedOf, multicastOf, timing: { ...(timing?.program ?? {}), ...(timing?.online ?? {}) }, ttlMs: timing?.online?.ttlMs, watchMs: timing?.online?.watchMs, limits: timing?.online?.limits, reserved: reservedOf, telegramLog, secureOf, rfOf: (prj, address, local) => rfOnlineContextOf({ projects, project: prj, address, local }), interfaceLink: async (link, signal) => device.linkWithInterface(link, signal),
     lineKnown: (prj, line) => projects.hasLine(prj, line), deviceAt: (prj, address) => projects.hasDeviceAt(prj, address), segmentCouplers: (prj) => projects.segmentCouplers(prj), rememberApdu: (prj, address, apdu) => projects.rememberDeviceApdu(prj, address, apdu), maxWay,
     routerEts, proxiesOf: (prj) => projects.blockingProxies(prj) });
   app.locals.online = online;
   app.locals.telegramLog = telegramLog;
   telegramLogRoutes(app, telegramLog);
-  diagnosticsRoutes(app, { log, secureAccess, lastValues, projectConnections, multicastOf, projectExists: (id) => projects.exists(id), discovery, connections, routingSecure, monitor, bus, busmonitor, monitors, toolBus, toolsBus, toolLanes, lineScan, device, deviceTarget: (prj, dev) => (projects.memoryTarget(prj, dev)),
+  diagnosticsRoutes(app, { log, secureAccess, cloudTokens, lastValues, projectConnections, multicastOf, projectExists: (id) => projects.exists(id), discovery, connections, routingSecure, monitor, bus, busmonitor, monitors, toolBus, toolsBus, toolLanes, lineScan, device, deviceTarget: (prj, dev) => (projects.memoryTarget(prj, dev)),
     infoTarget: (prj, dev) => projects.infoTarget(prj, dev),
     cloudSend, groupSend, groupSendTargets: (prj, ga) => projects.groupSendTargets(prj, ga), groupObjects: (prj, dev, ga) => projects.groupObjectNumbers(prj, dev, ga),
     editGuard: (req, prj) => { if (typeof prj === 'string' && projects.exists(prj)) { projects.guardEdit(prj, windowOf(req)); projects.touchActivity(prj); } },
@@ -556,7 +566,7 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
     projectBusy,
     historyBusy: (prj, ids) => programBusy(prj, ids),
     deviceBusy: (prj, dev) => programBusy(prj, [dev]),
-    lastValues, projects, catalog, upload, diskUpload, exportFiles, serverId, importJobs, passwordJobs, restoreJobs, upgradeJobs, exportJobs, prepareJobs, imports: { acquire: () => { if (runningImports >= MAX_IMPORTS) return null; runningImports++; return () => { runningImports--; }; } }, dataDir, authNow });
+    lastValues, projects, catalog, upload, diskUpload, exportFiles, serverId, importJobs, passwordJobs, restoreJobs, upgradeJobs, exportJobs, prepareJobs, appCheckJobs, appChangeJobs, imports: { acquire: () => { if (runningImports >= MAX_IMPORTS) return null; runningImports++; return () => { runningImports--; }; } }, dataDir, authNow });
 
   app.locals.catalog = catalog;
   app.locals.stateStore = stateStore;
@@ -566,6 +576,7 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
   app.locals.idleLockSweep = () => {
     try { lastIdleMinutes = idleLockMinutesOf((settings.getSettingsStrict ?? settings.getSettings)()); } catch { }
     const minutes = lastIdleMinutes ?? DEFAULT_IDLE_LOCK_MINUTES;
+    for (const b of monitors.all()) { const prj = b.cloudProject?.(); if (prj) projects.touchActivity(prj); }
     const locked = projects.idleSweep({ minutes, busy: !!(program.busy?.() || online.busy?.()) });
     for (const l of locked) projectConnections.forget(l.prj);
     for (const l of locked) app.locals.events?.send('projectIdleLock', { prj: l.prj, minutes: l.minutes });
@@ -581,6 +592,8 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
   app.locals.restoreJobs = restoreJobs;
   app.locals.upgradeJobs = upgradeJobs;
   app.locals.prepareJobs = prepareJobs;
+  app.locals.appCheckJobs = appCheckJobs;
+  app.locals.appChangeJobs = appChangeJobs;
   app.locals.onlineCatalog = onlineCatalog;
   app.locals.openknxCatalog = openknxCatalog;
   app.locals.productSearch = productSearch;

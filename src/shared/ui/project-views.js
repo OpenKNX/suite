@@ -37,6 +37,13 @@ export function createProjectViews(sh) {
   const list = (d) => entryOf(d).list.map((v) => ({ id: v.id, n: v.n }));
   const current = (d) => entryOf(d).current;
   const known = (prjId) => store.get(prjId)?.list.map((v) => ({ id: v.id, n: v.n })) ?? null;
+  function chosen(prjId) {
+    const e = store.get(prjId);
+    if (!e?.list.length) return null;
+    const w = wanted.get(prjId);
+    if (w && e.list.some((v) => v.id === w)) return w;
+    return e.list.some((v) => v.id === e.current) ? e.current : e.list[0].id;
+  }
   const isStale = (d) => !!store.get(d?.id)?.stale;
   function describe(d, id) {
     const e = store.get(d?.id);
@@ -495,5 +502,5 @@ export function createProjectViews(sh) {
     });
   }
 
-  return { list, known, isStale, upperPanelOf, describe, current, viewId: current, has, canAdd, capture, fillSize, add, duplicate, reorder, select, remove, forget, preload, want, dropUnloaded, dump, restore, closing, closed, opened, reopen, applyPending, take, routed, applying, whenApplied, scrollHosts };
+  return { list, known, chosen, isStale, upperPanelOf, describe, current, viewId: current, has, canAdd, capture, fillSize, add, duplicate, reorder, select, remove, forget, preload, want, dropUnloaded, dump, restore, closing, closed, opened, reopen, applyPending, take, routed, applying, whenApplied, scrollHosts };
 }

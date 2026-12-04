@@ -98,6 +98,7 @@ export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linked
   const reservedNames = new Set();
   const zipHealed = new Map();
   const prepareChecked = new Set();
+  const appTickets = new Map();
   const prepareFailed = new Set();
 
   const ctx = {
@@ -105,7 +106,7 @@ export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linked
     cache, modelDisk, dptCache, dptBits, couplerCaps, masterCache, rawCache, infoCache, openProjects, writtenProjects,
     i18nCache, replacesCache, appNamesCache, reconstructableCache, schemaCache, ipConfigCache, segmentCouplerCache, securityProxyCache, rfCache, downloadPluginCache, cloudConnectCache,
     xmlFiles, xmlMeta, xmlEnds, keys, factsChecked, rekeying, restoring, upgrading, exporting, copying,
-    reservedNames, zipHealed, prepareChecked, prepareFailed, upgradeRun, editLocks, editNow: now, histories, koTable, historyLimits,
+    reservedNames, zipHealed, prepareChecked, prepareFailed, appTickets, upgradeRun, editLocks, editNow: now, histories, koTable, historyLimits,
     journalMs,
     koStats,
     spliceStats,
@@ -156,9 +157,9 @@ export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linked
     updateTodo, removeTodo, removeProject, duplicateProject, stageImport, findByEtsId, importPlan, assertOverwriteAllowed, uniqueCopyName,
     newEtsProjectId, exportPaths, lockState, unlockProject, lockProject, setPassword, zipPassword, getCover, setCover, coverTag, listCatalog,
     getCatalogEntry, catalogHardware, addToCatalog, removeFromCatalog, cleanupCatalog, catalogToGlobal, getProduct, localizedTemplate, listDevices, getDevice, addDevice,
-    updateDevice, certificateList, importKeyring, addDeviceCertificate, addProjectCertificate, removeDeviceCertificate, secureImpact, secureAccess, blockingProxies, secureCouplerAccess, proxyFacts, interfaceAccessOfAsync, warmInterfaceAccess, cloudDevices, deviceSerials, cloudToolKey, cloudTunnelAccess, monitorKeys, groupSendTargets, getDevicePasswords, backboneKeyOf, backboneSecureOf, backboneModeOf, duplicateDevice, getDeviceState, putDeviceState, previewApplication, updateDeviceCom, updateDeviceTunnel, updateTunnelGroups, getTunnelPassword, tunnelUserOfSlot, listEtsApps, listAttachments, attachmentFile, addAttachment, removeAttachment, setAttachmentComment, etsAppIcon,
+    updateDevice, certificateList, importKeyring, addDeviceCertificate, addProjectCertificate, removeDeviceCertificate, secureImpact, secureAccess, blockingProxies, secureCouplerAccess, proxyFacts, interfaceAccessOfAsync, warmInterfaceAccess, cloudDevices, deviceSerials, cloudToolKey, cloudTunnelAccess, monitorKeys, groupSendTargets, getDevicePasswords, backboneKeyOf, backboneSecureOf, backboneModeOf, duplicateDevice, getDeviceState, putDeviceState, updateDeviceCom, updateDeviceTunnel, updateTunnelGroups, getTunnelPassword, tunnelUserOfSlot, listEtsApps, listAttachments, attachmentFile, addAttachment, removeAttachment, setAttachmentComment, etsAppIcon,
     memoryTarget, infoTarget, programInputs, getImage, setLoaded, routerApduOf, hasDeviceAt, segmentCouplers, rememberRouterApdu, hasLine, backboneAddresses, backboneConnection, backboneMulticast,
-    rememberDeviceApdu, rememberDeviceApdus, reconstructDevice, reconstructDeviceCalc, removeDevice, changeApplication, changeApplicationCalc, previewApplicationCalc, raiseSchema, raiseCheck, upgradeEts6, beginExport,
+    rememberDeviceApdu, rememberDeviceApdus, reconstructDevice, reconstructDeviceCalc, removeDevice, changeApplication, checkApplication, changeWithTicket, raiseSchema, raiseCheck, upgradeEts6, beginExport,
     listSnapshots, createBackup, backupFile, removeBackup, removeCheckpoint, restoreSnapshot, runScheduled, settlePrune, checkpoint, noteClosed, closedFor, closedError, acquireEdit, heartbeatEdit, releaseEdit, guardEdit, isHolderOrFree, editHolder, touchActivity, idleSweep, activityNow,
     historyScope, historyExit, historyList, historyUndo, historyRedo, historyGoto, historyClear, historyIdle, historyStats, historyState, historyRecordXml, getProjectView, putProjectView,
     preparePlan, runPrepare, upgradeLockError, workLockError, foreignWork, acquireWork, finishRekey,
@@ -178,11 +179,11 @@ export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linked
     lockState, unlockProject, lockProject, setPassword, zipPassword, getCover, setCover, coverTag,
     listCatalog, getCatalogEntry, catalogHardware, addToCatalog: guarded('importCatalog', addToCatalog), removeFromCatalog: guardedBatch('removeCatalogEntry', removeFromCatalog),
     cleanupCatalog: guarded('removeCatalogEntry', cleanupCatalog), catalogToGlobal, getProduct, localizedTemplate,
-    listDevices, getDevice, addDevice, updateDevice, certificateList, importKeyring, addDeviceCertificate, addProjectCertificate, removeDeviceCertificate, secureImpact, secureAccess, blockingProxies, secureCouplerAccess, proxyFacts, interfaceAccessOfAsync, warmInterfaceAccess, cloudDevices, deviceSerials, cloudToolKey, cloudTunnelAccess, monitorKeys, groupSendTargets, getDevicePasswords, backboneKeyOf, backboneSecureOf, backboneModeOf, duplicateDevice, getDeviceState, putDeviceState, previewApplication,
+    listDevices, getDevice, addDevice, updateDevice, certificateList, importKeyring, addDeviceCertificate, addProjectCertificate, removeDeviceCertificate, secureImpact, secureAccess, blockingProxies, secureCouplerAccess, proxyFacts, interfaceAccessOfAsync, warmInterfaceAccess, cloudDevices, deviceSerials, cloudToolKey, cloudTunnelAccess, monitorKeys, groupSendTargets, getDevicePasswords, backboneKeyOf, backboneSecureOf, backboneModeOf, duplicateDevice, getDeviceState, putDeviceState,
     updateDeviceCom, updateDeviceTunnel, updateTunnelGroups, getTunnelPassword, tunnelUserOfSlot, listEtsApps, listAttachments, attachmentFile, addAttachment, setAttachmentComment,
     removeAttachment: guarded('removeAttachment', removeAttachment), etsAppIcon, memoryTarget, infoTarget, programInputs, getImage, setLoaded, routerApduOf, hasDeviceAt, segmentCouplers, rememberRouterApdu, hasLine, backboneAddresses, backboneConnection, backboneMulticast, rememberDeviceApdu, rememberDeviceApdus, reconstructDevice, reconstructDeviceCalc,
     removeDevice: guardedBatch('removeDevice', removeDevice), changeApplication: guarded('changeApplication', changeApplication),
-    changeApplicationCalc: (prj, dev, body, opts, change = guarded('changeApplication', changeApplication)) => changeApplicationCalc(prj, dev, body, opts, change), previewApplicationCalc,
+    checkApplication, changeWithTicket,
     upgradeSchema: raiseSchema, upgradeCheck: raiseCheck, upgradeEts6, beginExport, listSnapshots, createBackup, backupFile, removeBackup, removeCheckpoint, restoreSnapshot,
     runScheduled, settlePrune, checkpoint, noteClosed, closedFor, closedError, acquireEdit, heartbeatEdit, releaseEdit, guardEdit, isHolderOrFree, editHolder, touchActivity, idleSweep, activityNow,
     historyScope, historyExit, historyList, historyUndo, historyRedo, historyGoto, historyClear, historyIdle, historyStats, historyState, historyRecordXml, getProjectView, putProjectView,

@@ -24,7 +24,7 @@ export function createToolMenu() {
           { ...(it.disabled && { 'aria-disabled': 'true' }), ...(it.title && { title: it.title }), role: radio ? 'menuitemradio' : 'menuitem', 'data-kind': it.kind, ...(it.action && { 'data-action': it.action }), ...(radio && { 'aria-checked': String(it.kind === sel) }) },
           check ? el('span', `tool-menu-check mdi${it.kind === sel ? ' mdi-check' : ''}`, { 'aria-hidden': 'true' }) : null,
           el('span', `tool-menu-icon mdi mdi-${it.icon} ${it.iconCls ?? ''}`.trim()), el('span', '', { text: it.label }),
-          it.remove ? el('button', 'tool-menu-remove', { type: 'button', tabindex: '-1', title: it.remove.title, 'aria-label': it.remove.title, 'data-action': 'remove' }, el('span', 'mdi mdi-delete-outline')) : null);
+          it.remove ? el('button', 'tool-menu-remove', { type: 'button', tabindex: '-1', title: it.remove.title, 'aria-label': it.remove.title, 'data-action': 'remove' }, el('span', 'mdi mdi-close')) : null);
         row.querySelector('.tool-menu-remove')?.addEventListener('mousedown', (e) => e.preventDefault());
         row.addEventListener('click', (e) => {
           if (it.remove && e.target.closest?.('.tool-menu-remove')) { e.stopPropagation(); remove(it.kind); return; }

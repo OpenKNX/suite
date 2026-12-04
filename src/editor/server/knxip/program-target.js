@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { parseMaster, unloadedIndividualAddress } from '../../core/load-master.js';
 import { isSecureApplication } from '../../core/load-run.js';
-import { planDeviceProgram, ProgramError, loadedImageAttrsOfPlan, loadedAfter, prefersPartial, promptsFullDownload, hasKoImageStep } from '../../core/program-plan.js';
+import { planDeviceProgram, planIaIpConfig, ProgramError, loadedImageAttrsOfPlan, loadedAfter, prefersPartial, promptsFullDownload, hasKoImageStep } from '../../core/program-plan.js';
 import { partialDeviceCheck } from '../../core/partial-check.js';
 import { deflateRawEts, inflateRaw } from '../knxproj/loaded-image.js';
 import { parseCheckSums, parseLoadedImage, blockIsComplete } from '../../../shared/core/knxproj-loaded-image.js';
@@ -111,6 +111,10 @@ export async function buildProgramTargets({ projects, project, devices, kind, mo
           if (!x.serialNumber && !(kind === 'ia' && mode === 'button')) throw new ProgramError('secureNoCertificate', { serial: null });
           const access = projects.secureAccess(project, x.id);
           base.secure = { commissioning: x.secure.toolKeyLoaded ? 'toolKey' : 'fdsk', keys: access.keys, sequence: access.sequence(), onSecure: access.persist, serial: x.serialNumber ?? null };
+        }
+        if (kind === 'ia') {
+          const ip = planIaIpConfig({ model: x.model, device: x.device, ipMulticast: x.ipMulticast, maskText: x.maskText });
+          if (ip) base.ipConfig = base.secure && !ip.skipped ? { skipped: 'secure' } : ip;
         }
         if (kind === 'ia' && mode === 'button') base.systemBroadcast = systemBroadcastForDevice({ address: x.address, topology: x.filterProject?.topology, model: x.model, local });
         const needsRf = mode === 'serial' || mode === 'button';
@@ -230,20 +234,21 @@ export function afterDevice({ projects, project, keepIa = false, now = () => new
       projects.setLoaded(project, item.id, { clear: ['application', 'parameters', 'groups'], image: null, downloadCounter: null });
       return;
     }
+    if (kind === 'ia' && error?.addressSet === true) { projects.setLoaded(project, item.id, { set: ['address'] }); return; }
     if (error || cancelled || !result) return;
     switch (kind) {
       case 'ia':
-        projects.setLoaded(project, item.id, { set: ['address'], serial: result.serial ?? undefined });
+        projects.setLoaded(project, item.id, { set: result.configLoaded === false ? ['address'] : ['address', 'config'], serial: result.serial ?? undefined });
         break;
       case 'unloadIa':
-        if (item.unloadViaReset === true) projects.setLoaded(project, item.id, { clear: ['address', 'application', 'parameters', 'groups'], image: null, downloadCounter: null });
-        else projects.setLoaded(project, item.id, { clear: ['address'] });
+        if (item.unloadViaReset === true) projects.setLoaded(project, item.id, { clear: ['address', 'config', 'application', 'parameters', 'groups'], image: null, downloadCounter: null });
+        else projects.setLoaded(project, item.id, { clear: ['address', 'config'] });
         break;
       case 'unloadApp':
         projects.setLoaded(project, item.id, { ...loadedAfter('unloadApp'), image: null, downloadCounter: null });
         break;
       case 'factoryReset':
-        projects.setLoaded(project, item.id, { clear: keepIa ? ['application', 'parameters', 'groups'] : ['address', 'application', 'parameters', 'groups'], image: null, downloadCounter: null });
+        projects.setLoaded(project, item.id, { clear: keepIa ? ['application', 'parameters', 'groups'] : ['address', 'config', 'application', 'parameters', 'groups'], image: null, downloadCounter: null });
         break;
       case 'full': case 'partial': {
         if (result.upToDate) {

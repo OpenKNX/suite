@@ -22,9 +22,9 @@ export const emptyNote = (txt = t('Keine Details')) => el('div', 'props-empty', 
 
 export function dlist(pairs) {
   const dl = el('dl', 'details-list');
-  for (const [k, v] of pairs) {
+  for (const [k, v, tip] of pairs) {
     if (v === undefined || v === null || v === '') continue;
-    dl.append(el('dt', '', { text: k }), el('dd', '', {}, v instanceof Node ? v : document.createTextNode(String(v))));
+    dl.append(el('dt', '', { text: k, ...(tip && { title: tip }) }), el('dd', '', {}, v instanceof Node ? v : document.createTextNode(String(v))));
   }
   return dl;
 }
@@ -209,7 +209,7 @@ export function createPropsPanel(ctx) {
   function accordionOf(panel) {
     if (accRoot !== panel) { acc?.destroy(); acc = null; accRoot = panel; }
     if (!acc && [...panel.children].some((c) => c.dataset?.section)) {
-      acc = createAccordion(panel, { onOpen: (id) => { ctx.P.section = id; ctx.P.opsShown = false; renderProps(); } });
+      acc = createAccordion(panel, { onOpen: (id) => { if (!ctx.preparingFront?.()) { ctx.P.section = id; ctx.P.opsShown = false; } renderProps(); } });
     }
     return acc;
   }
@@ -271,6 +271,7 @@ export function createPropsPanel(ctx) {
     },
   };
   const activeSection = (todoInfo) => {
+    if (ctx.preparingFront?.()) return 'props';
     if (ctx.P.opsShown && ctx.programOps && todoInfo) return 'ops';
     const want = ctx.P.section ?? 'props';
     if (want === 'ops') return ctx.programOps && todoInfo ? 'ops' : 'props';
@@ -281,12 +282,13 @@ export function createPropsPanel(ctx) {
   function renderProps({ keepScroll = false } = {}) {
     const panel = $('#props');
     if (ctx.view === 'start') { dropTodoPanel(); dropHistoryPanel(); dropOpsPanel(); panel.hidden = true; $('#props-rail').hidden = true; return; }
-    const todoInfo = ctx.projectTodos?.() ?? null;
+    const prep = !!ctx.preparingFront?.();
+    const todoInfo = prep ? null : ctx.projectTodos?.() ?? null;
     if (!todoInfo) dropTodoPanel();
     const railTodos = document.querySelector('#props-rail-todos');
     if (railTodos) railTodos.hidden = !todoInfo;
     const railHistory = document.querySelector('#props-rail-history');
-    if (railHistory) railHistory.hidden = !ctx.deviceUndo;
+    if (railHistory) railHistory.hidden = !ctx.deviceUndo || prep;
     const railOps = document.querySelector('#props-rail-ops');
     if (railOps) railOps.hidden = !(ctx.programOps && todoInfo);
     if (!todoInfo) dropOpsPanel();
@@ -298,18 +300,19 @@ export function createPropsPanel(ctx) {
       count.textContent = todoInfo ? String(n) : '';
       count.classList.toggle('is-run', n > 0);
     }
+    const inSettings = ctx.view === 'settings' && !prep;
     const open = $('#props-open');
-    if (open) open.disabled = ctx.view === 'settings';
+    if (open) open.disabled = inSettings;
     const railProps = $('#props-rail-props');
-    if (railProps) railProps.disabled = ctx.view === 'settings';
-    if (railHistory) railHistory.disabled = ctx.view === 'settings';
-    if (ctx.view === 'settings') { dropTodoPanel(); dropHistoryPanel(); dropOpsPanel(); panel.hidden = true; $('#props-rail').hidden = false; return; }
+    if (railProps) railProps.disabled = inSettings;
+    if (railHistory) railHistory.disabled = inSettings;
+    if (inSettings) { dropTodoPanel(); dropHistoryPanel(); dropOpsPanel(); panel.hidden = true; $('#props-rail').hidden = false; return; }
     panel.hidden = !ctx.P.open;
     $('#props-rail').hidden = ctx.P.open;
     if (!ctx.P.open) return;
     const accordion = accordionOf(panel);
     const section = activeSection(todoInfo);
-    if (accordion) { accordion.setHidden('todos', !todoInfo); accordion.setHidden('history', !ctx.deviceUndo); accordion.setHidden('ops', !(ctx.programOps && todoInfo)); accordion.open(section); }
+    if (accordion) { accordion.setHidden('todos', !todoInfo); accordion.setHidden('history', !ctx.deviceUndo || prep); accordion.setHidden('ops', !(ctx.programOps && todoInfo)); accordion.open(section); }
     if (accordion && ctx.programOps && todoInfo && section !== 'ops') SECTIONS.ops.render();
     if (accordion && section !== 'props') { SECTIONS[section]?.render(todoInfo); return; }
     ctx.syncFocus?.();
@@ -356,7 +359,7 @@ export function createPropsPanel(ctx) {
   }
 
   function wirePropsToggles() {
-    const show = (section) => { ctx.P.open = true; if (section) { ctx.P.section = section; ctx.P.opsShown = false; } renderProps(); };
+    const show = (section) => { ctx.P.open = true; if (section && !ctx.preparingFront?.()) { ctx.P.section = section; ctx.P.opsShown = false; } renderProps(); };
     $('#props-open')?.addEventListener('click', () => show());
     $('#props-rail-props')?.addEventListener('click', () => show('props'));
     $('#props-rail-todos')?.addEventListener('click', () => show('todos'));

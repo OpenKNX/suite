@@ -5,10 +5,12 @@ import { StoreError } from '../store/projects.js';
 import { ConnectionError } from '../../../shared/server/knxip/connections.js';
 import { sharedEventLog } from './connection-log.js';
 import { validProjectChoice } from './project-connections.js';
+import { createOperationLinks } from './operation-links.js';
 import { CLOUD_ERROR_TEXT, cloudSerialOf } from '../../../shared/core/cloud-connect.js';
 import { createConnectionTester, accessCandidatesFor } from '../../../shared/server/knxip/connection-test.js';
 import { isRouterTunnel, routingSecuredBySearch, CONNECTION_AUTO } from '../../../shared/core/knxip.js';
 import { readKeyring, KeyringReadError } from '../../../shared/server/knx-secure/keyring.js';
+import { CloudTokenError, MAX_TOKEN } from './cloud-tokens.js';
 import { createSecureAccessSessionApi, unlockKeyringFor } from '../../../shared/server/knxip/secure-access-session-api.js';
 import { applyParams } from '../../../shared/core/memory.js';
 import { LineScanError } from './line-scan.js';
@@ -47,7 +49,7 @@ function groupSendFailure(req, res, e, { read = false } = {}) {
   if (e instanceof GroupSendError) {
     const x = e.extra;
     const text = {
-      busy: () => req.t('Es läuft bereits ein Scan oder eine Geräteaktion.'),
+      busy: () => req.t('Es läuft bereits ein gesicherter Sende- oder Lesevorgang.'),
       none: () => req.t('Keine Verbindung gewählt oder gefunden – siehe die Verbindungsauswahl.'),
       busmonitorActive: () => req.t('Im Busmonitor wird nichts gesendet.'),
       noDevice: () => (read ? req.t('Für die gesicherte Gruppenadresse {ga} gibt es kein Gerät, das im Namen des Editors lesen kann (sicher geladen, mit Gruppenschlüssel). Es wurde nichts gesendet.', { ga: x.ga }) : req.t('Für die gesicherte Gruppenadresse {ga} gibt es kein Gerät, das im Namen des Editors senden kann (sicher geladen, mit Gruppenschlüssel). Es wurde nichts gesendet.', { ga: x.ga })),
@@ -67,11 +69,11 @@ function groupSendFailure(req, res, e, { read = false } = {}) {
 
 const PAGE_DEFAULT = 5000;
 const PAGE_MAX = 20000;
-function telegramPage(monitor, req) {
+function telegramPage(monitor, req, known = null) {
   const since = Number(req.query.since) || 0;
   const limit = Math.min(PAGE_MAX, Math.max(1, Math.floor(Number(req.query.limit)) || PAGE_DEFAULT));
-  const status = monitor.status();
   const project = typeof req.query.project === 'string' && req.query.project && req.query.project.length <= 200 ? req.query.project : null;
+  const status = known?.(project) ? monitor.status(undefined, { forIa: { project } }) : monitor.status();
   const telegrams = monitor.telegrams(since, limit, { project });
   return { ...status, telegrams, more: telegrams.length > 0 && telegrams.at(-1).id < status.lastId };
 }
@@ -97,7 +99,7 @@ function fixedRegistry(bus, busmonitor) {
   };
 }
 
-export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, busmonitor, monitors = null, toolBus = null, toolsBus = null, toolLanes = null, lineScan, device = null, deviceTarget = null, infoTarget = null, program = null, programHooks = null, lastValues = null, projectExists = null, cloudSend = null, groupSend = null, groupSendTargets = null, groupObjects = null, connectionTest = null, routingSecure = null, secureAccess = null, online = null, onlineTarget = null, editGuard = null, log = null, projectConnections = null, multicastOf = null }) {
+export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, busmonitor, monitors = null, toolBus = null, toolsBus = null, toolLanes = null, lineScan, device = null, deviceTarget = null, infoTarget = null, program = null, programHooks = null, lastValues = null, projectExists = null, cloudSend = null, groupSend = null, groupSendTargets = null, groupObjects = null, connectionTest = null, routingSecure = null, secureAccess = null, online = null, onlineTarget = null, editGuard = null, log = null, projectConnections = null, multicastOf = null, cloudTokens = null }) {
   const json = express.json({ limit: '16kb', type: 'application/json' });
   const registry = monitors ?? fixedRegistry(bus, busmonitor);
   const groups = () => registry.byMode('group');
@@ -236,12 +238,38 @@ export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, b
       res.json({ chosen: own.chosen ?? null, active: own.active ?? null });
     });
   }
-  app.get('/api/diagnostics/state', (req, res) => res.json(strip(diagState(req))));
+  if (projectConnections && cloudTokens) {
+    const tokenRoute = (fn) => (req, res) => {
+      const prj = typeof req.params.prj === 'string' && req.params.prj && req.params.prj.length <= 200 && (!projectExists || projectExists(req.params.prj)) ? req.params.prj : null;
+      if (!prj) return res.status(404).json({ error: req.t('Projekt nicht gefunden.') });
+      const serial = /^[0-9A-Fa-f]{12}$/.test(req.params.serial) ? req.params.serial.toUpperCase() : null;
+      if (!serial || !monitor?.state(prj).projects?.[prj]?.cloud?.some((c) => c.serial?.toUpperCase() === serial)) return res.status(404).json({ error: req.t('Cloud-Gerät nicht gefunden.'), code: 'cloudDevice' });
+      try { fn(req, serial); } catch (e) {
+        if (e instanceof CloudTokenError) return res.status(400).json({ error: req.t('Ungültiges Zugangs-Token (1 bis {max} sichtbare Zeichen ohne Leerzeichen).', { max: MAX_TOKEN }), code: 'invalid', field: 'token' });
+        throw e;
+      }
+      res.json({ key: `cloud:${serial}`, serial, token: cloudTokens.has(serial) });
+    };
+    app.put('/api/diagnostics/projects/:prj/cloud/:serial/token', json, tokenRoute((req, serial) => cloudTokens.set(serial, req.body?.token)));
+    app.delete('/api/diagnostics/projects/:prj/cloud/:serial/token', tokenRoute((_req, serial) => cloudTokens.remove(serial)));
+  }
+  const projectOfView = (v) => (typeof v === 'string' && v && v.length <= 200 && projectExists?.(v) ? v : null);
+  app.get('/api/diagnostics/state', (req, res) => res.json(strip(diagState(req, projectOfView(req.query.project)))));
   if (connections) {
+    const choose = (id, key, project) => {
+      if (String(key ?? '').startsWith('cloud:')) {
+        if (!project || !projectConnections || !monitor?.state(project).projects?.[project]?.cloud?.some((c) => c.key === key)) throw new StoreError(400, 'Ungültige Verbindung.', { code: 'active' });
+        projectConnections.setMonitorCloud(id, { project, key });
+      } else {
+        connections.setMonitorChoice(id, key);
+        projectConnections?.setMonitorCloud(id, null);
+      }
+    };
     const toolChoice = (id, req, res) => {
       const key = req.body?.key === CONNECTION_AUTO ? null : req.body?.key ?? null;
-      connections.setMonitorChoice(id, key);
-      const after = monitor?.state().monitors?.[id] ?? { chosen: key, active: null };
+      const project = projectOfView(req.body?.project);
+      choose(id, key, project);
+      const after = monitor?.state(project).monitors?.[id] ?? { chosen: key, active: null };
       res.json({ chosen: after.chosen, active: after.active });
     };
     const monitorChoice = (idOf) => guard((req, res) => {
@@ -255,8 +283,9 @@ export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, b
       if (inst.recording?.()) throw new StoreError(409, 'Zum Ändern der Verbindung den Monitor anhalten.', { code: 'monitorRunning' });
       const st = monitor?.state();
       if (mode === 'busmon' && st && isRouterTunnel(st.result, key)) throw new StoreError(400, 'Ein Router unterstützt keinen Busmonitor – bitte ein Interface oder Routing wählen.', { code: 'busmonitorRouter' });
-      connections.setMonitorChoice(id, key);
-      const after = monitor?.state().monitors[id] ?? noChoice;
+      const project = projectOfView(req.body?.project);
+      choose(id, key, project);
+      const after = monitor?.state(project).monitors[id] ?? noChoice;
       inst?.reconcile();
       res.json({ chosen: after.chosen, active: after.active });
     });
@@ -350,6 +379,7 @@ export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, b
       throw e;
     }
   };
+  const operations = createOperationLinks();
   const sendOf = async (req, res) => {
       const inst = req.monitorInst;
       if (req.monitorMode === 'busmon') return res.status(409).json({ error: req.t('Im Busmonitor wird nichts gesendet.'), code: 'busmonitorActive' });
@@ -374,23 +404,43 @@ export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, b
         return typeof key === 'string' && key.startsWith('cloud:') ? key : null;
       };
       const from = readFor ?? writeFor;
-      const cloudVia = cloudViaOf(from);
+      const own = inst.cloudProject?.() ?? null;
+      let cloudVia = cloudViaOf(from);
+      const op = typeof b.op === 'string' && b.op && b.op.length <= 64 ? `${from ?? ''}|${b.op}` : null;
+      const sticky = op ? operations.keyOf(op) : null;
+      if (sticky && from) cloudVia = sticky === inst.holds?.() && !own ? null : sticky;
+      else if (from && !cloudVia && (own || b.direct === true) && projectExists?.(from)) {
+        cloudVia = monitor?.state(from).projects?.[from]?.active ?? null;
+        if (!cloudVia) return res.status(409).json({ error: req.t('Keine Verbindung zum Bus.'), code: 'none' });
+      }
+      const ownKey = from ? null : inst.holds?.() ?? null;
       let found = null;
       let securePrj = null;
       if (groupSend && groupSendTargets) {
-        for (const p of new Set([...(cloudVia ? [from] : []), b.project])) {
+        for (const p of new Set([...(cloudVia ? [from] : own ? [own] : []), b.project])) {
           if (typeof p !== 'string' || !p || p.length > 200) continue;
           let f = null;
           try { f = groupSendTargets(p, b.ga); } catch { return res.status(409).json({ error: req.t('Projekt nicht lesbar – es wurde nichts gesendet.'), code: 'projectUnreadable' }); }
           if (f?.secure) { found = f; securePrj = p; break; }
         }
       }
+      if (!cloudVia) {
+        try { inst.checkCloud?.(from ?? b.project); } catch (e) {
+          const known = busFailure(req, e);
+          if (!known) throw e;
+          return res.status(known.status).json({ error: known.error, code: known.code });
+        }
+      }
+      const groupNow = () => (inst.holds?.()?.startsWith('routing:') ? inst.routingGroup?.() ?? null : null);
+      const group = sticky ? operations.groupOf(op) : ownKey ? groupNow() : null;
+      const via = { ...((sticky ?? ownKey) && { key: sticky ?? ownKey }), ...(group && { group }) };
       if (found && b.service === 'read') {
-        const direct = cloudViaOf(securePrj) ? readFor ?? securePrj : null;
+        const direct = (via.key ?? cloudViaOf(securePrj) ?? '').startsWith('cloud:') ? readFor ?? securePrj : null;
         if (readFor !== null && !direct) lastValues?.expectRead(readFor, b.ga);
         try {
           const objectsOf = (t) => { try { return groupObjects ? groupObjects(securePrj, t.id, b.ga) : []; } catch { return []; } };
-          const r = await groupSend.read({ project: securePrj, ga: b.ga, text: found.text, targets: found.targets, objectsOf });
+          const r = await groupSend.read({ project: securePrj, ga: b.ga, text: found.text, targets: found.targets, objectsOf, ...via });
+          operations.bind(op, r.key, { group });
           const value = r.value && { group: true, dst: b.ga, service: 'response', data: r.value.data, small: r.value.small, src: r.ia };
           if (value && direct) lastValues?.receive(direct, value);
           else if (value) lastValues?.record(value, 'in');
@@ -403,15 +453,18 @@ export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, b
       }
       if (found) {
         try {
-          const r = await groupSend.send({ project: securePrj, ga: b.ga, text: found.text, data, small: !!b.small, targets: found.targets });
+          const r = await groupSend.send({ project: securePrj, ga: b.ga, text: found.text, data, small: !!b.small, targets: found.targets, ...via });
+          operations.bind(op, r.key, { group });
           wrote();
           return res.json({ ok: true, secure: true, device: r.device });
         } catch (e) { return groupSendFailure(req, res, e); }
       }
       if (readFor !== null && !cloudVia) lastValues?.expectRead(readFor, b.ga);
       try {
-        if (cloudVia) await cloudSend.send({ project: from, key: cloudVia, ga: b.ga, service: b.service, data: b.service === 'read' ? [] : data, small: !!b.small });
+        if (cloudVia) await cloudSend.send({ project: from, key: cloudVia, ...(group && { group }), ga: b.ga, service: b.service, data: b.service === 'read' ? [] : data, small: !!b.small });
+        else if (sticky && sticky !== inst.holds?.()) throw new BusError('notConnected');
         else await inst.send({ ga: b.ga, service: b.service, data: b.service === 'read' ? [] : data, small: !!b.small, ...(typeof b.project === 'string' && b.project.length <= 200 && { project: b.project }) });
+        operations.bind(op, cloudVia ?? inst.holds?.(), { group: cloudVia ? group : groupNow() });
         wrote();
         res.json({ ok: true });
       } catch (e) {
@@ -425,7 +478,7 @@ export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, b
   };
   const instanceRoutes = (base, idOf) => {
     const of = instOf(idOf);
-    app.get(base, of, (req, res) => res.json(telegramPage(req.monitorInst, req)));
+    app.get(base, of, (req, res) => res.json(telegramPage(req.monitorInst, req, (p) => !!p && !!projectExists?.(p))));
     app.post(`${base}/start`, of, json, startOf);
     app.post(`${base}/stop`, of, (req, res) => res.json(req.monitorInst.stop()));
     app.post(`${base}/clear`, of, (req, res) => res.json(req.monitorInst.clear()));
@@ -450,6 +503,7 @@ export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, b
     }
   });
   app.delete('/api/diagnostics/monitors/:id', (req, res) => {
+    if (registry.modeOf(req.params.id) && !['group', 'busmon'].includes(req.params.id)) projectConnections?.setMonitorCloud(req.params.id, null);
     if (!registry.remove(req.params.id)) return notFoundMonitor(req, res);
     res.json({ ok: true });
   });
@@ -479,7 +533,7 @@ export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, b
         res.json(await lineScan.recheck(b.address, { project: typeof b.project === 'string' ? b.project : null }));
       } catch (e) {
         if (e instanceof LineScanError) {
-          const text = { ...refusal, invalid: (r) => r.t('Ungültige physikalische Adresse – erwartet wird „Bereich.Linie.Gerät“, z. B. 1.1.5.'), busy: (r) => r.t('Es läuft bereits ein Scan oder eine Geräteaktion.') };
+          const text = { ...refusal, invalid: (r) => r.t('Ungültige physikalische Adresse – erwartet wird „Bereich.Linie.Gerät“, z. B. 1.1.5.') };
           return res.status(e.status).json({ error: (text[e.code] ?? (() => e.message))(req), code: e.code });
         }
         if (e instanceof BusError) {
@@ -510,7 +564,7 @@ export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, b
   if (device) {
     const refusal = {
       invalid: (req) => req.t('Ungültige physikalische Adresse – erwartet wird „Bereich.Linie.Gerät“, z. B. 1.1.5.'),
-      busy: (req) => req.t('Es läuft bereits ein Scan oder eine Geräteaktion.'),
+      busy: (req) => req.t('Es läuft bereits eine Geräteaktion.'),
       busmonitorActive: (req) => req.t('Der Busmonitor läuft – bitte erst anhalten.'),
       none: (req) => req.t('Keine Verbindung gewählt oder gefunden – siehe die Verbindungsauswahl.'),
       secureUnsupported: (req) => req.t('Das Gerät arbeitet im sicheren Modus (KNX Secure), im Projekt ist die sichere Inbetriebnahme aber nicht aktiviert – bitte im Eigenschaften-Panel des Geräts aktivieren (mit dem Gerätezertifikat) oder das Gerät zurücksetzen.'),
@@ -578,7 +632,7 @@ export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, b
         try {
           const target = deviceTarget(String(b.project ?? ''), String(b.device ?? ''));
           const params = applyParams(target.model, typeof b.params === 'boolean' ? b.params : undefined);
-          res.status(202).json(device.readView(device.startRead(target.address, target.model, { params, project: projectOf(b), from: fromOf(b) })));
+          res.status(202).json(device.readView(device.startRead(target.address, target.model, { params, project: projectOf(b), from: fromOf(b), ...(typeof b.op === 'string' && b.op && b.op.length <= 64 && { op: b.op }) })));
         } catch (e) { fail(req, res, e); }
       });
       app.get('/api/diagnostics/device/memory', (req, res) => {

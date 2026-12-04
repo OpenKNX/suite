@@ -146,7 +146,7 @@ const ERROR_TEXT = {
   badStep: N_('Die Ladeprozedur der Applikation enthält einen Schritt ({op}) mit unbrauchbaren Angaben – die Programmierung wurde abgelehnt.'),
   timeout: N_('Die Schnittstelle hat nicht rechtzeitig geantwortet.'),
   status: N_('Die Schnittstelle hat mit Fehler {detail} geantwortet.'),
-  busy: N_('Es läuft bereits ein anderer Vorgang auf der Schnittstelle.'),
+  busy: N_('Es läuft bereits ein anderer Programmiervorgang.'),
   busmonitorActive: N_('Die Schnittstelle ist im Busmonitor-Modus.'),
   none: N_('Keine Verbindung gewählt oder gefunden – siehe die Verbindungsauswahl.'),
   connect: N_('Verbindung fehlgeschlagen: {detail}'),
@@ -162,6 +162,8 @@ const ERROR_TEXT = {
 const LSM_EVENT_TEXT = { 1: N_('Laden starten'), 2: N_('Laden abschließen'), 3: N_('Zusätzliche Ladesteuerung'), 4: N_('Entladen') };
 const LSM_CODES = new Set(['lsmUnexpected', 'lsmError', 'lsmTimeout']);
 const GENERIC = N_('Die Programmierung ist nicht möglich ({code}).');
+const IP_CONFIG_FAILED = N_('Die physikalische Adresse ist gesetzt, die IP-Konfiguration wurde nicht geschrieben (Gerät nicht neu gestartet).');
+const NOTE_IP_CONFIG_SKIPPED = N_('Die IP-Konfiguration wurde nicht geschrieben – das Gerät kann die Schritte nicht ausführen.');
 
 function appIdText(id) {
   const h = String(id ?? '').toUpperCase();
@@ -226,6 +228,7 @@ export function errorText(err) {
   const appMessage = typeof raw.message === 'string' ? raw.message.trim() : '';
   if (appMessage && !text.includes(appMessage)) text += ` ${t('Meldung der Applikation: {message}', { message: appMessage })}`;
   if (err?.unloaded) text += ` ${err.deviceUnloaded === false ? t('Applikation nicht geladen – Gerät erneut programmieren.') : t('Das Gerät wurde dabei entladen.')}`;
+  if (err?.ipConfig) text += ` ${t(IP_CONFIG_FAILED)}`;
   return text;
 }
 const FULL_USED = new Set(['all', 'full']);
@@ -238,8 +241,8 @@ const ipReadHint = (state) => (state === 'failed' ? t('Die zugewiesene IP-Adress
 
 const NOTE_NO_ASSOCIATION = N_('Die Applikation legt keine Assoziationstabelle an – {n} Verknüpfungen wurden nicht ins Gerät geschrieben (wie in der ETS6).');
 const NOTE_NO_ASSOCIATION_ONE = N_('Die Applikation legt keine Assoziationstabelle an – 1 Verknüpfung wurde nicht ins Gerät geschrieben (wie in der ETS6).');
-export const notesHint = (result) => (result?.notes ?? []).filter((x) => x?.code === 'associationNotPlaced' && x.links > 0)
-  .map((x) => t(x.links === 1 ? NOTE_NO_ASSOCIATION_ONE : NOTE_NO_ASSOCIATION, { n: x.links })).join(' ');
+export const notesHint = (result) => (result?.notes ?? []).filter((x) => (x?.code === 'associationNotPlaced' && x.links > 0) || (x?.code === 'ipConfigSkipped' && x.reason === 'unsupported'))
+  .map((x) => (x.code === 'ipConfigSkipped' ? t(NOTE_IP_CONFIG_SKIPPED) : t(x.links === 1 ? NOTE_NO_ASSOCIATION_ONE : NOTE_NO_ASSOCIATION, { n: x.links }))).join(' ');
 
 const rfCloseHint = (result) => {
   const f = result?.rf?.couplerCloseFailed;
@@ -317,6 +320,7 @@ export function createProgramOps(ctx, { onFinished, pollMs = 600 } = {}) {
       if (appMsg) {
         text = appMsg;
         if (item.error.unloaded) hint = item.error.deviceUnloaded === false ? t('Applikation nicht geladen – Gerät erneut programmieren.') : t('Das Gerät wurde dabei entladen.');
+        if (item.error.ipConfig) hint = [hint, t(IP_CONFIG_FAILED)].filter(Boolean).join(' ');
       } else text = errorText(item.error);
     } else if (state === 'cancelled') {
       const res = item.result;
@@ -349,7 +353,7 @@ export function createProgramOps(ctx, { onFinished, pollMs = 600 } = {}) {
   function askSecure(r, f, code) {
     r.secureAsked = true;
     handleSecureError({
-      api: ctx.config?.api, unlockProject: ctx.unlockProjectFor, code,
+      api: ctx.config?.api, unlockProject: ctx.unlockProjectFor, project: r.project, code,
       retry: () => {
         if (!alive) return;
         const i = failed.indexOf(f);

@@ -11,11 +11,11 @@ import { compatibleManufacturers, masksCompatibleTo, findMask } from './load-mas
 import { dynamicSteps, hasInlineCrc } from './dynamic-tables.js';
 import { withSecureSteps } from './secure-tables.js';
 import { SECURE_APDU_MIN } from '../../shared/core/apdu.js';
-import { planProcedure, LOAD_RUN_MASKS, isSecureApplication, applicationIdOf, stepObjectIndex, familyOfMask, segmentHasSource, memoryExtOf, propertyExtOf } from './load-run.js';
+import { planProcedure, stepsUnsupported, LOAD_RUN_MASKS, isSecureApplication, applicationIdOf, stepObjectIndex, familyOfMask, segmentHasSource, memoryExtOf, propertyExtOf } from './load-run.js';
 import { filterTable } from '../../shared/core/filter-table.js';
 import { daFilterTableOf } from './da-filter-table.js';
 import { withSegmentCouplerSteps } from './segment-coupler-steps.js';
-import { withIpRouterSteps } from './ip-router-steps.js';
+import { withIpRouterSteps, ipRouterSteps } from './ip-router-steps.js';
 import { withSecurityProxySteps, isolationBlocks, blockingFromEts } from './security-proxy-steps.js';
 import { ipSecureSteps } from './ip-secure-steps.js';
 import { ipToolManaged } from '../../shared/core/ip-config.js';
@@ -132,6 +132,20 @@ function planConfigOnly({ base, r, model, device, mask, ipMulticast, secureIp })
     issues: [...(r.issues ?? []), ...ip.issues, ...checked.issues],
     ...(secureIp.length ? { ipSecure: true } : {}),
     ...(device?.ipConfig?.assign !== 'Fixed' ? { readIp: { ext: propertyExtOf(model), index: mask === 0x091a ? 2 : mask === 0x5705 ? 5 : null } } : {}) };
+}
+
+export function planIaIpConfig({ model = null, device = null, ipMulticast = null, maskText = null } = {}) {
+  if (!device) return null;
+  if (!model) return ipToolManaged({ mask: maskText, ipEnabled: device.ipEnabled === true }) ? { skipped: 'noApplication' } : null;
+  const mask = maskOfModel(model);
+  if (!ipConfigured(mask, device, model)) return null;
+  const ip = ipRouterSteps({ device, multicast: ipMulticast, application: { ipConfig: model.ipConfig, additionalAddressesCount: model.additionalAddressesCount } });
+  if (ip.skipped) return null;
+  const checked = planProcedure(ip.steps, { image: null, tables: null, values: {}, part: null });
+  const expect = { ...(propertyExtOf(model) ? { propertyExt: true } : {}) };
+  const bad = stepsUnsupported(ip.steps, mask, expect);
+  if (bad) return { skipped: 'unsupported', code: bad.code, params: bad.params };
+  return { steps: ip.steps, expect, issues: [...ip.issues, ...checked.issues] };
 }
 
 function planRfConfigOnly({ base, r, mask, rf }) {

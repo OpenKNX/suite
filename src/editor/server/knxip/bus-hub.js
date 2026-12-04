@@ -97,7 +97,7 @@ export function createBusHub({ timing = {}, createSocket = (o) => dgram.createSo
 
   const secretOf = (tg) => (tg.kind === 'routing' && typeof routingKey === 'function' ? routingKey(tg) ?? null : null);
   const idOf = (tg, busmon, k) => {
-    if (tg.kind !== 'routing') return `${busmon ? 'busmon' : 'link'}|${tg.key}`;
+    if (tg.kind !== 'routing') return `${busmon ? 'busmon' : 'link'}|${tg.key}${tg.cloud ? `|${tg.project ?? ''}` : ''}`;
     return `routing|${tg.key}|${tg.group ?? ''}|${k ? keyIdOf(k) : ''}`;
   };
   function handle(e, sub) {

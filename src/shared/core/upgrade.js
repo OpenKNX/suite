@@ -211,11 +211,12 @@ export function planRecalc(model, values, { defaults, calc = null, prep: given =
 
 export const TRANSFER_PASSES = 3;
 
-export function transferToTemplate(oldModel, newTemplate, values, { inst, calc = null, oldFull: givenFull, ...opts } = {}) {
+export function transferToTemplate(oldModel, newTemplate, values, { inst, calc = null, oldFull: givenFull, progress = null, ...opts } = {}) {
   if (typeof inst !== 'function') throw new Error('transferToTemplate: inst (instantiate bzw. Zwischenspeicher) fehlt');
   let model = inst(newTemplate, {});
   let oldFull = givenFull ?? undefined;
   for (let pass = 1; ; pass++) {
+    progress?.({ step: 'plan', done: pass, total: TRANSFER_PASSES });
     const defaults = initialValues(model);
     if (calc && model.calcs?.length && oldModel?.params && Object.keys(oldModel.params).length) oldFull ??= fullValues(oldModel, values);
     const m = transferCalcs(oldModel, model, values, migrateValues(oldModel, model, values, { ...opts, defaults }), { defaults, calc, t: opts.t, oldFull });
@@ -389,6 +390,12 @@ export function compatibility(cur, next, known = []) {
   return upgradePath(b, a, replacesOf) ? 'revert' : 'downgrade';
 }
 
+export function changeWays(compat) {
+  if (compat === 'upgrade' || compat === 'same') return { migrate: 'recommended', reset: 'allowed', preselect: 'migrate' };
+  if (compat === 'revert') return { migrate: 'risky', reset: 'recommended', preselect: 'reset' };
+  return { migrate: 'impossible', reset: 'recommended', preselect: 'reset' };
+}
+
 export function resetValues(oldModel, values, { t = GERMAN } = {}) {
   const out = { values: {}, mapped: [], dropped: [], warnings: [] };
   const seen = new Set();
@@ -415,25 +422,27 @@ export function comRefMapper({ oldAppId, oldModel = null, newModel, newValues = 
   };
 }
 
-export function moveComSettings(src, { oldAppId, oldModel, oldValues = null, newModel, newValues, coms = [], transfer }) {
-  const target = comRefMapper({ oldAppId, oldModel, newModel, newValues, transfer });
+export function moveComSettings(src, { oldAppId, oldModel, oldValues = null, newModel, newValues, coms = [], transfer, discard = false }) {
+  const target = discard ? () => null : comRefMapper({ oldAppId, oldModel, newModel, newValues, transfer });
   const keyOfRef = (ref) => { const c = oldModel?.coms?.[resolveModelKey(oldModel?.coms, `${oldAppId}_${ref}`)]; return c ? comKey(oldAppId, c.oid) : ref.replace(/_R-\d+$/, ''); };
   const dropped = new Set(coms.map((c) => { const x = oldModel?.coms?.[c.ref]; return x ? comKey(oldAppId, x.oid) : comKey(oldAppId, c.ref) ?? c.ref; }));
   const nextComs = {};
   const lost = new Map();
+  let byOid = null;
   for (const [ref, s] of Object.entries(src ?? {})) {
     if (!hasComSettings(s)) continue;
     const key = keyOfRef(ref);
     const to = target(ref);
     if (to) { if (!nextComs[to.ref]) nextComs[to.ref] = s; continue; }
-    if (lost.has(key) || dropped.has(key)) continue;
-    const c = Object.values(oldModel?.coms ?? {}).find((x) => x.oid === `${oldAppId}_${key}`);
+    if (lost.has(key) || (!discard && dropped.has(key))) continue;
+    byOid ??= new Map(Object.values(oldModel?.coms ?? {}).map((x) => [x.oid, x]));
+    const c = byOid.get(`${oldAppId}_${key}`);
     lost.set(key, { com: key, number: c?.number ?? null, text: c ? comName(oldModel, oldValues ?? {}, c) ?? '' : '', fn: c ? comFunctionText(oldModel, oldValues ?? {}, c) ?? '' : '', settings: Object.keys(comSettingsAttrs(s)) });
   }
   return { nextComs, comSettings: [...lost.values()].sort((a, b) => (a.number ?? Infinity) - (b.number ?? Infinity)) };
 }
 
-export function planApplicationChange({ oldModel: oldGiven = null, newModel: newGiven = null, oldTemplate = null, newTemplate = null, inst, oldAppId, saved, linked = new Set(), links = null, comSettings, charset, t, migrate = true, known = [], now = new Date().toISOString(), calc = null }) {
+export function planApplicationChange({ oldModel: oldGiven = null, newModel: newGiven = null, oldTemplate = null, newTemplate = null, inst, oldAppId, saved, linked = new Set(), links = null, comSettings, charset, t, migrate = true, known = [], now = new Date().toISOString(), calc = null, progress = null, unlinkAll = false }) {
   if ((oldTemplate || newTemplate) && typeof inst !== 'function') throw new Error('planApplicationChange: inst (instantiate bzw. Zwischenspeicher) fehlt bei Vorlagen');
   const { values: oldValues, savedAt: _savedAt, changedAt: _changedAt, ...view } = saved ?? {};
   const oldModel = oldGiven ?? (oldTemplate ? inst(oldTemplate, oldValues ?? {}) : null);
@@ -443,20 +452,21 @@ export function planApplicationChange({ oldModel: oldGiven = null, newModel: new
   let newModel = newGiven;
   let m;
   if (newTemplate && !newGiven) {
-    if (migrate) { m = transferToTemplate(base, newTemplate, oldValues ?? {}, { ...tt, charset, inst, calc, ...(oldFull && { oldFull }) }); newModel = m.model; }
-    else { newModel = inst(newTemplate, {}); m = resetValues(base, oldValues ?? {}, tt); }
+    if (migrate) { m = transferToTemplate(base, newTemplate, oldValues ?? {}, { ...tt, charset, inst, calc, progress, ...(oldFull && { oldFull }) }); newModel = m.model; }
+    else { progress?.({ step: 'plan', done: 1, total: 1 }); newModel = inst(newTemplate, {}); m = resetValues(base, oldValues ?? {}, tt); }
   } else if (migrate) {
+    progress?.({ step: 'plan', done: 1, total: 1 });
     const defaults = initialValues(newModel);
     m = transferCalcs(base, newModel, oldValues ?? {}, migrateValues(base, newModel, oldValues ?? {}, { ...tt, charset, defaults }), { defaults, calc, ...tt, ...(oldFull && { oldFull }) });
-  } else m = resetValues(base, oldValues ?? {}, tt);
+  } else { progress?.({ step: 'plan', done: 1, total: 1 }); m = resetValues(base, oldValues ?? {}, tt); }
   const newFull = fullValues(newModel, m.values);
   const transfer = oldModel ? comTransfer(oldModel, oldFull, newModel, newFull) : null;
   const coms = transfer ? droppedComs(oldModel, oldFull, newModel, newFull, { linked, transfer }) : [];
   const next = { ...migrateView(oldAppId, newModel.id, view), valuesSchema: VALUES_SCHEMA, values: m.values, savedAt: now, changedAt: now };
   const src = typeof comSettings === 'function' ? comSettings(oldFull, oldModel) : comSettings;
-  const moved = moveComSettings(src ?? {}, { oldAppId, oldModel, oldValues: oldFull, newModel, newValues: newFull, coms, ...(transfer ? { transfer } : {}) });
+  const moved = moveComSettings(src ?? {}, { oldAppId, oldModel, oldValues: oldFull, newModel, newValues: newFull, coms, discard: !!unlinkAll, ...(transfer ? { transfer } : {}) });
   return { compat: compatibility(oldModel ?? { id: oldAppId }, newModel, known), migrate: !!migrate, next, mapped: m.mapped, dropped: m.dropped, warnings: m.warnings, coms, ...moved,
-    unlink: droppedLinks(coms, links, { oldAppId, oldModel }), relink: transfer ? relinkedComs(links, transfer) : [], oldModel, newModel, ...(m.passes !== undefined ? { passes: m.passes, stable: m.stable } : {}) };
+    unlinkAll: !!unlinkAll, unlink: unlinkAll ? allLinks(links, { oldAppId, oldModel, oldFull }) : droppedLinks(coms, links, { oldAppId, oldModel }), relink: !unlinkAll && transfer ? relinkedComs(links, transfer) : [], oldModel, newModel, ...(m.passes !== undefined ? { passes: m.passes, stable: m.stable } : {}) };
 }
 
 function droppedKey(ref, { oldAppId, oldModel }) {
@@ -476,15 +486,26 @@ export function droppedLinks(coms, links, { oldAppId, oldModel } = {}) {
   return out;
 }
 
+export function allLinks(links, { oldAppId, oldModel = null, oldFull = null } = {}) {
+  const out = [];
+  const byOid = new Map(Object.values(oldModel?.coms ?? {}).map((x) => [x.oid, x]));
+  for (const [key, gas] of Object.entries(links ?? {})) {
+    if (!Array.isArray(gas) || !gas.length) continue;
+    const c = byOid.get(`${oldAppId}_${key}`);
+    out.push({ com: key, number: c?.number ?? null, text: c ? comName(oldModel, oldFull ?? {}, c) ?? '' : '', fn: c ? comFunctionText(oldModel, oldFull ?? {}, c) ?? '' : '', gas: [...gas] });
+  }
+  return out;
+}
+
+export function countLinks(links) {
+  return Object.values(links ?? {}).reduce((n, g) => n + (Array.isArray(g) ? g.length : 0), 0);
+}
+
 export function unlinkComs(device, keys) {
   const drop = new Set(keys);
   const rest = Object.fromEntries(Object.entries(device.links ?? {}).filter(([k]) => !drop.has(k)));
   if (Object.keys(rest).length) device.links = rest;
   else delete device.links;
-}
-
-export function changePreview({ mapped, dropped, warnings, coms, comSettings, compat, migrate, unlink = [] }) {
-  return { mapped: mapped.length, dropped, warnings, coms, comSettings, blocked: coms.some((c) => c.linked), unlink, compat, migrate };
 }
 
 export function linkedBlock(coms, oldAppId) {

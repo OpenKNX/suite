@@ -126,7 +126,7 @@ export function createLineScanView(ctx, deps) {
     st.shownErr = key;
     const show = () => ask(text, { title: t('Linien-Scan'), icon: 'alert-circle-outline', buttons: [{ label: t('OK'), value: true, primary: true }] });
     if (!code) { show(); return; }
-    handleSecureError({ api: ctx.config.api, unlockProject: ctx.unlockProjectFor, code, retry: () => start() }).then((handled) => { if (!handled) show(); });
+    handleSecureError({ api: ctx.config.api, unlockProject: ctx.unlockProjectFor, project: deps.project() || '', code, retry: () => start() }).then((handled) => { if (!handled) show(); });
   }
 
   function pickWhy(r) {
@@ -366,8 +366,8 @@ export function createLineScanView(ctx, deps) {
     } catch (e) {
       const code = e?.data?.code;
       st.recheck.delete(r.ia);
-      if (await handleSecureError({ api: ctx.config.api, unlockProject: ctx.unlockProjectFor, code, retry: () => recheckRow(r) })) { if (!st.destroyed) redraw(); return; }
-      ask(code === 'busy' ? t('Es läuft bereits ein Scan oder eine Geräteaktion.') : deps.errorText(code, e?.data?.detail ?? e?.message ?? ''), { title: t('Linien-Scan'), icon: 'alert-circle-outline', buttons: [{ label: t('OK'), value: true, primary: true }] });
+      if (await handleSecureError({ api: ctx.config.api, unlockProject: ctx.unlockProjectFor, project: deps.project() || '', code, retry: () => recheckRow(r) })) { if (!st.destroyed) redraw(); return; }
+      ask(code === 'busy' ? t('Es läuft bereits ein Linien-Scan.') : deps.errorText(code, e?.data?.detail ?? e?.message ?? ''), { title: t('Linien-Scan'), icon: 'alert-circle-outline', buttons: [{ label: t('OK'), value: true, primary: true }] });
     }
     st.recheck.delete(r.ia);
     if (st.destroyed) return;

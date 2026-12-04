@@ -62,6 +62,8 @@ export function createServerWatch(ctx, { retryMs = [1000, 2000, 5000], wait = sl
       ctx.onProjectClosed?.(data);
     } else if (type === 'projectUpgrade') {
       ctx.onProjectUpgrade?.(data);
+    } else if (type === 'projectPrepare') {
+      ctx.onProjectPrepare?.(data);
     } else if (type === 'projectIdleLock') {
       ctx.onProjectIdleLock?.(data);
     }

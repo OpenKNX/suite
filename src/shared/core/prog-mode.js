@@ -16,7 +16,7 @@ export async function setRfBidirTimeout(session, seconds, { optional = false } =
   }
 }
 export const PROG_TIMING = { conMs: 1500, ackMs: 3000, replyMs: 1500, repeats: 1, graceMs: 0, l2WindowMs: 1000 , halfMs: 500, restoreTries: 3, restoreWaitMs: 1000, restartMs: 6000, processUnitMs: 1000, maxProcessS: 255,
-  restartAckMs: 3000, restartEndMs: 500, readyMinMs: 1000, readyEveryMs: 250, probeMs: 1000,
+  restartAckMs: 1000, masterResetAckMs: 3000, restartEndMs: 500, readyMinMs: 1000, readyEveryMs: 250, probeMs: 1000,
   appRetries: 0, appRetryMs: 200,
   reconnectMs: null };
 export const PROGRAM_SESSION_TIMING = Object.freeze({ replyMs: 5000, appRetries: 1, appRetryMs: 200 });
@@ -335,8 +335,9 @@ export function createDeviceSession({ link, ia, own = link?.ia, timing = {}, max
   async function restart({ wait = true, next = null, keepOpen = false } = {}) {
     if (conn.closed) throw new ProgModeError('closed');
     touched();
+    let early = false;
     let unacked = false;
-    const r = await conn.request(sealed((s) => mgmtFrames.restart(ia, s)), null, { ackMs: Math.min(T.restartAckMs ?? T.ackMs, T.ackMs), repeats: 0, onNoAck: (conOk) => { if (conOk) unacked = announceRestart(true); } });
+    const r = await conn.request(sealed((s) => mgmtFrames.restart(ia, s)), null, { ackMs: Math.min(T.restartAckMs ?? T.ackMs, T.ackMs), repeats: 0, onCon: (conOk) => { early = true; if (conOk) unacked = announceRestart(true); }, onNoAck: (conOk) => { if (conOk && !early) unacked = announceRestart(true); } });
     touched();
     if (r) announceRestart();
     try {
@@ -351,10 +352,11 @@ export function createDeviceSession({ link, ia, own = link?.ia, timing = {}, max
     }
     return { confirmed: !!r };
   }
-  async function waitReady(keepOpen = false) {
+  async function waitReady(keepOpen = false, abort = signal) {
     const t0 = now();
-    await sleep(Math.min(T.readyMinMs, T.restartMs), signal);
+    await sleep(Math.min(T.readyMinMs, T.restartMs), abort);
     for (;;) {
+      if (abort?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
       let up = false;
       try {
         await open({ attach: false });
@@ -366,13 +368,14 @@ export function createDeviceSession({ link, ia, own = link?.ia, timing = {}, max
       if (!conn.closed) await conn.close();
       if (up) return true;
       if (now() - t0 + T.readyEveryMs >= T.restartMs) return false;
-      await sleep(T.readyEveryMs, signal);
+      await sleep(T.readyEveryMs, abort);
     }
   }
   async function masterReset(eraseCode, channel = 0, { wait = true } = {}) {
     if (conn.closed) throw new ProgModeError('closed');
+    let early = false;
     let unacked = false;
-    const r = await conn.request(sealed((s) => mgmtFrames.masterReset(ia, s, eraseCode, channel)), reply('restart'), { ackMs: Math.min(T.restartAckMs ?? T.ackMs, T.ackMs), repeats: 0, onNoAck: (conOk) => { if (conOk) unacked = announceRestart(true); } });
+    const r = await conn.request(sealed((s) => mgmtFrames.masterReset(ia, s, eraseCode, channel)), reply('restart'), { ackMs: Math.min(T.masterResetAckMs ?? T.restartAckMs ?? T.ackMs, T.ackMs), repeats: 0, onCon: (conOk) => { early = true; if (conOk) unacked = announceRestart(true); }, onNoAck: (conOk) => { if (conOk && !early) unacked = announceRestart(true); } });
     touched();
     const settle = async (ms) => {
       announceRestart();
@@ -390,7 +393,7 @@ export function createDeviceSession({ link, ia, own = link?.ia, timing = {}, max
     return { errorCode: m.errorCode, error: m.error, processTime: m.processTime, processTimeCapped: capped };
   }
   async function masterResetUnnumbered(eraseCode, channel = 0, { wait = true } = {}) {
-    const r = await askUnnumbered((dst) => individualFrame(dst, APCI.restart | 0x01, [eraseCode, channel]), (m) => m.type === 'restart', { waitMs: T.restartAckMs ?? T.replyMs, secured: true });
+    const r = await askUnnumbered((dst) => individualFrame(dst, APCI.restart | 0x01, [eraseCode, channel]), (m) => m.type === 'restart', { waitMs: T.masterResetAckMs ?? T.restartAckMs ?? T.replyMs, secured: true });
     touched();
     if (!r) return null;
     if (r.m.errorCode === 0) {
@@ -595,7 +598,7 @@ export function createDeviceSession({ link, ia, own = link?.ia, timing = {}, max
     async filterTableOpen() { touched(); await call((s) => mgmtFrames.filterTableOpen(ia, s), null); touched(); return true; },
     writeRange, setVerifyMode, verifyMode: () => verifyOn,
     openConnectionless, clConn, clDeviceDescriptor, clReadProp, clReadPropRange, clFunctionProperty, clWriteProp, clFunctionPropertyExt, clWritePropExt,
-    restart, masterReset, masterResetUnnumbered, authorize, keyWrite, adc, functionProperty, functionPropertyExt, functionPropertyRaw,
+    restart, waitReady, masterReset, masterResetUnnumbered, authorize, keyWrite, adc, functionProperty, functionPropertyExt, functionPropertyRaw,
   };
   return api;
 }

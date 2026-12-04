@@ -37,7 +37,7 @@ export function createLastValues({ now = () => Date.now() } = {}) {
       put(id, { ...t, service: 'write' }, 'out');
       return true;
     },
-    receive(id, t) { if (typeof id === 'string' && id) put(id, t, 'in'); },
+    receive(id, t, dir = 'in') { if (typeof id === 'string' && id) put(id, t, dir); },
     watch(id) { if (typeof id === 'string' && id) watched.set(id, now() + WATCH_TTL_MS); },
     get(id, since = null, clientEpoch = null) {
       const p = byProject.get(id);

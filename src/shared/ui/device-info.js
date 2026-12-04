@@ -292,7 +292,7 @@ export function createDeviceInfo(ctx, deps = {}) {
     const st = { project, device, address, view: null, job: null, error: '', busy: true, row: null, result: null, pendingCancel: false };
     const code = await readDevice(st, { groups, still: () => true, onUpdate: () => {} });
     if (code === null) return;
-    handleSecureError({ api: ctx.config.api, unlockProject: ctx.unlockProjectFor, code, retry: () => start({ project, device, address, groups }) });
+    handleSecureError({ api: ctx.config.api, unlockProject: ctx.unlockProjectFor, project, code, retry: () => start({ project, device, address, groups }) });
   }
 
   function open({ project, device, address, snapshot = null }) {
@@ -432,7 +432,7 @@ export function createDeviceInfo(ctx, deps = {}) {
       const code = await readDevice(st, { groups: false, still: () => !st.closed && gen === st.gen, onUpdate: render });
       if (code === null) return;
       render();
-      handleSecureError({ api: ctx.config.api, unlockProject: ctx.unlockProjectFor, code, retry: () => load() });
+      handleSecureError({ api: ctx.config.api, unlockProject: ctx.unlockProjectFor, project: st.project, code, retry: () => load() });
     }
     async function loadGroups() {
       if (!gate().ok) return;
@@ -468,7 +468,7 @@ export function createDeviceInfo(ctx, deps = {}) {
         finishRow(st, row, 'done', t('Abgeschlossen'), st.result ?? undefined);
       }
       render();
-      handleSecureError({ api: ctx.config.api, unlockProject: ctx.unlockProjectFor, code: secureCode, retry: () => loadGroups() });
+      handleSecureError({ api: ctx.config.api, unlockProject: ctx.unlockProjectFor, project: st.project, code: secureCode, retry: () => loadGroups() });
     }
 
     function reconstruct() {

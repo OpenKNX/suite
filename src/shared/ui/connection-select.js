@@ -10,7 +10,9 @@ export const MANUAL_OFF_ICON = 'pencil-off-outline';
 const CLOUD_ICON = 'cloud-outline';
 const CLOUD_OFF_ICON = 'cloud-off-outline';
 const CLOUD_BUSY_ICON = 'cloud-sync-outline';
-const isCloud = (key) => String(key).startsWith('cloud:');
+export const isCloud = (key) => String(key).startsWith('cloud:');
+export const linkIcons = (key) => (isCloud(key) ? [CLOUD_ICON, CLOUD_BUSY_ICON, CLOUD_OFF_ICON] : ['lan-connect', 'lan-pending', 'lan-disconnect']);
+export const offIcon = (key) => (isCloud(key) ? CLOUD_OFF_ICON : key.startsWith('routing:') ? 'lan-disconnect' : MANUAL_OFF_ICON);
 const AUTOMATIC_ICON = 'auto-fix';
 const tunnelIcon = (d) => (d.connection || d.manual ? (d.unreachable ? MANUAL_OFF_ICON : MANUAL_ICON) : AUTO_ICON);
 
@@ -61,7 +63,7 @@ export function createLivePoll(fetch, delay) {
   }
   return { start: tick, now: tick, stop() { alive = false; clearTimeout(timer); timer = null; } };
 }
-const plainKey = (k) => String(k).replace(/^(tunnel|routing|cloud):/, '');
+export const plainKey = (k) => String(k).replace(/^(tunnel|routing|cloud):/, '');
 
 export function createConnectionSelect(host, { api, pollMs = 3000, livePollMs = LIVE_POLL_MS, onManage = null, onError = null, separator = true } = {}) {
   let alive = true;
@@ -83,7 +85,7 @@ export function createConnectionSelect(host, { api, pollMs = 3000, livePollMs = 
     const a = state.chosen;
     if (a && !state.options.some((o) => o.key === a)) {
       const text = t('{name} (nicht verfügbar)', { name: names.get(a) ?? plainKey(a) });
-      list.push({ id: `own:${a}`, key: a, label: text, name: text, icon: isCloud(a) ? CLOUD_OFF_ICON : a.startsWith('routing:') ? 'lan-disconnect' : MANUAL_OFF_ICON, own: true, ...(isCloud(a) && { secure: 'tunnel' }) });
+      list.push({ id: `own:${a}`, key: a, label: text, name: text, icon: offIcon(a), own: true, ...(isCloud(a) && { secure: 'tunnel' }) });
     }
     return list;
   }
@@ -127,7 +129,7 @@ export function createConnectionSelect(host, { api, pollMs = 3000, livePollMs = 
     const unreach = !!cur && !boundShown && state.unreachable && (cur.key === state.chosen || (state.automatic && cur.key === state.active));
     const st = linkState(cur, boundShown, unreach);
     const secure = cur ? (cur.secure ?? state.options.find((o) => o.key === cur.key && o.secure)?.secure ?? null) : null;
-    const [on, busy, off] = cur && isCloud(cur.key) ? [CLOUD_ICON, CLOUD_BUSY_ICON, CLOUD_OFF_ICON] : ['lan-connect', 'lan-pending', 'lan-disconnect'];
+    const [on, busy, off] = linkIcons(cur?.key);
     icon.className = `mdi mdi-${st === 'busy' ? busy : st === 'on' || st === 'idle' ? on : off} conn-ic${secure ? ` ${SECURE_BADGE_CLS}` : ''}`;
     const sec = secure ? ` – ${secureText(secure)}` : '';
     const automatic = state.automatic;

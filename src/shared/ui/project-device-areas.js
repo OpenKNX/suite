@@ -278,6 +278,11 @@ export function createProjectDeviceAreas(sh) {
   }
 
   async function openDevice(d, devId, part = null, routed = null) {
+    try { await openDeviceNow(d, devId, part, routed); } finally {
+      if (d.pendingStatus) { const ps = d.pendingStatus; d.pendingStatus = null; if (ps.text) setStatus(ps.text, ps.error); ps.loaded?.(); }
+    }
+  }
+  async function openDeviceNow(d, devId, part, routed) {
     ensureWindow();
     const pc = d.pendingUpperCo;
     d.pendingUpperCo = null;
@@ -331,7 +336,6 @@ export function createProjectDeviceAreas(sh) {
       const want = fullHash(d);
       if (want !== routed) { replaceHash(want); d.lastHash = want; savePanes(d); }
     }
-    if (d.pendingStatus) { setStatus(d.pendingStatus.text, d.pendingStatus.error); d.pendingStatus = null; }
   }
 
   function notePanelTabs(d, only = null) {

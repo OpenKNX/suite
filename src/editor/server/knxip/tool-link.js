@@ -1,7 +1,7 @@
 import { cloudSerialOf } from '../../../shared/core/cloud-connect.js';
 import { connectionAvailable, iaText, pickConnection } from '../../../shared/core/knxip.js';
 
-export const monitorKeys = (id) => ({ targetKey: (st) => st.monitors?.[id]?.active ?? null, chosenKey: (st) => st.monitors?.[id]?.chosen ?? null, choiceKey: (st) => st.monitors?.[id]?.chosen ?? null });
+export const monitorKeys = (id) => ({ targetKey: (st) => { const m = st.monitors?.[id]; return (m?.pick ? m.pick() : m?.active) ?? null; }, chosenKey: (st) => st.monitors?.[id]?.chosen ?? null, choiceKey: (st) => st.monitors?.[id]?.chosen ?? null });
 export const forTarget = (ia, fixed, group = null, project = null) => (fixed || group ? { ia: ia ?? null, fixed: fixed ?? null, ...(group && { group }), ...(project && { project }) } : (ia ?? null));
 export const toolTargetKey = (st, { forIa = null, fixed = null } = {}) => {
   const o = forIa !== null && typeof forIa === 'object' ? forIa : { ia: forIa };
@@ -15,6 +15,7 @@ export const choiceTargetKey = (id, avoidOf = null) => (st, opts = {}) => {
   const m = st?.monitors?.[id];
   if (!m) return toolTargetKey(st, opts);
   if (m.chosen && !m.auto) return m.active ?? null;
+  if (typeof m.pick === 'function') return m.pick(opts.forIa !== null && typeof opts.forIa === 'object' ? opts.forIa.ia ?? null : opts.forIa ?? null);
   let avoid = [];
   try { avoid = typeof avoidOf === 'function' ? avoidOf(st.result, id) ?? [] : []; } catch { avoid = []; }
   return toolTargetKey({ result: st.result, active: m.active ?? null, automatic: true, avoid }, opts);

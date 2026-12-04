@@ -184,6 +184,8 @@ export function createSearchBox(box, { onChange = () => {}, value, history: keep
   });
   on(clear, 'click', () => { cancelIdle(); own = null; deleted.clear(); input.value = ''; changed(); input.focus(); });
   on(drop, 'click', (e) => { if (menu.isOpen(drop)) menu.close(); else if (e.detail === 0) openMenu(true); else { input.focus(); openMenu(); } });
+  const plainDown = (e) => e.key === 'ArrowDown' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey;
+  on(drop, 'keydown', (e) => { if (!plainDown(e)) return; e.preventDefault(); if (!menu.isOpen()) openMenu(true); });
   fill();
 
   const compact = () => box.classList.contains('is-fit-compact');
@@ -253,6 +255,7 @@ export function createSearchBox(box, { onChange = () => {}, value, history: keep
       helpBtn.setAttribute('aria-haspopup', 'dialog');
       helpBtn.innerHTML = '<span class="mdi mdi-filter-variant"></span>';
       helpBtn.addEventListener('click', toggleBuilder, { signal: ac.signal });
+      helpBtn.addEventListener('keydown', (e) => { if (!plainDown(e)) return; e.preventDefault(); if (!builder?.isOpen()) toggleBuilder(); }, { signal: ac.signal });
       drop.before(helpBtn);
     } else if (!want && helpBtn) {
       builder?.close();

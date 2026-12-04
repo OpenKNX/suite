@@ -166,7 +166,7 @@ export function createTlConnection({ ia, own, queue, timing = {}, now = () => Da
     return r;
   }
 
-  async function request(build, match, { replyMs = T.replyMs, ackMs = T.ackMs, repeats = T.repeats, onNoAck = null, early = true } = {}) {
+  async function request(build, match, { replyMs = T.replyMs, ackMs = T.ackMs, repeats = T.repeats, onNoAck = null, onCon = null, early = true } = {}) {
     if (conn.closed || !conn.opened) return null;
     const my = conn.seq;
     const frame = build(my);
@@ -189,6 +189,7 @@ export function createTlConnection({ ia, own, queue, timing = {}, now = () => Da
         st.nak = false;
         const r = await transmit(frame);
         conOk = r.ok === true;
+        try { onCon?.(conOk); } catch { }
         if (r.ok !== false) await waitUntil(() => st.ack || st.nak || st.disc, ackMs);
         accepted = st.ack;
       }

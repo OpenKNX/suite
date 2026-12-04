@@ -1,6 +1,7 @@
 import { el } from '../../shared/ui/dom.js';
 import { t } from '../../shared/ui/i18n.js';
 import { messageBox } from '../../shared/ui/dialog.js';
+import { setTip } from '../../shared/ui/tooltip.js';
 import { wireTile } from '../../shared/ui/tile-kit.js';
 import { createContextMenu } from '../../shared/ui/context-menu.js';
 import { MANUAL_ICON, MANUAL_ADD_ICON } from './devices-found.js';
@@ -203,12 +204,13 @@ export function createDevicesView({ host, store, contextHost = null, contextSep 
       ...(marks.length ? [el('span', 'devices-marks', {}, ...marks)] : []));
     const version = info.version ? t('Version {v}', { v: info.version }) : null;
     const cls = ['project-tile', 'device-tile', node.key === selected && 'is-selected', st.open && 'is-open'].filter(Boolean).join(' ');
-    const n = el('div', cls, { role: 'listitem', tabindex: '0', 'data-key': node.key, 'aria-current': String(node.key === selected), title: node.title ?? nodeTitle(node) },
+    const n = el('div', cls, { role: 'listitem', tabindex: '0', 'data-key': node.key, 'aria-current': String(node.key === selected), ...(node.tip ? {} : { title: node.title ?? nodeTitle(node) }) },
       image,
       el('div', 'tile-info', {},
         el('div', 'tile-line', {}, el('span', 'tile-name', { text: info.name })),
         el('div', 'devices-sub', { text: [info.art, version].filter(Boolean).join(' · ') }),
         el('div', 'tile-dates devices-where', {}, ...whereNodes)));
+    if (node.tip) setTip(n, () => node.tip, { label: (node.title ?? nodeTitle(node)).replace(/\n+/g, ', ') });
     wireTile(n, {
       select: () => select(node.key), open: () => openConsole(node), menu: (x, y) => openMenu(x, y, node),
       remove: () => { if (node.managed) run('remove', node); },

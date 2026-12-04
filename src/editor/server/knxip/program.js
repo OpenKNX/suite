@@ -4,7 +4,7 @@ import { scanLine } from '../../../shared/core/line-scan.js';
 import { createDeviceSession, PROGRAM_SESSION_TIMING, PROGRAM_RECONNECT_MS, switchProgModeOff, setRfBidirTimeout, setProgMode, RF_BIDIR_TIMEOUT, ProgModeError } from '../../../shared/core/prog-mode.js';
 import { createSecureSession, etsSequence } from '../../../shared/server/knx-secure/session.js';
 import { withSecureIa } from './ia-secure.js';
-import { runProcedure, LoadRunError, maskHasLongApdu } from '../../core/load-run.js';
+import { runProcedure, LoadRunError, maskHasLongApdu, stepsUnsupported } from '../../core/load-run.js';
 import { checkDeviceForPartial } from '../../core/partial-check.js';
 import { readCurrentIp } from '../../core/ip-read.js';
 import { askUser as askUserNow, askView } from './program-ask.js';
@@ -26,6 +26,7 @@ import { secureLink, SecureOpenError } from './secure-link.js';
 import { attachSecure, attachSecureCl, secureGap } from '../../core/load-secure.js';
 import { deactivateOnDevice } from './secure-off.js';
 import { openProxyWhiteList } from './proxy-white.js';
+import { createOperationLinks } from './operation-links.js';
 import { CLOUD_FINAL } from '../../../shared/core/cloud-connect.js';
 import { DeviceError } from './device.js';
 
@@ -49,10 +50,24 @@ const toolText = (l) => (l?.medium ? `${l.medium}${l.address ? ` ${l.address}` :
 export const isRfSlowLoad = (rfp) => !!(rfp?.rf === true && rfp.slow === true && rfp.coupler && rfp.direct !== true && isRfMultiPath(rfp));
 
 function errorOf(e) {
+  const r = errorBase(e);
+  return e?.addressSet === true ? { ...r, addressSet: true, ipConfig: true } : r;
+}
+function markIpFailure(e) {
+  const err = e instanceof Error ? e : Object.assign(new Error(String(e?.message ?? e)), { code: e?.code });
+  err.addressSet = true;
+  return err;
+}
+function errorBase(e) {
   if (e instanceof LoadRunError) return { code: e.code, params: e.params, stepIndex: e.stepIndex, op: e.op, wrote: e.wrote, unloaded: e.unloaded, deviceUnloaded: e.deviceUnloaded };
   if (e instanceof IaProgramError || e instanceof RfCouplerError || e instanceof DeviceResetError || e instanceof ProgramError) return { code: e.code, params: e.params };
   if (e instanceof BusError) return { code: e.code, detail: e.detail };
   return { code: e?.code === 'ownAddress' ? 'closed' : 'connect', detail: String(e?.detail ?? e?.message ?? e) };
+}
+
+function logApdu(ctx, spec, info, way) {
+  if (info.ignored?.length) collectIssues(ctx, [{ code: 'apduCouplerIgnored', couplers: info.ignored.map((c) => c.address).join(','), reason: info.ignored.some((c) => c.reason === 'notCoupler') ? 'noConnection,notCoupler' : 'noConnection' }]);
+  ctx.action?.device('apdu', { device: spec.address ?? null, interface: info.interface ?? 'unknown', interfaceVia: info.interfaceVia ?? '-', way: info.way ?? 'unknown', wayKnown: info.wayKnown ? 1 : 0, pathVia: info.pathVia ?? 'address', couplers: info.couplers.length ? info.couplers.map((c) => `${c.address}=${c.ignored ? 'ignored' : `${c.apdu ?? 'unknown'}${c.source === 'standard' ? 'std' : c.source === 'device' ? 'dev' : ''}`}`).join(',') : '-', ignored: info.ignored?.length ? info.ignored.map((c) => c.address).join(',') : '-', offer: way });
 }
 
 function collectIssues(ctx, list) {
@@ -64,8 +79,9 @@ function collectIssues(ctx, list) {
     if (!ctx.issueKeys.has(key)) { ctx.issueKeys.add(key); ctx.issues.push(i); }
   }
 }
-const VISIBLE_ISSUES = new Set(['associationNotPlaced']);
-const visibleNotes = (issues) => (issues ?? []).filter((i) => VISIBLE_ISSUES.has(i?.code)).map(({ code, links }) => ({ code, ...(Number.isInteger(links) ? { links } : {}) }));
+const VISIBLE_ISSUES = new Set(['associationNotPlaced', 'ipConfigSkipped']);
+const visibleIssue = (i) => VISIBLE_ISSUES.has(i?.code) && (i.code !== 'ipConfigSkipped' || i.reason === 'unsupported');
+const visibleNotes = (issues) => (issues ?? []).filter(visibleIssue).map(({ code, links, reason }) => ({ code, ...(Number.isInteger(links) ? { links } : {}), ...(code === 'ipConfigSkipped' ? { reason } : {}) }));
 function logIssues(action, item, ctx) {
   if (!action?.note || !ctx.issues?.length) return;
   for (const { code, ...rest } of ctx.issues) {
@@ -155,18 +171,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
     }
   }
   const gateTag = (batch, jobTag) => (typeof batch === 'string' && batch ? `batch:${batch}` : jobTag);
-  const batchLinks = new Map();
-  function boundOf(batch) {
-    if (typeof batch !== 'string' || !batch) return null;
-    const m = batchLinks.get(batch);
-    if (m && now() - m.at > BATCH_KEEP_MS) { batchLinks.delete(batch); return null; }
-    return m?.key ?? null;
-  }
-  function bindBatch(batch, key) {
-    if (typeof batch !== 'string' || !batch || !key) return;
-    batchLinks.set(batch, { key, at: now() });
-    for (const [k, m] of batchLinks) if (now() - m.at > BATCH_KEEP_MS) batchLinks.delete(k);
-  }
+  const batchLinks = createOperationLinks({ now, keepMs: BATCH_KEEP_MS });
   const batchFails = new Map();
   const choiceFor = (project) => { try { return chosenKey?.(project) ?? null; } catch { return null; } };
   async function acquireFor(b, batch, project, opts) {
@@ -288,6 +293,47 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
       case 'ia': {
         const opts = { link, ia, signal, timing: { ...T.session, ...T.ia }, ignoreIas: ignoreProgMode, quiet: quietBlink, onState: (s) => { phase(s.phase); if (s.round) item.round = s.round; item.progModeCount = s.phase === 'multipleProgMode' || s.phase === 'foreignProgMode' ? s.count : null; } };
         const secured = (fn) => withSecureIa({ link, secure: spec.secure, signal, timing: T, now: T.secureNow, ia }, fn);
+        const ipSkip = (reason, e = null) => collectIssues(ctx, [{ code: 'ipConfigSkipped', reason, ...(e ? { cause: e.code, ...(e.params?.op ? { op: e.params.op } : {}), ...(e.params?.family ? { family: e.params.family } : {}) } : {}) }]);
+        let ipConfigDone = false;
+        if (spec.ipConfig?.skipped) ipSkip(spec.ipConfig.skipped, spec.ipConfig.code ? { code: spec.ipConfig.code, params: spec.ipConfig.params } : null);
+        if (spec.ipConfig?.steps?.length && !spec.secure) {
+          const { way, info } = await negotiate(spec, ctx, signal, meta);
+          item.apdu = info;
+          logApdu(ctx, spec, info, way);
+          opts.beforeRestart = async (session, { mask }) => {
+            const bad = stepsUnsupported(spec.ipConfig.steps, mask, spec.ipConfig.expect);
+            if (bad) { ipSkip('unsupported', bad); return; }
+            collectIssues(ctx, spec.ipConfig.issues ?? []);
+            let offer = way;
+            let fellBack = false;
+            for (;;) {
+              try {
+                const r = await runProcedure(spec.ipConfig.steps, session, { expect: { ...spec.ipConfig.expect, mask }, signal, timing: T.run, wayApdu: offer, negotiate: true, deviceApdu: deviceApduOf(meta.project, ia), apduRetryPossible: !fellBack });
+                collectIssues(ctx, r.issues);
+                item.apdu = { ...item.apdu, device: r.apdu?.device ?? null, used: r.apdu?.used ?? null };
+                if (r.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+                ctx.action?.device('ip-config', { device: spec.address ?? null, steps: r.steps, bytes: r.bytes, apdu: r.apdu?.used ?? '' });
+                ipConfigDone = true;
+                return;
+              } catch (e) {
+                if (e?.name === 'AbortError') throw e;
+                collectIssues(ctx, e?.issues);
+                const used = session.maxApdu();
+                item.apdu = { ...item.apdu, used };
+                if (e instanceof LoadRunError && !fellBack && apduRetryReason(e, session) && e.stepIndex !== undefined && etsFallbackApdu(used) !== null && !signal?.aborted) {
+                  fellBack = true;
+                  offer = etsFallbackApdu(used);
+                  item.apdu = { ...item.apdu, adapted: true, from: used };
+                  try {
+                    if (session.isClosed()) { await session.open(); await session.deviceDescriptor(); }
+                  } catch (e2) { throw markIpFailure(e2); }
+                  continue;
+                }
+                throw markIpFailure(e);
+              }
+            }
+          };
+        }
         if (spec.secure && meta.mode === 'overwrite' && isRfMultiPath(spec.rf)) {
           const r = await overwriteRfSecure({ spec, item, ctx, signal, opts, secured, rfOf, couplerSecure: couplerSecureOf({ rfCouplerSecure: spec.rfCouplerSecure ?? spec.rf.couplerSecure }) });
           return { ...r, serial: r.serial ?? spec.serial ?? spec.secure.serial ?? null };
@@ -300,7 +346,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
               : await programIaByButton({ ...opts, ...(spec.systemBroadcast?.systemBroadcast === true ? { serialInProgMode: { systemBroadcast: true } } : {}), ...(spec.couplerSnp === true ? { couplerSnp: { doa: spec.couplerDoa ?? null } } : {}), ...rfOf({ checkDoa: true }) });
         if (r.linkLost && r.via !== 'serial' && !(r.serial && serialUsable(r.serial))) ctx.action?.device('serial-skipped', { device: spec.address ?? null, reason: 'linkLost' });
         const serial = r.via === 'serial' ? r.serial : (r.serial && serialUsable(r.serial) ? r.serial : null) ?? (r.linkLost ? null : await readSerial(link, ia, signal));
-        return { ...r, serial };
+        return { ...r, serial, configLoaded: !spec.ipConfig || ipConfigDone };
       }
       case 'unloadIa': {
         const opts = { link, signal, timing: { ...T.session, ...T.ia }, ignoreIas: ignoreProgMode, quiet: quietBlink, onState: (s) => phase(s.phase) };
@@ -409,8 +455,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
         }
         const { way, info } = await negotiate(spec, ctx, signal, meta);
         item.apdu = info;
-        if (info.ignored?.length) collectIssues(ctx, [{ code: 'apduCouplerIgnored', couplers: info.ignored.map((c) => c.address).join(','), reason: info.ignored.some((c) => c.reason === 'notCoupler') ? 'noConnection,notCoupler' : 'noConnection' }]);
-        ctx.action?.device('apdu', { device: spec.address ?? null, interface: info.interface ?? 'unknown', interfaceVia: info.interfaceVia ?? '-', way: info.way ?? 'unknown', wayKnown: info.wayKnown ? 1 : 0, pathVia: info.pathVia ?? 'address', couplers: info.couplers.length ? info.couplers.map((c) => `${c.address}=${c.ignored ? 'ignored' : `${c.apdu ?? 'unknown'}${c.source === 'standard' ? 'std' : c.source === 'device' ? 'dev' : ''}`}`).join(',') : '-', ignored: info.ignored?.length ? info.ignored.map((c) => c.address).join(',') : '-', offer: way });
+        logApdu(ctx, spec, info, way);
         let offer = way;
         let fellBack = false;
         let touched = false;
@@ -522,7 +567,19 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
             if (plan.readIp && !r.aborted && !signal?.aborted) {
               try {
                 let rs = session;
-                const fresh = (ctx.relink ? await ctx.relink() : null) ?? relinked;
+                let fresh = (ctx.relink ? await ctx.relink() : null) ?? relinked;
+                if (!fresh && r.restarted === true) {
+                  try {
+                    let off = null;
+                    const stop = new Promise((_, rej) => { off = () => rej(Object.assign(new Error('aborted'), { name: 'AbortError' })); signal?.addEventListener('abort', off, { once: true }); });
+                    stop.catch(() => {});
+                    try { await Promise.race([session.waitReady(false, signal), stop]); } finally { signal?.removeEventListener('abort', off); }
+                  } catch (e) {
+                    if (signal?.aborted) { await session.close().catch(() => {}); throw e; }
+                    fresh = ctx.relink ? await ctx.relink() : null;
+                    if (!fresh) throw e;
+                  }
+                }
                 if (fresh) {
                   await session.close().catch(() => {});
                   rs = null;
@@ -592,9 +649,12 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
     if (!PROGRAM_KINDS.includes(kind)) fail(400, 'invalid');
     if (!Array.isArray(items) || !items.length) fail(400, 'invalid');
     items = startOrder(kind, items);
-    const bound = boundOf(batch);
+    const choice = choiceFor(project);
+    const bound = batchLinks.keyOf(batch, choice);
     const forIa = forTarget(items[0]?.address ?? null, fixedOf?.(typeof project === 'string' && project ? project : null) ?? null, multicastOf?.(typeof project === 'string' && project ? project : null) ?? null, typeof project === 'string' && project ? project : null);
     const b = gate(bound, forIa);
+    const first = bound ?? b.status(undefined, { forIa }).target?.key ?? null;
+    const hold = !!bound && batchLinks.connected(batch);
     const meta = {
       kind, project, mode, keepIa: keepIa === true, keepProgMode: keepProgMode === true, startedAt: startOf(startedAt, receivedAt), finishedAt: null, source: null, failure: null, current: -1,
       items: items.map((i) => ({ id: i.id, address: i.address ?? null, name: i.name ?? '', state: 'pending', startedAt: null, finishedAt: null, phase: null, step: null, bytes: null, work: null, sub: null, fallback: null, upToDate: false, result: null, error: null, projectError: null, apdu: null, ask: null })),
@@ -606,16 +666,17 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
     const job = jobs.start(({ signal }) => (telegramLog ? telegramLog.run(logMeta(), (action) => body(signal, action)) : body(signal, null)));
     async function body(signal, action) {
       let lease;
-      try { lease = await whileLost(b, signal, () => acquireFor(b, batch, project, { ...(bound && { key: bound }), forIa, signal }), { consume: false, key: bound, hold: !!bound }); } catch (e) {
+      if (!hold) batchLinks.bind(batch, first, { choice, connected: false });
+      try { lease = await whileLost(b, signal, () => acquireFor(b, batch, project, { ...(first && { key: first }), forIa, signal }), { consume: false, key: first, hold }); } catch (e) {
         if (e?.name !== 'AbortError') meta.failure = errorOf(e);
         meta.finishedAt = new Date().toISOString();
         throw e;
       }
       let guard = null;
       try {
-        const opened = await whileLost(b, signal, () => openToolLink(b, { reserved, signal, project }), { key: bound, hold: !!bound });
-        const used = bound ?? linkKey(b);
-        bindBatch(batch, used);
+        const opened = await whileLost(b, signal, () => openToolLink(b, { reserved, signal, project }), { key: first, hold });
+        const used = first ?? linkKey(b);
+        batchLinks.bind(batch, used, { active: true });
         const named = b.status().target;
         let chosen = null;
         try { chosen = chosenKey?.(project) ?? null; } catch { chosen = null; }
@@ -626,7 +687,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
         const prepare = async (raw) => {
           let l = raw;
           action?.note('prepare', { phase: 'begin' });
-          if (interfaceLink && items.some((i) => i.plan)) {
+          if (interfaceLink && items.some((i) => i.plan || (kind === 'ia' && i.ipConfig?.steps?.length && !i.secure))) {
             const t0 = now();
             try { l = await interfaceLink(raw, guard.signal); } catch (e) { if (guard.signal.aborted) throw e; }
             action?.note('interface-apdu', { ms: now() - t0, apdu: l.maxApdu ?? '', via: l.maxApduVia ?? (Number.isInteger(l.maxApdu) ? 'dib' : 'standard'), ...(l.interfaceTimedOut && { timeout: 1 }) });
@@ -730,6 +791,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
               if (guard.failure()) {
                 error = errorOf(guard.failure());
                 if (e instanceof LoadRunError) Object.assign(error, { wrote: e.wrote, unloaded: e.unloaded, stepIndex: e.stepIndex, op: e.op, deviceUnloaded: e.deviceUnloaded });
+                if (e?.addressSet === true) Object.assign(error, { addressSet: true, ipConfig: true });
               } else if (e?.name === 'AbortError') aborted = true;
               else { error = errorOf(e); untouched = !(e instanceof LoadRunError && (e.wrote === true || e.unloaded === true)); }
             }
@@ -790,8 +852,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
         meta.kind = kind;
         meta.keepProgMode = keepProgMode === true;
         meta.finishedAt ??= new Date().toISOString();
-        const bk = typeof batch === 'string' ? batchLinks.get(batch) : null;
-        if (bk) bk.at = now();
+        batchLinks.done(batch);
         guard?.stop();
         lease.release();
       }
@@ -820,7 +881,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
     cancelAll: () => jobs.cancelAll(),
     plannedTarget({ project = null, address = null, batch = null } = {}) {
       try {
-        const bound = boundOf(batch);
+        const bound = batchLinks.keyOf(batch, choiceFor(project));
         if (bound) return busOf(bound, null).targetFor?.(bound) ?? null;
         const prj = typeof project === 'string' && project ? project : null;
         const forIa = forTarget(address ?? null, fixedOf?.(prj) ?? null, multicastOf?.(prj) ?? null, prj);

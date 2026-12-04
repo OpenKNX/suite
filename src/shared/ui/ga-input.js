@@ -52,18 +52,35 @@ export function createGaInput({ style = 'ThreeLevel', value = '', max, onInput, 
     return Math.min(i, inputs.length) - 1;
   }
 
+  let armed = false;
+  let jumping = false;
+  const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock']);
+  const autoJump = (i) => { jumping = true; goto(i + 1, false); jumping = false; armed = true; };
+  root.addEventListener('focusout', (e) => { if (!jumping && !root.contains(e.relatedTarget)) armed = false; });
+  root.addEventListener('paste', () => { armed = false; }, true);
   inputs.forEach((inp, i) => {
     const last = i === inputs.length - 1;
-    inp.addEventListener('focus', () => inp.select());
+    inp.addEventListener('focus', () => { if (!jumping) armed = false; inp.select(); });
     inp.addEventListener('input', () => {
       const clean = inp.value.replace(/\D/g, '');
       if (clean !== inp.value) inp.value = clean;
-      if (!last && clean !== '' && inp.selectionStart === clean.length && (clean.length >= parts[i].digits || Number(clean) * 10 > parts[i].max)) goto(i + 1, false);
+      if (!last && clean !== '' && inp.selectionStart === clean.length && (clean.length >= parts[i].digits || Number(clean) * 10 > parts[i].max)) autoJump(i);
       emit();
     });
     inp.addEventListener('keydown', (e) => {
+      const swallow = armed;
+      if (MODIFIER_KEYS.has(e.key)) return;
+      armed = false;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.key === '/' || e.key === '.') { e.preventDefault(); if (!last) goto(i + 1, false); return; }
+      const sep = e.key === '/' || e.key === '.' || e.key === ' ';
+      const empty = inp.value === '' && !inp.readOnly;
+      const zero = () => { if (empty) { inp.value = '0'; emit(); } };
+      if (swallow && (sep || (e.key === 'Tab' && !e.shiftKey))) { e.preventDefault(); return; }
+      if (sep) { e.preventDefault(); if (!last) { zero(); goto(i + 1, false); } return; }
+      if (e.key === 'Tab') {
+        if (!e.shiftKey && !last && inputs.some((x) => x.value !== '')) zero();
+        return;
+      }
       if (e.key.length === 1 && !/\d/.test(e.key)) { e.preventDefault(); return; }
       const atStart = inp.selectionStart === 0 && inp.selectionEnd === 0;
       const atEnd = inp.selectionStart === inp.value.length && inp.selectionEnd === inp.value.length;
@@ -81,6 +98,7 @@ export function createGaInput({ style = 'ThreeLevel', value = '', max, onInput, 
   });
   const focusEdge = () => goto((inputs.findIndex((x) => x.value === '') + inputs.length) % inputs.length, false);
   root.addEventListener('mousedown', (e) => {
+    armed = false;
     if (e.target instanceof HTMLInputElement) return;
     e.preventDefault();
     if (dropBtn?.contains(e.target)) return;
@@ -103,7 +121,22 @@ export function createGaInput({ style = 'ThreeLevel', value = '', max, onInput, 
     select() { goto(0, false); },
     focusEdge,
     setReadOnly(on) { for (const inp of inputs) inp.readOnly = !!on; root.classList.toggle('is-readonly', !!on); },
-    setInvalid(on) { root.classList.toggle('is-invalid', !!on); },
+    setInvalid(on) {
+      root.classList.toggle('is-invalid', !!on);
+      for (const inp of inputs) { if (on) inp.setAttribute('aria-invalid', 'true'); else inp.removeAttribute('aria-invalid'); }
+    },
+    saveFocus() {
+      const i = inputs.indexOf(document.activeElement);
+      return i < 0 ? null : { i, from: inputs[i].selectionStart, to: inputs[i].selectionEnd, armed };
+    },
+    restoreFocus(state) {
+      const inp = state && inputs[state.i];
+      if (!inp?.isConnected) return;
+      if (document.activeElement !== inp) { jumping = true; inp.focus({ preventScroll: true }); jumping = false; }
+      if (state.from !== null && state.to !== null) inp.setSelectionRange(state.from, state.to);
+      armed = state.armed;
+    },
+    setWarning(on) { root.classList.toggle('is-warning', !!on); },
     setDropOpen(on) { if (!dropBtn) return; root.classList.toggle('is-open', !!on); dropBtn.setAttribute('aria-expanded', on ? 'true' : 'false'); },
     setDropDisabled(on) { if (dropBtn) dropBtn.disabled = !!on; },
     destroy() { root.remove(); },

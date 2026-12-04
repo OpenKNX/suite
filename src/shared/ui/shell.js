@@ -281,17 +281,18 @@ export function createShell(ctx) {
       if (location.hash === before && viewDiverged()) route();
     } });
     const own = ctx.tabs.filter((d) => !d.prj);
+    const free = !ctx.preparingFront?.();
     const projects = !!ctx.config.features?.projects;
-    const start = startView ? tab({ key: 'start', icon: 'home-outline', title: t('Start'), active: ctx.view === 'start', cls: 'is-home', onClick: () => { location.hash = '#/start'; } }) : null;
-    const home = projects ? tab({ key: 'projects', icon: 'home-outline', title: t('Projekte'), active: ctx.view === 'projects', cls: 'is-home', onClick: () => { location.hash = '#/prj'; } }) : null;
-    const catalog = tab({ key: 'catalog', icon: 'book-open-page-variant-outline', title: t('Katalog'), active: ctx.view === 'catalog', cls: editorHome ? 'is-catalog' : '', onClick: () => { location.hash = '#/'; } });
+    const start = startView ? tab({ key: 'start', icon: 'home-outline', title: t('Start'), active: free && ctx.view === 'start', cls: 'is-home', onClick: () => { location.hash = '#/start'; } }) : null;
+    const home = projects ? tab({ key: 'projects', icon: 'home-outline', title: t('Projekte'), active: free && ctx.view === 'projects', cls: 'is-home', onClick: () => { location.hash = '#/prj'; } }) : null;
+    const catalog = tab({ key: 'catalog', icon: 'book-open-page-variant-outline', title: t('Katalog'), active: free && ctx.view === 'catalog', cls: editorHome ? 'is-catalog' : '', onClick: () => { location.hash = '#/'; } });
     const fixedLeft = [...(start ? [start] : []), ...(home ? [home] : []), ...(editorHome ? [] : [catalog])];
     const list = [
       ...(ctx.projectTabs?.(tab) ?? []),
       ...own.map((d) => {
         const st = d.state;
         const title = deviceTitle(st, t);
-        return tab({ key: `dev:${d.key}`, icon: 'network-outline', title, active: ctx.view === 'device' && ctx.S === st,
+        return tab({ key: `dev:${d.key}`, icon: 'network-outline', title, active: free && ctx.view === 'device' && ctx.S === st,
           onClick: () => { location.hash = ctx.deviceHash(st) ?? d.lastHash ?? `#/p/${st.pid}/${encodeURIComponent(st.appId)}`; },
           onClose: () => closeTab(d.key), drag: { group: 'dev', id: d.key },
           onMenu: (e, node) => {
@@ -299,8 +300,8 @@ export function createShell(ctx) {
             devTabMenu.open([{ action: 'close', icon: 'tab-remove', label: t('Schließen'), gesture: 'middleclick' }], e.clientX, e.clientY, (action) => { if (action === 'close') closeTab(d.key); }, { target: node });
           } });
       })];
-    const settings = tab({ key: 'settings', icon: 'cog-outline', title: t('Einstellungen'), active: ctx.view === 'settings', cls: 'is-settings', onClick: () => { location.hash = viewHash('settings', ctx.settingsArea); } });
-    const diag = ctx.diagnostics ? tab({ key: 'diagnostics', icon: 'stethoscope', title: t('Diagnose'), active: ctx.view === 'diagnostics', cls: 'is-diagnostics', onClick: () => { location.hash = diagHash(); } }) : null;
+    const settings = tab({ key: 'settings', icon: 'cog-outline', title: t('Einstellungen'), active: free && ctx.view === 'settings', cls: 'is-settings', onClick: () => { location.hash = viewHash('settings', ctx.settingsArea); } });
+    const diag = ctx.diagnostics ? tab({ key: 'diagnostics', icon: 'stethoscope', title: t('Diagnose'), active: free && ctx.view === 'diagnostics', cls: 'is-diagnostics', onClick: () => { location.hash = diagHash(); } }) : null;
     renderShellTabs(scroller, list, [...(editorHome ? [catalog] : []), ...(diag ? [diag] : []), settings], { fixedLeft });
     const saved = own.map((t) => ({ pid: t.state.pid, appId: t.state.appId }));
     if (ctx.catalogLoaded) try { viewStorage().setItem('openknx.tabs', JSON.stringify(editorHome ? { boot: ctx.boot ?? ctx.storedBoot ?? null, tabs: saved } : saved)); } catch { }

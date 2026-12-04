@@ -85,7 +85,7 @@ export function createLineScan({ bus, timing = {}, newId = () => crypto.randomBy
       let lease = null;
       let guard = null;
       try {
-        lease = await b.acquire({ forIa });
+        lease = await b.acquire({ forIa, signal });
         const opened = await openToolLink(b, { reserved, signal, project: prj || null });
         let link = opened.link;
         meta.source = opened.source;

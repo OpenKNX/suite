@@ -13,6 +13,7 @@ import { discoverWayPath, projectCouplersOf } from '../../shared/core/apdu-disco
 import { createApduCache } from '../../shared/core/apdu.js';
 import { createFileTransferClient, FILE_TIMING, normalizeTreePath } from '../filetransfer/client.mjs';
 import { FileTransferError } from '../filetransfer/protocol.mjs';
+import { fileCrc32 } from '../checksum/crc.mjs';
 import { prepareFirmware, readDeviceFirmware, compareFirmware, FIRMWARE_PATH } from '../filetransfer/firmware.mjs';
 
 export const MAX_UPLOAD = 16 * 1024 * 1024;
@@ -225,7 +226,7 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
       sess = { ia, hub: h, transport, client: null, timer: null, seen: now(), signal: null };
       const invoke = transport.invoke.bind(transport);
       transport.invoke = async (...a) => { sess.seen = now(); try { return await invoke(...a); } finally { sess.seen = now(); } };
-      sess.client = createClient({ transport, timing: clientTiming });
+      sess.client = createClient({ transport, timing: clientTiming, log: (m) => log(`${iaText(ia)}: ${m}`) });
       h.sessions.set(ia, sess);
     }
     sess.signal = opts?.signal ?? null;
@@ -304,8 +305,11 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
     };
   }
   function finishOk(job, patch = {}) { emit(job, { running: false, ok: true, phase: 'done', ...patch }); end(job); }
+  const failedLine = (job, e) => `${iaText(job.ia)}: ${job.op} failed: ${e?.code ?? asManaged(e)?.code ?? e?.name ?? 'error'}${e?.cause?.code ? ` (cause ${e.cause.code})` : ''}`;
+  const QUESTIONS = new Set(['firmwareMismatch', 'firmwareUnchecked', 'versionIncompatible']);
   function finishError(job, e) {
     const m = asManaged(e);
+    if (!job.quiet && m?.code !== 'aborted' && !QUESTIONS.has(m?.code)) log(failedLine(job, e));
     if (!(m instanceof ManagedError)) { emit(job, { running: false, ok: false, error: { code: 'internal', text: N_('Interner Fehler: {reason}'), params: { reason: e?.message ?? String(e) } } }); end(job); return m; }
     emit(job, { running: false, ok: false, error: errorOf(m) });
     end(job);
@@ -325,13 +329,16 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
     for (let n = 0; ; n += 1) {
       let sess = null;
       let wait = null;
+      let lastError = null;
       try {
         sess = await acquire(ia, { signal: job.ac.signal });
         return await run(sess, n);
       } catch (e) {
+        lastError = e;
         if (n >= waits.length || job.ac.signal.aborted || !retryable(e) || !(await mayRetry(sess).catch(() => false))) throw e;
         wait = waits[n];
       } finally { release(sess); }
+      log(`${failedLine(job, lastError)}, retry ${n + 1}/${waits.length} in ${wait / 1000} s`);
       emit(job, { phase: 'retry', retry: { n: n + 1, of: waits.length, waitS: wait / 1000 }, rate: undefined, etaS: undefined });
       await pause(wait, job.ac.signal);
     }
@@ -571,12 +578,20 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
     let sess = null;
     let device = null;
     let issues = [];
+    let canResume = false;
+    let versionOk = false;
+    let checked = null;
+    let key = null;
     try {
       sess = await acquire(ia, { signal: job.ac.signal });
       const feats = await sess.client.features();
+      canResume = feats.resume === true;
+      checked = feats;
+      key = sess.hub?.key ?? null;
       if (!feats.update) throw new FileTransferError('noUpdateSupport');
       let version = null;
       try { version = await sess.client.version(); } catch (e) { if (!(e instanceof FileTransferError) || e.code !== 'noReply') throw e; }
+      versionOk = !!version && (version.major > 0 || version.minor > 1 || (version.minor === 1 && version.revision >= 5));
       if (version && !version.compatible && q.get('force') !== '1') throw new FileTransferError('versionIncompatible', { params: { version: version.text } });
       device = await readDeviceFirmware((pid) => sess.transport.readProperty(pid));
       issues = compareFirmware(prep.knx, device);
@@ -586,19 +601,39 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
       release(sess);
       throw finishError(job, e);
     }
-    const current = sess;
+    release(sess);
+    const sameWay = (s) => { if (!s || s.hub?.key !== key) throw new ManagedError(409, 'connectionChanged', N_('Die KNX-Verbindung wurde gewechselt; das Gerät wird nicht mehr beschrieben und die Firmware nicht eingespielt. Bitte das Update erneut starten.')); };
     (async () => {
+      let current = null;
       try {
-        const r = await current.client.upload(FIRMWARE_PATH, prep.payload, { resume: false, verify: true, signal: job.ac.signal, onProgress: progressOf(job) });
-        if (r.crcOk !== true) {
+        let used = null;
+        const r = await attempts(job, ia, async (s) => {
+          sameWay(s);
+          const f = await s.client.features();
+          if (f.legacy && !checked.legacy) { s.client.forgetFeatures(); throw new FileTransferError('noReply'); }
+          sameWay(s);
+          const res = await s.client.upload(FIRMWARE_PATH, prep.payload, { resume: versionOk, verify: true, signal: job.ac.signal, onProgress: progressOf(job), onStart: (x) => { sameWay(s); onUploadStart(job)(x); } });
+          used = s;
+          return res;
+        }, { mayRetry: async () => canResume });
+        current = await acquire(ia, { signal: job.ac.signal });
+        sameWay(current);
+        let crcOk = r.crcOk === true;
+        if (crcOk && current !== used) {
+          const dev = await current.client.info(FIRMWARE_PATH);
+          crcOk = dev.size === prep.payload.length && dev.crc32 === fileCrc32(prep.payload);
+        }
+        if (!crcOk) {
+          sameWay(current);
           try { await current.client.remove(FIRMWARE_PATH); } catch { }
           throw new FileTransferError('firmwareCrcMismatch');
         }
         emit(job, { phase: 'start' });
+        sameWay(current);
         await current.client.fwUpdate(FIRMWARE_PATH, { signal: job.ac.signal });
-        finishOk(job, { bytes: r.bytes, path: FIRMWARE_PATH, crcOk: r.crcOk, restarting: true });
+        finishOk(job, { bytes: r.bytes, path: FIRMWARE_PATH, crcOk: true, restarting: true });
       } catch (e) { finishError(job, e); } finally {
-        await closeSession(current);
+        await closeSession(current ?? hub?.sessions.get(ia));
         if (hub && hub.sessions.size === 0 && pinging === 0) await closeHub();
       }
     })();

@@ -93,7 +93,7 @@ const ROUTE_LABELS = [
   ['PUT', /^\/devices\/([^/]+)\/state$/, N_('Parameter geändert'), 'device'],
   ['POST', /^\/devices\/([^/]+)\/duplicate$/, N_('Gerät dupliziert'), 'device'],
   ['POST', /^\/devices\/([^/]+)\/reconstruct$/, N_('Gerät aus dem Gerät übernommen'), 'device'],
-  ['POST', /^\/devices\/([^/]+)\/application$/, N_('Applikation gewechselt'), 'device'],
+  ['POST', /^\/devices\/([^/]+)\/application\/jobs$/, N_('Applikation gewechselt'), 'device'],
   ['POST', /^\/devices\/([^/]+)\/links/, N_('Verknüpfung geändert'), 'device'],
   ['DELETE', /^\/devices\/([^/]+)\/links/, N_('Verknüpfung entfernt'), 'device'],
   ['PATCH', /^\/devices\/([^/]+)\/links/, N_('Verknüpfung geändert'), 'device'],

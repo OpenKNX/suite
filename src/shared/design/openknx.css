@@ -15,7 +15,6 @@
 @import url("components/address-field.css");
 @import url("components/separator.css");
 @import url("components/grid.css");
-@import url("components/table.css");
 @import url("components/column-table.css");
 @import url("components/dialog.css");
 @import url("components/dialog-frame.css");
@@ -32,6 +31,7 @@
 @import url("components/split-view.css");
 @import url("components/form-dialog.css");
 @import url("components/import-dialog.css");
+@import url("components/app-change-dialog.css");
 @import url("components/snapshot-dialog.css");
 @import url("components/online-catalog.css");
 @import url("components/share-dialog.css");

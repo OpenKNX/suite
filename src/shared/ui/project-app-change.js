@@ -2,7 +2,8 @@ import { etsVersion, keepSpaces } from '../core/format.js';
 import { deviceLabel } from '../core/device-label.js';
 import { el } from './dom.js';
 import { uiSelect } from './ui-select.js';
-import { ask, messageBlocks, YES_NO_SAFE } from './dialog.js';
+import { createAppChangeDialog } from './app-change-dialog.js';
+import { ApiError } from '../platform/api-client.js';
 import { etsClassOf } from '../core/schema-caps.js';
 import { splitProjectHash } from './routes.js';
 import { t, tn, locale } from './i18n.js';
@@ -90,24 +91,21 @@ export function createProjectAppChange(sh) {
   }
 
   const koLine = (k) => `${k.number}: ${k.text || t('ohne Namen')}${k.fn ? ` – ${k.fn}` : ''}`;
-  function lossBlocks(pre) {
-    const comSettings = pre.comSettings ?? [];
-    const warnings = pre.warnings ?? [];
-    const paramLine = (x) => `${x.text || t('Parameter ohne Text')} = ${x.display ?? x.value}: ${x.reason}`;
-    const resetLine = (x) => `${x.text || t('Parameter ohne Text')} = ${x.display ?? x.value}`;
-    return [
-      pre.coms.length && { head: tn(pre.coms.length, 'Dieses Kommunikationsobjekt fällt weg:', 'Diese {n} Kommunikationsobjekte fallen weg:'), items: pre.coms.map(koLine) },
-      comSettings.length && { head: tn(comSettings.length, 'Die eigenen Einstellungen (Text, Flags, Datentyp, Priorität) dieses Kommunikationsobjekts entfallen:', 'Die eigenen Einstellungen (Text, Flags, Datentyp, Priorität) dieser {n} Kommunikationsobjekte entfallen:'),
-        items: comSettings.map((k) => (k.number != null ? koLine(k) : k.com)) },
-      pre.dropped.length && (pre.migrate === false
-        ? { head: tn(pre.dropped.length, 'Diese geänderte Einstellung wird auf den Standardwert gesetzt:', 'Diese {n} geänderten Einstellungen werden auf den Standardwert gesetzt:'), items: pre.dropped.map(resetLine) }
-        : { head: tn(pre.dropped.length, 'Diese Einstellung wird nicht übernommen:', 'Diese {n} Einstellungen werden nicht übernommen:'), items: pre.dropped.map(paramLine) }),
-      warnings.length && { head: tn(warnings.length, 'Diese Einstellung passt nicht vollständig und wird mit Warnung übernommen:', 'Diese {n} Einstellungen passen nicht vollständig und werden mit Warnung übernommen:'), items: warnings.map(paramLine) },
-      pre.blocked && linkCount(pre.unlink) && tn(linkCount(pre.unlink), 'Dabei wird 1 Verknüpfung entfernt; die Gruppenadressen bleiben bestehen.', 'Dabei werden {n} Verknüpfungen entfernt; die Gruppenadressen bleiben bestehen.'),
-    ].filter(Boolean);
-  }
-  const hasLoss = (pre) => !!(pre.coms.length || pre.dropped.length || (pre.comSettings ?? []).length);
+  const progressView = (p) => {
+    const n = Math.max(1, Number(p.done) || 1);
+    const total = Number(p.total) || 0;
+    const byStep = {
+      compat: { title: t('Update-Pfad wird ermittelt …'), sub: '' },
+      plan: { title: t('Werte werden übertragen …'), sub: total ? t('Durchgang {n} von {total}', { n: Math.min(n, total), total }) : '' },
+      calc: { title: t('Berechnungen werden ausgeführt …'), sub: t('Runde {n}', { n }) },
+      reset: { title: t('Standardeinstellung wird vorbereitet …'), sub: '' },
+      paths: { title: t('Pfade werden ermittelt …'), sub: '' },
+      apply: { title: t('Änderung wird übernommen …'), sub: '' },
+    };
+    return { pct: p.pct ?? 0, ...(byStep[p.step] ?? { title: '', sub: '' }) };
+  };
   const linkCount = (list) => (list ?? []).reduce((sum, x) => sum + (x.gas?.length ?? 0), 0);
+  const MAX_STALE = 3;
 
   async function changeApplicationNow(x, dv, c) {
     const d = rootOf(x);
@@ -122,116 +120,129 @@ export function createProjectAppChange(sh) {
         return;
       }
     }
-    const body = { pid: c.pid, appId: c.appId, global: c.source === 'global', ...settingCharset() };
-    const preview = (migrate) => api.projects.devices.previewApplication(d.id, dv.id, { ...body, migrate });
-    const failed = (err) => { setStatus(t('Applikation nicht gewechselt: {error}', { error: err.message }), err); ctx.renderProps(); };
-    let pre;
-    try {
-      pre = await preview(true);
-      if (pre.compat === 'incompatible') pre = await preview(false);
-    } catch (err) { failed(err); return; }
-    const head = `${t('Applikationsprogramm von „{device}“ wechseln?', { device: deviceLabel(dv) })}\n\n    ${from}\n →  ${c.label}`;
-    const confirmed = new Set();
-    const unlinkOk = async (p) => {
-      if (!p.blocked) return true;
-      const linked = p.coms.filter((k) => k.linked);
-      if (linked.every((k) => confirmed.has(k.ref))) return true;
-      const n = linkCount(p.unlink);
-      const ok = await ask(head, {
-        title: t('Applikationsprogramm ändern'), kind: 'warning', icon: 'alert-outline',
-        buttons: [{ label: t('Verknüpfungen entfernen und fortfahren'), value: true }, { label: t('Abbrechen'), value: null, primary: true }],
-        content: messageBlocks([{ head: tn(linked.length, 'Dieses Kommunikationsobjekt hat Verknüpfungen und würde wegfallen:', 'Diese Kommunikationsobjekte haben Verknüpfungen und würden wegfallen:'), items: linked.map(koLine) },
-          n ? tn(n, 'Dabei wird 1 Verknüpfung entfernt; die Gruppenadressen bleiben bestehen.', 'Dabei werden {n} Verknüpfungen entfernt; die Gruppenadressen bleiben bestehen.') : null,
-          t('Entfernt wird erst, wenn der Wechsel bestätigt ist.')]),
-      });
-      if (!ok) { ctx.renderProps(); return false; }
-      for (const k of linked) confirmed.add(k.ref);
-      return true;
-    };
-    if (pre.blocked && !(await unlinkOk(pre))) return;
-    const compat = pre.compat ?? 'upgrade';
-    let migrate = compat !== 'incompatible';
-    if (compat === 'upgrade' || compat === 'same' || compat === 'revert') {
-      const loses = hasLoss(pre);
-      const choice = await ask(head, {
-        title: t('Applikationsprogramm ändern'), kind: 'warning', icon: loses || (pre.warnings ?? []).length ? 'alert-outline' : 'swap-horizontal',
-        buttons: [{ label: t('Mit Migration'), value: 'migrate', primary: !loses }, { label: t('Ohne Migration'), value: 'reset' }, { label: t('Abbrechen'), value: null, primary: loses }],
-        content: messageBlocks([
-          compat === 'same' ? t('Gleiche Version dieser Applikation – die Einstellungen können übernommen werden (Migration).')
-            : compat === 'revert' ? t('Ältere Version: Das ist der Rückweg einer vorgesehenen Migration – die Einstellungen können übernommen werden. Einstellungen, die es in der älteren Version nicht gibt, entfallen.')
-              : t('Diese Version ist als Nachfolger der bisherigen vorgesehen – die Einstellungen können übernommen werden (Migration).'),
-          `${t('Mit Migration: Die Einstellungen werden übernommen, soweit möglich.')}\n${t('Ohne Migration: Alle Einstellungen werden auf die Standardwerte gesetzt.')}`,
-          ...(loses || (pre.warnings ?? []).length ? [t('Bei Migration gilt:'), ...lossBlocks(pre)] : [t('Mit Migration bleiben alle Einstellungen und Kommunikationsobjekte erhalten.')]),
-        ]),
-      });
-      if (!choice) { ctx.renderProps(); return; }
-      if (choice === 'reset') {
-        migrate = false;
-        try { pre = await preview(false); } catch (err) { failed(err); return; }
-        if (pre.blocked && !(await unlinkOk(pre))) return;
-        if (pre.coms.length || (pre.comSettings ?? []).length) {
-          const ok = await ask(head, {
-            title: t('Applikationsprogramm ändern'), kind: 'warning', icon: 'alert-outline', buttons: YES_NO_SAFE(),
-            content: messageBlocks([t('Ohne Migration: Alle Einstellungen werden auf die Standardwerte gesetzt.'), ...lossBlocks({ ...pre, dropped: [] }), t('Trotzdem wechseln?')]),
-          });
-          if (!ok) { ctx.renderProps(); return; }
-        }
-      }
-    } else {
-      const notes = compat === 'downgrade'
-        ? [t('Ältere Version: Das ist kein vorgesehener Migrationsweg. Es wird versucht, so viel wie möglich zu übernehmen.')]
-        : [t('Einstellungen gehen verloren, weil diese Version nicht als Nachfolger der bisherigen vorgesehen ist (keine migrationsfähige Version).'),
-          t('Alle Einstellungen werden auf die Standardwerte gesetzt.')];
-      const ok = await ask(head, {
-        title: t('Applikationsprogramm ändern'), kind: 'warning', icon: 'alert-outline', buttons: YES_NO_SAFE(),
-        content: messageBlocks([...notes, ...lossBlocks(pre),
-          compat === 'downgrade' ? t('Bitte Parameter und Kommunikationsobjekte vor dem Programmieren genau prüfen.') : null, t('Trotzdem wechseln?')]),
-      });
-      if (!ok) { ctx.renderProps(); return; }
-    }
+    let body = { pid: c.pid, appId: c.appId, global: c.source === 'global', ...settingCharset() };
+    const failedText = (err) => t('Applikation nicht gewechselt: {error}', { error: err.message });
     const showing = ctx.view === 'device' && ctx.S?.prj === d.id && ctx.S.dev === dv.id;
-    if (ctx.onlineRunning?.(d.id, dv.id)) { setStatus(t('Eine Online-Funktion läuft gerade'), 'hint'); return; }
-    if (sh.refuseBusy(d, dv.id)) return;
-    await dropDeviceTabs(d.id, dv.id, { forget: false });
-    let r = null;
-    let msg = '';
-    let failedChange = false;
-    let stepOf = null;
-    try {
-      let pid = c.pid;
-      let appId = c.appId;
-      const label = cur ? undoLabel(UNDO_APP, { from: `${cur.name} V${etsVersion(cur.version)}`, to: c.label }) : undoLabel(UNDO_APP_TO, { to: c.label });
-      const joint = beginOp(api, { label, object: { kind: 'device', id: dv.id, text: deviceLabel(dv) }, jump: { view: 'device', dev: dv.id, kind: 'params' } });
-      if (c.source === 'global' && !RO) {
-        const entry = await ensureEntry(d, { pid: c.pid, label: c.label }, { forDevice: false, op: joint });
-        pid = entry?.id ?? c.pid;
-        appId = (entry?.apps?.find((a) => a.id === c.appId) ?? entry?.apps?.find((a) => a.number === c.number && Number(a.version) === c.version))?.id ?? c.appId;
+    let ac = new AbortController();
+    let dialog = null;
+    let closeResolve;
+    const closed = new Promise((r) => { closeResolve = r; });
+    dialog = createAppChangeDialog(document, { deviceLabel: deviceLabel(dv), fromName: from, toName: c.label,
+      onCancel: () => { ac.abort(); dialog.destroy(); closeResolve(); } });
+    let tabsDropped = false;
+    const leave = async () => { dialog.destroy(); if (tabsDropped) await reopenAfterApplication(d, dv.id, showing, '', false); ctx.renderProps(); };
+    const isCancelled = (err) => ac.signal.aborted || (err instanceof ApiError && err.data?.code === 'cancelled');
+    let stales = 0;
+    let staleNote = '';
+    const label = cur ? undoLabel(UNDO_APP, { from: `${cur.name} V${etsVersion(cur.version)}`, to: c.label }) : undoLabel(UNDO_APP_TO, { to: c.label });
+    let joint;
+    const jointOp = () => (joint === undefined ? (joint = beginOp(api, { label, object: { kind: 'device', id: dv.id, text: deviceLabel(dv) }, jump: { view: 'device', dev: dv.id, kind: 'params' } })) : joint);
+    let confirmed = null;
+    let adopted = c.source !== 'global' || RO;
+    for (;;) {
+      ac = new AbortController();
+      dialog.step(1);
+      if (staleNote) dialog.progress({ pct: 0, title: staleNote, sub: '' });
+      let result;
+      try {
+        result = await api.projects.devices.checkApplication(d.id, dv.id, body, { onProgress: (p) => dialog.progress(progressView(p)), signal: ac.signal });
+      } catch (err) {
+        if (isCancelled(err)) { await leave(); return; }
+        setStatus(failedText(err), 'note');
+        dialog.error(failedText(err));
+        await closed;
+        await leave();
+        return;
       }
-      r = await undoWrap(d, dv.id, { label, parts: ['app', 'links', 'coms'], viewer: true, jump: { kind: 'params' }, ...(joint && { joinOp: joint }) }, (h) => {
-        stepOf = h;
-        return api.projects.devices.changeApplication(d.id, dv.id, { pid, appId, migrate, ...(RO && c.source === 'global' && { global: true }),
-          ...(pre.blocked && { unlinkDropped: true }), ...settingCharset() });
-      });
-      msg = `${[migrate
-        ? tn(r.mapped, 'Applikationsprogramm gewechselt auf {app}: 1 Wert übernommen', 'Applikationsprogramm gewechselt auf {app}: {n} Werte übernommen', { app: c.label })
-        : t('Applikationsprogramm gewechselt auf {app} ohne Migration: alle Einstellungen auf Standardwerten', { app: c.label }),
-      migrate && r.dropped.length ? t('{n} nicht übernehmbar', { n: r.dropped.length }) : '',
-      r.warnings?.length ? t('{n} mit Warnung', { n: r.warnings.length }) : '',
-      r.coms?.length ? tn(r.coms.length, '1 Kommunikationsobjekt entfällt', '{n} Kommunikationsobjekte entfallen') : '',
-      linkCount(r.unlinked) ? tn(linkCount(r.unlinked), '1 Verknüpfung entfernt', '{n} Verknüpfungen entfernt') : ''].filter(Boolean).join(', ')}.`
-        + (compat === 'downgrade' ? ` ${t('Bitte Parameter und Kommunikationsobjekte prüfen.')}` : '')
-        + (RO ? ` ${t('Nur im Speicher – nicht gespeichert.')}` : '');
-    } catch (err) { msg = err.message; failedChange = true; setStatus(msg, err); }
-    try { await refresh(d); } catch { }
-    if (!failedChange) { forgetDevicePart(d.id, dv.id); if (!stepOf?.recorded) forgetHistory(d.id, dv.id); }
-    await reopenAfterApplication(d, dv.id, showing, msg, failedChange);
+      const sig = JSON.stringify({ compat: result.compat, ways: result.ways, variants: result.variants });
+      const variant = confirmed && confirmed.sig === sig ? confirmed.variant : await dialog.showResult(result);
+      confirmed = null;
+      if (!variant) { await leave(); return; }
+      if (ctx.onlineRunning?.(d.id, dv.id)) { setStatus(t('Eine Online-Funktion läuft gerade'), 'hint'); await leave(); return; }
+      if (sh.refuseBusy(d, dv.id)) { await leave(); return; }
+      dialog.step(3);
+      let r = null;
+      let msg = '';
+      let failedChange = false;
+      let stale = false;
+      let stepOf = null;
+      let recheck = false;
+      try {
+        if (!adopted) {
+          const entry = await ensureEntry(d, { pid: c.pid, label: c.label }, { forDevice: false, op: jointOp() });
+          adopted = true;
+          if (entry && (entry.id !== result.to?.pid || entry.derivedFrom)) {
+            const appId = (entry.apps?.find((a) => a.id === c.appId) ?? entry.apps?.find((a) => a.number === c.number && Number(a.version) === c.version))?.id ?? c.appId;
+            body = { pid: entry.id, appId, ...settingCharset() };
+            recheck = true;
+            confirmed = { sig, variant };
+          }
+        }
+        if (!recheck) {
+          if (!tabsDropped) { await dropDeviceTabs(d.id, dv.id, { forget: false }); tabsDropped = true; }
+          r = await undoWrap(d, dv.id, { label, parts: ['app', 'links', 'coms'], viewer: true, jump: { kind: 'params' }, ...(jointOp() && { joinOp: jointOp() }) }, (h) => {
+            stepOf = h;
+            return api.projects.devices.changeWithTicket(d.id, dv.id, { ticket: result.ticket, variant }, { onProgress: (p) => dialog.progress(progressView(p)) });
+          });
+          const migrate = variant === 'migrate';
+          msg = `${[migrate
+            ? tn(r.mapped, 'Applikationsprogramm gewechselt auf {app}: 1 Wert übernommen', 'Applikationsprogramm gewechselt auf {app}: {n} Werte übernommen', { app: c.label })
+            : t('Applikationsprogramm gewechselt auf {app} ohne Migration: alle Einstellungen auf Standardwerten', { app: c.label }),
+          migrate && r.dropped.length ? t('{n} nicht übernehmbar', { n: r.dropped.length }) : '',
+          r.warnings?.length ? t('{n} mit Warnung', { n: r.warnings.length }) : '',
+          r.coms?.length ? tn(r.coms.length, '1 Kommunikationsobjekt entfällt', '{n} Kommunikationsobjekte entfallen') : '',
+          linkCount(r.unlinked) ? tn(linkCount(r.unlinked), '1 Verknüpfung entfernt', '{n} Verknüpfungen entfernt') : ''].filter(Boolean).join(', ')}.`
+            + (migrate && result.ways?.migrate === 'risky' ? ` ${t('Bitte Parameter und Kommunikationsobjekte prüfen.')}` : '')
+            + (RO ? ` ${t('Nur im Speicher – nicht gespeichert.')}` : '');
+        }
+      } catch (err) {
+        stale = err instanceof ApiError && err.data?.code === 'changeStale';
+        msg = err.message;
+        failedChange = true;
+        if (!stale) setStatus(msg, 'note');
+      }
+      if (recheck) {
+        staleNote = t('Der Stand hat sich geändert – die Prüfung wird neu gestartet.');
+        dialog.stale(staleNote);
+        continue;
+      }
+      if (stale && stales++ < MAX_STALE) {
+        staleNote = t('Der Stand hat sich geändert – die Prüfung wird neu gestartet.');
+        dialog.stale(staleNote);
+        continue;
+      }
+      if (failedChange) {
+        dialog.error(stale ? t('Der Stand hat sich mehrfach geändert. Bitte erneut versuchen.') : msg);
+        await closed;
+      }
+      try { await refresh(d); } catch { }
+      if (!failedChange) {
+        forgetDevicePart(d.id, dv.id);
+        if (!stepOf?.recorded) forgetHistory(d.id, dv.id);
+        dialog.step(4);
+        dialog.progress({ pct: 0, title: t('Applikation wird geladen …'), sub: '' });
+      }
+      await reopenAfterApplication(d, dv.id, showing, failedChange ? '' : msg, false, { atLoaded: true });
+      dialog.destroy();
+      return;
+    }
   }
 
-  async function reopenAfterApplication(d, devId, showing, msg, failedChange) {
+  const LOAD_WAIT_MS = 30000;
+  async function reopenAfterApplication(d, devId, showing, msg, failedChange, { atLoaded = false } = {}) {
     if (showing) {
-      d.pendingStatus = msg ? { text: msg, error: failedChange } : null;
+      let loaded;
+      const wait = new Promise((r) => { loaded = r; });
+      d.pendingStatus = { text: msg, error: failedChange, loaded };
       const h = stamp(d, `#/prj/${d.id}/dev/${devId}`);
-      if (location.hash !== h) location.hash = h; else await openDevice(d, devId);
+      if (location.hash !== h) {
+        location.hash = h;
+        if (!atLoaded) return;
+        let timer;
+        await Promise.race([wait, new Promise((r) => { timer = setTimeout(r, LOAD_WAIT_MS); })]);
+        clearTimeout(timer);
+        if (d.pendingStatus?.loaded === loaded) d.pendingStatus = null;
+      } else await openDevice(d, devId);
     } else {
       renderWindow(d);
       ctx.renderProps();

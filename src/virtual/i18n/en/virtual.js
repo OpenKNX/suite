@@ -468,7 +468,6 @@ export default {
   'Adresstabelle': 'Address table',
   'Assoziationstabelle': 'Association table',
   'Objekttabelle': 'Object table',
-  'Nr.': 'No.',
   'KO-Nr.': 'CO no.',
   'Objekt (KO-Nr.)': 'Object (CO no.)',
   'Bit': 'bit',

@@ -1,5 +1,5 @@
 
-import { INLINE_RUNNER_SOURCE } from '../core/calc/inline.js';
+import { INLINE_RUNNER_SOURCE, INLINE_LOG_NAMES } from '../core/calc/inline.js';
 import { JSCRIPT_RELAX_SOURCE } from '../core/calc/jscript.js';
 
 export const SANDBOX_ALLOWED_GLOBALS = [
@@ -51,7 +51,7 @@ ${ext.pre ?? ''}
     lockDetail = failed;
   })();
   var Log = {};
-  var logNames = ['info', 'warn', 'warning', 'error', 'debug', 'trace', 'log', 'print'];
+  var logNames = ${JSON.stringify(INLINE_LOG_NAMES)};
   for (var li = 0; li < logNames.length; li++) { Log[logNames[li]] = function () {}; G[logNames[li]] = Log[logNames[li]]; }
   G.Log = Log;
   var msgs = [];

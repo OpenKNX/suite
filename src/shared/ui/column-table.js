@@ -73,11 +73,12 @@ const fitAvailOf = (box) => {
 const SESSION_SORTS = Symbol.for('columnTable.sessionSorts');
 const sessionSorts = () => (globalThis[SESSION_SORTS] ??= new Map());
 
-export function columnState(storeKey, columns, defaultSort = null, legacyKey = null, sessionSort = false) {
+export function columnState(storeKey, columns, defaultSort = null, legacyKey = null, sessionSort = false, store = null) {
+  const vs = () => store ?? viewStorage();
   let saved = null;
   try {
-    const store = viewStorage();
-    saved = JSON.parse(store.getItem(storeKey) || (legacyKey && store.getItem(legacyKey)) || 'null');
+    const vsNow = vs();
+    saved = JSON.parse(vsNow.getItem(storeKey) || (legacyKey && vsNow.getItem(legacyKey)) || 'null');
   } catch { }
   if (!saved || typeof saved !== 'object' || Array.isArray(saved)) saved = null;
   else saved = { ...saved, order: Array.isArray(saved.order) ? saved.order : undefined, hidden: Array.isArray(saved.hidden) ? saved.hidden : undefined,
@@ -134,28 +135,34 @@ export function columnState(storeKey, columns, defaultSort = null, legacyKey = n
       st.sort = defaultSort;
       st.grouped = true;
       sessionSorts().delete(storeKey);
-      try { viewStorage().removeItem(storeKey); if (legacyKey) viewStorage().removeItem(legacyKey); } catch { }
+      try { vs().removeItem(storeKey); if (legacyKey) vs().removeItem(legacyKey); } catch { }
     },
     grouped: saved?.grouped ?? true,
     save() {
       const sort = keptSort && st.sort === initialSort ? keptSort : st.sort;
       if (sessionSort) sessionSorts().set(storeKey, st.sort);
       try {
-        viewStorage().setItem(storeKey, JSON.stringify({ order: unknownOrder.length ? mergedOrder() : st.order,
+        vs().setItem(storeKey, JSON.stringify({ order: unknownOrder.length ? mergedOrder() : st.order,
           hidden: [...hidden, ...unknownHidden.filter((k) => !hidden.has(k))], widths: { ...unknownWidths, ...widths }, ...(sessionSort ? {} : { sort }), grouped: st.grouped, ...(st.fitted ? { fitted: true } : {}) }));
-        if (legacyKey) viewStorage().removeItem(legacyKey);
+        if (legacyKey) vs().removeItem(legacyKey);
       } catch { }
     },
   };
   return st;
 }
 
+const SIMPLE_SEQ = Symbol.for('columnTable.simpleSeq');
+const SIMPLE_KEY = 'simple';
+export const memoryColumnStore = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => { m.set(k, String(v)); }, removeItem: (k) => { m.delete(k); } }; };
+export const simpleState = (store, columns, defaultSort = null) => columnState(SIMPLE_KEY, columns, defaultSort, null, false, store);
 export function createColumnTable(host, props) {
+  if (props.simple) props = { ...props, storeKey: `simple.${(globalThis[SIMPLE_SEQ] = (globalThis[SIMPLE_SEQ] ?? 0) + 1)}`, store: props.simple === true ? memoryColumnStore() : props.simple };
+  if (props.simple && !props.onChange) props = { ...props, onChange: () => api.update({}) };
   const fitMemo = new WeakMap();
   let cur = buildColumnTable({ ...props, host, fitMemo });
   host.append(cur.table);
   cur.bind();
-  return {
+  const api = {
     get table() { return cur.table; },
     get windowed() { return cur.virt.windowed(); },
     get virt() { return cur.virt.windowed() ? cur.virt : null; },
@@ -179,6 +186,7 @@ export function createColumnTable(host, props) {
     },
     destroy() { cur.destroy(); cur.table.remove(); },
   };
+  return api;
 }
 
 const bodyRows = (table) => [...table.querySelectorAll('tbody > tr:not(.group-row):not(.spacer)')];
@@ -199,8 +207,9 @@ function restoreRow(table, mem, host) {
   host.focus({ preventScroll: true });
 }
 
-function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = false, value = null, defaultSort = null, grouping = null, onChange, scope = '', fitCells = false, presorted = false, emptyKeys = null, virtual = false, host = null, orderRuns = null, sessionSort = false, fit = false, fitMemo = null, search = null }) {
-  const st = columnState(storeKey, columns, defaultSort, null, sessionSort);
+function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = false, value = null, defaultSort = null, grouping = null, onChange, scope = '', fitCells = false, presorted = false, emptyKeys = null, virtual = false, host = null, orderRuns = null, sessionSort = false, fit = false, fitMemo = null, search = null, simple = false, store = null }) {
+  const st = columnState(simple ? SIMPLE_KEY : storeKey, columns, defaultSort, null, simple ? false : sessionSort, simple ? store : null);
+  if (simple) { delete st.reset; st.storeKey = storeKey; }
   const byKey = new Map(columns.map((c) => [c.key, c]));
   const pinned = columns.filter((c) => c.pinned);
   const visible = [...pinned, ...st.order.filter((k) => !st.hidden.has(k) && !emptyKeys?.has(k)).map((k) => byKey.get(k))];
@@ -571,11 +580,11 @@ function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = fals
       if (it?.spacer !== undefined) { trs.push(spacerRow(it.spacer, span)); continue; }
       const res = row(it);
       if (res.group) { trs.push(groupRow(res.group, span)); continue; }
-      const { tr, cells, lead: icon, changed } = res;
+      const { tr, cells, lead: icon, changed, titles } = res;
       rowIdx.set(tr, base + k++);
       if (lead) tr.append(el('td', 'lead', {}, icon));
       for (const c of visible) {
-        const td = cell('td', c, cells[c.key], {}, it);
+        const td = cell('td', c, cells[c.key], titles?.[c.key] ? { title: titles[c.key] } : {}, it);
         if (changed?.has(c.key)) td.classList.add('is-changed');
         tr.append(td);
       }

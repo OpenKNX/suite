@@ -21,7 +21,8 @@ import { applyKeys, channelRefsOf, sameChannelRefs, restoreChannelRefs, valueNor
 import { checkComPatch, applyComPatch } from '../../shared/core/com-settings.js';
 import { resolveModelKey } from '../../shared/core/id-zeros.js';
 import { removeChannelRefs } from '../../shared/core/functions.js';
-import { fullValues, visibleComs, planApplicationChange, linkedBlock, unlinkComs, relinkComs } from '../../shared/core/upgrade.js';
+import { fullValues, visibleComs, planApplicationChange, linkedBlock, countLinks, unlinkComs, relinkComs, compatibility, changeWays, droppedLinks } from '../../shared/core/upgrade.js';
+import { changePaths } from '../../shared/core/upgrade-paths.js';
 import { deviceCopy } from '../../shared/core/topology.js';
 import { lineForCopy, findSpace, canHoldDevices, typeIn } from '../../shared/core/buildings.js';
 import { linkedComIds } from '../../shared/core/group-addresses.js';
@@ -45,6 +46,9 @@ const HEAD_BYTES = 1 << 18;
 const NAME_MAX = 200;
 const YIELD_MS = 40;
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+export const TICKET_MS = 15 * 60 * 1000;
+export const TICKET_MAX = 16;
 
 export class SessionError extends Error {
   constructor(status, text, params = null, extra = null) { super(text); this.status = status; this.text = text; this.params = params; this.extra = extra; }
@@ -255,7 +259,7 @@ export async function openProjectSession(bytes, { password, fileName = 'projekt.
     return copy;
   }
 
-  function planChange(dev, { pid, appId, charset, migrate } = {}, { external = null, t, known = [], lang, calc = null } = {}) {
+  function changeSetup(dev, { pid, appId, charset } = {}, { external = null, known = [], lang } = {}) {
     const d = deviceOf(dev);
     if (d.pid === pid && d.appId === appId) throw new SessionError(400, N_('Das Gerät verwendet diese Applikation bereits.'));
     if (!external && !byPid.has(pid) && !adopted.has(pid)) throw new SessionError(404, N_('Produkt oder Applikation nicht im Projekt.'));
@@ -264,18 +268,102 @@ export async function openProjectSession(bytes, { password, fileName = 'projekt.
     const saved = d.appId ? state(dev) ?? {} : {};
     const newTemplate = templateOf(target, lang || saved.lang);
     const oldTemplate = d.appId ? templateOf(app(d.pid, d.appId), lang || saved.lang) : null;
-    const cs = effectiveCharset(newTemplate, { project: { charset: s.charset }, setting: isCharset(charset) ? charset : undefined }).charset;
+    const setting = isCharset(charset) ? charset : undefined;
+    const cs = effectiveCharset(newTemplate, { project: { charset: s.charset }, setting }).charset;
     const fileVersions = entries.flatMap((e) => e.apps.map((a) => ({ id: a.id, number: a.number, version: a.version, replaces: a.replaces ?? [] })));
-    return { d, ...planApplicationChange({ oldTemplate, newTemplate, inst: instanceModel, oldAppId: d.appId, saved, linked: linkedComIds(d), links: d.links ?? null, comSettings: d.coms ?? {}, charset: cs,
-      ...(t ? { t } : {}), migrate: migrate !== false, known: [...fileVersions, ...known], calc }) };
+    const all = [...fileVersions, ...known];
+    const compat = compatibility(oldTemplate ?? { id: d.appId }, newTemplate, all);
+    return { d, pid, appId, saved, oldTemplate, newTemplate, cs, setting, known: all, compat, lang: lang || saved.lang || '' };
   }
 
-  function changeApplication(dev, body, { external = null, t, known = [], lang, calc = null, planned = null } = {}) {
-    const plan = planned ?? planChange(dev, body, { external, t, known, lang, calc });
+  function planWith(x, { migrate = true, t, calc = null, progress = null, unlinkAll = false } = {}) {
+    const { d } = x;
+    return { d, ...planApplicationChange({ oldTemplate: x.oldTemplate, newTemplate: x.newTemplate, inst: instanceModel, oldAppId: d.appId, saved: x.saved, linked: linkedComIds(d), links: d.links ?? null,
+      comSettings: d.coms ?? {}, charset: x.cs, ...(t ? { t } : {}), migrate: migrate !== false, unlinkAll, known: x.known, calc, progress }) };
+  }
+
+  const tickets = new Map();
+  const staleError = () => new SessionError(409, N_('Das Ergebnis der Vorabprüfung gilt nicht mehr – Gerät oder Projekt wurden inzwischen geändert. Bitte erneut prüfen.'), null, { code: 'changeStale' });
+  const impossibleError = () => new SessionError(400, N_('Für diese Version gibt es keinen vorgesehenen Migrationsweg – nur die Standardeinstellung ist möglich.'), null, { code: 'migrateImpossible' });
+  const stampOf = ({ d, saved, to, setting, lang, known }) => canonical({
+    from: [d.pid ?? null, d.appId ?? null], to: [to.pid, to.appId], values: saved?.values ?? {}, links: d.links ?? {}, linked: [...linkedComIds(d)].map(String).sort(),
+    coms: d.coms ?? null, charset: [s.charset ?? null, setting ?? null], lang: lang ?? '', known: [...new Set((known ?? []).map((k) => `${k.id}|${k.version}|${(k.replaces ?? []).join(',')}`))].sort(),
+  });
+  function putTicket(entry, at) {
+    for (const [id, x] of tickets) if (x.expires <= at) tickets.delete(id);
+    while (tickets.size >= TICKET_MAX) tickets.delete(tickets.keys().next().value);
+    let id;
+    do id = `${newId()}${newId()}`; while (tickets.has(id));
+    const expires = at + TICKET_MS;
+    tickets.set(id, { ...entry, expires });
+    return { ticket: id, expiresAt: new Date(expires).toISOString() };
+  }
+  const withLinks = (coms, d, oldModel) => coms.map((c) => ({ ...c, links: droppedLinks([{ ...c, linked: true }], d.links ?? null, { oldAppId: d.appId, oldModel })[0]?.gas.length ?? 0 }));
+  const planOnly = ({ next, mapped, dropped, warnings, coms, comSettings, nextComs, compat, migrate, unlink, unlinkAll, relink }) => structuredClone({ next, mapped, dropped, warnings, coms, comSettings, nextComs, compat, migrate, unlink, unlinkAll, relink });
+
+  function checkApplication(dev, body = {}, { external = null, t, known = [], lang, calc = null, more = () => false, progress = () => {}, now = Date.now } = {}) {
+    progress({ step: 'compat' });
+    const x = changeSetup(dev, { pid: body.pid, appId: body.appId, charset: body.charset }, { external, known, lang });
+    const ways = changeWays(x.compat);
+    progress({ step: 'compat', done: 1, total: 1, info: { compat: x.compat } });
+    let migrate = null;
+    if (ways.migrate !== 'impossible') {
+      migrate = planWith(x, { migrate: true, t, calc, progress: ({ done, total }) => progress({ step: 'plan', done, total }) });
+      if (more(migrate)) return { more: true, plan: migrate };
+    }
+    progress({ step: 'reset' });
+    const reset = planWith(x, { migrate: false, t, unlinkAll: true });
+    let migrateOut = null;
+    if (migrate) {
+      const oldModel = migrate.oldModel;
+      const items = migrate.dropped.length + migrate.warnings.length + migrate.coms.length;
+      progress({ step: 'paths', done: 0, total: items });
+      const oldFull = oldModel ? fullValues(oldModel, x.saved.values ?? {}) : {};
+      const a = changePaths(oldModel, oldFull, { dropped: migrate.dropped, coms: migrate.coms, progress: ({ done }) => progress({ step: 'paths', done, total: items }) });
+      const w = changePaths(oldModel, oldFull, { dropped: migrate.warnings, progress: ({ done }) => progress({ step: 'paths', done: a.dropped.length + a.coms.length + done, total: items }) });
+      migrateOut = { mapped: migrate.mapped.length, dropped: a.dropped, warnings: w.dropped, coms: withLinks(a.coms, x.d, oldModel), comSettings: migrate.comSettings, unlink: migrate.unlink };
+    }
+    const resetOut = { coms: withLinks(reset.coms, x.d, reset.oldModel), comSettings: reset.comSettings, unlink: reset.unlink, links: countLinks(x.d.links) };
+    const from = { pid: x.d.pid ?? null, appId: x.d.appId ?? null, number: x.oldTemplate?.number ?? null, version: x.oldTemplate?.version ?? null };
+    const to = { pid: x.pid, appId: x.appId, number: x.newTemplate?.number ?? null, version: x.newTemplate?.version ?? null };
+    const { ticket, expiresAt } = putTicket({
+      dev, stamp: stampOf({ ...x, to }), from, to, lang: x.lang, setting: x.setting, global: !!external,
+      plans: { migrate: migrate ? planOnly(migrate) : null, reset: planOnly(reset) },
+    }, now());
+    return { ticket, expiresAt, compat: x.compat, ways, from, to, variants: { migrate: migrateOut, reset: resetOut } };
+  }
+
+  function ticketInfo(ticket, dev) {
+    const tk = typeof ticket === 'string' ? tickets.get(ticket) : null;
+    return tk && tk.dev === dev ? { global: tk.global, to: { ...tk.to } } : null;
+  }
+
+  function changeWithTicket(dev, { ticket, variant } = {}, { external = null, known = [], lang, now = Date.now } = {}) {
+    if (variant !== 'migrate' && variant !== 'reset') throw new SessionError(400, N_('Unbekannte Variante des Wechsels.'));
+    const tk = typeof ticket === 'string' ? tickets.get(ticket) : null;
+    const own = !!tk && tk.dev === dev;
+    const at = now();
+    if (own && tk.expires > at && variant === 'migrate' && !tk.plans.migrate) throw impossibleError();
+    if (own) tickets.delete(ticket);
+    if (!own || tk.expires <= at) throw staleError();
+    if (lang && tk.lang && lang !== tk.lang) throw staleError();
+    const d = deviceOf(dev);
+    const { pid, appId } = tk.to;
+    if (tk.global ? !external : (!byPid.has(pid) && !adopted.has(pid)) || !app(pid, appId)) throw staleError();
+    const saved = d.appId ? state(dev) ?? {} : {};
+    const fileVersions = entries.flatMap((e) => e.apps.map((a) => ({ id: a.id, number: a.number, version: a.version, replaces: a.replaces ?? [] })));
+    if (stampOf({ d, saved, to: tk.to, setting: tk.setting, lang: tk.lang, known: [...fileVersions, ...known] }) !== tk.stamp) throw staleError();
+    const plan = structuredClone(tk.plans[variant]);
+    const stamp = stampAfter(saved);
+    return changeApplication(dev, { pid, appId, unlinkDropped: true }, { external, planned: { ...plan, next: { ...plan.next, savedAt: stamp, changedAt: stamp }, d } });
+  }
+
+  function changeApplication(dev, body, { external = null, planned } = {}) {
+    const plan = planned;
     const { d, next, nextComs } = plan;
     const block = linkedBlock(plan.coms, d.appId);
     if (block && body?.unlinkDropped !== true) throw new SessionError(409, block.text, block.params);
-    const unlinked = block ? plan.unlink : [];
+    const unlinked = block || plan.unlinkAll ? plan.unlink : [];
     if (external && !adopted.has(body.pid)) {
       const entry = { ...structuredClone(external.entry), source: { kind: 'catalog', file: external.entry.file } };
       adopted.set(body.pid, { entry, hits: new Map([[body.appId, { app: external.app, zip: external.zip, buffer: external.buffer }]]) });
@@ -665,5 +753,5 @@ export async function openProjectSession(bytes, { password, fileName = 'projekt.
     return { ...out, report: { ...out.report, warnings: [...warnings, ...out.report.warnings] } };
   }
 
-  return { project, report, entries: entriesNow, app, state, putState, dpts, associations, gaLengths, titledFunctions, duplicate, addTodo, updateTodo, removeTodo, restoreTodos, planChange, changeApplication, undoState, restoreUndo, stats, cover, coverTag, etsApps, etsAppBytes, attachments, attachmentBytes, productFile, share };
+  return { project, report, entries: entriesNow, app, state, putState, dpts, associations, gaLengths, titledFunctions, duplicate, addTodo, updateTodo, removeTodo, restoreTodos, changeApplication, checkApplication, ticketInfo, changeWithTicket, undoState, restoreUndo, stats, cover, coverTag, etsApps, etsAppBytes, attachments, attachmentBytes, productFile, share };
 }

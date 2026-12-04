@@ -27,7 +27,7 @@
 .device-titlebar > .search-box { flex: 0 1 auto; min-width: var(--size-search-min-w); max-width: 280px; margin-left: auto; }
 .cat-toolbar .search-box { flex: 0 1 auto; min-width: var(--size-search-min-w); }
 .search-menu .tool-menu-item { padding-right: 4px; }
-.tool-menu-remove { flex: none; display: flex; align-items: center; justify-content: center; box-sizing: border-box; width: 24px; height: 24px; margin: 0 0 0 auto; padding: 0; border: 0; border-radius: 0; background: transparent; cursor: pointer; color: var(--color-text-muted); font-size: var(--size-icon); }
+.tool-menu-remove { flex: none; display: flex; align-items: center; justify-content: center; box-sizing: border-box; width: 24px; height: 24px; margin: 0 0 0 auto; padding: 0; border: 0; border-radius: 0; background: transparent; cursor: pointer; color: var(--color-search-clear); font-size: 11px; }
 .tool-menu-remove:hover { background: var(--color-surface-pressed); color: var(--color-text); }
 .search-box.is-fit-compact { position: relative; flex: none !important; width: var(--size-search-compact-w) !important; min-width: var(--size-search-compact-w) !important; max-width: var(--size-search-compact-w) !important; cursor: pointer; border-color: transparent; background: transparent; }
 .search-box.is-fit-compact:hover { background: var(--color-surface-hover); border-color: var(--color-border-hover); }
