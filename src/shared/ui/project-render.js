@@ -21,16 +21,16 @@ import { DEVICE_ICON } from './device-icon.js';
 import { slotName, slotIconProps } from './tunnel-slot.js';
 import { tunnelSecure } from '../core/tunnel-security.js';
 import { projectBackboneSecure } from '../core/backbone-security.js';
-import { BUILDING_SELS, extViewOf, panelsOf, isDevSel, lineIcon, lineIconFor, deviceIconFor, lineKind, rootOf, segmentIcon, topoLabel } from './project-kit.js';
+import { BUILDING_SELS, groupHead, extViewOf, panelsOf, isDevSel, lineIcon, lineIconFor, deviceIconFor, lineKind, rootOf, segmentIcon, topoLabel } from './project-kit.js';
 
-const EDIT_CALLBACKS = ['onDeviceDelete', 'onDevicesDelete', 'onTableDrop', 'onGaDrop', 'onGaDpt', 'onAssocUnlink', 'onAssocSend', 'onAssocCut', 'onAssocCopy', 'onBusifDrop', 'onBusifUnlink', 'onCatalogDrop', 'onRemoveEntry', 'onRemoveEntries', 'onCleanup'];
+const EDIT_CALLBACKS = ['onDeviceDelete', 'onDevicesDelete', 'onTableDrop', 'onGaDrop', 'onGaMapDrop', 'onGaDpt', 'onAssocUnlink', 'onAssocSend', 'onAssocCut', 'onAssocCopy', 'onBusifDrop', 'onBusifUnlink', 'onCatalogDrop', 'onRemoveEntry', 'onRemoveEntries', 'onCleanup'];
 const stripEdit = (nodes) => nodes.map(({ drop: _a, drag: _b, dragSpace: _c, dropSpace: _d, dragGa: _e, dropCom: _f, refuse: _g, dragFunc: _h, dropFunc: _i, dropGa: _j, dropDevice: _k, dropKo: _l, dragCom: _m, dragRange: _n, dropRange: _o, dragTunnel: _p, ...n }) => ({ ...n, ...(n.kids && { kids: stripEdit(n.kids) }) }));
 
 export function createProjectRender(sh) {
   const { ctx, linkDrag, P, RO, setStatus } = sh;
   const { appSecureOf, B, deviceRow, devicesOf, F, G, inGroups, pageNodes, redrawLeadDevice, refFor, refNodes, SF, tradeNames, treeNodes, warmKos, withKoMemo } = sh;
   const { hashOf, selKey, selOfHash, stamp, stampFor, writeHash } = sh;
-  const { act, applySel, devShown, hasDeviceTree, hasNodeKey, koOf, nav, panesOf, savePanes, selValid, setPanel, setSplitMode, toggleSplit } = sh;
+  const { act, applySel, revealSel, devShown, hasDeviceTree, hasNodeKey, koOf, nav, panesOf, savePanes, selValid, setPanel, setSplitMode, toggleSplit } = sh;
   const { menuOf, onMenu } = sh;
   const addToProjectCatalog = (...a) => sh.addToProjectCatalog(...a);
   const advancedCrumbs = (...a) => sh.advancedCrumbs(...a);
@@ -43,6 +43,7 @@ export function createProjectRender(sh) {
   const deleteComNode = (...a) => sh.deleteComNode(...a);
   const dropComOnCom = (...a) => sh.dropComOnCom(...a);
   const dropComOnGa = (...a) => sh.dropComOnGa(...a);
+  const mapDrop = (...a) => sh.mapDrop(...a);
   const dropGaOnCom = (...a) => sh.dropGaOnCom(...a);
   const dropLowerArea = (...a) => sh.dropLowerArea(...a);
   const dropOn = (...a) => sh.dropOn(...a);
@@ -85,7 +86,6 @@ export function createProjectRender(sh) {
   const syncLayout = (...a) => sh.syncLayout(...a);
   const toGlobal = (...a) => sh.toGlobal(...a);
   const treeMarkedIds = (...a) => sh.treeMarkedIds(...a);
-  const unlinkCom = (...a) => sh.unlinkCom(...a);
 
   function lineCrumbs(d, line) {
     const id = d.id;
@@ -192,10 +192,11 @@ export function createProjectRender(sh) {
       onGaSelect: (id) => { const x = X(); x.gaSel = id; savePanes(x); renderPane(x); ctx.renderProps(); },
       onGaMarks: (ids) => { const x = X(); x.gaMarks = ids; if (!sh.editingProps?.()) ctx.renderProps(); },
       onGaOpen: (id) => { const x = X(); nav(x, x.panel === 'buildings' && x.sel.kind === 'func' ? { kind: 'fga', func: x.sel.func, ga: id } : { kind: 'ga', ga: id }); },
-      onGaDrop: (id, dt) => dropComOnGa(X(), id, dt),
+      onGaDrop: (id, dt, more) => dropComOnGa(X(), id, dt, more && { ...more, title: gaHeadOf(X()) }),
+      onGaMapDrop: (ids, dt) => { const x = X(); mapDrop(rootOf(x), { dt, targetGas: ids, targetTitle: gaHeadOf(x) }); },
       onAssocOpen: (dev) => nav(X(), { kind: 'dev', dev }),
       onAssocDevice: (r, opt) => openAssocDevice(X(), r, opt),
-      onAssocUnlink: (r) => unlinkCom(X(), r.dev, { com: r.com, number: r.number, ga: r.ga, assoc: true }),
+      onAssocUnlink: (r) => sh.unlinkAssocs(X(), r),
       onAssocCut: (r) => sh.cutAssoc(X(), r),
       onAssocCopy: (r) => sh.copyAssoc(X(), r),
       onAssocSend: (r) => linkCom(X(), r.dev, { com: r.com, number: r.number, ga: r.ga, send: true, assoc: true }),
@@ -391,6 +392,14 @@ export function createProjectRender(sh) {
     return SF.selOf(key, x.panel) || (x.panel === 'buildings' && (B.selOf(key) ?? F.selOf(key))) || (x.panel === 'groups' && G.selOf(key))
       || (kind === 'none' ? { kind: 'none' } : kind === 'dlreq' ? { kind: 'dlreq' } : kind === 'line' ? { kind: 'line', line: a } : kind === 'segment' ? { kind: 'segment', line: a, segment: +b } : kind === 'dev' ? { kind: 'dev', dev: a } : kind === 'tunnel' ? { kind: 'dev', dev: a, tunnel: +b } : { kind: 'page', dev: a, page: key.slice(`page:${a}:`.length) });
   }
+  function gaTitleOf(x) {
+    const f = x.sel?.kind === 'ga' ? G.find(rootOf(x), x.sel.ga) : null;
+    return f ? `${f.text} ${f.node.name ?? ''}`.trim() : '';
+  }
+  function gaHeadOf(x) {
+    const f = x.sel?.kind === 'ga' ? G.find(rootOf(x), x.sel.ga) : null;
+    return groupHead(f);
+  }
   function treeProps(x, { nodes, pcat, koSel, ro }) {
     return {
       linkDrag,
@@ -400,6 +409,8 @@ export function createProjectRender(sh) {
       ...(hasDeviceTree(x) && { multiKey: (n) => n.key.startsWith('dev:') || n.key.startsWith('tunnel:'), anchorKey: () => (x.lastDev ? `dev:${x.lastDev}` : null), leadKey: () => (isDevSel(x.sel) && x.sel.tunnel === undefined ? `dev:${x.sel.dev}` : null), onMark: (keys) => (keys.some((k) => k.startsWith('tunnel:')) ? markTunnels(x, keys) : markDevices(x, keys)),
         marked: new Set([...(treeMarkedIds(x) ?? []).map((id) => `dev:${id}`), ...(treeMarkedTunnels(x) ?? []).map((m) => `tunnel:${m.dev}:${m.index}`)]) }),
       ...(x.panel === 'groups' && { multiKey: (n) => !!n.gaLeaf, onMark: (keys) => markGaTree(x, keys), marked: new Set((treeMarkedGaTree(x) ?? []).map((id) => `ga:${id}`)) }),
+      revealNonce: Object.hasOwn(x, 'revealNonce') ? x.revealNonce : null,
+      pickTrade: Object.hasOwn(x, 'tradeFocus') && x.tradeFocus && isDevSel(x.sel) && x.sel.tunnel === undefined && x.sel.dev === x.tradeFocus.dev ? x.tradeFocus.trade : null,
       selected: pcat ? '' : x.panel === 'buildings' && x.sel.kind === 'root' ? 'broot' : x.panel === 'groups' && x.sel.kind === 'root' ? 'groot' : koSel ?? selKey(x.sel),
       onSelect: (n, o) => {
         if (Object.hasOwn(x, 'centerSel')) x.centerSel = false;
@@ -495,6 +506,8 @@ export function createProjectRender(sh) {
       panel: x.panel, ...(x.isLower && { mode: lowerDevOf(rootOf(x)) || lowerNoApp(rootOf(x)) ? 'device' : 'table' }),
       readonly: ro, ...meta,
       linkDrag,
+      onNavClick: () => centerNavTree(rootOf(x), paneOf(x)),
+      navText: String(crumbs(x).at(-1)?.label ?? '').replace(/\s+/g, ' ').trim(),
       dragRef: (kind, id) => refFor(x, kind, id),
       tree: treeProps(x, { nodes: treeNodesNow, pcat, koSel, ro }),
       gaStyle: gaStyleOf(x.project.groupAddresses),
@@ -513,6 +526,8 @@ export function createProjectRender(sh) {
       tradesAddText: x.panel === 'buildings' && !ro ? t('Gewerke hinzufügen') : null,
       gas: inGroups(x) && tabs.some((c) => c.key === 'gas') ? loadGaLengths(x, G.gaRows(x)) : x.panel === 'buildings' && x.sel.kind === 'func' ? F.gaRows(x) : [], gaSel: x.gaSel,
       gasAddText: (inGroups(x) || (x.panel === 'buildings' && x.sel.kind === 'func')) && !ro ? addTextOf(x) : null,
+      gaTitle: inGroups(x) ? gaTitleOf(x) : '', gaHead: inGroups(x) ? gaHeadOf(x) : null,
+      gaTip: { assocs: (ga, opt) => sh.gaTipAssocs(rootOf(x), ga, opt), dpt: (id) => sh.gaTipDpt(rootOf(x), id) },
       ...(inGroups(x) && {
         gaDptOptions: ro ? undefined : (id) => G.dptOptions(rootOf(x), G.find(rootOf(x), id)?.node.dpt, id),
         onGaDpt: ro ? undefined : (id, dpt) => G.patch(x, id, { dpt }),
@@ -579,6 +594,17 @@ export function createProjectRender(sh) {
   }
   const paneOf = (x) => (x?.isLower ? 'lower' : 'upper');
   const renderPane = (x) => renderWindow(x, paneOf(x));
+  function centerNavTree(d, which) {
+    const x = which === 'lower' ? (d?.lowerOpen ? d.lower : null) : d;
+    if (!x?.project || !x.expanded || P.active !== d.id) return false;
+    if (x.panel === 'catalog' || x.panel === 'products' || x.panel === 'advanced' || extViewOf(ctx, x.panel)) return false;
+    const before = [...x.expanded].join('|');
+    revealSel(x, x.sel);
+    const dev = koOf(x) ? koOf(x).split(':')[1] : x.sel.kind === 'page' ? x.sel.dev : null;
+    if (dev) x.expanded.add(`dev:${dev}`);
+    if ([...x.expanded].join('|') !== before) renderPane(x);
+    return !!P.win?.centerTree(which);
+  }
   function renderPanes(d, pred) {
     const hit = panesOf(d).filter(pred);
     if (hit.length) renderWindow(d, hit.length > 1 ? null : paneOf(hit[0]));
@@ -658,5 +684,5 @@ export function createProjectRender(sh) {
     setTip(b, () => (askMark ? multiSelectTip(t('Produkte im Katalog markieren')) : addText), { label: addText });
   }
 
-  return { pathCrumbs: crumbs, focusPane, ensureWindow, selectedLine, centerTabsOf, tabArgOf, setTabHash, centerOf, selectedDevice, REFUSE_TEXT, TABLE_KEYS, renderWindow, renderPane, renderPanes, renderBar, refreshProgram, takeButton, syncTakeButton };
+  return { centerNavTree, pathCrumbs: crumbs, focusPane, ensureWindow, selectedLine, centerTabsOf, tabArgOf, setTabHash, centerOf, selectedDevice, REFUSE_TEXT, TABLE_KEYS, renderWindow, renderPane, renderPanes, renderBar, refreshProgram, takeButton, syncTakeButton };
 }

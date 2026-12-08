@@ -31,5 +31,3 @@
 .picture { display: block; max-width: 100%; height: auto; }
 .picture--right { margin-left: auto; }
 .picture--center { margin: 0 auto; }
-
-.block-title { display: flex; align-items: center; gap: 6px; min-height: var(--size-headline-h); margin: 0; font-size: var(--font-size-m); font-weight: var(--font-weight-semibold); }

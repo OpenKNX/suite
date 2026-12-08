@@ -1,20 +1,17 @@
 import { N_ } from '../core/i18n.js';
 import { CLOUD_ERROR_TEXT } from '../core/cloud-connect.js';
-import { isNoMoreConnections, NO_MORE_CONNECTIONS_TEXT } from '../core/bus-status-text.js';
+import { isNoMoreConnections, NO_MORE_CONNECTIONS_TEXT, uniqueErrorText, autoNoneText } from '../core/bus-status-text.js';
 import { COUPLER_MASKS } from '../core/coupler-ready.js';
 import { LOAD_STATE_TEXT, loadStateKey } from '../core/device-info.js';
 import { t, pt, locale } from './i18n.js';
 import { handleSecureError, isSecureAccessCode } from './secure-access-prompt.js';
 import { PROGRAM_JOBS, DOWNLOAD_PLUGIN_TEXT } from './program-menu.js';
 import { APDU_STD } from '../core/apdu.js';
+import { kindText } from './program-kind-text.js';
 
 const connectionOf = (s) => (s?.kind ? { kind: s.kind, ia: s.ia ?? null, ...(s.name && { name: s.name }), ...(s.chosen && { chosen: s.chosen }) } : null);
 
 const PROG_FULL_TEXT = N_('Programmieren (Vollständig)');
-const KIND_TEXT = {
-  ia: N_('Programmieren(PA)'), full: N_('Programmieren(Appl.)'), partial: N_('Programmieren(Part.)'),
-  unloadApp: N_('Entladen(Appl.)'), unloadIa: N_('Entladen(PA)'), unloadAll: N_('Entladen(PA+Appl.)'), factoryReset: N_('Werkszustand'), restart: N_('Neustart'),
-};
 const JOB_TEXT = {
   'prog-ia-full': N_('PA & Applikation'), 'prog-partial': N_('Programmieren (Partiell)'), 'prog-ia': N_('Physikalische Adresse'), 'prog-overwrite': N_('PA überschreiben'),
   'prog-app': N_('Programmieren (Appl.)'), 'unload-app': N_('Applikation entladen'), 'unload-all': N_('PA & Applikation entladen'), factory: N_('Werksreset'), restart: N_('Neustart'),
@@ -50,7 +47,7 @@ const ERROR_TEXT = {
   oldIaNoReply: N_('An der alten physikalischen Adresse antwortet kein Gerät.'),
   invalidIa: N_('Die physikalische Adresse ist ungültig.'),
   iaIsOwn: N_('Die physikalische Adresse ist die des Editors.'),
-  iaOccupied: N_('Die physikalische Adresse {ia} ist schon von einem anderen Gerät belegt.'),
+  iaOccupied: N_('Die physikalische Adresse {ia} wird bereits von einem anderen Gerät verwendet.'),
   multipleProgMode: N_('Mehr als ein Gerät ist im Programmiermodus.'),
   progModeUnsupported: N_('Dieses Gerät unterstützt das Schalten des Programmiermodus nicht.'),
   progModeNoReply: N_('Das Gerät antwortet nicht auf den Programmiermodus.'),
@@ -200,10 +197,13 @@ export function appMessageOf(err) {
 export function errorText(err) {
   const code = String(err?.code ?? '');
   const raw = err?.params ?? {};
-  const params = { ...raw, coupler: addressText(raw.coupler), have: raw.have ?? '', want: raw.want ?? '', ia: addressText(raw.ia), oldIa: addressText(raw.oldIa), detail: err?.detail ?? raw.detail ?? '', code, op: raw.op ?? '', name: raw.name ?? '', size: raw.size ?? '', ...(code === 'addressRange' && Number.isInteger(raw.address) ? { address: `0x${raw.address.toString(16).toUpperCase().padStart(4, '0')}` } : {}),
+  const params = { ...raw, coupler: addressText(raw.coupler), have: raw.have ?? '', want: raw.want ?? '', ia: addressText(raw.ia), progModeIa: addressText(raw.progModeIa), n: Number.isFinite(raw.timeoutMs) ? Math.round(raw.timeoutMs / 60000) : '', oldIa: addressText(raw.oldIa), detail: err?.detail ?? raw.detail ?? '', code, op: raw.op ?? '', name: raw.name ?? '', size: raw.size ?? '', ...(code === 'addressRange' && Number.isInteger(raw.address) ? { address: `0x${raw.address.toString(16).toUpperCase().padStart(4, '0')}` } : {}),
      ...(Number.isInteger(raw.ga) ? { ga: `${raw.ga >> 11}/${(raw.ga >> 8) & 7}/${raw.ga & 255}` } : {}),
     ...(code === 'differentProgramLoaded' || code === 'ap2ProgramMismatch' ? { found: appIdText(raw.found), expected: appIdText(raw.expected) } : {}) };
   const msg = isNoMoreConnections(code, params.detail) ? NO_MORE_CONNECTIONS_TEXT
+    : code === 'maskMismatch' && raw.written === true ? N_('Das Gerät im Programmiermodus ist nicht kompatibel mit dem projektierten Applikationsprogramm (gelesen: {found}, erwartet: {expected}). Das Gerät hat jetzt die {ia}.')
+    : code === 'maskMismatch' && Number.isInteger(raw.progModeIa) ? N_('Das Gerät im Programmiermodus ist nicht kompatibel mit dem projektierten Applikationsprogramm (gelesen: {found}, erwartet: {expected}). Es wurde nichts geschrieben.')
+    : code === 'noProgMode' && Number.isFinite(raw.timeoutMs) && raw.timeoutMs >= 60000 ? (Math.round(raw.timeoutMs / 60000) === 1 ? N_('Kein Gerät im Programmiermodus nach einer Minute.') : N_('Kein Gerät im Programmiermodus nach {n} Minuten.'))
     : code === 'secureUnsupported' && (raw.reason === 'project' || raw.reason === 'notYet')
     ? N_('Für das Gerät ist die sichere Inbetriebnahme aktiviert (KNX Secure), aber der gesicherte Zugriff ist hier nicht möglich.')
     : code === 'tables' && raw.reason === 'duplicateFastAckSlot' ? N_('Der Fast-Ack-Slot {slot} ist in der RF-Domäne für die Gruppenadresse {ga} doppelt vergeben – es wurde nichts an das Gerät gesendet.')
@@ -222,7 +222,9 @@ export function errorText(err) {
         : code === 'verifyFailed' && raw.coupler !== undefined && raw.coupler !== null ? N_('Das Gerät hat den geschriebenen Wert nicht bestätigt. Bei einem RF-Gerät hinter dem Medienkoppler {coupler} bitte den Koppler prüfen (Domänenadresse, physikalische Adresse, Funkverbindung).')
           : code === 'timeout' && err?.detail === 'ack' ? N_('Die Schnittstelle hat ein Telegramm nicht bestätigt – die Verbindung wurde beendet.')
             : code === 'unsupportedStep' && raw.reason === 'family' ? ERROR_TEXT.unsupported : ERROR_TEXT[code];
-  let text = msg ? t(msg, params) : t(GENERIC, params);
+  const unique = uniqueErrorText({ code, detail: params.detail, params: raw }, t);
+  const autoNone = autoNoneText({ code, params: raw }, t);
+  let text = unique ?? autoNone ?? (msg ? t(msg, params) : t(GENERIC, params));
   const lsm = lsmDetail(code, raw);
   if (lsm) text += ` ${lsm}`;
   const appMessage = typeof raw.message === 'string' ? raw.message.trim() : '';
@@ -266,7 +268,7 @@ export function apduText(kind, a) {
   if (Number.isInteger(a.way)) parts.push(t('Weg {n}', { n: a.way }));
   return parts.length ? `${a.used} (${parts.join(' · ')})` : String(a.used);
 }
-export const kindText = (kind) => t(KIND_TEXT[kind] ?? KIND_TEXT.full);
+export { kindText };
 
 const labelOf = (d) => d.label || [d.address, d.name].filter(Boolean).join(' ');
 const stepsOf = (action) => PROGRAM_JOBS[action].map((s) => ({ ...s }));
@@ -460,7 +462,7 @@ export function createProgramOps(ctx, { onFinished, pollMs = 600 } = {}) {
     if (x?.state === 'pending') return 0;
     if (r.progress && r.progress.fraction !== null && r.progress.fraction !== undefined) return r.progress.fraction;
     if (x?.work?.total > 0) return Math.min(x.state === 'running' ? 0.99 : 1, Math.max(0.01, x.work.done / x.work.total));
-    if (x?.bytes?.total > 0) return Math.min(1, x.bytes.done / x.bytes.total);
+    if (x?.bytes?.known && x.bytes.total > 0) return Math.min(1, x.bytes.done / x.bytes.total);
     if (step.kind === 'ia') return PHASE_FRACTION[x?.phase] ?? 0;
     return x?.step?.count > 0 ? Math.min(1, x.step.index / x.step.count) : null;
   };
@@ -475,7 +477,7 @@ export function createProgramOps(ctx, { onFinished, pollMs = 600 } = {}) {
     if (x?.phase === 'waitCoupler' && !x.bytes && !x.step) return t(PHASE_TEXT.waitCoupler);
     if (x?.phase === 'pressButton') return t(PHASE_TEXT.pressButton);
     const base = t(RUNNING_TEXT[step.kind] ?? RUNNING_TEXT.full);
-    return x?.bytes?.total > 0 ? t(BYTES_TEXT, { text: base, done: num(x.bytes.done), total: num(x.bytes.total) }) : base;
+    return x?.bytes?.known && x.bytes.total > 0 ? t(BYTES_TEXT, { text: base, done: num(x.bytes.done), total: num(x.bytes.total) }) : base;
   }
 
   function rowOf(r, x, key) {
@@ -636,6 +638,17 @@ export function createProgramOps(ctx, { onFinished, pollMs = 600 } = {}) {
       if (project === undefined) history.length = 0;
       else for (let i = history.length - 1; i >= 0; i--) if (history[i].project === project) history.splice(i, 1);
       emit();
+    },
+    removeHistory(key) {
+      const i = history.findIndex((h) => h.key === key);
+      if (i < 0) return;
+      history.splice(i, 1);
+      emit();
+    },
+    clearDone({ project } = {}) {
+      let n = 0;
+      for (let i = history.length - 1; i >= 0; i--) if (history[i].state === 'done' && (project === undefined || history[i].project === project)) { history.splice(i, 1); n++; }
+      if (n) emit();
     },
     async attach() {
       if (!alive || run || !api()) return;

@@ -5,6 +5,7 @@ import { lineOf, nextFreeAddress } from '../core/topology.js';
 import { productSchemaLock } from './schema-lock.js';
 import { createProgramOps } from './program-ops.js';
 import { deviceBusyText } from './device-busy-note.js';
+import { openDialogCount } from './dialog-frame.js';
 import { isDevSel } from './project-kit.js';
 import { createProjectTreeData } from './project-tree-data.js';
 import { createProjectHash } from './project-hash.js';
@@ -117,6 +118,7 @@ export function createProjectShell(ctx) {
     navFocusPane: (focus) => { const d = projectShown(); if (d?.lowerOpen) focusPane(focus === 'lower' ? 'lower' : 'upper'); },
     navViewOf: (hash) => { const id = typeof hash === 'string' ? sh.routeId(hash) : null; const d = id ? P.data.get(id) : null; return d?.project ? sh.views.viewId(d) : undefined; },
     upperState: () => (ctx.view === 'device' ? P.upperState : null),
+    centerNavTree: (st, area = 'main') => sh.centerNavTree(P.data.get(st?.prj), area === 'split' ? 'lower' : 'upper'),
     tabScrollPanel: (st, area = 'main') => { const d = P.data.get(st?.prj); return d?.lower ? (area === 'split' ? d.lower : d) : null; },
     notePanelTab: (st, area = 'main') => sh.notePanelTab(st, area),
     beforeShowLoaded: (st) => sh.beforeShowLoaded(st),
@@ -129,7 +131,7 @@ export function createProjectShell(ctx) {
       return d.lowerOpen && P.lowerState === st && lowerDevOf(d) === st.dev ? fullHash(d) : null;
     },
     redrawMakerIcons: () => { const d = projectShown(); if (d) renderWindow(d); },
-    projectViews: () => sh.views, projectData: (id) => P.data.get(id) ?? null,
+    projectViews: () => sh.views, projectData: (id) => P.data.get(id) ?? null, projectInfoTab: () => P.infoTab,
     projectModel: (id) => P.data.get(id)?.project ?? null,
     onEditLock: (data) => sh.editSession?.handleEvent({ type: 'editLock', data }),
     onProjectClosed: (data) => sh.onProjectClosed?.(data),
@@ -137,6 +139,7 @@ export function createProjectShell(ctx) {
     onProjectIdleLock: (data) => sh.onProjectIdleLock?.(data),
     onProjectPrepare: (data) => sh.onProjectPrepare?.(data),
     preparingFront: () => sh.prepFront?.() ?? null,
+    busy: () => openDialogCount() > 0 || !!sh.preparing?.() || !!P.transfer?.busy?.() || !!P.snapshots?.busy?.(),
     routeProjects, restoreProjectTabs, projectTabs, moveProjectTab, layoutProject: syncLayout, projectPropsTabs, extPropsView, projectTodos, todoUndo: todoUndoApi, projectProps, projectSettings: (d) => sh.projectSettings(d ?? P.data.get(P.active)), projectSettingsInfo: (d) => sh.projectSettingsInfo(d ?? P.data.get(P.active)), projectLinks, projectChannelFunctions, linkGuard,
     projectCharset: (id) => P.data.get(id)?.project?.charset,
     monitorProjects: () => P.open.map((o) => ({ id: o.id, name: o.name })),

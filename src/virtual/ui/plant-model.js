@@ -1,5 +1,5 @@
 import { t, DEVICE_ICON } from './bridge/editor-ui.mjs';
-import { busLabel, entryLabel, couplerKindText, typeText, serialLabel, productVersionText } from './labels.js';
+import { busLabel, externStateText, entryLabel, couplerKindText, typeText, serialLabel, productVersionText } from './labels.js';
 import { virtualLabel } from './coupling-status.js';
 
 const BACKBONE = '0.0';
@@ -47,8 +47,13 @@ export function buildTree(state) {
 
   const busNode = (bus) => {
     const placed = entries.filter((e) => (e.kind === 'coupler' ? e.lines?.secondary === bus.id : e.bus === bus.id)).sort((a, b) => (a.kind === b.kind ? byIa(a, b) : a.kind === 'coupler' ? -1 : 1));
+    const ep = (state.externPorts ?? []).find((x) => x.bus === bus.id);
+    const st = ep ? externStateText(ep) : null;
     return {
-      key: `bus:${bus.id}`, kind: 'bus', bus, dropDevice: true, label: busLabel(bus), icon: 'lan', iconCls: mediumCls(busMedium(bus)), title: busLabel(bus),
+      key: `bus:${bus.id}`, kind: 'bus', bus, dropDevice: true, label: busLabel(bus), icon: 'lan', iconCls: mediumCls(busMedium(bus)),
+      title: ep ? `${busLabel(bus)}
+${t('Externer Zugang')}: ${st.text} (${t('Port')} ${ep.port})` : busLabel(bus),
+      ...(ep ? { badge: st.ok ? 'lan-connect' : 'lan-disconnect', ...(ep.connections?.length ? { count: ep.connections.length } : {}) } : {}),
       kids: placed.map((e) => { const warns = entryWarnings(state, e); return { key: `dev:${e.key}`, kind: 'entry', serial: e.key, ...(e.kind === 'coupler' ? {} : { drag: e.key }), label: entryLabel(e), ...entryIcon(e, state), title: entryTitle(e, warns), warns, kids: [], serials: new Set([e.key]) }; }),
       serials: new Set(placed.map((e) => e.key)),
     };

@@ -8,3 +8,6 @@
 .ga-input.is-warning { border-color: var(--color-warning-border); background: var(--color-warning-bg); }
 .ga-input.is-invalid { border-color: var(--color-error-border); background: var(--color-error-bg); }
 .link-dialog-addr .ga-input { height: auto; padding: 0; border: 0; background: transparent; }
+.ga-input.has-spin { padding-right: 0; }
+.ga-input-spin { align-self: stretch; margin-left: auto; }
+.link-dialog-addr .ga-input.has-spin { flex: 1; align-self: stretch; margin-right: -4px; }

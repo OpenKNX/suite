@@ -29,24 +29,25 @@ export function createProjectCatalogAdd(sh) {
     if (!d || !items.length || sh.frozen(d)) return null;
     const others = otherPanes(d);
     const saved = loadState();
-    const start = initialChoice(d.project, { sel: others[0]?.sel, saved });
+    const prods = items.map((it) => ({ name: it.productText || it.name, medium: it.medium, coupler: it.coupler, ipEnabled: it.ipEnabled }));
+    const start = initialChoice(d.project, { sel: others[0]?.sel, saved, products: prods });
     const views = ADD_VIEWS.map((v) => ({ value: v, label: viewLabel(v, t) }));
     const dlg = createCatalogAddDialog(document.body, {
       products: items.map((it) => ({ name: it.name, order: it.order })),
       views, view: start.view, value: start.value, count: 1,
-      targetsOf: (view) => addTargets(d.project, view, t),
-      onViewChange: (view) => dlg.update({ value: pickTarget(addTargets(d.project, view, t), saved.targets[view])?.value ?? null }),
+      targetsOf: (view) => addTargets(d.project, view, t, prods),
+      onViewChange: (view) => dlg.update({ value: pickTarget(addTargets(d.project, view, t, prods), saved.targets[view])?.value ?? null }),
     });
     const res = await dlg.result;
     if (!res) return null;
-    const hit = addTargets(d.project, res.view, t).find((e) => e.value === res.value);
+    const hit = addTargets(d.project, res.view, t, prods).find((e) => e.value === res.value && !e.disabled);
     if (!hit) return null;
     saveState(res.view, res.value, saved);
     const wanted = res.view === 'topology' ? 'topology' : 'buildings';
-    let pane = others.find((p) => p.panel === wanted) ?? others[0] ?? null;
-    if (fromTab && !pane) { sh.setPanel(d, wanted); pane = d; }
+    const pane = others.find((p) => p.panel === wanted) ?? others[0] ?? null;
+    const switchTo = fromTab && !pane;
     const list = items.flatMap((it) => Array.from({ length: res.count }, () => it));
-    return addDevices(pane ?? d, { items: list, ...hit.target, stay: !pane });
+    return addDevices(pane ?? d, { items: list, ...hit.target, stay: !pane && !switchTo, ...(switchTo && { panel: wanted }) });
   }
 
   const usableProjects = () => P.open.filter((o) => !sh.frozen(o.id) && !(P.projects ?? []).find((x) => x.id === o.id)?.archived && !P.data.get(o.id)?.project?.archived);

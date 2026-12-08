@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import dgram from 'node:dgram';
 import net from 'node:net';
-import { classifyEspImage } from './esp-image.mjs';
+import { classifyEspImage, otaAppSlice } from './esp-image.mjs';
 import { uf2ToBin, gzipBin, isGzip } from './uf2-bin.mjs';
 
 export const OTA_COMMAND_FLASH = 0;
@@ -68,6 +68,10 @@ export function prepareOtaImage({ firmware, name = '', chip = '' }) {
   const isRp = chip === 'rp2040' || chip === 'rp2350';
   const kind = classifyEspImage(firmware, name);
   if (!isRp) {
+    if (kind.kind === 'complete' && kind.otaApp) {
+      const { offset, size } = kind.otaApp;
+      return { ok: true, payload: otaAppSlice(firmware, kind.otaApp), imageKind: 'complete', compressed: false, extracted: { offset, size } };
+    }
     if (kind.kind !== 'app') return { ok: false, error: 'not-app-image', imageKind: kind.kind, message: `OTA accepts only an application image (found: ${kind.kind}).` };
     return { ok: true, payload: firmware, imageKind: 'app', compressed: false };
   }

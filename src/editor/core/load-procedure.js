@@ -30,7 +30,7 @@ export function resolveProcedure(model, master, { type = 'Load', sub = 'all', ac
   if (!style) { style = 'DefaultProcedure'; issues.push({ code: 'styleMissing' }); }
   const base = { mask: mask.id, maskHex: mask.hex, model: mask.model, style, type, sub };
   const merged = style === 'MergedProcedure';
-  const ko = merged ? withOpenKnxKoImage(model, product) : null;
+  const ko = merged || (style === 'ProductProcedure' && type === 'Load') ? withOpenKnxKoImage(model, product, { style }) : null;
   const all = ko ? ko.frags : model.loadProc ?? [];
   if (ko) issues.push({ code: 'openknxKoImage', inserted: ko.inserted });
   if (style === 'DefaultProcedure' && all.length) issues.push({ code: 'loadProceduresIgnored' });
@@ -103,13 +103,14 @@ export function isOpenKnxApplication(model, product = null) {
 }
 const isMcbStep = (s, obj) => s.op === 'LoadImageProp' && s.PropId === 27 && s.ObjIdx === obj;
 
-export function withOpenKnxKoImage(model, product = null) {
+export function withOpenKnxKoImage(model, product = null, { style = 'MergedProcedure' } = {}) {
   if (!isOpenKnxApplication(model, product)) return null;
   const frags = model.loadProc ?? [];
-  const seven = frags.filter((f) => f.merge === 7);
+  const mine = (f) => (style === 'ProductProcedure' ? f.merge === null : f.merge === 7);
+  const relevant = frags.filter(mine);
   let has4 = false;
   let has3 = false;
-  for (const f of seven) walkSteps(f.steps, (s) => { if (isMcbStep(s, 4)) has4 = true; if (isMcbStep(s, 3)) has3 = true; });
+  for (const f of relevant) walkSteps(f.steps, (s) => { if (isMcbStep(s, 4)) has4 = true; if (isMcbStep(s, 3)) has3 = true; });
   if (!has4 || has3) return null;
   let inserted = 0;
   const copy = (steps) => {
@@ -124,7 +125,8 @@ export function withOpenKnxKoImage(model, product = null) {
     }
     return out;
   };
-  return { frags: frags.map((f) => (f.merge === 7 ? { ...f, steps: copy(f.steps) } : f)), inserted };
+  const frags2 = frags.map((f) => (mine(f) ? { ...f, steps: copy(f.steps) } : f));
+  return inserted ? { frags: frags2, inserted } : null;
 }
 
 function defaultValues(ctx, program = 1) {

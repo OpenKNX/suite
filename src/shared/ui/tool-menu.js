@@ -1,4 +1,5 @@
 import { el } from './dom.js';
+import { isDeleteKey } from './keys.js';
 
 export function createToolMenu() {
   let cur = null;
@@ -6,7 +7,7 @@ export function createToolMenu() {
 
   function close() { cur?.close(); }
 
-  function open({ items = [], anchor, owner = anchor, onPick, selected = null, check = false, minWidth = 0, cls = '', focus = false, onRemove }) {
+  function open({ items = [], anchor, owner = anchor, onPick, selected = null, check = false, multi = false, minWidth = 0, cls = '', focus = false, onRemove }) {
     close();
     if (!alive || !items.length || !anchor) return;
     const ac = new AbortController();
@@ -16,13 +17,14 @@ export function createToolMenu() {
     let active = -1;
     let byKey = false;
     function build(list, sel) {
-      const radio = sel !== null;
+      const radio = !multi && sel !== null;
+      const on = (it) => (multi ? Boolean(it.checked) : it.kind === sel);
       const activeKind = active >= 0 ? picks[active]?.kind : undefined;
       picks = list.filter((it) => !it.separator);
       rows = picks.map((it) => {
-        const row = el('div', 'tool-menu-item' + (it.kind === sel ? ' is-selected' : '') + (it.disabled ? ' is-disabled' : ''),
-          { ...(it.disabled && { 'aria-disabled': 'true' }), ...(it.title && { title: it.title }), role: radio ? 'menuitemradio' : 'menuitem', 'data-kind': it.kind, ...(it.action && { 'data-action': it.action }), ...(radio && { 'aria-checked': String(it.kind === sel) }) },
-          check ? el('span', `tool-menu-check mdi${it.kind === sel ? ' mdi-check' : ''}`, { 'aria-hidden': 'true' }) : null,
+        const row = el('div', 'tool-menu-item' + (on(it) ? ' is-selected' : '') + (it.disabled ? ' is-disabled' : ''),
+          { ...(it.disabled && { 'aria-disabled': 'true' }), ...(it.title && { title: it.title }), role: multi ? 'menuitemcheckbox' : radio ? 'menuitemradio' : 'menuitem', 'data-kind': it.kind, ...(it.action && { 'data-action': it.action }), ...((radio || multi) && { 'aria-checked': String(on(it)) }) },
+          check || multi ? el('span', `tool-menu-check mdi${on(it) ? ' mdi-check' : ''}`, { 'aria-hidden': 'true' }) : null,
           el('span', `tool-menu-icon mdi mdi-${it.icon} ${it.iconCls ?? ''}`.trim()), el('span', '', { text: it.label }),
           it.remove ? el('button', 'tool-menu-remove', { type: 'button', tabindex: '-1', title: it.remove.title, 'aria-label': it.remove.title, 'data-action': 'remove' }, el('span', 'mdi mdi-close')) : null);
         row.querySelector('.tool-menu-remove')?.addEventListener('mousedown', (e) => e.preventDefault());
@@ -54,7 +56,7 @@ export function createToolMenu() {
       build(left, selected);
       if (marked) setActive(Math.min(at < 0 ? 0 : at, rows.length - 1));
     }
-    function pick(kind) { doClose(); if (alive) onPick?.(kind); }
+    function pick(kind) { if (multi) { if (alive) onPick?.(kind); return; } doClose(); if (alive) onPick?.(kind); }
     function doClose(refocus = false) {
       ac.abort();
       m.remove();
@@ -63,7 +65,7 @@ export function createToolMenu() {
       if (cur?.element === m) cur = null;
       if (refocus) owner?.focus?.();
     }
-    document.body.append(m);
+    (anchor.closest?.('dialog[open]') ?? document.body).append(m);
     const r = anchor.getBoundingClientRect();
     const btn = owner?.closest?.('.tool-split') ?? anchor;
     const width = Math.max(minWidth, btn.getBoundingClientRect().width, r.width);
@@ -91,7 +93,7 @@ export function createToolMenu() {
       else if (e.key === 'Home') { e.preventDefault(); byKey = true; setActive(0); }
       else if (e.key === 'End') { e.preventDefault(); byKey = true; setActive(rows.length - 1); }
       else if ((e.key === 'Enter' || e.key === ' ') && active >= 0) { e.preventDefault(); e.stopPropagation(); if (!picks[active].disabled) pick(picks[active].kind); }
-      else if (e.key === 'Delete' && byKey && active >= 0 && picks[active].remove) { e.preventDefault(); e.stopPropagation(); remove(picks[active].kind); }
+      else if (isDeleteKey(e) && byKey && active >= 0 && picks[active].remove) { e.preventDefault(); e.stopPropagation(); remove(picks[active].kind); }
       else if (e.key === 'Tab') doClose();
     }, o);
     window.addEventListener('blur', () => doClose(), { signal: ac.signal });

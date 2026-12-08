@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { StoreError } from './base.js';
 import { N_ } from '../../../../shared/core/i18n.js';
-import { strictViews } from '../../../../shared/core/project-views-format.js';
+import { strictViews, viewsWithoutMarks } from '../../../../shared/core/project-views-format.js';
 import { late } from './ctx.js';
 import { readJson, readJsonOrThrow, writeJson } from './io.js';
 
@@ -26,7 +26,7 @@ export function createProjectView(ctx) {
       if (plain(stored?.views)) throw bad();
       return {};
     }
-    const views = strictViews(view.views);
+    const views = strictViews(viewsWithoutMarks(view.views));
     if (!views) throw bad();
     return { views };
   }

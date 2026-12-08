@@ -12,6 +12,7 @@ import { GATEWAY_HEADER } from '../access/gateway.js';
 import { createLocalToken, consoleUrl } from '../access/local-token.js';
 import { resolveBrowserToken } from '../access/token-source.js';
 import { installProcessGuards } from '../process-guard.js';
+import { createDevHash } from '../dev-version.js';
 
 export const HELP = `OpenKNX Suite – Editor, Devices and Virtual behind one port (Docker image)
 
@@ -127,6 +128,7 @@ export async function main(argv, {
   for (const w of cfg.warnings) err(`Warning: ${w}`);
   if (cfg.peersCustom) out(`Only these networks may connect (OPENKNX_ALLOWED_PEERS): ${cfg.peers.map((n) => n.text).join(', ')} (direct connections from this machine are always allowed)`);
   const dir = baseDir ?? path.dirname(fileURLToPath(import.meta.url));
+  const devHash = createDevHash({ cwd: dir, live: cfg.localMode === 'dev' });
   let internal;
   try { internal = await ports(cfg.apps.length, cfg.port); } catch (e) { err(`Error: ${e?.message ?? e}`); return 1; }
   const apps = cfg.apps.map((a, i) => {
@@ -170,7 +172,7 @@ export async function main(argv, {
   }
   if (isReady && !stopped) {
     try {
-      const g = await gateway({ host: cfg.host, port: cfg.port, apps: apps.map(({ name, prefix, port, secret: s }) => ({ name, prefix, port, secret: s })), password: cfg.password ?? '', localToken, restarts: Boolean(sources), allowedProxies: cfg.allowedProxies, allowedPeers: cfg.peersCustom ? cfg.peers : null, startDir: sources?.startDir ?? path.join(dir, 'start'), log: err });
+      const g = await gateway({ host: cfg.host, port: cfg.port, apps: apps.map(({ name, prefix, port, secret: s }) => ({ name, prefix, port, secret: s })), password: cfg.password ?? '', localToken, restarts: Boolean(sources), allowedProxies: cfg.allowedProxies, allowedPeers: cfg.peersCustom ? cfg.peers : null, startDir: sources?.startDir ?? path.join(dir, 'start'), versionInfo: () => ({ version: version || null, hash: version ? null : devHash() }), log: err });
       if (stopped) { closing = g; closingDone = Promise.resolve(g.close?.()).catch(() => {}); }
       else {
         front = g;
@@ -192,6 +194,6 @@ export async function main(argv, {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const version = typeof OPENKNX_VERSION === 'string' ? OPENKNX_VERSION : undefined;
+  const version = typeof OPENKNX_VERSION === 'string' && OPENKNX_VERSION ? OPENKNX_VERSION : undefined;
   main(process.argv.slice(2), { version, processGuards: installProcessGuards }).then((code) => process.exit(code));
 }

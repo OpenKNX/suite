@@ -48,7 +48,8 @@ export function sha1(u8) {
 }
 
 const builtAbout = () => ({
-  version: typeof OPENKNX_VERSION === 'string' ? OPENKNX_VERSION : null,
+  version: typeof OPENKNX_VERSION === 'string' && OPENKNX_VERSION ? OPENKNX_VERSION : null,
+  hash: typeof OPENKNX_DEV_HASH === 'string' ? OPENKNX_DEV_HASH : null,
   buildTime: typeof OPENKNX_BUILD_TIME === 'string' ? OPENKNX_BUILD_TIME : null,
 });
 export function createEngine({ indexedDB = globalThis.indexedDB, crypto = globalThis.crypto, storage = globalThis.navigator?.storage, about = builtAbout() } = {}) {
@@ -469,7 +470,8 @@ export function createEngine({ indexedDB = globalThis.indexedDB, crypto = global
     if (rest === 'upgrade-schema' || rest === 'upgrade-ets6') return readonly();
     if (rest === 'duplicate') return readonly();
     if (m === 'POST' && (x = /^catalog\/([^/]+)\/global$/.exec(rest))) return toGlobalRoute(session, decodeURIComponent(x[1]), t);
-    if (m === 'POST' && (x = /^devices\/([^/]+)\/(duplicate|application)$/.exec(rest))) return editRoute(req, session, decodeURIComponent(x[1]), x[2], t);
+    if (/^devices\/[^/]+\/duplicate$/.test(rest)) return readonly();
+    if (m === 'POST' && (x = /^devices\/([^/]+)\/application$/.exec(rest))) return editRoute(req, session, decodeURIComponent(x[1]), 'application', t);
     if (m === 'POST' && (x = /^devices\/([^/]+)\/application\/check$/.exec(rest))) return editRoute(req, session, decodeURIComponent(x[1]), 'application/check', t);
     if (/^devices\/[^/]+\/application\/(check\/)?jobs(\/|$)/.test(rest)) return status(405);
     if ((x = /^todos(?:\/([^/]+))?$/.exec(rest))) return todoRoute(req, session, x[1] === undefined ? null : decodeURIComponent(x[1]), m, t);
@@ -608,10 +610,6 @@ export function createEngine({ indexedDB = globalThis.indexedDB, crypto = global
   const CALC_ROUNDS = 8;
   async function editRoute(req, session, dev, kind, t) {
     try {
-      if (kind === 'duplicate') {
-        const b = await req.json().catch(() => null);
-        return json(session.duplicate(dev, b && typeof b === 'object' && !Array.isArray(b) ? { space: b.space } : {}), 201);
-      }
       let body;
       try { body = await req.json(); } catch { return json({ error: t('Ungültiges JSON.') }, 400); }
       body = body && typeof body === 'object' ? body : {};
@@ -746,7 +744,7 @@ export function createEngine({ indexedDB = globalThis.indexedDB, crypto = global
     if (path === 'data' && m === 'DELETE') { await wipeAll(); return status(204); }
     if (path === 'about' && m === 'GET') {
       if (rebuildPlanned) await rebuildPlanned;
-      return json({ version: about?.version ?? null, buildTime: about?.buildTime ?? null, dev: false, ...(rebuild.total && { catalogRebuild: { ...rebuild } }) });
+      return json({ version: about?.version ?? null, hash: about?.version ? null : about?.hash ?? null, buildTime: about?.buildTime ?? null, dev: false, ...(rebuild.total && { catalogRebuild: { ...rebuild } }) });
     }
     if (path === 'storage' && m === 'GET') {
       const est = await storage?.estimate?.();

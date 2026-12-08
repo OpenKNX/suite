@@ -388,7 +388,7 @@ export function presenceHints(model, blocks, { only = () => true, read = null, c
   return { pids, weak };
 }
 
-function switchEvidence(model, { segBytes, bitsOf, sameBits, defaults, charset, refsByPid }) {
+function switchEvidence(model, { segBytes, bitsOf, sameBits, defaults, stored = {}, charset, refsByPid }) {
   const mode = invisibleMode(model, { download: true });
   const weak = mode === 'None';
   const base = new Map();
@@ -416,7 +416,7 @@ function switchEvidence(model, { segBytes, bitsOf, sameBits, defaults, charset, 
     let pinned = [];
     let conflict = false;
     if (valid && refs.some((r) => isFixedRef(model, r.id))) {
-      const can = refs.filter((r) => !isFixedRef(model, r.id) || sameBits(type, bits, size, defaults[r.id]));
+      const can = refs.filter((r) => !isFixedRef(model, r.id) || sameBits(type, bits, size, Object.hasOwn(stored, r.id) ? stored[r.id] : defaults[r.id]));
       if (can.length) {
         pinned = refs.filter((r) => isFixedRef(model, r.id)).map((r) => r.id);
         conflict = can.length < refs.length;
@@ -466,7 +466,11 @@ function inferSwitches(model, { res, seed, ev, linked, userSet, defaults, refsBy
   for (const g of ev.values()) for (const m of g.members) { for (const id of m.pinned) pinned.add(id); for (const r of m.refs) if (!m.pinned.includes(r.id)) inject[r.id] = m.dec; }
   const unpinned = (saved) => {
     let out = saved;
-    for (const k in saved) if (pinned.has(k)) { if (out === saved) out = { ...saved }; delete out[k]; }
+    for (const k in saved) {
+      if (!pinned.has(k) || (Object.hasOwn(seed, k) && saved[k] === seed[k])) continue;
+      if (out === saved) out = { ...saved };
+      if (Object.hasOwn(seed, k)) out[k] = seed[k]; else delete out[k];
+    }
     return out;
   };
   const stateOf = (saved) => {
@@ -754,7 +758,7 @@ export function decodeMemoryDetailed(model0, blocks, { defaults = initialValues(
   let inferred = 0;
   if (infer) {
     const userSet = new Set(Object.keys(seed).filter((k) => !(start && Object.hasOwn(start, k) && sameParamValue(model.types[model.params[k]?.type], seed[k], start[k]))));
-    const ev = switchEvidence(model, { segBytes, bitsOf, sameBits, defaults, charset, refsByPid });
+    const ev = switchEvidence(model, { segBytes, bitsOf, sameBits, defaults, stored: seed, charset, refsByPid });
     const links = new Set(linked ?? []);
     for (let pass = 0; pass < 8 && (ev.size || links.size); pass++) {
       const added = inferSwitches(model, { res, seed, ev, linked: links, userSet, defaults, refsByPid, bitsOf, charset, sameBits, soft: softValues, derive, derived });

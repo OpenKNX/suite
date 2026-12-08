@@ -1,10 +1,14 @@
 import { fetchState, snapshot, sourceOf, valuesDirty, settleValues } from '../device/state.js';
 import { restoreValues } from '../core/logic.js';
-import { deviceLabel } from '../core/device-label.js';
-import { COM_DRAG_TYPE, gaDragIds } from './topology-tree.js';
+import { deviceLabel, deviceName, deviceAddressText } from '../core/device-label.js';
+import { COM_DRAG_TYPE, gaDragIds, multiDragInfo } from './topology-tree.js';
+import { openLinkMapDialog } from './link-map-dialog.js';
+import { mapBits } from '../core/link-map-fit.js';
+import { mapOps, windowTargets, mapComKey, mapGaKey, BATCH_MAX, MAP_ROWS_MAX } from '../core/link-map-ops.js';
 import { createLinkGuard } from './link-guard.js';
 import { openLinkDialog, linkMessage, linkAsking } from './link-dialog.js';
-import { gaLabel as gaLabelOf } from '../core/link-rules.js';
+import { bitsText, dptNumbers } from './link-next.js';
+import { gaLabel as gaLabelOf, firstDpt } from '../core/link-rules.js';
 import { findPageOfRef } from '../core/model.js';
 import { comKey, gaStyleOf, dptText, gaNumber } from '../core/group-addresses.js';
 import { channelRef } from '../core/function-channels.js';
@@ -25,6 +29,8 @@ const UNDO_UNLINK = N_('KO {num} „{name}“ von {ga} getrennt');
 const UNDO_UNLINK_NONAME = N_('KO {num} von {ga} getrennt');
 const UNDO_UNLINK_ALL = N_('Verknüpfungen von KO {num} getrennt');
 const UNDO_UNLINK_MANY = N_('Verknüpfungen von {n} KOs getrennt');
+const UNDO_MAP_ONE = N_('1 Verknüpfung zugeordnet');
+const UNDO_MAP = N_('{n} Verknüpfungen zugeordnet');
 const UNDO_VALUES_PENDING = N_('Das Gerät hat noch ungespeicherte Änderungen – die Werte des Servers wurden nicht übernommen. Bitte die Ansicht neu laden.');
 
 export function createProjectLinks(sh) {
@@ -61,6 +67,7 @@ export function createProjectLinks(sh) {
       coms: dv.coms ?? {},
       gaText: (id) => { const f = G.find(d, id); return f?.level === 'ga' ? f.text : null; },
       gaName: (id) => G.find(d, id)?.node.name ?? '',
+      gaDpt: (id) => gaTipDpt(d, id),
       drag: linkDrag,
       dragRef: (o) => koRef(dv, comRef(dv.appId, o.id)),
       dptText: (dpt, opts) => { if (!d.dpts) loadDpts(d, area ? (area === 'split' ? P.lowerState : P.upperState) : null); return dptText(d.dpts, dpt, opts); },
@@ -99,7 +106,45 @@ export function createProjectLinks(sh) {
         sh.setLower(d, 'groups');
       },
       openLinkDialog: (coms) => linkDialog(d, dv, coms),
+      devTitle: [deviceAddressText(dv), deviceName(dv)].filter(Boolean).join(' '), devName: deviceName(dv),
+      devHead: { kind: 'device', address: deviceAddressText(dv), name: deviceName(dv) },
+      mapDrop: (o) => mapDrop(d, o),
+      gasFit: (ids, ko) => mapFitsAll(d, [ko], ids),
+      gaAssocs: (ga, opt) => tipAssocs(d, ga, opt),
     };
+  }
+
+  function gaTipDpt(d, id) { const dpt = G.find(d, id)?.node.dpt; return dpt ? (dptText(d.dpts, dpt, { withNumber: true }) || '') : ''; }
+
+  function tipAssocs(d, ga, { onLoad, retry = false } = {}) {
+    const gen = api.writeGeneration?.();
+    const memo = (d.tipAssocs ??= new Map());
+    let e = memo.get(ga);
+    if (e && (e.gen !== gen || (retry && e.failed))) e = null;
+    if (!e) {
+      e = { gen, rows: null, failed: false, waiters: new Set() };
+      memo.set(ga, e);
+      const entry = e;
+      const done = () => { const w = [...entry.waiters]; entry.waiters.clear(); for (const fn of w) fn(); };
+      Promise.resolve().then(() => api.projects.groupAddresses.associations(d.id, ga))
+        .then((rows) => { entry.rows = Array.isArray(rows) ? rows : []; }, () => { entry.failed = true; })
+        .then(done);
+    }
+    if (e.failed) return { failed: true };
+    if (!e.rows) { if (typeof onLoad === 'function') e.waiters.add(onLoad); return null; }
+    return { rows: tipRows(d, ga, e.rows) };
+  }
+  function tipRows(d, ga, rows) {
+    const out = [];
+    for (const a of rows) {
+      const dv = d.project.devices.find((x) => x.id === a.device);
+      if (a.busInterface !== undefined) { out.push({ dev: a.device, com: null, device: dv ? deviceLabel(dv) : a.device, object: t('Busschnittstelle „{name}“', { name: a.busInterface }), send: false }); continue; }
+      const own = dv?.links?.[a.com];
+      if (dv && !(Array.isArray(own) && own.includes(ga))) continue;
+      out.push({ dev: a.device, com: a.com, device: dv ? deviceLabel(dv) : a.device,
+        object: a.number != null ? `${a.number}: ${[a.text, a.fn].filter(Boolean).join(' - ')}` : a.com, fn: a.fn ?? '', send: Array.isArray(own) ? own[0] === ga : !!a.send });
+    }
+    return out;
   }
 
   const undoWrap = (d, devId, info, fn) => (ctx.deviceUndo ? ctx.deviceUndo.wrap(d.id, devId, info, fn) : fn({ gas() {}, created() {} }));
@@ -351,6 +396,7 @@ export function createProjectLinks(sh) {
       const num = (x) => (x.main ? gaNumber(x.main, x.middle, x.node) : Number(x.node.address));
       const top = found.reduce((a, b) => (num(b) > num(a) ? b : a));
       rootOf(d).lastLinkGa = top.node.id;
+      delete rootOf(d).lastLinkAddr;
     }
     await afterLinkChange(d, devId, res, ids, { reload: true });
     o.onDone?.();
@@ -501,6 +547,46 @@ export function createProjectLinks(sh) {
     return out;
   }
 
+  async function unlinkLinks(d, entries) {
+    const linksOf = (dev) => d.project.devices.find((x) => x.id === dev)?.links ?? {};
+    const rest = entries.filter((e) => (linksOf(e.dev)[e.com] ?? []).includes(e.ga));
+    if (!rest.length) return false;
+    if (rest.length === 1) { const [e] = rest; return unlinkCom(d, e.dev, { com: e.com, number: e.number, ga: e.ga, name: e.name, label: e.label, assoc: e.assoc }); }
+    if ([...new Set(rest.map((e) => e.dev))].some((dev) => sh.refuseBusy(d, dev))) return false;
+    const mark = (e) => `${e.dev}\n${e.com}\n${e.ga}`;
+    const gone = new Set(rest.map(mark));
+    const assocs = dropAssocRows(d, (a, g) => gone.has(`${a.device}\n${a.com}\n${g}`));
+    const [first] = rest;
+    const ops = rest.map((e) => ({ op: 'unlink', device: e.dev, com: e.com, ga: e.ga }));
+    let res = null;
+    let ok = false;
+    try {
+      ok = await undoWrap(d, first.dev, { label: undoLabel(UNDO_UNLINK_MANY, { n: rest.length }), parts: ['links'], jump: (first.assoc && assocJump(d, first.ga, first.dev, first.com)) || { kind: 'com', com: first.com } }, async () => {
+        try { res = await api.projects.devices.batchLinks(d.id, ops); return true; } catch (e) {
+          setStatus(t('Verknüpfung nicht gelöst: {error}', { error: e.message }), e);
+          return false;
+        }
+      });
+    } catch (e) { assocs?.(false); throw e; }
+    if (!ok) { assocs?.(false); return false; }
+    assocs?.(true);
+    const results = res?.results ?? [];
+    const keyed = { keyedAdd: res?.keyedAdd, keyedDrop: res?.keyedDrop, projectModified: res?.projectModified };
+    const gas = [...new Set(rest.map((e) => e.ga))];
+    for (const dev of new Set(rest.map((e) => e.dev))) await afterLinkChange(d, dev, results.findLast((r) => r.device === dev), gas, { keyed });
+    setStatus(t('Verknüpfungen von {n} Kommunikationsobjekten getrennt.', { n: rest.length }));
+    return true;
+  }
+
+  async function unlinkAssocs(x, row) {
+    const d = rootOf(x);
+    if (!row) return false;
+    const marks = x.assocMarks ?? [];
+    const rows = marks.length > 1 && marks.includes(row.key) ? sh.assocRows(x).filter((r) => marks.includes(r.key) && !r.bus && r.com && r.ga === row.ga)
+      : row.bus || !row.com ? [] : [row];
+    return unlinkLinks(d, rows.map((r) => ({ dev: r.dev, com: r.com, number: r.number, ga: r.ga, assoc: true })));
+  }
+
   async function unlinkAll(d, devId, coms) {
     if (!coms.length) return false;
     if (sh.refuseBusy(d, devId)) return false;
@@ -545,15 +631,19 @@ export function createProjectLinks(sh) {
     if (!d.dpts) { try { d.dpts = await api.projects.dpts(d.id); } catch { } }
     const bits = new Map((d.dpts ?? []).map((x) => [x.id, x.bits]));
     const size = coms.map((c) => c.bits).find((b) => Number.isFinite(b)) ?? null;
-    const gas = G.choices(d, (g) => { const b = g.dpt ? bits.get(g.dpt) ?? null : null; return !(size !== null && b !== null && b !== size); });
+    const sizeOf = (g) => (g.dpt ? bits.get(g.dpt) ?? null : null);
+    const gas = G.choices(d, (g) => { const b = sizeOf(g); return !(size !== null && b !== null && b !== size); });
+    const refused = size === null ? [] : G.refused(d, (g) => {
+      const b = sizeOf(g);
+      return b !== null && b !== size ? { dpt: dptNumbers(d.dpts, g.dpt), size: bitsText(b), reason: t('passt nicht zu den Kommunikationsobjekten ({size})', { size: bitsText(size) }) } : null;
+    });
     const isFreeView = G.isFree(d);
     const fromSel = [d, d.lower].map((x) => (x?.panel === 'groups' && x.sel?.kind === 'ga' ? G.holderOf(d, x.sel.ga) : null)).find(Boolean);
     const holder = isFreeView ? null : fromSel ?? G.holderOf(d, (dv.links?.[coms[0]?.com] ?? [])[0]) ?? G.firstHolder(d);
-    const accept = (g) => { const b = g.dpt ? bits.get(g.dpt) ?? null : null; return !(size !== null && b !== null && b !== size); };
-    const next = G.nextLinkStart(d, rootOf(d).lastLinkGa, accept, new Set(dv.links?.[coms[0]?.com] ?? []));
+    const next = G.nextLinkStart(d, rootOf(d).lastLinkGa, rootOf(d).lastLinkAddrBase === rootOf(d).lastLinkGa ? rootOf(d).lastLinkAddr : null);
     const layout = G.linkLayout(d, next?.holder ?? holder);
     if (next?.first) layout.first = next.first;
-    const r = await openLinkDialog({ device: deviceLabel(dv), coms, gas, layout, twoLevel: G.twoLevel(d), gaStyle: gaStyleOf(d.project.groupAddresses), placeholder: coms.length === 1 ? coms[0].fn || coms[0].name || '' : '' });
+    const r = await openLinkDialog({ onRemember: (addr) => { rootOf(d).lastLinkAddr = addr; rootOf(d).lastLinkAddrBase = rootOf(d).lastLinkGa; }, device: deviceLabel(dv), coms, gas, refused, tip: { assocs: (ga, opt) => tipAssocs(d, ga, opt), dpt: (id) => gaTipDpt(d, id) }, size: size === null ? '' : bitsText(size), layout, twoLevel: G.twoLevel(d), gaStyle: gaStyleOf(d.project.groupAddresses), placeholder: coms.length ? coms[0].fn || coms[0].name || '' : '', suggestions: coms.length ? { fn: coms[0].fn || '', name: coms[0].name || '' } : null });
     if (!r) return false;
     if (!r.create && !r.name) return linkCom(d, dv.id, { coms, gas: [r.ga], remember: true });
     if (!r.create) {
@@ -564,7 +654,9 @@ export function createProjectLinks(sh) {
           setStatus(t('Nicht verknüpft: {error}', { error: e.message }), e);
           return false;
         }
-        try { await refresh(d); } catch { }
+        for (let i = 0; i < 5 && (rootOf(d).refreshPending ?? 0) > 0; i++) { try { await rootOf(d).refreshing; } catch { } }
+        const node = G.find(rootOf(d), r.ga)?.node;
+        if (node) node.name = r.name;
         const ok = await linkCom(d, dv.id, { coms, gas: [r.ga], inStep: true, remember: true });
         if (!ok) h.cancel();
         return ok;
@@ -745,14 +837,146 @@ export function createProjectLinks(sh) {
     return unlinkCom(rootOf(x), g.dev, { com: g.com, number: g.number, ga: g.ga, name: g.name });
   }
 
-  function dropComOnGa(d, ga, dt) {
+  function dropComOnGa(d, ga, dt, more = null) {
     let c = null;
     try { c = JSON.parse(dt.getData(COM_DRAG_TYPE) || 'null'); } catch { c = null; }
     const gas = (Array.isArray(ga) ? ga : [ga]).filter(Boolean);
     if (!gas.length || !c?.dev || !c.com || (c.prj && c.prj !== d.id)) return null;
+    if (more && !Array.isArray(ga) && !c.fromGa && Array.isArray(c.map) && c.map.length >= 2 && !mapFitsAll(d, c.map, gas)) {
+      return mapDrop(d, { dt, targetGas: more.all(), targetTitle: more.title ?? null, focusGa: gas[0] });
+    }
     const onDone = doneAfterDrop(d, c.dev, c.com, gas[0]);
     return linkCom(d, c.dev, { coms: Array.isArray(c.coms) && c.coms.length ? c.coms : [{ com: c.com, number: c.number }], gas, remember: true, onDone });
   }
 
-  return { projectChannelFunctions, projectLinks, undoWrap, undoLabel, jumpServer, afterServerUndo, adoptLoaded, adoptServerValues, afterLinks, linkGuard, redrawDevice, redrawDeviceOf, linkCom, unlinkCom, unlinkAll, linkDialog, deleteComNode, dropGaOnCom, selectCom, openAssocDevice, dropComOnGa, moveLinkCom, moveLinksCom, linkLinksCom, dropComOnCom, copyKo, copyKoGa, pasteKo, koClipReason, koNodeOf, sendKoGa, unlinkKoGa };
+  function mapFitsAll(d, kos, gaIds) {
+    const sizes = new Set();
+    for (const k of kos) { const b = mapBits(k); if (b) sizes.add(b); }
+    for (const id of gaIds) { const b = mapBits({ dpt: G.find(d, id)?.node.dpt }) ?? d.gaLen?.get(id) ?? null; if (b) sizes.add(b); }
+    return sizes.size <= 1;
+  }
+
+  function mapGaItem(d, id, bitsOf, usedBy) {
+    const f = G.find(d, id);
+    if (f?.level !== 'ga') return null;
+    const dpt = f.node.dpt ?? '';
+    const names = f.main ? [f.middle?.name, f.main.name] : [...(f.chain ?? [])].reverse().map((c) => c.name);
+    const used = usedBy?.get(id) ?? [];
+    return { key: mapGaKey(id), kind: 'ga', address: f.text, texts: [f.node.name ?? ''], context: names.filter(Boolean), dpt, bits: (dpt ? bitsOf.get(firstDpt(dpt)) : null) ?? d.gaLen?.get(id) ?? null,
+      linked: used.map((x) => x.text), linkedKeys: used.map((x) => x.key), ref: { kind: 'ga', ga: id } };
+  }
+  function mapUsedBy(d) {
+    const out = new Map();
+    (sh.withKoMemo ?? ((fn) => fn()))(() => {
+      for (const dv of d.project.devices) {
+        const links = Object.entries(dv.links ?? {});
+        if (!links.length) continue;
+        const nums = new Map((koEntriesOf(d, dv) ?? []).map((e) => [e.com, e.number]));
+        const addr = deviceAddressText(dv);
+        for (const [com, list] of links) {
+          const text = nums.has(com) ? t('{dev} KO {nr}', { dev: addr, nr: nums.get(com) }) : addr;
+          for (const ga of list) { const a = out.get(ga) ?? []; a.push({ key: mapComKey(dv.id, com), text }); out.set(ga, a); }
+        }
+      }
+    });
+    return out;
+  }
+  function mapDrop(d, o) {
+    const dt = o.dt;
+    let c = null;
+    try { c = JSON.parse(dt.getData(COM_DRAG_TYPE) || 'null'); } catch { c = null; }
+    const read = { c, gaIds: gaDragIds(dt), title: multiDragInfo(dt)?.head ?? multiDragInfo(dt)?.title ?? '' };
+    return mapDropRun(d, o, read).catch((e) => { setStatus(t('Nicht verknüpft: {error}', { error: e?.message ?? String(e) }), e); return false; });
+  }
+  function tooManyTargets(total, page) {
+    setStatus(t('Zu viele Ziele ({m}) – höchstens {n}: auf die erste gewünschte Zeile ziehen, die Liste filtern oder weniger markieren.', { n: page, m: total }), 'hint');
+    return false;
+  }
+  async function mapDropRun(d, { targets = null, targetGas = null, targetTitle = '', offsetStart = null, focusGa = null }, { c, gaIds, title }) {
+    if (c?.prj && c.prj !== d.id) { setStatus(t('Gruppenadressen lassen sich nur innerhalb eines Projekts kopieren.'), 'hint'); return false; }
+    const kos = Array.isArray(c?.map) && c.map.length >= 2 && !c.fromGa ? c.map : null;
+    const gaSource = !c && gaIds.length >= 2;
+    if (!kos && !gaSource) return false;
+    if (!kos && !targets) return false;
+    const page = MAP_ROWS_MAX;
+    const srcCount = kos ? kos.length : gaIds.length;
+    if (srcCount > page) { setStatus(t('Es lassen sich höchstens {n} Einträge auf einmal zuordnen ({m} gewählt).', { n: page, m: srcCount }), 'hint'); return false; }
+    if (!d.dpts) { try { loadDpts(d); await d.dptsReady; } catch { } }
+    if (!d.dpts) { setStatus(t('Nicht verknüpft: {error}', { error: t('Die Datentypen des Projekts konnten nicht geladen werden.') }), 'hint'); return false; }
+    const bitsOf = new Map(d.dpts.map((x) => [x.id, x.bits]));
+    const usedBy = gaSource || targetGas ? mapUsedBy(d) : null;
+    const sources = kos ?? gaIds.map((id) => mapGaItem(d, id, bitsOf, usedBy)).filter(Boolean);
+    let tgts;
+    let total;
+    if (targets) {
+      const own = new Set(sources.map((s) => s.key));
+      const all = targets.filter((x) => !own.has(x.key));
+      total = all.length;
+      if (offsetStart == null && total > page) return tooManyTargets(total, page);
+      tgts = windowTargets(all, offsetStart, page);
+    } else {
+      const ids = targetGas ?? [];
+      total = ids.length;
+      if (focusGa == null && total > page) return tooManyTargets(total, page);
+      const start = total > page ? Math.min(Math.max(0, ids.indexOf(focusGa)), total - page) : 0;
+      tgts = ids.slice(start, start + page).map((id) => mapGaItem(d, id, bitsOf, usedBy)).filter(Boolean);
+    }
+    if (sources.length < 2 || !tgts.length) return false;
+    const oneToOne = sources[0].kind === 'com' && tgts[0].kind === 'com';
+    const srcItems = oneToOne ? sources.map((x) => ({ ...x, empty: !x.linked?.length })) : sources;
+    let lastOwn = null;
+    if (total > tgts.length) { setStatus(t('Die Zielliste zeigt nur {n} von {m} Einträgen.', { n: tgts.length, m: total }), 'hint'); lastOwn = statusMark(); }
+    const refs = new Map([...srcItems, ...tgts].map((x) => [x.key, x.ref]));
+    const itemOf = new Map([...srcItems, ...tgts].map((x) => [x.key, x]));
+    const plain = ({ ref: _ref, ...rest }) => rest;
+    const linksOf = (dev) => d.project.devices.find((x) => x.id === dev)?.links ?? {};
+    let applied = false;
+    const apply = async ({ pairs, move }) => {
+      try {
+        const plan = mapOps(pairs, refs, { linksOf, move: !!move });
+        if (!plan.ops.length) { setStatus(t('Bereits verknüpft.')); return false; }
+        if (plan.tooMany) { setStatus(t('Es lassen sich höchstens {n} Verknüpfungen auf einmal ändern.', { n: BATCH_MAX }), 'hint'); return false; }
+        if ([...plan.devices].some((dev) => sh.refuseBusy(d, dev))) return false;
+        const found = [...plan.gas].map((id) => G.find(d, id)).filter((f) => f?.level === 'ga');
+        const comOf = new Map();
+        for (const op of plan.ops) {
+          const x = itemOf.get(mapComKey(op.device, op.com));
+          if (x && !comOf.has(x.key)) comOf.set(x.key, { com: op.com, number: x.number, name: x.texts?.[0] ?? '', fn: x.texts?.[1] ?? '' });
+        }
+        const coms = [...comOf.values()];
+        const first = plan.ops[0];
+        const devId = first.device;
+        let res = null;
+        const n = plan.added || plan.removed;
+        const label = n === 1 ? undoLabel(UNDO_MAP_ONE) : undoLabel(UNDO_MAP, { n });
+        const done = await undoWrap(d, devId, { label, parts: ['links', 'gaDpts'], gas: [...plan.gas], jump: first.op === 'link' ? comJump(d, devId, first.ga ?? first.gas[0], first.com) : { kind: 'com', com: first.com } },
+          () => linkRequest(d, found, coms, async (adoptDpt, mixedDpt) => { res = await api.projects.devices.batchLinks(d.id, plan.ops, { adoptDpt, mixedDpt }); }));
+        if (!done) return false;
+        const results = res?.results ?? [];
+        const keyed = { keyedAdd: res?.keyedAdd, keyedDrop: res?.keyedDrop, projectModified: res?.projectModified };
+        for (const dev of plan.devices) {
+          const mine = results.filter((x) => x.device === dev);
+          const last = mine.at(-1);
+          await afterLinkChange(d, dev, last && { ...last, dpts: Object.assign({}, ...mine.map((x) => x.dpts ?? {})) }, [...plan.gas], { reload: dev === devId, keyed });
+        }
+        applied = true;
+        return true;
+      } catch (e) {
+        setStatus(t('Nicht verknüpft: {error}', { error: e?.message ?? String(e) }), e);
+        return false;
+      }
+    };
+    const onApply = async (r) => {
+      const before = statusMark();
+      const stale = lastOwn !== null && lastOwn === before;
+      const ok = await apply(r);
+      if (ok) { if (stale && statusMark() === before) setStatus(''); } else if (statusMark() !== before) lastOwn = statusMark();
+      return ok;
+    };
+    await openLinkMapDialog(document.body, { sources: srcItems.map(plain), targets: tgts.map(plain), sourceTitle: title, targetTitle,
+      oneToOne, offsetStart: oneToOne ? offsetStart : null, canMove: oneToOne, dpts: d.dpts, onApply });
+    return applied;
+  }
+
+  return { mapDrop, projectChannelFunctions, projectLinks, gaTipAssocs: tipAssocs, gaTipDpt, undoWrap, undoLabel, jumpServer, afterServerUndo, adoptLoaded, adoptServerValues, afterLinks, linkGuard, redrawDevice, redrawDeviceOf, linkCom, unlinkCom, unlinkLinks, unlinkAssocs, unlinkAll, linkDialog, deleteComNode, dropGaOnCom, selectCom, openAssocDevice, dropComOnGa, moveLinkCom, moveLinksCom, linkLinksCom, dropComOnCom, copyKo, copyKoGa, pasteKo, koClipReason, koNodeOf, sendKoGa, unlinkKoGa };
 }

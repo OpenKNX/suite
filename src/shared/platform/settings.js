@@ -34,6 +34,7 @@ export function serverSettings(api, initial = {}, { loaded = true } = {}) {
     loaded,
     failText: N_('Einstellung konnte nicht auf dem Server gespeichert werden.'),
     get: () => ({ ...st.cache }),
+    saves: () => st.sent,
     replace(next) { st.cache = asObject(next); },
     async save(patch) {
       const n = ++st.sent;

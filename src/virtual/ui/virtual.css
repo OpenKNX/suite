@@ -118,3 +118,7 @@
 .virtual-frame > .cat-body > :is(.cat-tree-pane, .cat-main).is-last-region::after { content: ''; }
 .virtual-props .virtual-backbone-key-hint { margin: 4px 0 0; }
 .virtual-props .virtual-backbone-key-actions { margin: 6px 0 0; }
+
+.topology-badge.mdi-lan-connect { color: var(--color-icon-line); }
+.topology-badge.mdi-lan-disconnect { color: var(--color-text-muted); }
+.virtual-extern-actions { display: flex; gap: 4px; margin-top: 4px; }

@@ -18,6 +18,8 @@ import { viewTooltipContent } from './view-tooltip.js';
 import { extViewOf, isDevSel } from './project-kit.js';
 import { viewStorage } from '../platform/view-storage.js';
 import { setShellTabState } from './shell-tab.js';
+import { descriptionInNameOn } from '../platform/description-in-name.js';
+import { settingsSource } from '../platform/settings.js';
 
 export const PROJECT_TAB_ICON = 'home-city-outline';
 export const viewTabIcon = (kind) => (kind ? (kind === 'products' ? PRODUCTS_PANEL.icon : PANELS.find((x) => x.value === kind)?.icon) : null) ?? PROJECT_TAB_ICON;
@@ -396,8 +398,8 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
     const anchor = anchor0?.isConnected ? anchor0 : ([...document.querySelectorAll('.shell-tab[data-drag-group="prj"]')].find((b) => b.dataset.dragId === id)?.querySelector('.shell-tab-close') ?? null);
     const can = canRemoveView(prj, view);
     const items = [
-      { action: 'close-project', icon: 'close-box-multiple-outline', label: t('Projekt schließen') },
       { action: 'close', icon: 'tab-remove', label: t('Ansicht entfernen'), disabled: !can, title: can ? '' : lastViewTip() },
+      { action: 'close-project', icon: 'close-box-multiple-outline', label: t('Projekt schließen') },
     ];
     tabMenu.open(items, Math.round(r?.left ?? 0), Math.round(r?.bottom ?? 0), (action) => {
       if (action === 'close') closeView(prj, view);
@@ -411,9 +413,9 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
     const full = loaded && !sh.views.canAdd(d);
     const can = canRemoveView(prj, view);
     const items = [
-      { action: 'close-project', icon: 'close-box-multiple-outline', label: t('Projekt schließen') },
-      { action: 'close', icon: 'tab-remove', label: t('Ansicht entfernen'), disabled: !can, title: can ? '' : lastViewTip() },
       { action: 'duplicate', icon: 'content-duplicate', label: t('Ansicht duplizieren'), disabled: !loaded || full, title: full ? t('Höchstens {n} Ansichten je Projekt', { n: VIEWS_MAX }) : '' },
+      { action: 'close', icon: 'tab-remove', label: t('Ansicht entfernen'), disabled: !can, title: can ? '' : lastViewTip() },
+      { action: 'close-project', icon: 'close-box-multiple-outline', label: t('Projekt schließen') },
     ];
     tabMenu.open(items, e.clientX, e.clientY, (action) => {
       if (action === 'duplicate') duplicateView(prj, view);
@@ -598,10 +600,34 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
     })().finally(() => { syncRun = null; });
     return syncRun;
   }
+  let descShown = descriptionInNameOn();
+  function applyDescriptionChange() {
+    const now = descriptionInNameOn();
+    if (now === descShown) return;
+    descShown = now;
+    for (const d of P.data.values()) if (d.project) sh.syncDeviceTabs(d);
+    ctx.renderTabs?.();
+    const d = P.active ? P.data.get(P.active) : null;
+    if (d?.project) sh.renderWindow(d);
+  }
+  ctx.onDescriptionInNameChanged = applyDescriptionChange;
+  async function syncDescriptionInName() {
+    const src = settingsSource();
+    if (src.kind !== 'server' || !api.settings?.get) return;
+    const sent = src.saves?.();
+    let next;
+    try { next = await api.settings.get(); } catch { return; }
+    if (src.saves?.() !== sent) return;
+    const mine = { ...src.get() };
+    if (next?.descriptionInName === true) mine.descriptionInName = true; else delete mine.descriptionInName;
+    src.replace(mine);
+    applyDescriptionChange();
+  }
+  const returned = () => { syncLocks(); noteBoot(); syncDescriptionInName(); };
   if (!RO) {
     api.onLocked?.((id) => { onProjectLocked(id); });
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { syncLocks(); noteBoot(); } });
-    globalThis.addEventListener?.('focus', () => { syncLocks(); noteBoot(); });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') returned(); });
+    globalThis.addEventListener?.('focus', returned);
     let wasOffline = false;
     api.busy?.subscribe?.((n, label, k) => { const was = wasOffline; wasOffline = !!k.offline; if (was && !k.offline) { syncLocks(true); noteBoot(true); } });
   }
@@ -738,11 +764,11 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
         restorePanes(d, await viewReq);
         sh.views?.opened?.(d);
       }
-      if (!P.open.some((o) => o.id === id)) { P.open.push({ id, name: d.project.name }); saveOpen(); }
+      if (!P.open.some((o) => o.id === id)) { P.open.push({ id, name: d.project.name }); saveOpen(); ctx.renderTabs?.(); }
       if (!again && ctx.projectUndo && !d.project.archived && (!editSession || editSession.isHolder(id))) ctx.projectUndo.load(id);
       return d;
     } catch (e) { releaseHold(id); throw e; }
   }
 
-  return { onProjectIdleLock, onProjectClosed, onProjectUpgrade, onProjectPrepare, prepFront, releasePrepare, editSession, editReadOnly, frozen, refuseBusyDevices, refuseBusyGroup, deviceBusy, deviceFrozen, refuseBusy, syncDeviceBusy, syncLockBar, takeOverEdit, openIds, saveOpen, restoreProjectTabs, isActive, projectTabs, syncTabIcons, moveProjectTab, flushProject, flushFailedText, forgetHistory, dropDeviceTabs, closeProject, refresh, ensureProject };
+  return { onProjectIdleLock, onProjectClosed, onProjectUpgrade, onProjectPrepare, prepFront, preparing: () => preps.size > 0, releasePrepare, editSession, editReadOnly, frozen, refuseBusyDevices, refuseBusyGroup, deviceBusy, deviceFrozen, refuseBusy, syncDeviceBusy, syncLockBar, takeOverEdit, openIds, saveOpen, restoreProjectTabs, isActive, projectTabs, syncTabIcons, moveProjectTab, flushProject, flushFailedText, forgetHistory, dropDeviceTabs, closeProject, refresh, ensureProject };
 }

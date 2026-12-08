@@ -189,7 +189,7 @@ export function createColumnTable(host, props) {
   return api;
 }
 
-const bodyRows = (table) => [...table.querySelectorAll('tbody > tr:not(.group-row):not(.spacer)')];
+const bodyRows = (table) => [...table.querySelectorAll('tbody > tr:not(.group-row):not(.spacer):not(.empty-row)')];
 function rememberRow(table) {
   const act = globalThis.document?.activeElement;
   if (!act || act.tagName !== 'TR' || act.parentElement?.tagName !== 'TBODY' || !table.contains(act)) return null;
@@ -207,7 +207,7 @@ function restoreRow(table, mem, host) {
   host.focus({ preventScroll: true });
 }
 
-function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = false, value = null, defaultSort = null, grouping = null, onChange, scope = '', fitCells = false, presorted = false, emptyKeys = null, virtual = false, host = null, orderRuns = null, sessionSort = false, fit = false, fitMemo = null, search = null, simple = false, store = null }) {
+function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = false, value = null, defaultSort = null, grouping = null, menuItems = null, onChange, scope = '', fitCells = false, presorted = false, emptyKeys = null, emptyText = '', virtual = false, host = null, orderRuns = null, sessionSort = false, fit = false, fitMemo = null, search = null, simple = false, store = null }) {
   const st = columnState(simple ? SIMPLE_KEY : storeKey, columns, defaultSort, null, simple ? false : sessionSort, simple ? store : null);
   if (simple) { delete st.reset; st.storeKey = storeKey; }
   const byKey = new Map(columns.map((c) => [c.key, c]));
@@ -420,7 +420,7 @@ function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = fals
   function measureBase() {
     const range = fitCells ? document.createRange?.() : null;
     const swap = fitCells || fit ? virt.swapIn(300) : null;
-    const rows = [...table.querySelectorAll('tbody tr:not(.group-row):not(.spacer)')].slice(0, 300);
+    const rows = [...table.querySelectorAll('tbody tr:not(.group-row):not(.spacer):not(.empty-row)')].slice(0, 300);
     const probes = new Map();
     for (const th of table.querySelectorAll('thead th[data-key]')) {
       const k = th.dataset.key;
@@ -536,7 +536,7 @@ function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = fals
     gripless: fit ? () => true : null,
     fitContent: { cell: (th) => th.querySelector('.cv') ?? th, prepare: () => virt.swapIn(300) },
     dropped: fit ? () => new Set(drop) : null,
-    extras: grouping && (() => [{ label: grouping, on: st.grouped, onClick: () => { st.grouped = !st.grouped; st.save(); onChange(); } }]),
+    extras: (grouping || menuItems) && (() => [...(grouping ? [{ label: grouping, on: st.grouped, onClick: () => { st.grouped = !st.grouped; st.save(); onChange(); } }] : []), ...(menuItems?.() ?? [])]),
   });
 
   const tb = el('tbody', '', { 'data-tooltip-at': 'mouse' });
@@ -576,6 +576,7 @@ function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = fals
   const draw = (list, base = 0) => {
     const trs = [];
     let k = 0;
+    if (emptyText && !list.length) trs.push(el('tr', 'empty-row', {}, el('td', '', { colspan: span }, emptyText)));
     for (const it of list) {
       if (it?.spacer !== undefined) { trs.push(spacerRow(it.spacer, span)); continue; }
       const res = row(it);
@@ -741,7 +742,7 @@ function groupRow(g, span) {
     el('span', `group-toggle mdi ${g.collapsed ? 'mdi-chevron-down-circle-outline' : 'mdi-chevron-up-circle-outline'}`),
     g.icon ?? null,
     el('span', 'group-title', { text: singleLine(g.title) }),
-    el('span', 'group-count', { text: `(${g.count})` }));
+    g.count == null ? null : el('span', 'group-count', { text: `(${g.count})` }));
   const tr = el('tr', 'group-row', {}, el('td', '', { colspan: span }, head));
   tr.addEventListener('click', g.onToggle);
   if (g.onContext) tr.addEventListener('contextmenu', (e) => { e.preventDefault(); g.onContext(e); });
@@ -984,6 +985,7 @@ const MENU_OPEN_EVENT = 'openknx:col-menu-open';
 
 function openColumnMenu(x, y, cols, hidden, onToggle, extras = [], onClose, host = document.body, reset = null, dropped = null, fit = null, headItems = []) {
   document.dispatchEvent(new CustomEvent(MENU_OPEN_EVENT));
+  const back = document.activeElement;
   const ac = new AbortController();
   const opts = (capture) => ({ signal: ac.signal, capture });
   const menu = el('div', 'col-menu', { role: 'menu' });
@@ -1012,7 +1014,10 @@ function openColumnMenu(x, y, cols, hidden, onToggle, extras = [], onClose, host
     menu.append(item);
   }
   if (headItems.length) menu.append(el('div', 'col-menu-sep', { role: 'separator' }));
-  for (const ex of extras) entry(ex.label, ex.on, ex.onClick);
+  for (const ex of extras) {
+    if (ex.heading != null) menu.append(el('div', 'col-menu-head', { role: 'presentation' }, el('span', 'col-menu-check'), el('span', 'col-menu-text', { text: ex.heading })));
+    else entry(ex.label, ex.on, ex.onClick);
+  }
   if (extras.length) menu.append(el('div', 'col-menu-sep', { role: 'separator' }));
   for (const c of cols) entry(c.title, !hidden.has(c.key), () => onToggle(c.key), !hidden.has(c.key) && !!dropped?.has(c.key));
   if (fit || reset) menu.append(el('div', 'col-menu-sep', { role: 'separator' }));
@@ -1035,7 +1040,19 @@ function openColumnMenu(x, y, cols, hidden, onToggle, extras = [], onClose, host
   menu.style.left = `${Math.round(Math.max(0, Math.min(x, innerWidth - r.width - 2)))}px`;
   menu.style.top = `${Math.round(Math.max(0, Math.min(y, innerHeight - r.height - 2)))}px`;
   document.addEventListener('pointerdown', (e) => { if (!menu.contains(e.target)) close(); }, opts(true));
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } }, opts(true));
+  let active = -1;
+  const picks = () => [...menu.querySelectorAll('.col-menu-item:not(.is-disabled)')];
+  const mark = (i) => { const list = picks(); if (!list.length) return; active = (i + list.length) % list.length; list.forEach((x, j) => x.classList.toggle('is-active', j === active)); };
+  for (const [i, x] of picks().entries()) x.addEventListener('pointermove', () => mark(i));
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); close(); if (back?.isConnected) back.focus?.(); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); mark(active + 1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); mark(active < 0 ? -1 : active - 1); }
+    else if (e.key === 'Home') { e.preventDefault(); mark(0); }
+    else if (e.key === 'End') { e.preventDefault(); mark(-1); }
+    else if ((e.key === 'Enter' || e.key === ' ') && active >= 0) { e.preventDefault(); e.stopPropagation(); const it = picks()[active]; it?.click(); if (back?.isConnected) back.focus?.(); }
+    else if (e.key === 'Tab') close();
+  }, opts(true));
   window.addEventListener('blur', close, opts(false));
   window.addEventListener('resize', close, opts(false));
   document.addEventListener('wheel', close, opts(true));

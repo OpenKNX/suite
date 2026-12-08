@@ -195,7 +195,7 @@ export function renderSecurityPage({ d, api, setStatus, renderProps, onProjectCh
   file.addEventListener('change', () => { const f = file.files?.[0]; file.value = ''; if (f) importKeyring(f); });
   element.addEventListener('keydown', (e) => { if (isDeleteKey(e)) { e.preventDefault(); removeCertificate(); } });
   element.addEventListener('contextmenu', (e) => {
-    if (e.target.closest?.('tbody tr, .project-adv-bar')) return;
+    if (e.defaultPrevented || e.target.closest?.('thead, tbody tr, .project-adv-bar')) return;
     e.preventDefault();
     sel.clear();
     openMenu(e);

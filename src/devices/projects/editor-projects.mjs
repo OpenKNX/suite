@@ -129,14 +129,20 @@ function productOf(D, cat) {
   return { product: text(i.product.text, 300), productTr: Object.keys(productTr).length ? productTr : null };
 }
 
-function deviceOf(D, index, locations = [], cat = null) {
+function lineNamesOf(topology) {
+  const out = new Map();
+  for (const A of topology?.areas ?? []) for (const L of A.lines ?? []) if (Number.isInteger(A.address) && Number.isInteger(L.address) && text(L.name)) out.set(`${A.address}.${L.address}`, text(L.name));
+  return out;
+}
+
+function deviceOf(D, index, locations = [], cat = null, lineNames = new Map()) {
   const appId = appIdOf(D);
   const app = parseProjectApp(appId);
   const address = text(D.individualAddress, 16);
   return {
-    id: text(D.id, 80) ?? `device-${index}`, name: text(D.name), address: validAddress(address),
+    id: text(D.id, 80) ?? `device-${index}`, name: text(D.name), description: text(D.description), address: validAddress(address),
     appId: text(appId, 120), app: app ? applicationText(app) : null, ...productOf(D, cat), manufacturer: '00FA',
-    serial: serialOf(D), locations,
+    serial: serialOf(D), locations, lineName: lineNames.get(String(validAddress(address) ?? '').split('.').slice(0, 2).join('.')) ?? null,
   };
 }
 
@@ -201,6 +207,27 @@ export function createEditorProjects({ projectsDir: projectsRoot = null, setting
     return { available: true, reason: projects.length ? null : 'noProjects', projects };
   }
 
+  const afs = () => fsImpl.promises ?? fs.promises;
+  const stampA = async (file) => { try { const st = await afs().stat(file); return `${st.size}:${st.mtimeMs}`; } catch { return '-'; } };
+  async function fingerprints() {
+    const root = projectsDir();
+    if (!root) return new Map();
+    let names;
+    try { names = await afs().readdir(root); } catch { return null; }
+    const out = new Map();
+    await Promise.all(names.filter((id) => ID_RE.test(id)).map(async (id) => {
+      const dir = path.join(root, id);
+      if (!isProjectDir(dir)) return;
+      const rawDir = path.join(dir, 'knxproj', 'project');
+      const [parts, raw] = await Promise.all([
+        Promise.all(['summary.json', 'manage.json', 'vault.json', 'catalog.json', path.join('knxproj', 'import.json'), path.join('knxproj', 'journal')].map((f) => stampA(path.join(dir, f)))),
+        afs().readdir(rawDir).then(async (list) => Promise.all(list.sort().map(async (n) => `${n}=${await stampA(path.join(rawDir, n))}`))).catch(() => []),
+      ]);
+      out.set(id, [...parts, ...raw].join('|'));
+    }));
+    return new Map([...out.entries()].sort((x, y) => (x[0] < y[0] ? -1 : 1)));
+  }
+
   const parsed = new Map();
   function readProject(id, cipher) {
     const root = projectsDir();
@@ -243,7 +270,7 @@ export function createEditorProjects({ projectsDir: projectsRoot = null, setting
       if (replayed) buf = replayed;
       const model = readKnxprojXml({ installations: [{ file: '0.xml', text: decodeText(buf) }] }, { rejectBcuKey: false });
       const mc = installationSettingsOf(model.installations[0]?.attrs ?? {}).ipMulticast;
-      const value = { devices: model.installations[0]?.devices ?? [], locations: locationsOf(model.installations[0]?.buildings), derived: null, ipMulticast: isMulticastAddress(mc) ? mc : null, xml: decodeText(buf), secure: null };
+      const value = { devices: model.installations[0]?.devices ?? [], locations: locationsOf(model.installations[0]?.buildings), lineNames: lineNamesOf(model.installations[0]?.topology), derived: null, ipMulticast: isMulticastAddress(mc) ? mc : null, xml: decodeText(buf), secure: null };
       parsed.set(id, { key, value });
       return value;
     } catch (e) {
@@ -322,7 +349,7 @@ export function createEditorProjects({ projectsDir: projectsRoot = null, setting
     if (p.derived?.key !== ckey) {
       const root2 = projectsDir() ?? '';
       const devices = p.devices.filter((D) => D && typeof D === 'object' && isOpenKnxManufacturer(D) && hasOpenKnxMark(fsImpl, D, cat, path.join(root2, id, 'catalog')))
-        .map((D, i) => deviceOf(D, i, p.locations.get(D.id) ?? [], cat)).filter((d) => d.address !== null);
+        .map((D, i) => deviceOf(D, i, p.locations.get(D.id) ?? [], cat, p.lineNames)).filter((d) => d.address !== null);
       p.derived = { key: ckey, devices };
     }
     return p.derived.devices;
@@ -393,5 +420,5 @@ export function createEditorProjects({ projectsDir: projectsRoot = null, setting
     try { select(rememberedId); return { id: rememberedId, encrypted: false }; } catch { return null; }
   }
 
-  return { location, list, select, selectChecked, selection, deviceAt, interfaceAccess: (serial, opts) => secureOf()?.access(serial, opts) ?? null, backbone: () => secureOf()?.backbone ?? null, restore, remembered: () => rememberedId, close: () => { chosen = null; parsed.clear(); } };
+  return { location, list, fingerprints, select, selectChecked, selection, deviceAt, interfaceAccess: (serial, opts) => secureOf()?.access(serial, opts) ?? null, backbone: () => secureOf()?.backbone ?? null, restore, remembered: () => rememberedId, close: () => { chosen = null; parsed.clear(); } };
 }

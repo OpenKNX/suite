@@ -39,8 +39,10 @@ export async function startSim(options = {}) {
   const shares = (p) => !!searchOpt && p === searchPort;
   const logOf = (label) => (options.onIpLog ? (entry) => options.onIpLog(entry, label) : undefined);
   const mainOptions = options.central === false ? { ...options, host: '127.0.0.1', port: 0, advertise: undefined, onIpLog: logOf('central interface') } : { ...options, reuseAddr: shares(options.port), onIpLog: logOf('central interface') };
+  let centralIa = ifaceIa;
   const main = options.noCentral ? hubOf(topo, options) : await startEndpoint(mainOptions, topo, {
-    families: () => serviceFamilies(options.ipServices), name: options.name ?? 'OpenKNX Simulator', line, lineBase, ifaceIa, tunnelIas, serial: serialBytes(options.serial ?? '00FA:53494D01'), mac: macBytes(options.mac ?? '02:00:53:49:4D:01'),
+    families: () => serviceFamilies(options.ipServices), name: options.name ?? 'OpenKNX Simulator', line, lineBase, ifaceIa: () => centralIa, tunnelIas,
+    setIfaceIa: (v) => { centralIa = v & 0xffff; }, setTunnelIas: (list) => { tunnelIas.splice(0, tunnelIas.length, ...list.map((v) => v & 0xffff)); }, serial: serialBytes(options.serial ?? '00FA:53494D01'), mac: macBytes(options.mac ?? '02:00:53:49:4D:01'),
     programmingMode: options.programmingMode ?? false, owner: true, secure: options.secureIp ?? null,
   });
   Object.assign(main, {
@@ -214,7 +216,9 @@ export async function startSim(options = {}) {
   main.search = noSearch();
   if (searchOpt) main.search = await startSearch(searchOpt.interface ?? options.host);
   const stopAll = main.stop;
-  main.stop = async () => { await main.stopCoupling('stopped'); await main.search.stop(); await stopAll(); };
+  main.stop = async () => {
+    await main.stopCoupling('stopped'); await main.search.stop(); await stopAll();
+  };
 
   const couplingOpt = options.routingCoupling ?? {};
   const couplingListeners = new Set();

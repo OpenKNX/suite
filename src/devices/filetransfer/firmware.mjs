@@ -15,17 +15,34 @@ export function prepareFirmware({ file, name = '' }) {
   return { ok: true, payload: r.payload, imageKind: r.imageKind, knx: info.kind === 'uf2' ? info.knx : null, name: String(name ?? '') };
 }
 
-export async function readDeviceFirmware(readProperty) {
+async function readFirmwareProps(readProperty) {
   try {
     const hw = await readProperty(PID_HARDWARE_TYPE);
     if (!hw || hw.length !== 6) return null;
     const rev = await readProperty(PID_FIRMWARE_REVISION);
     if (!rev || rev.length !== 2) return null;
-    return { openKnxId: hw[2], appNumber: hw[3], appVersion: hw[4], appRevision: rev[0] >> 3 };
+    return { hw, rev };
   } catch (e) {
     if (e?.name === 'AbortError') throw e;
     return null;
   }
+}
+const deviceOf = ({ hw, rev }) => ({ openKnxId: hw[2], appNumber: hw[3], appVersion: hw[4], appRevision: rev[0] >> 3 });
+
+export async function readDeviceFirmware(readProperty) {
+  const p = await readFirmwareProps(readProperty);
+  return p ? deviceOf(p) : null;
+}
+
+export const firmwareNumberText = ({ openKnxId, appNumber }) => `$${(((openKnxId << 8) | appNumber) & 0xffff).toString(16).toUpperCase().padStart(4, '0')}`;
+export const firmwareVersionText = ({ appVersion, appRevision }) => `${(appVersion & 0xf0) >> 4}.${appVersion & 0x0f}.${appRevision & 0x1f}`;
+
+export async function readOpenKnxFirmware(readProperty) {
+  const p = await readFirmwareProps(readProperty);
+  if (!p) return null;
+  if (p.hw[0] !== 0 || p.hw[1] !== 0 || p.hw[5] !== 0) return 'foreign';
+  const d = deviceOf(p);
+  return { firmware: firmwareNumberText(d), version: firmwareVersionText(d) };
 }
 
 export function compareFirmware(knx, device) {

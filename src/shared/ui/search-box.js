@@ -12,7 +12,7 @@ const LEGACY_PREFIX = 'openknx.search.';
 export const SEARCH_HISTORY_MAX = 20;
 export const searchDelayFor = (rows) => (rows >= SEARCH_DELAY_MIN_ROWS ? SEARCH_DELAY_MS : 0);
 
-export function createSearchBox(box, { onChange = () => {}, value, history: keep = true, theme: themeOpt, themeFields, fields, gaStyle, builder: withBuilder = true, named = true, delay = 0, themeWide = false } = {}) {
+export function createSearchBox(box, { onChange = () => {}, value, history: keep = true, theme: themeOpt, themeFields, fields, gaStyle, builder: withBuilder = true, named = true, delay = 0, themeWide = false, inherit = true } = {}) {
   let props = { onChange, fields, gaStyle, builder: withBuilder, named, themeWide };
   let themed = themeFields;
   let theme = themeOpt ?? box.dataset.history ?? box.querySelector('input')?.id ?? 'feld';
@@ -61,7 +61,7 @@ export function createSearchBox(box, { onChange = () => {}, value, history: keep
     try {
       const raw = viewStorage().getItem(themeKey());
       if (raw === null || raw === undefined) {
-        const merged = legacyHistory();
+        const merged = inherit ? legacyHistory() : [];
         if (merged.length) viewStorage().setItem(themeKey(), JSON.stringify(merged));
         return merged;
       }
@@ -272,6 +272,7 @@ export function createSearchBox(box, { onChange = () => {}, value, history: keep
   return {
     set,
     flush,
+    commit,
     setError(text) { extMsg = text || null; paint(); },
     update(next = {}) {
       if ('themeFields' in next) themed = next.themeFields;

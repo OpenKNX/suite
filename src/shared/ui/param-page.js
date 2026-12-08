@@ -14,7 +14,7 @@ import { el, $ } from './dom.js';
 import { highlightOn } from './highlight-layer.js';
 import { messageBox } from './dialog.js';
 import { createParamOnline } from './param-online.js';
-import { createParamApply, createFocusTarget } from './param-apply.js';
+import { createParamApply, createFocusTarget, createClickRescue } from './param-apply.js';
 import { createDatePicker } from './date-picker.js';
 import { createColorPicker } from './color-picker.js';
 import { uiSelect, labelSelect } from './ui-select.js';
@@ -384,6 +384,7 @@ export function createParamPage(ctx) {
 
   let dropTyped = false;
   const focusTarget = createFocusTarget(globalThis.document);
+  const clickRescue = createClickRescue();
   function redraw() {
     ctx.render(true);
     ctx.refreshProps?.();
@@ -779,6 +780,7 @@ export function createParamPage(ctx) {
 
   function renderParamsContent(host = $('#content'), area = 'main') {
     focusTarget.watch(host);
+    clickRescue.watch(host);
     const restoreFocus = focusKeep(host);
     try { renderParamsContentInner(host, area); } finally { restoreFocus(); }
   }
@@ -849,5 +851,5 @@ export function createParamPage(ctx) {
     checkValidity();
   }
 
-  return { validityMessage, sideSetter, checkValidity, controlFor, paramEl, separatorEl, buttonEl, itemEl, blockEl, appendItems, recalc, refreshTexts, pageHelp, renderParamsContent, destroyParamPage: () => focusTarget.destroy() };
+  return { validityMessage, sideSetter, checkValidity, controlFor, paramEl, separatorEl, buttonEl, itemEl, blockEl, appendItems, recalc, refreshTexts, pageHelp, renderParamsContent, destroyParamPage: () => { focusTarget.destroy(); clickRescue.destroy(); } };
 }

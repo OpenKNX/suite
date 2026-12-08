@@ -26,10 +26,11 @@ export function createProjectHistory(sh) {
     const appBefore = new Map(d.project.devices.map((v) => [v.id, v.appId]));
     await afterLinks(d);
     const dvs = resp?.changed?.devices ?? [];
+    let droppedKo = false;
     for (const { id, changedAt, removed } of dvs) {
       const dv = removed ? null : d.project?.devices.find((x) => x.id === id);
       const tb = tabOf(prj, id);
-      if (!tb) continue;
+      if (!tb) { const had = [d.koCache?.delete(id), d.koFailed?.delete(id)]; if (had.some(Boolean)) droppedKo = true; continue; }
       if (!dv) { try { await dropDeviceTabs(prj, id, { forget: false }); } catch { } continue; }
       if (appBefore.get(id) !== dv.appId) {
         const showing = ctx.view === 'device' && ctx.S?.prj === prj && ctx.S.dev === id;
@@ -44,6 +45,7 @@ export function createProjectHistory(sh) {
       }
     }
     syncDeviceTabs(d);
+    if (droppedKo) sh.renderPanes?.(d, (x) => sh.hasDeviceTree?.(x));
   }
 
   function focusEl(el) {

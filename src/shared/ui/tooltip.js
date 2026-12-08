@@ -10,9 +10,10 @@ const BLOCKING = '[role="menu"]';
 const MOUSE_DX = 12;
 const MOUSE_DY = 18;
 
-export function setTip(el, contentFn, { label, at } = {}) {
-  if (typeof contentFn !== 'function') { delete el.tooltipContent; delete el.dataset.tooltip; delete el.dataset.tooltipAt; return; }
+export function setTip(el, contentFn, { label, at, delay } = {}) {
+  if (typeof contentFn !== 'function') { delete el.tooltipContent; delete el.tooltipDelay; delete el.dataset.tooltip; delete el.dataset.tooltipAt; return; }
   if (at === 'mouse' || at === 'element') el.dataset.tooltipAt = at;
+  if (Number.isFinite(delay) && delay >= 0) el.tooltipDelay = delay; else delete el.tooltipDelay;
   el.tooltipContent = contentFn;
   el.dataset.tooltip = '';
   if (label) {
@@ -22,6 +23,8 @@ export function setTip(el, contentFn, { label, at } = {}) {
 }
 
 export const requestTip = (el) => el.dispatchEvent(new CustomEvent('tooltip-request', { bubbles: true }));
+
+export const refreshTip = (el) => el.dispatchEvent(new CustomEvent('tooltip-refresh', { bubbles: true }));
 
 export const tipContentOf = (el) => (typeof el?.tooltipContent === 'function' ? el.tooltipContent : null);
 
@@ -39,18 +42,29 @@ export function tipNode(c, doc = document) {
     for (const line of c.split('\n')) node.append(mk(doc, 'div', 'tip-line', line));
     return node;
   }
+  if (c.nowrap) node.classList.add('tip-nowrap');
   const head = mk(doc, 'div', 'tip-head');
   if (c.icon) head.append(mk(doc, 'span', `mdi ${c.icon}`));
   head.append(mk(doc, 'span', 'tip-head-text', c.title ?? ''));
+  if (c.aside) head.append(mk(doc, 'span', 'tip-aside', c.aside));
   if (c.key) head.append(mk(doc, 'span', 'tip-keychip', c.key));
   node.append(head);
   if (c.rows?.length) {
     const dl = mk(doc, 'dl', 'tip-rows');
+    const anyIcon = c.rows.some(([, v]) => v && typeof v === 'object' && v.icon);
     for (const [k, v] of c.rows) {
       const dt = mk(doc, 'dt', null, k ?? '');
       dl.append(dt);
       const dd = mk(doc, 'dd');
-      if (v && typeof v === 'object') dd.append(mk(doc, 'span', `tip-dot${v.dot === 'ok' ? ' is-ok' : ''}`), doc.createTextNode(v.text ?? ''));
+      if (v && typeof v === 'object') {
+        if (v.dot) dd.append(mk(doc, 'span', `tip-dot${v.dot === 'ok' ? ' is-ok' : ''}`));
+        if (anyIcon) {
+          const ico = mk(doc, 'span', v.icon ? `mdi ${v.icon} tip-ico` : 'tip-ico');
+          if (v.icon && v.iconLabel) { ico.setAttribute('role', 'img'); ico.setAttribute('aria-label', v.iconLabel); } else ico.setAttribute('aria-hidden', 'true');
+          dd.append(ico);
+        }
+        dd.append(doc.createTextNode(v.text ?? ''));
+      }
       else dd.textContent = v ?? '';
       dl.append(dd);
     }
@@ -138,6 +152,12 @@ export function createTooltips({ doc = document, delay = 500 } = {}) {
     return out && redundant(el, out) ? null : out;
   };
 
+  const delayOf = (el) => {
+    if (Number.isFinite(el.tooltipDelay)) return el.tooltipDelay;
+    const v = Number(el.closest('[data-tooltip-delay]')?.dataset.tooltipDelay);
+    return Number.isFinite(v) && v >= 0 ? v : delay;
+  };
+
   const anchorOf = (el) => ((el.closest('[data-tooltip-at]')?.dataset.tooltipAt ?? 'mouse') === 'mouse' && viaMouse && pt ? 'mouse' : 'element');
 
   function placeMouse(node) {
@@ -218,7 +238,7 @@ export function createTooltips({ doc = document, delay = 500 } = {}) {
     current = el;
     stash(el);
     watch();
-    if (wasOpen) show(el); else timer = win.setTimeout(() => show(el), delay);
+    if (wasOpen) show(el); else timer = win.setTimeout(() => show(el), delayOf(el));
   }
 
   const on = (target, type, fn, capture = false) => target.addEventListener(type, fn, { signal, capture });
@@ -246,6 +266,16 @@ export function createTooltips({ doc = document, delay = 500 } = {}) {
     const el = targetOf(e.target);
     if (touch || !el || !el.matches(':focus-within')) return;
     enter(el, false, true);
+  });
+  on(doc, 'tooltip-refresh', (e) => {
+    if (dead || !tip || !current || targetOf(e.target) !== current) return;
+    const c = contentOf(current);
+    if (!c) { hide(); return; }
+    const node = tipNode(c, doc);
+    node.id = tip.id;
+    tip.replaceWith(node);
+    tip = node;
+    if (anchorOf(current) === 'mouse') placeMouse(tip); else place(current, tip);
   });
   on(doc, 'focusout', () => hide());
   on(doc, 'pointerdown', () => hide(), true);

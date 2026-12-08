@@ -2,9 +2,6 @@ import { el } from '../../shared/ui/dom.js';
 import { t } from '../../shared/ui/i18n.js';
 import { tabButton } from './tab-bar.js';
 import { createReiterFit } from '../../shared/ui/reiter-fit.js';
-import { createSearchBox } from '../../shared/ui/search-box.js';
-import { compileQuery } from '../../shared/core/search-query.js';
-import { DEVICE_SEARCH_FIELDS, DEVICE_SEARCH_OPTIONS } from './devices-model.js';
 import { viewStorage } from '../../shared/platform/view-storage.js';
 import { chooseProject, defaultAsk } from './project-choice.js';
 import { MANUAL_ICON, PROJECT_ICON } from './devices-found.js';
@@ -17,7 +14,7 @@ export const projectIdOf = (key) => (String(key).startsWith('project:') ? String
 export const isListKey = (key) => key === FOUND || key === MANUAL || /^project:.+/.test(String(key ?? ''));
 export const modeOf = (key) => (projectIdOf(key) ? 'project' : key === MANUAL ? MANUAL : FOUND);
 
-export function createDevicesReiter({ store, showNote = () => {}, askPassword = defaultAsk, onChange = () => {}, onSearch = () => {} }) {
+export function createDevicesReiter({ store, showNote = () => {}, askPassword = defaultAsk, onChange = () => {} }) {
   let alive = true;
   let active = FOUND;
   let busy = false;
@@ -28,13 +25,8 @@ export function createDevicesReiter({ store, showNote = () => {}, askPassword = 
   const ac = new AbortController();
   const bar = el('div', 'device-tabs devices-list-tabs');
   const nav = el('nav', 'tab-list', { role: 'tablist', 'aria-label': t('Geräte'), 'data-no-overlay-scrollbar': '' });
-  const spacer = el('span', 'spacer');
-  const searchBox = el('div', 'search-box', { 'data-history': 'devices' },
-    el('input', '', { id: 'devices-search', type: 'text', placeholder: t('Suchen'), 'aria-label': t('Suchen'), autocomplete: 'off', spellcheck: 'false' }));
-  let query = compileQuery('', DEVICE_SEARCH_FIELDS, DEVICE_SEARCH_OPTIONS);
   const fit = createReiterFit(bar, nav);
-  bar.append(nav, fit.box, spacer, searchBox);
-  const search = createSearchBox(searchBox, { theme: 'devices', fields: DEVICE_SEARCH_FIELDS, builder: false, named: false, onChange: (v, q) => { query = q ?? compileQuery(v, DEVICE_SEARCH_FIELDS, DEVICE_SEARCH_OPTIONS); onSearch(query); } });
+  bar.append(nav, fit.box);
 
   const project = () => store.state.project;
   const projects = () => {
@@ -130,7 +122,6 @@ export function createDevicesReiter({ store, showNote = () => {}, askPassword = 
     element: bar,
     active: () => active,
     mode: () => modeOf(active),
-    query: () => query,
     setActive, restore, refresh, labelOf, iconOf,
     update({ counts: c = counts, found = foundMark } = {}) {
       const same = ['found', 'manual', 'project'].every((k) => c[k] === counts[k]) && found.title === foundMark.title;
@@ -138,6 +129,6 @@ export function createDevicesReiter({ store, showNote = () => {}, askPassword = 
       foundMark = found;
       if (!same) draw();
     },
-    destroy() { if (!alive) return; alive = false; off(); ac.abort(); fit.destroy(); search.destroy(); bar.remove(); },
+    destroy() { if (!alive) return; alive = false; off(); ac.abort(); fit.destroy(); bar.remove(); },
   };
 }

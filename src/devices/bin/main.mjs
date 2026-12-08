@@ -73,7 +73,7 @@ const DEV_STOP_MESSAGE = 'dev-watch:stop';
 export async function main(argv, { out = (t) => console.log(t), err = (t) => console.error(t), signals = true, defaultPort = UI_PORT, env = {}, staticRoot, about = null, dataRoot = null, managed = null, knx, keyring, language, view, catalog, projects, drives, serialList, serialSpawn = null, kpsPath = null, token = null, localToken = false, remote: remoteOpt = false, uiDir = null, discovery = null, discoveryOptions = {} } = {}) {
   if (argv.includes('--help') || argv.includes('-h')) { out(HILFE); return { code: 0 }; }
   if (argv.includes('--version') || argv.includes('-v')) {
-    out(typeof OPENKNX_VERSION === 'string' ? OPENKNX_VERSION : JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
+    out(typeof OPENKNX_VERSION === 'string' && OPENKNX_VERSION ? OPENKNX_VERSION : JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
     return { code: 0 };
   }
   const mode = serverModeFromEnv(env);

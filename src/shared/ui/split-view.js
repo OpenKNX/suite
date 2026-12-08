@@ -81,7 +81,7 @@ export function createSplitView(host, { tab: start, renderTab, badge = () => '',
   const help = el('aside', 'help-pane split-help', { hidden: '' }, helpBody);
   const content = el('div', 'split-content', {}, body, help);
   const main = el('div', 'split-main', {}, sidebar, content);
-  const title = el('div', 'device-title split-title', { hidden: '' });
+  const title = el('div', 'device-title split-title nav-text');
   const tools = el('span', 'param-tools split-param-tools', { hidden: '' }, ...AREA_TOOLS.map((tl) => {
     const b = el('button', 'tool-btn', { type: 'button', 'data-tool': tl.key, title: t(tl.title) }, el('span', `mdi mdi-${tl.icon}`), el('span', 'tool-btn-text', { text: t(tl.text) }));
     b.addEventListener('click', () => { if (!destroyed) props.onTool(tl.key); });
@@ -157,7 +157,6 @@ export function createSplitView(host, { tab: start, renderTab, badge = () => '',
     syncBadges();
     if (!keepScroll) { body.scrollTop = 0; body.scrollLeft = 0; }
     sidebar.hidden = !TREE_TABS.has(tab);
-    head.hidden = tab === 'channels';
     syncSearch();
     if (tab !== 'memory') memTools.hidden = true;
     props.renderTab(tab, body, keepScroll, memTools);
@@ -259,15 +258,14 @@ export function createSplitPane(ctx) {
         else {
           ctx.renderChannelsContent(body, {
             state: vs, search: '', rerender,
-            onOpenPage: (id) => { vs.selected.params = id; view?.select('params'); withOwner(owner, () => ctx.render(true)); },
+            onOpenPage: (id) => { vs.selected.params = id; view?.select('params'); withOwner(owner, () => { ctx.render(true); tabScroll.cancel(); ctx.centerParamPage?.('split'); }); },
           });
         }
         if (!jump) scrollers().forEach((e, i) => { if (e && kept[i]) [e.scrollTop, e.scrollLeft] = kept[i]; });
         tabScroll.shown(owner, key, tabScrollKey(owner, vs), { restore: (!keepScroll || fresh) && !jump });
         fresh = false;
         if (key === 'coms' && vs.revealCo) { const id = vs.revealCo; vs.revealCo = null; tabScroll.cancel(); centerRow([...body.querySelectorAll('tr[data-ref]')].find((r) => r.dataset.ref === id)); }
-        const path = ctx.titleOf?.(vs) ?? '';
-        if (view && view.title.textContent !== path) view.title.textContent = path;
+        if (view) ctx.showNavTitle?.(view.title, vs);
         return ctx.noteAreaContext?.('split') ?? false;
       });
       if (cleared && owner === ctx.S) ctx.renderProps?.();
@@ -303,6 +301,7 @@ export function createSplitPane(ctx) {
         });
         const { signal } = ac;
         host.addEventListener('pointerdown', () => { if (ctx.S === st) ctx.setActiveArea('split'); }, { signal });
+        view.title.addEventListener('click', () => { if (!globalThis.getSelection?.()?.toString()) withOwner(st, () => { tabScroll.cancel(); ctx.centerNavTitle?.('split'); }); }, { signal });
         view.body.addEventListener('click', (e) => { if (ctx.S === st) ctx.contentFocus(e, 'split'); });
         view.body.addEventListener('focusin', (e) => { if (ctx.S === st) ctx.contentFocus(e, 'split'); });
         view.body.addEventListener('focusout', (e) => { if (ctx.S === st) ctx.paramLeave(e, 'split'); });

@@ -2,7 +2,7 @@
 <html lang="de" class="sg-page">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-eval'; worker-src 'self' data:; connect-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-eval'; worker-src 'self' data:; connect-src 'self'; style-src 'self' 'sha256-37sxwO7ZNlaGPVBtb7GTuvErV4/TX7s72MEF93O94qY='; img-src 'self' blob: data:; font-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <meta http-equiv="Pragma" content="no-cache">
@@ -16,16 +16,17 @@
 <body>
   <template id="sg-logo-mono"><img src="../shared/assets/logo-mono.svg" alt="" aria-hidden="true"></template>
   <template id="sg-logo-img"><img class="shell-logo-img" src="../editor/web/icons/tool-logo.svg" alt="" aria-hidden="true"></template>
-  <nav id="sg-nav" class="sg-nav" aria-label="Abschnitte">
-    <div class="sg-nav-title"><span class="mdi mdi-view-quilt-outline" aria-hidden="true"></span> Musterseite</div>
-  </nav>
-  <main id="sg-main" class="sg-main">
-    <header class="sg-title">
-      <h1>OpenKNX Editor und Viewer – Designsystem</h1>
-      <p>Lebende Musterseite: jede Komponente aus <code>src/shared/design/components</code> mit den echten Modulen aus <code>src/shared/ui</code> in ihren Zuständen,
-        dazu die Tokens aus <code>src/shared/design/tokens.css</code>. Anlehnung an die ETS6, Beschreibung in <code>src/shared/design/DESIGN.md</code> (Index) und <code>src/shared/design/komponenten/</code>.</p>
+  <div id="sg-top" class="sg-top">
+    <header id="sg-title" class="shell-title">
+      <div class="shell-logo shell-logo--img"><span id="sg-logo-box" class="shell-logo-box"></span><span class="shell-logo-text"><strong><span class="shell-logo-line1">OpenKNX</span> <span class="shell-logo-line2">Designsystem</span></strong></span></div>
+      <nav id="sg-tabs" class="shell-tabs" role="tablist" aria-label="Gruppen der Musterseite"></nav>
     </header>
-  </main>
+    <div id="sg-bereiche" class="cat-top" hidden>
+      <div id="sg-knoepfe" class="cat-toolbar" role="toolbar" aria-label="Bereiche der Gruppe"></div>
+    </div>
+  </div>
+  <aside id="sg-nav" class="cat-tree-pane view-nav sg-nav" aria-label="Abschnitte" hidden></aside>
+  <main id="sg-main" class="sg-main"></main>
   <script type="module" src="main.js"></script>
 </body>
 </html>

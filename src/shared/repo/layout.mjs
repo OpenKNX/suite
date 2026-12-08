@@ -136,7 +136,7 @@ export const LAYOUT = {
   i18n: {
     sourceDirs: ['src/editor', 'src/viewer', 'src/shared/core', 'src/shared/ui', 'src/shared/server', 'src/shared/device', 'src/shared/platform', 'src/shared/boot', 'src/shared/desktop-kit/menu.mjs'],
     pages: [editor.page, viewer.page],
-    skipPrefixes: ['src/shared/server/suite/config.js', 'src/shared/server/suite/start.js', 'src/shared/server/suite/supervisor.js', 'src/shared/server/suite/gateway.js', 'src/shared/core/i18n/', 'src/editor/desktop/app/', 'src/editor/desktop/resources/', 'src/viewer/desktop/'],
+    skipPrefixes: ['src/shared/server/suite/config.js', 'src/shared/server/suite/start.js', 'src/shared/server/suite/supervisor.js', 'src/shared/server/suite/gateway.js', 'src/shared/core/i18n/', 'src/editor/desktop/app/', 'src/editor/desktop/resources/', 'src/editor/desktop/payload/', 'src/viewer/desktop/'],
     skipFiles: ['src/viewer/worker/adm-zip.js', 'src/viewer/worker/buffer-inject.js', 'src/shared/core/dpt-spec-data.js'],
   },
 
@@ -229,11 +229,13 @@ export const LAYOUT = {
     scrubFile: 'src/shared/server/path-scrub.js',
     staticFile: 'src/shared/server/static-files.js',
     staticCompanions: ['src/shared/server/csp.js'],
+    reloadFile: 'src/shared/server/dev-reload.js',
     durableFile: 'src/shared/server/durable-write.js',
     dataLayoutFile: 'src/shared/repo/data-layout.mjs',
     secureDir: 'src/shared/server/knx-secure/',
     masterDir: 'src/shared/server/knx-master/',
     masterCompanions: ['src/shared/server/read-safe.js', 'src/shared/server/rename-retry.mjs'],
+    splashFiles: ['src/shared/boot/splash.js', 'src/shared/boot/splash.css'],
     assetDirs: ['src/shared/design/', 'src/shared/assets/'],
     noImportFrom: ['src/editor', 'src/viewer', 'src/shared', 'src/styleguide'],
   },

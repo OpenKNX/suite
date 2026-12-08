@@ -6,8 +6,8 @@ import { setRefDrag } from './object-ref-drag.js';
 import { t } from './i18n.js';
 import { isDeleteKey, isRenameKey, isOpenKey, inField, programKey } from './keys.js';
 import { scrollRowIntoView } from './table-keys.js';
-import { centerRow, revealRowCentered } from './reveal-row.js';
-import { foldMenu, foldChanges, isFoldAction } from './fold-menu.js';
+import { centerRow, revealRowCentered, subtreeScroll } from './reveal-row.js';
+import { foldMenu, foldChanges, isFoldAction, FOLD_TOGGLE } from './fold-menu.js';
 import { nextTreeSelection } from '../core/multi-page.js';
 
 export const DRAG_TYPE = 'application/x-openknx-products';
@@ -39,6 +39,11 @@ export function tunnelDragItems(dt) {
   } catch { return []; }
 }
 export const isComDrag = (dt) => !!dt && [...(dt.types ?? [])].includes(COM_DRAG_TYPE);
+export const MULTI_DRAG_TYPE = 'application/x-openknx-multi';
+export const isMultiDrag = (dt) => !!dt && [...(dt.types ?? [])].includes(MULTI_DRAG_TYPE);
+export function multiDragInfo(dt) {
+  try { const v = JSON.parse(dt?.getData(MULTI_DRAG_TYPE) ?? ''); return v && typeof v === 'object' ? v : null; } catch { return null; }
+}
 export const ASSOC_DRAG_TYPE = 'application/x-openknx-assoc';
 export const isAssocDrag = (dt) => !!dt && [...(dt.types ?? [])].includes(ASSOC_DRAG_TYPE);
 export const FUNC_DRAG_TYPE = 'application/x-openknx-function';
@@ -90,7 +95,7 @@ export function createTopologyTree(host, props) {
     }
     if (hits.length) {
       if (ex) { const v = hits[ex.occ] ?? hits[0]; return { nodes: new Set([v.n]), first: v.n, direct: true, explicit: true }; }
-      return { nodes: new Set(hits.map((v) => v.n)), first: (hits.find((v) => !v.mirrored) ?? hits[0]).n, direct: true, explicit: false };
+      return { nodes: new Set(hits.map((v) => v.n)), first: ((p.pickTrade != null && hits.find((v) => v.n.trade === p.pickTrade)) || hits.find((v) => !v.mirrored) || hits[0]).n, direct: true, explicit: false };
     }
     const path = pathOf(p.nodes, key);
     if (path) for (let i = 0; i < path.length - 1; i++) if (!isOpen(path[i], i)) return { nodes: new Set([path[i]]), first: path[i], direct: false, explicit: false };
@@ -120,6 +125,7 @@ export function createTopologyTree(host, props) {
     const list = [];
     for (const f of foldables()) if (keys.delete(f.n.key)) list.push(f.n);
     if (!list.length) return;
+    if (action === FOLD_TOGGLE && list.length === 1) startFold(list[0], foldables().find((f) => f.n === list[0])?.depth ?? 1);
     if (p.onFold) p.onFold(list); else for (const x of list) p.onToggle?.(x);
   }
   function openMenu(n, x, y, target) {
@@ -176,7 +182,7 @@ export function createTopologyTree(host, props) {
       n.count !== undefined ? el('span', 'topology-count', { text: String(n.count) }) : null,
       el('span', 'topology-label', { text: singleLine(n.label) }),
       n.badge ? el('span', `topology-badge mdi mdi-${n.badge}`, { 'aria-hidden': 'true' }) : null);
-    toggle?.addEventListener('click', (e) => { e.stopPropagation(); if (alive) p.onToggle?.(n); });
+    toggle?.addEventListener('click', (e) => { e.stopPropagation(); userToggle(n, depth); });
     r.addEventListener('click', (e) => {
       if (p.onMark && p.multiKey?.(n) && (e.ctrlKey || e.metaKey || e.shiftKey)) {
         const keys = nextMarks(n, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey });
@@ -185,9 +191,9 @@ export function createTopologyTree(host, props) {
           stopPend(); held = null; fired = null; hint = null; paintMark(); if (alive) p.onMark(keys, n); return; }
       }
       if (p.multiKey?.(n)) { selAnchor = n.key; selBase = []; }
-      stopPend(); held = null; fired = null; hint = { key: n.key, occ: occOf(n) }; held = { ...hint, base: p.selected }; if (n.key === p.selected) hint = null; paintMark(); if (alive && p.onSelect?.(n) === false) { held = null; hint = null; paintMark(); } });
+      stopPend(); held = null; fired = null; hint = { key: n.key, occ: occOf(n) }; held = { ...hint, base: p.selected }; if (n.key === p.selected) hint = null; paintMark(); if (alive && p.onSelect?.(n) === false) { held = null; hint = null; paintMark(); if (kids.length && !open && isOpen(n, depth)) { startFold(n, depth, false); flushFold(); } } });
     if (p.multiKey?.(n)) r.addEventListener('mousedown', (e) => { if (e.shiftKey) e.preventDefault(); });
-    r.addEventListener('dblclick', () => { if (toggle && alive && !n.collapsible) p.onToggle?.(n); });
+    r.addEventListener('dblclick', () => { if (toggle && alive && !n.collapsible) userToggle(n, depth); });
     r.addEventListener('contextmenu', (e) => {
       if (!p.menu && !foldItems(n).length) return;
       e.preventDefault();
@@ -304,6 +310,7 @@ export function createTopologyTree(host, props) {
     const active = marks.first ? rowOf.get(marks.first) : null;
     if (active) root.setAttribute('aria-activedescendant', active.id); else root.removeAttribute('aria-activedescendant');
     if (active && marks.explicit && marks.direct && marks.first.key !== p.selected) root.dataset.picked = marks.first.key; else delete root.dataset.picked;
+    if (active && marks.first.trade != null) root.dataset.pickedTrade = marks.first.trade; else delete root.dataset.pickedTrade;
     return active;
   }
 
@@ -346,9 +353,9 @@ export function createTopologyTree(host, props) {
       const open = isOpen(n, depth);
       if (key === 'ArrowRight') {
         if (!kids) return;
-        if (!open) { p.onToggle?.(n); return; }
+        if (!open) { userToggle(n, depth); return; }
         to = i + 1;
-      } else if (kids && open && (depth > 0 || n.collapsible)) { p.onToggle?.(n); return; }
+      } else if (kids && open && (depth > 0 || n.collapsible)) { userToggle(n, depth); return; }
       else if (parent) to = list.findIndex((v) => v.n === parent);
       else return;
     }
@@ -373,7 +380,7 @@ export function createTopologyTree(host, props) {
     if (isOpenKey(e)) {
       e.preventDefault();
       if (!fl?.fired) p.onSelect?.(n, { key: true });
-      if ((!p.nodes.includes(n) || n.collapsible) && n.kids?.length) p.onToggle?.(n);
+      if ((!p.nodes.includes(n) || n.collapsible) && n.kids?.length) userToggle(n, visible().find((v) => v.n === n)?.depth ?? 1);
       return;
     }
     const prog = programKey(e);
@@ -473,6 +480,7 @@ export function createTopologyTree(host, props) {
     }
     syncActive();
     flushScroll();
+    flushFold();
   }
 
   let flat = [];
@@ -485,7 +493,7 @@ export function createTopologyTree(host, props) {
   let watched = null;
   let listening = false;
   const life = new AbortController();
-  const sizeWatch = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { flushScroll(); layout(); }) : null;
+  const sizeWatch = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { flushScroll(); flushFold(); layout(); }) : null;
   const rowH = () => {
     if (!rowHeight) rowHeight = parseFloat(globalThis.getComputedStyle?.(root).getPropertyValue('--size-topology-row-h')) || 24;
     return rowHeight;
@@ -571,6 +579,50 @@ export function createTopologyTree(host, props) {
     scrollOwn = false;
     if (p.centerOnce) { centerRow(row); p.onCentered?.(); } else if (own) scrollRowIntoView(row); else revealRowCentered(row);
     layout();
+    if (fold?.own != null) fold.own = scrollTopNow();
+  }
+
+  let fold = null;
+  let foldWatch = false;
+  const FOLD_WAIT_MS = 2000;
+  const scrollTopNow = () => { const sc = scrollerOf(); return sc ? sc.scrollTop : (globalThis.scrollY ?? 0); };
+  function startFold(n, depth, check = true) {
+    if (!alive || !p.onToggle) return;
+    if (fold?.key === n.key) fold = null;
+    if (!n.kids?.length || (check && isOpen(n, depth))) return;
+    fold = { key: n.key, occ: Math.max(occOf(n), 0), sel: p.selected, t: Date.now(), opened: false, loading: false, own: null };
+    if (!foldWatch) {
+      foldWatch = true;
+      const doc = root.ownerDocument;
+      doc.addEventListener('scroll', (e) => {
+        if (fold?.own != null && (e.target === doc || e.target.contains?.(root)) && Math.abs(scrollTopNow() - fold.own) > 1) fold = null;
+      }, { capture: true, passive: true, signal: life.signal });
+    }
+  }
+  function userToggle(n, depth) {
+    if (!alive) return;
+    startFold(n, depth);
+    p.onToggle?.(n);
+  }
+  function flushFold() {
+    if (!fold || !alive) return;
+    const idx = [];
+    flat.forEach((v, i) => { if (v.n.key === fold.key) idx.push(i); });
+    const i = idx[fold.occ] ?? idx[0];
+    if (i === undefined) { fold = null; return; }
+    const v = flat[i];
+    if (!isOpen(v.n, v.depth)) { if (Date.now() - fold.t > FOLD_WAIT_MS) fold = null; return; }
+    const loading = (v.n.kids ?? []).some((k) => String(k.key).startsWith('coload:'));
+    if (fold.opened && loading) return;
+    if (!root.isConnected || !root.getClientRects().length) return;
+    let last = i;
+    while (last + 1 < flat.length && flat[last + 1].depth > v.depth) last++;
+    const H = rowH();
+    const { rel, h } = geometry();
+    const d = Math.round(subtreeScroll({ top: i * H, bottom: (last + 1) * H, rel, h }) - rel);
+    if (d) { const sc = scrollerOf(); if (sc) sc.scrollTop += d; else globalThis.scrollBy?.(0, d); }
+    layout();
+    if (!fold.opened && loading) { fold.opened = true; fold.loading = true; fold.own = scrollTopNow(); } else fold = null;
   }
   let scrollPending = p.selected != null;
   let scrollOwn = false;
@@ -581,13 +633,24 @@ export function createTopologyTree(host, props) {
   return {
     element: root,
     closeMenu,
+    centerSelected() {
+      const row = alive && marks.first ? rowOf.get(marks.first) : null;
+      if (!row || !root.isConnected || !root.getClientRects().length) return false;
+      centerRow(row);
+      layout();
+      if (fold?.own != null) fold.own = scrollTopNow();
+      return true;
+    },
     update(next = {}) {
       if (!alive) return;
       const was = p.selected;
+      const nonceWas = p.revealNonce;
       p = { ...p, ...next };
       const same = unchanged();
       if (same) p = { ...p, nodes: built.ref };
       const changed = p.selected !== was;
+      if (p.revealNonce != null && p.revealNonce !== nonceWas) { scrollPending = p.selected != null; scrollOwn = false; }
+      if (fold && changed && p.selected !== fold.key && p.selected !== fold.sel) fold = null;
       if (changed) {
         scrollPending = p.selected != null;
         scrollOwn = !!((hint && hint.key === p.selected) || fired === p.selected || (held && held.key === p.selected));
@@ -599,7 +662,7 @@ export function createTopologyTree(host, props) {
       if (changed && p.selected === fired) fired = null;
       else if (changed && pend && p.selected !== pend.key) { stopPend(); fired = null; }
       if (pend && !find(p.nodes, pend.key)) stopPend();
-      if (same) { stopHover(); paintMark(); flushScroll(); } else render();
+      if (same) { stopHover(); paintMark(); flushScroll(); flushFold(); } else render();
     },
     destroy() {
       if (!alive) return;

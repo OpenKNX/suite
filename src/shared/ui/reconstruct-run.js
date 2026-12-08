@@ -101,7 +101,7 @@ export function createRun(plans, { choice }) {
   return run;
 }
 
-export const readReason = (err, errorText) => (READ_ERRORS[err?.code] ? t(READ_ERRORS[err.code], err.params ?? {}) : errorText(err?.code ?? 'connect', err?.detail ?? ''));
+export const readReason = (err, errorText) => (READ_ERRORS[err?.code] ? t(READ_ERRORS[err.code], err.params ?? {}) : errorText(err?.code ?? 'connect', err?.detail ?? '', err?.params ?? null));
 export const failText = (got) => (got.code === 'appMismatch' ? got.reason : t('Speicher nicht lesbar: {grund}', { grund: got.reason }));
 
 export async function readMemory(env, device, item, run, ia, choice = {}) {

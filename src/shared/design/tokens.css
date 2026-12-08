@@ -163,6 +163,8 @@
   --size-tab-h: 27px;
   --size-tab-active-h: 28px;
   --size-device-title-h: var(--size-bar-tool-h);
+  --size-bar-text-pad: 4px;
+  --size-bar-text-gap: 8px;
   --size-search-w: 192px;
   --size-search-w-help: calc(var(--size-search-w) + var(--size-field-btn-w));
   --size-search-compact-w: 33px;
@@ -178,7 +180,7 @@
   --size-devices-way-gap: 6px;
   --size-bar-search-gap: var(--size-bar-inset);
   --color-tab-device: var(--color-surface-panel);
-  --color-tab-project: var(--color-surface-raised);
+  --color-tab-project: var(--color-surface-panel);
   --size-bar-tool-h: 33px;
 
   --size-import-list-h: 320px;
@@ -261,7 +263,6 @@
   --space-col-scrollbar-reserve: 6px;
   --space-col-icon-pad: 3px;
   --space-col-icon-pad-r: 4px;
-  --space-col-lead-pad: 3px;
   --size-col-lead-w: 23px;
   --size-col-menu-w: 216px;
   --size-col-menu-item-h: 21px;
@@ -528,10 +529,7 @@
   --color-gradient-hue: linear-gradient(to right, #ff0000 0%, #ffff00 16.667%, #00ff00 33.333%, #00ffff 50%, #0000ff 66.667%, #ff00ff 83.333%, #ff0000 100%);
 
   --color-dialog-close-hover: #c75050;
-  --color-add-sub: #999999;
   --color-add-group-border: #d5dfe5;
-  --color-add-btn-disabled-border: #f7f7f7;
-  --color-add-btn-disabled-text: #dedede;
   --color-button-focus-border: #114579;
   --color-button-focus-bg: #e5e5e5;
   --color-dialog-btn-hover-border: #b2b2b2;

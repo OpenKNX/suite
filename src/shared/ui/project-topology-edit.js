@@ -1,4 +1,5 @@
 import { deviceLabel, deviceAddressText, compareDevicesByAddress } from '../core/device-label.js';
+import { treeDeviceLabel } from '../platform/description-in-name.js';
 import { ApiError } from '../platform/api-client.js';
 import { ask, messageBlocks, YES_NO_SAFE } from './dialog.js';
 import { askForm } from './form-dialog.js';
@@ -8,7 +9,7 @@ import { lineOf, segmentsOf, lineDefaultName, ownLineName, findLine, findArea, f
 import { allowedChildMedia, defaultChildMedium, parentOfLine } from '../core/topology-media.js';
 import { t, tn } from './i18n.js';
 import { N_ } from '../core/i18n.js';
-import { OK, lineKind, rootOf, topoLabel } from './project-kit.js';
+import { OK, lineKind, rootOf, topoLabel, addressTakenText } from './project-kit.js';
 import { isMulticastAddress } from '../core/backbone-security.js';
 import { projectOp, beginOp, stepLabel as L, stepSel, created } from './project-step.js';
 
@@ -51,7 +52,7 @@ const UNDO_PLACE = new Set(['address', 'line', 'space', 'ipConfig']);
 export function createProjectTopologyEdit(sh) {
   const pwCache = { key: '', values: null };
   const pwKey = (d, dv) => `${d.id}/${dv?.id}/${dv?.modified ?? ''}`;
-  const { ctx, api, fieldRefusal, RO, setStatus, tabKey } = sh;
+  const { ctx, api, fieldRefusal, setStatus, tabKey } = sh;
   const { B } = sh;
   const { refresh } = sh;
   const { nav, retarget, savePanes, setLower } = sh;
@@ -59,6 +60,7 @@ export function createProjectTopologyEdit(sh) {
   const { syncLayout } = sh;
   const { undoLabel, undoWrap } = sh;
   const whenRouted = (...a) => sh.whenRouted(...a);
+  const showDevice = (...a) => sh.showDevice(...a);
   const askCertificates = (...a) => sh.askCertificates(...a);
 
   async function duplicateDevice(x, devId) {
@@ -77,8 +79,8 @@ export function createProjectTopologyEdit(sh) {
       copy = await projectOp(api, { label: L(UNDO_DUPLICATED, { name: deviceLabel(dv) }), jump: created('dev', { view: 'topology', parent: { kind: 'dev', dev: devId } }) }, () => api.projects.devices.duplicate(d.id, devId));
       try { await refresh(d); } catch { }
       for (const p of [d, d.lower]) { p?.expanded?.add('none'); if (dv.space) p?.expanded?.add(`space:${dv.space}`); }
-      setStatus(t('Gerät „{name}“ dupliziert – die Kopie hat keine physikalische Adresse und keine Gruppenadressen.', { name: deviceLabel(dv) })
-        + (RO ? ` ${t('Nur im Speicher – nicht gespeichert.')}` : ''));
+      setStatus(t('Gerät „{name}“ dupliziert – die Kopie hat keine physikalische Adresse und keine Gruppenadressen.', { name: deviceLabel(dv) }));
+      if (copy?.id) showDevice(x, copy.id);
     } catch (e) { setStatus(e.message, e); await mediumRefusal(e); }
     savePanes(d);
     renderWindow(d);
@@ -109,9 +111,10 @@ export function createProjectTopologyEdit(sh) {
     const park = key === 'address' && /^\d+\.\d+\.$/.test(value ?? '') ? value.slice(0, -1) : null;
     const body = { ...(park ? { line: park, address: null } : key === 'line' ? { line: value } : key === 'address' ? { address: value || null } : { [key]: value }), ...extra };
     let saved = false;
+    let oldLine = null;
     const save = async () => {
       try {
-        const { backboneKeyed, ...dv } = await api.projects.devices.update(d.id, devId, body);
+        const { backboneKeyed, notice, ...dv } = await api.projects.devices.update(d.id, devId, body);
         saved = true;
         if (backboneKeyed !== undefined) d.project.backboneKeyed = backboneKeyed;
         const oldKey = pwKey(d, d.project.devices.find((x) => x.id === devId));
@@ -124,21 +127,24 @@ export function createProjectTopologyEdit(sh) {
           }
         }
         const tb = ctx.tabs.find((x) => x.key === tabKey(d.id, devId));
-        if (tb) { tb.state.label = deviceLabel(dv); tb.state.device = dv; }
+        if (tb) { tb.state.label = deviceLabel(dv); tb.state.tabLabel = treeDeviceLabel(dv); tb.state.device = dv; }
         if (ctx.view === 'device' && ctx.S === tb?.state) document.title = `${ctx.config.name} – ${deviceLabel(dv)}`;
-        setStatus(t('Gespeichert.'));
+        setStatus(notice ? addressTakenText([notice]) : t('Gespeichert.'));
       } catch (e) { setStatus(e.message, e); }
     };
     if (key === 'ipSecurity') await undoWrap(d, devId, { label: undoLabel(UNDO_PASSWORDS), parts: ['passwords'], jump: { kind: 'device', tab: 'ip' } }, save);
     else if (UNDO_FIELDS.has(key)) await undoWrap(d, devId, { label: undoLabel(UNDO_FIELD_LABELS[key]), parts: extra.secureCommissioning !== undefined ? ['fields', 'passwords'] : ['fields'], jump: { kind: 'device', focus: { kind: 'prop', key } } }, save);
     else if (UNDO_PLACE.has(key)) {
       const old = d.project.devices.find((x) => x.id === devId);
+      oldLine = old ? deviceLine(old) : null;
       const label = () => (saved ? placeLabel(d, old, d.project.devices.find((x) => x.id === devId), key) : plannedPlaceLabel(d, old, key, body));
       await undoWrap(d, devId, { label, parts: key === 'ipConfig' ? ['place'] : ['place', 'tunnels'], jump: { kind: 'device', tab: key === 'ipConfig' ? 'ip' : 'settings', focus: { kind: 'prop', key: key === 'ipConfig' ? 'assign' : key === 'space' ? 'space' : 'address' } } }, save);
     } else {
       const dv = d.project.devices.find((x) => x.id === devId);
       await projectOp(api, { label: L(key === 'secureCommissioning' ? UNDO_SECURE_COMMISSIONING : UNDO_DEVICE_SETTINGS), object: { kind: 'device', id: devId, text: dv ? deviceLabel(dv) : '' }, jump: { view: 'device', dev: devId, kind: 'device', focus: { kind: 'prop', key } } }, save);
     }
+    const now = (key === 'address' || key === 'line') ? d.project.devices.find((x) => x.id === devId) : null;
+    if (saved && now && deviceLine(now) !== oldLine) showDevice(d.lowerOpen && d.focus === 'lower' ? d.lower : d, devId);
     renderWindow(d);
     ctx.renderProps();
   }
@@ -431,9 +437,11 @@ export function createProjectTopologyEdit(sh) {
       .filter((dv) => dv && !(line ? (parkIfFull ? deviceLine(dv) : lineOf(dv.address)) === line && inSeg(dv) : !dv.address));
     if (!devs.length) return 0;
     let moved = 0;
+    let firstMoved = null;
     let parked = 0;
     let failure = null;
     let last = null;
+    const notices = [];
     const joint = devs.length > 1 ? beginOp(api, {
       label: line ? L(UNDO_MOVED_MANY, { n: devs.length, line: topoLabel(d.project.topology, line) }) : L(UNDO_PARKED_MANY, { n: devs.length }),
       object: { kind: 'device', id: devs[0].id, text: deviceLabel(devs[0]) },
@@ -451,17 +459,22 @@ export function createProjectTopologyEdit(sh) {
             if (!(parkIfFull && line && e instanceof ApiError && e.status === 409 && e.data?.code === 'lineFull')) throw e;
             last = await api.projects.devices.update(d.id, dv.id, { line, address: null });
           }
+          if (last.notice) { notices.push(last.notice); const { notice, ...rest } = last; last = rest; }
           if (line && !last.address) parked++;
         });
         moved++;
+        firstMoved ??= dv.id;
       }
     } catch (e) { failure = e; } finally {
       try { await refresh(d); syncDeviceTabs(d); } catch (e) { failure = failure ?? e; }
     }
     if (moved) { if (line) d.expanded.add(`line:${line}`); else d.expanded.add('none'); }
     if (moved && line && parkIfFull) for (const q of [d, d.lower]) for (const k of ['line:0.0', `line:${line.split('.')[0]}.0`, `line:${line}`]) q?.expanded?.add(k);
+    if (firstMoved) showDevice(d, firstMoved);
     if (failure) {
       setStatus(moved ? t('{n} von {total} Geräten verschoben, dann abgebrochen: {error}', { n: moved, total: devs.length, error: failure.message }) : failure.message, failure);
+    } else if (notices.length && notices.length === parked) {
+      setStatus(addressTakenText(notices));
     } else if (parked) {
       const ln = topoLabel(d.project.topology, line);
       setStatus(devs.length === 1 ? t('Gerät „{name}“ nach „{line}“ verschoben – die Linie ist voll, das Gerät steht ohne Adresse geparkt.', { name: deviceLabel(last), line: ln })
@@ -485,7 +498,7 @@ export function createProjectTopologyEdit(sh) {
     for (const tb of ctx.tabs) {
       if (tb.prj !== d.id) continue;
       const dv = d.project.devices.find((x) => x.id === tb.dev);
-      if (dv) { tb.state.label = deviceLabel(dv); tb.state.device = dv; }
+      if (dv) { tb.state.label = deviceLabel(dv); tb.state.tabLabel = treeDeviceLabel(dv); tb.state.device = dv; }
     }
   }
 

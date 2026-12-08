@@ -137,26 +137,28 @@ export function createProjectAppChange(sh) {
     const label = cur ? undoLabel(UNDO_APP, { from: `${cur.name} V${etsVersion(cur.version)}`, to: c.label }) : undoLabel(UNDO_APP_TO, { to: c.label });
     let joint;
     const jointOp = () => (joint === undefined ? (joint = beginOp(api, { label, object: { kind: 'device', id: dv.id, text: deviceLabel(dv) }, jump: { view: 'device', dev: dv.id, kind: 'params' } })) : joint);
-    let confirmed = null;
+    let result = null;
+    let hint = '';
+    const sigOf = (r) => JSON.stringify({ compat: r.compat, ways: r.ways, variants: r.variants });
     let adopted = c.source !== 'global' || RO;
     for (;;) {
-      ac = new AbortController();
-      dialog.step(1);
-      if (staleNote) dialog.progress({ pct: 0, title: staleNote, sub: '' });
-      let result;
-      try {
-        result = await api.projects.devices.checkApplication(d.id, dv.id, body, { onProgress: (p) => dialog.progress(progressView(p)), signal: ac.signal });
-      } catch (err) {
-        if (isCancelled(err)) { await leave(); return; }
-        setStatus(failedText(err), 'note');
-        dialog.error(failedText(err));
-        await closed;
-        await leave();
-        return;
+      if (!result) {
+        ac = new AbortController();
+        dialog.step(1);
+        if (staleNote) dialog.progress({ pct: 0, title: staleNote, sub: '' });
+        try {
+          result = await api.projects.devices.checkApplication(d.id, dv.id, body, { onProgress: (p) => dialog.progress(progressView(p)), signal: ac.signal });
+        } catch (err) {
+          if (isCancelled(err)) { await leave(); return; }
+          setStatus(failedText(err), 'note');
+          dialog.error(failedText(err));
+          await closed;
+          await leave();
+          return;
+        }
       }
-      const sig = JSON.stringify({ compat: result.compat, ways: result.ways, variants: result.variants });
-      const variant = confirmed && confirmed.sig === sig ? confirmed.variant : await dialog.showResult(result);
-      confirmed = null;
+      const variant = await dialog.showResult(result, { note: hint });
+      hint = '';
       if (!variant) { await leave(); return; }
       if (ctx.onlineRunning?.(d.id, dv.id)) { setStatus(t('Eine Online-Funktion läuft gerade'), 'hint'); await leave(); return; }
       if (sh.refuseBusy(d, dv.id)) { await leave(); return; }
@@ -166,19 +168,22 @@ export function createProjectAppChange(sh) {
       let failedChange = false;
       let stale = false;
       let stepOf = null;
-      let recheck = false;
+      let differs = false;
       try {
         if (!adopted) {
+          dialog.progress({ pct: 0, title: t('Applikation wird in den Projektkatalog übernommen …'), sub: '' });
           const entry = await ensureEntry(d, { pid: c.pid, label: c.label }, { forDevice: false, op: jointOp() });
           adopted = true;
           if (entry && (entry.id !== result.to?.pid || entry.derivedFrom)) {
             const appId = (entry.apps?.find((a) => a.id === c.appId) ?? entry.apps?.find((a) => a.number === c.number && Number(a.version) === c.version))?.id ?? c.appId;
             body = { pid: entry.id, appId, ...settingCharset() };
-            recheck = true;
-            confirmed = { sig, variant };
+            dialog.progress({ pct: 0, title: t('Prüfung mit dem Projekteintrag …'), sub: '' });
+            const again = await api.projects.devices.checkApplication(d.id, dv.id, body, { onProgress: (p) => dialog.progress(progressView(p)) });
+            differs = sigOf(again) !== sigOf(result);
+            result = again;
           }
         }
-        if (!recheck) {
+        if (!differs) {
           if (!tabsDropped) { await dropDeviceTabs(d.id, dv.id, { forget: false }); tabsDropped = true; }
           r = await undoWrap(d, dv.id, { label, parts: ['app', 'links', 'coms'], viewer: true, jump: { kind: 'params' }, ...(jointOp() && { joinOp: jointOp() }) }, (h) => {
             stepOf = h;
@@ -201,12 +206,12 @@ export function createProjectAppChange(sh) {
         failedChange = true;
         if (!stale) setStatus(msg, 'note');
       }
-      if (recheck) {
-        staleNote = t('Der Stand hat sich geändert – die Prüfung wird neu gestartet.');
-        dialog.stale(staleNote);
+      if (differs) {
+        hint = t('Nach der Übernahme in den Projektkatalog hat sich das Ergebnis geändert – bitte erneut wählen.');
         continue;
       }
       if (stale && stales++ < MAX_STALE) {
+        result = null;
         staleNote = t('Der Stand hat sich geändert – die Prüfung wird neu gestartet.');
         dialog.stale(staleNote);
         continue;

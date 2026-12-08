@@ -5,7 +5,7 @@ import { createDialogFrame } from './dialog-frame.js';
 const textOf = (c) => (c && typeof c === 'object' ? c.text ?? '' : c ?? '');
 
 export function createSnapshotDialog(host, props = {}) {
-  let p = { title: '', icon: 'history', columns: [], rows: [], actions: [], note: '', empty: '', ...props };
+  let p = { title: '', icon: 'history', columns: [], rows: [], actions: [], note: '', foot: '', empty: '', ...props };
   let selected = null;
   let busy = false;
   let closed = false;
@@ -16,10 +16,11 @@ export function createSnapshotDialog(host, props = {}) {
   const dlg = frame.dialog;
   const list = el('div', 'snapshot-list', { role: 'listbox', tabindex: '0', 'aria-label': t('Sicherungen') });
   const emptyEl = el('div', 'snapshot-empty');
+  const footEl = el('div', 'snapshot-foot');
   const noteEl = el('div', 'snapshot-note');
   const actionsEl = frame.bar;
   actionsEl.classList.add('snapshot-actions');
-  frame.body.append(list, emptyEl, noteEl);
+  frame.body.append(list, emptyEl, footEl, noteEl);
   const close = el('button', 'msg-btn is-primary', { type: 'button', text: t('Schließen') });
   frame.setButtons([close]);
 
@@ -99,6 +100,8 @@ export function createSnapshotDialog(host, props = {}) {
     frame.setTitle(p.title);
     noteEl.textContent = p.note;
     noteEl.hidden = !p.note;
+    footEl.textContent = p.foot;
+    footEl.hidden = !p.foot;
   }
 
   list.addEventListener('keydown', (e) => {
@@ -123,7 +126,7 @@ export function createSnapshotDialog(host, props = {}) {
     update(next = {}) {
       if (closed) return;
       p = { ...p, ...next };
-      if ('title' in next || 'note' in next) drawText();
+      if ('title' in next || 'note' in next || 'foot' in next) drawText();
       if ('actions' in next) drawActions();
       if ('rows' in next || 'columns' in next || 'empty' in next) drawRows();
     },

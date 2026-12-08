@@ -5,18 +5,21 @@ import { uploadOta as defaultUploadOta, OTA_DEFAULT_PORT } from '../flash/esp-ot
 import { uf2ToBin, gzipBinAsync } from '../flash/uf2-bin.mjs';
 import { flashEspLocal as defaultFlashEspLocal, readEspInfoLocal as defaultReadEspInfoLocal, canFlashLocally } from '../flash/esp-flash-node.mjs';
 import { inspectFirmware } from '../flash/inspect.mjs';
+import { otaAppSlice } from '../flash/esp-image.mjs';
 import { parseUf2, checkUf2ForDevice, formatFirmwareNumber } from '../flash/uf2.mjs';
 import { sanitizeChipInfo } from '../core/chip-info.mjs';
+import { waitRestart, targetOfKnx, RESTART_TIMEOUT_MS, RESTART_POLL_MS } from './restart-wait.mjs';
+import { sha256Of } from './flash-log.mjs';
 import { variantMatches, normalizeVariant } from '../catalog/model/variant.mjs';
 
 export const MAX_FIRMWARE = 16 * 1024 * 1024;
 const RP_CHIPS = new Set(['rp2040', 'rp2350']);
-const OTA_CHIPS = new Set(['esp', ...RP_CHIPS]);
-const RP_DONE_PHASES = new Set(['eject', 'done']);
+const OTA_CHIPS = new Set(['esp', 'rp', ...RP_CHIPS]);
+const RP_DONE_PHASES = new Set(['eject', 'restart-wait', 'done']);
 const driveIdentityOf = (d) => `${d.id}|${d.since ?? ''}|${d.bootloader?.boardId ?? ''}`;
 const identityOf = (d) => `${d.vendorId}:${d.productId}:${d.usbSerial ?? ''}`;
 
-const chipsFit = (file, target) => file === null || (file === 'esp' ? target === 'esp' : target !== 'esp' && (file === 'rp' || target === 'rp' || file === target));
+const chipsFit = (file, target) => file === null || target === null || (file === 'esp' ? target === 'esp' : target !== 'esp' && (file === 'rp' || target === 'rp' || file === target));
 
 export function crossSite(req) {
   if (req.headers['sec-fetch-site'] === 'cross-site') return true;
@@ -28,10 +31,11 @@ export function crossSite(req) {
 
 const cleanName = (v) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, '').split(/[\\/]/).pop().slice(0, 120);
 
-export function createFlash({ closeConsole = async () => {}, catalogFile = null, deviceIdOfPort = () => null, deviceIdOfSerial = () => null, discovery, drives = null, serialList = null, send = () => {}, network = false, access = null, helpers, firmwareOfPort = () => null, chipOfSerial = () => null, onDone = () => {}, onChipInfo = () => null, hasConsole = () => false, askBusy = () => false, deps = {} } = {}) {
+export function createFlash({ closeConsole = async () => {}, catalogFile = null, deviceIdOfPort = () => null, deviceIdOfSerial = () => null, discovery, drives = null, serialList = null, send = () => {}, network = false, access = null, helpers, firmwareOfPort = () => null, chipOfSerial = () => null, onDone = () => {}, onChipInfo = () => null, flashLog = null, usbProbe = null, usbDone = null, versionOfPort = () => null, hasConsole = () => false, askBusy = () => false, deps = {} } = {}) {
   const {
     flashRp = defaultFlashRp, uploadOta = defaultUploadOta, inspect = inspectFirmware, maxBytes = MAX_FIRMWARE,
     flashEspLocal = defaultFlashEspLocal, readEspInfoLocal = defaultReadEspInfoLocal, espLocalAvailable: espLocalPlatform = () => canFlashLocally(),
+    restartTimeoutMs = RESTART_TIMEOUT_MS, restartPollMs = RESTART_POLL_MS, restartSettleMs = 3000, restartAskMs = 5000, restartSilentMs = 30000, now = () => Date.now(), timers = { setTimeout, clearTimeout },
   } = deps;
   const espLocalAvailable = () => espLocalPlatform();
   const { json, readJson } = helpers;
@@ -42,6 +46,7 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
   const emit = (job, patch) => {
     job.event = { ...job.event, ...patch };
     send('flash', job.event);
+    if (job.entry && patch.phase && patch.phase !== 'queued' && patch.phase !== 'done') job.entry.step(patch.phase, { done: patch.done, total: patch.total });
   };
 
   function readFile(req) {
@@ -79,7 +84,7 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
   function checkVariant(info, deviceId, confirm) {
     if (!info || info.variants.length < 2 || normalizeVariant(deviceId).length < 3 || confirmed(confirm, 'variant')) return;
     if (variantMatches(info.chosen, deviceId, info.variants)) return;
-    throw new ManagedError(409, 'variantMismatch', N_('Die Datei gehört zur Variante „{variant}“, das Gerät meldet „{device}“'), { variant: info.variant, device: deviceId });
+    throw new ManagedError(409, 'variantMismatch', N_('Gewählt ist die Firmware für „{variant}“, das Gerät meldet sich als „{device}“.'), { variant: info.variant, device: deviceId });
   }
 
   function checkMismatch(file, deviceFirmware, confirm) {
@@ -101,18 +106,120 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
   }
   const release = (job) => { if (jobs.get(job.target) === job) jobs.delete(job.target); };
 
-  function start(job, work) {
+  const beginLog = (job) => {
+    if (!flashLog || !job.meta) return;
+    try { job.entry = flashLog.begin({ way: job.mode === 'ota' ? 'network' : 'usb', mode: job.mode, ...job.meta }); job.event = { ...job.event, logId: job.entry.id }; } catch { job.entry = null; }
+  };
+  const verifyOf = (job, v) => { job.entry?.note('verify', v); return v; };
+  async function runVerify(job, verify) {
+    const skipped = { state: 'skipped', version: null, firmware: null };
+    if (!verify || verify === 'skip') return verifyOf(job, skipped);
+    job.waitAc = new AbortController();
+    emit(job, { phase: 'restart-wait', done: null, total: null });
+    try {
+      const signal = job.ac ? AbortSignal.any([job.waitAc.signal, job.ac.signal]) : job.waitAc.signal;
+      return verifyOf(job, await verify({ signal, job }));
+    } catch { return verifyOf(job, skipped); } finally { job.waitAc = null; }
+  }
+  function endLog(job, r, v) {
+    if (!job.entry) return;
+    const warn = v && (v.state === 'other' || v.state === 'timeout');
+    if (Array.isArray(r?.trace)) for (const t of r.trace) job.entry.note('trace', { line: typeof t === 'string' ? t : JSON.stringify(t) });
+    if (r?.ok) job.entry.end({ result: warn ? 'warning' : 'ok', bytes: r.bytes ?? null, verify: v?.state ?? null, version: v?.version ?? null, firmware: v?.firmware ?? null });
+    else job.entry.end({ result: r.error === 'aborted' ? 'cancelled' : 'error', code: r.error, error: { message: r.message ?? r.error }, bytes: r.bytes ?? null });
+  }
+
+  function start(job, work, { verify = null } = {}) {
+    beginLog(job);
     emit(job, { phase: 'queued' });
-    Promise.resolve().then(work).then((r) => {
+    Promise.resolve().then(work).then(async (r) => {
+      const noReboot = r.ok && r.rebooted === false;
+      const v = noReboot && job.meta ? verifyOf(job, { state: 'timeout', version: null, firmware: null }) : r.ok && job.meta ? await runVerify(job, verify) : null;
       job.running = false;
-      emit(job, { running: false, phase: 'done', ok: r.ok, error: r.ok ? null : r.error, message: r.message ?? null, hint: r.hint ?? null, bytes: r.bytes ?? null });
+      emit(job, { running: false, phase: 'done', ok: r.ok, error: r.ok ? null : r.error, message: r.message ?? null, hint: r.hint ?? null, bytes: r.bytes ?? null, ...(noReboot && { needsRestart: true }), ...(v && { verify: v }) });
+      endLog(job, r, v);
     }, (e) => {
       job.running = false;
       emit(job, { running: false, phase: 'done', ok: false, error: e?.code ?? 'internal', message: e?.detail ?? e?.message ?? String(e), hint: null, bytes: null, ...(e?.trace ? { trace: e.trace, lastStep: e.lastStep ?? null } : {}) });
-    }).finally(() => { paths.delete(job.port); job.port = null; onDone(job.event); });
+      endLog(job, { ok: false, error: e?.code ?? 'internal', message: e?.detail ?? e?.message ?? String(e), trace: e?.trace }, null);
+    }).finally(() => {
+      const port = job.port;
+      paths.delete(port);
+      job.port = null;
+      if (job.meta && (job.mode === 'rp' || job.mode === 'esp')) { try { usbDone?.({ path: job.usbPath ?? port ?? null, read: job.usbRead === true }); } catch { } }
+      onDone(job.event);
+    });
   }
 
-  const knownMounts = () => [...new Set([...(drives?.list() ?? []).map((d) => d.mount), ...(drives?.status()?.seen ?? []).map((s) => s.mount)].filter(Boolean))];
+  const fileMeta = (q, file) => ({ file: nameOf(q) || null, size: file.length, sha256: sha256Of(file), source: q.get('source') === 'catalog' ? (q.get('import') ? 'import' : 'catalog') : 'local', release: cleanName(q.get('release')) || null, version: q.get('targetVersion') || null, firmware: q.get('targetFirmware') || null });
+  const targetOf = (q, knx) => { const k = targetOfKnx(knx); return { version: q.get('targetVersion') || k.version || null, firmware: q.get('targetFirmware') || k.firmware || null }; };
+  const usbRestartProbe = (job, matchOf) => {
+    const t0 = now();
+    let lastAsk = null;
+    let firstAsk = null;
+    let pending = false;
+    return async () => {
+      const match = matchOf();
+      const due = now() - t0 >= restartSettleMs && (lastAsk === null || now() - lastAsk >= restartAskMs);
+      const r = await usbProbe?.(match, { query: due });
+      if (r?.present) { job.usbPath = r.port ?? job.usbPath; if (r.read) job.usbRead = true; }
+      if (!r) return null;
+      if (!r.present) return { present: false };
+      if (now() - t0 < restartSettleMs) return null;
+      if (r.asked) lastAsk = now();
+      if (r.asked || r.busy) {
+        if (r.version || r.firmware) return { present: true, version: r.version ?? null, firmware: r.firmware ?? null, fresh: true };
+        firstAsk ??= now();
+        if (now() - firstAsk >= restartSilentMs) return { present: true, version: null, firmware: null, fresh: true };
+        pending = true;
+        return { present: true, pending: true };
+      }
+      if (!due) return pending ? { present: true, pending: true } : null;
+      return { present: true, version: null, firmware: null, fresh: true };
+    };
+  };
+
+  const usbVerify = (ident, prev, target) => ({ signal, job }) => {
+    return waitRestart({
+      signal, prev, target, timeoutMs: restartTimeoutMs, pollMs: restartPollMs, now, timers,
+      probe: usbRestartProbe(job, () => (d) => identityOf(d) === ident),
+    });
+  };
+
+  const driveVerify = (before, target) => ({ signal, job }) => {
+    const own = new AbortController();
+    const any = AbortSignal.any([signal, own.signal]);
+    let ident = null;
+    const inner = usbRestartProbe(job, () => (d) => identityOf(d) === ident);
+    return waitRestart({
+      signal: any, prev: {}, target, timeoutMs: restartTimeoutMs, pollMs: restartPollMs, now, timers,
+      probe: async () => {
+        if (!ident) {
+          const fresh = (serialList?.list() ?? []).filter((p) => p.chip === 'rp2040' && p.kind !== 'bootloader' && p.path && !before.has(p.id));
+          if (fresh.length === 0) return null;
+          if (fresh.length > 1) { own.abort(); return null; }
+          ident = identityOf(fresh[0]);
+        }
+        return inner();
+      },
+    });
+  };
+
+  const otaVerify = (device, target) => ({ signal }) => {
+    const t0 = now();
+    const same = device.serial ? (d) => d.serial === device.serial : (d) => d.id === device.id;
+    return waitRestart({
+      signal, prev: { version: device.version ?? null, firmware: device.firmware ?? null }, target, timeoutMs: restartTimeoutMs, pollMs: restartPollMs, now, timers,
+      probe: async () => {
+        try { discovery.query?.(); } catch { }
+        const d = discovery.list().find(same);
+        if (!d || !(d.lastSeen > t0 + restartSettleMs)) return null;
+        return { present: true, version: d.version ?? null, firmware: d.firmware ?? null, fresh: true };
+      },
+    });
+  };
+
+  const knownMounts = () => [...new Map([...(drives?.status()?.seen ?? []).map((s) => [s.mount, s.result]), ...(drives?.list() ?? []).map((d) => [d.mount, d.kind])].filter(([m]) => m)).entries()].map(([mount, result]) => ({ mount, result }));
 
   const matchNew = (path, boot) => () => {
     const now = serialList.list();
@@ -170,11 +277,16 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
       checkMismatch(file, firmware, q.get('confirm'));
       checkVariant(variantInfo, path ? deviceIdOfPort(path) : null, q.get('confirm'));
       const seen = rebootSeen(path);
+      const u = parseUf2(file);
+      const runningRp = () => new Set((serialList?.list() ?? []).filter((p) => p.chip === 'rp2040' && p.kind !== 'bootloader').map((p) => p.id));
+
+      job.meta = { ...fileMeta(q, file), device: q.get('deviceName') || null, sn: q.get('deviceSn') || null, target: path ? `port:${path}` : `drive:${drive}`, deviceId: path ? deviceIdOfPort(path) : null, deviceFirmware: firmware };
       start(job, async () => {
         if (path) await closeConsole(path);
+        if (path) await Promise.resolve(drives?.scan?.()).catch(() => {});
         const r = await flashRp({ uf2: file, ...(path ? { port: path, knownMounts: knownMounts(), matchDrive: matchNew(path, boot) } : { driveRoot: drive }), confirmReboot: seen, fileName: nameOf(q) || 'firmware.uf2', onProgress: (p) => emit(job, { phase: p.phase, done: p.done ?? null, total: p.total ?? null }) });
-        return { ok: r.ok, error: r.error, message: r.detail ?? null, bytes: r.bytes };
-      });
+        return { ok: r.ok, error: r.error, message: r.detail ?? null, bytes: r.bytes, ...(r.ok ? {} : { trace: r.steps }) };
+      }, { verify: path ? usbVerify(q.get('ident'), { version: versionOfPort(path), firmware }, targetOf(q, u.ok ? u.knx : null)) : driveVerify(runningRp(), targetOf(q, u.ok ? u.knx : null)) });
     } catch (e) { release(job); if (path) paths.delete(path); throw e; }
     return json(res, 202, { id: job.id, run: job.run });
   }
@@ -186,8 +298,7 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
     const given = q.get('deviceChip');
     if (given && !OTA_CHIPS.has(given)) throw new ManagedError(400, 'badRequest', N_('Ungültiger Chip'));
     const known = chipOfSerial(device.serial);
-    const target = known === 'rp' ? (given === 'rp2040' || given === 'rp2350' ? given : 'rp') : known ?? given ?? null;
-    if (!target) throw new ManagedError(409, 'chipUnknown', N_('Der Chip des Geräts ist unbekannt – bitte ESP32, RP2040 oder RP2350 angeben'));
+    const target = known === 'rp' ? (RP_CHIPS.has(given) ? given : 'rp') : known ?? given ?? null;
     if (q.get('host') && q.get('host') !== device.addresses?.[0]) throw new ManagedError(409, 'deviceChanged', N_('Das Gerät hat inzwischen eine andere Adresse'));
     if (!device.otaPort) throw new ManagedError(409, 'noOta', N_('Das Gerät meldet keinen OTA-Port'));
     const host = device.addresses?.[0];
@@ -201,15 +312,18 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
       const { file, variantInfo } = await getFile(req, q);
       const name = nameOf(q);
       const fi = inspect(file, name);
-      const fileChip = fi.kind === 'esp-app' ? 'esp' : fi.kind === 'uf2' ? fi.chip : fi.kind === 'bin' || fi.kind === 'gzip' ? 'rp' : null;
+      if (fi.kind === 'esp-complete' && !fi.otaApp) throw new ManagedError(409, 'completeForOta', N_('Dieses Factory-Image lässt sich nicht per Netzwerk aufspielen (keine Partition ota_0 ohne factory-Partition) – es geht nur über USB'));
+      const fileChip = fi.kind === 'esp-app' || fi.kind === 'esp-complete' ? 'esp' : fi.kind === 'uf2' ? fi.chip : fi.kind === 'bin' || fi.kind === 'gzip' ? 'rp' : null;
       if (!chipsFit(fileChip, target)) throw new ManagedError(409, 'chipMismatch', N_('Die Datei ({file}) passt nicht zum Chip des Geräts ({device})'), { file: fileChip.toUpperCase(), device: target.toUpperCase() });
-      if (target === 'rp' && fi.kind === 'uf2') throw new ManagedError(409, 'chipUnknown', N_('Der Chip des Geräts ist unbekannt – bitte ESP32, RP2040 oder RP2350 angeben'));
+      if (!target && !fileChip) throw new ManagedError(409, 'unknownFile', N_('Diese Datei ist keine Firmware, die Devices kennt (erwartet: .uf2, .bin oder .bin.gz).'));
       if (fi.kind === 'uf2') checkMismatch(file, device.firmware, q.get('confirm'));
       checkVariant(variantInfo, deviceIdOfSerial(device.serial), q.get('confirm'));
-      const rpChip = target === 'esp' ? '' : RP_CHIPS.has(target) ? target : fi.chip ?? 'rp2040';
+      job.meta = { ...fileMeta(q, file), device: q.get('deviceName') || device.hostname || device.instance || null, sn: q.get('deviceSn') || device.serial || null, target: `${host}:${device.otaPort ?? OTA_DEFAULT_PORT}`, deviceFirmware: device.firmware ?? null, deviceVersion: device.version ?? null, chip: target ?? fileChip };
+      const chip = target && target !== 'rp' ? target : fileChip;
+      const rpChip = chip === 'esp' ? '' : RP_CHIPS.has(chip) ? chip : fi.chip ?? 'rp2040';
       job.ac = new AbortController();
       start(job, async () => {
-        let firmware = file;
+        let firmware = fi.kind === 'esp-complete' ? otaAppSlice(file, fi.otaApp) : file;
         let sendName = name;
         if (rpChip && fi.kind === 'uf2') { const b = uf2ToBin(file); if (b.ok) { firmware = await gzipBinAsync(b.bin); sendName = 'firmware.bin.gz'; } }
         else if (rpChip && fi.kind === 'bin') { firmware = await gzipBinAsync(file); sendName = 'firmware.bin.gz'; }
@@ -219,7 +333,7 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
         });
         if (r.status === 'ok') { try { discovery.query?.(); } catch { } }
         return { ok: r.status === 'ok', error: r.status === 'ok' ? null : r.status, message: r.message, hint: r.hint, bytes: r.sent ?? null };
-      });
+      }, { verify: otaVerify(device, targetOf(q, fi.knx)) });
     } catch (e) { release(job); throw e; }
     return json(res, 202, { id: job.id, run: job.run });
   }
@@ -280,6 +394,7 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
       const kind = fi.kind === 'esp-app' ? 'app' : fi.kind === 'esp-complete' ? 'factory' : null;
       if (!kind) throw new ManagedError(409, 'wrongImage', N_('Das ist kein ESP32-Image (erwartet: firmware.bin oder *.factory.bin)'));
       job.ac = new AbortController();
+      job.meta = { ...fileMeta(q, file), device: q.get('deviceName') || null, sn: q.get('deviceSn') || null, target: `port:${path}`, deviceId: deviceIdOfPort(path), kind };
       start(job, async () => {
         await closeConsole(path);
         const r = await flashEspLocal({
@@ -287,8 +402,8 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
           onProgress: (p) => emit(job, { phase: p.phase, done: p.done ?? null, total: p.total ?? null }),
         });
         takeInfo(r?.info, path);
-        return { ok: true, error: null, message: r?.md5 ?? null, bytes: r?.bytes ?? null };
-      });
+        return { ok: true, error: null, message: r?.md5 ?? null, bytes: r?.bytes ?? null, trace: r?.trace ?? null, rebooted: r?.rebooted };
+      }, { verify: usbVerify(q.get('ident'), { version: versionOfPort(path), firmware: firmwareOfPort(path) }, targetOf(q, null)) });
     } catch (e) { release(job); paths.delete(path); throw e; }
     return json(res, 202, { id: job.id, run: job.run });
   }
@@ -305,6 +420,7 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
         const body = await readJson(req);
         const job = [...jobs.values()].find((j) => j.id === body?.id && j.running);
         if (!job) throw new ManagedError(404, 'unknownJob', N_('Es läuft kein solcher Vorgang'));
+        if (job.waitAc) { job.waitAc.abort(); return json(res, 200, { ok: true }); }
         if (!job.ac) throw new ManagedError(409, 'notCancelable', N_('Dieser Vorgang lässt sich nicht abbrechen'));
         job.ac.abort();
         return json(res, 200, { ok: true });

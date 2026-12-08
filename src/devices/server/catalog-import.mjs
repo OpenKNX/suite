@@ -205,5 +205,10 @@ export function createCatalogImports({ dir = null, json, readJson, fsImpl = fs, 
     return true;
   }
 
-  return { route, resolve, close() {} };
+  function list() {
+    if (!importsDir) return [];
+    try { return readIndex(); } catch { return []; }
+  }
+
+  return { route, resolve, list, close() {} };
 }

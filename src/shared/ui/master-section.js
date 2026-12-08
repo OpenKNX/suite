@@ -45,7 +45,6 @@ export function createMasterSection({ api, sectionHead, errorText = defaultError
   [loadBtn.dataset.fitPrio, uploadBtn.dataset.fitPrio, downloadBtn.dataset.fitPrio, removeBtn.dataset.fitPrio] = ['3', '2', '1', '0'];
   const toolFit = createToolbarFit(toolbar, { room: () => bar.clientWidth });
   const box = el('div', 'settings-master-table');
-  const empty = el('p', 'settings-hint', { text: t('Noch kein Master geladen. Er wird bei Bedarf automatisch geladen oder aus einer eingelesenen knxprod übernommen; „Aus Internet laden“ holt ihn von update.knx.org, „Hochladen“ nimmt eine Datei.') });
   const list = el('div', 'settings-master-list', {}, bar, box);
 
   const can = (r) => ({ load: !!r && !busy(r), download: has(r) && !busy(r), remove: has(r) && !busy(r) });
@@ -53,7 +52,6 @@ export function createMasterSection({ api, sectionHead, errorText = defaultError
   const loadItems = () => [...rows].sort((a, b) => a.schema - b.schema).map((r) => ({ kind: `load-${r.schema}`, action: `load-${r.schema}`, icon: 'database-outline', label: schemaLabel(r.schema), disabled: loading.has(r.schema) }));
   function sync() {
     const c = can(current());
-    empty.hidden = visible().length > 0;
     downloadBtn.disabled = !c.download;
     removeBtn.disabled = !c.remove;
   }
@@ -65,7 +63,7 @@ export function createMasterSection({ api, sectionHead, errorText = defaultError
       el('span', `row-progress-icon mdi mdi-${icon}`, { 'aria-hidden': 'true' }), el('span', 'row-progress-text', { text }));
   };
   const config = () => ({
-    storeKey: 'openknx.cols.master', cls: 'data-table project-devices-table settings-master-cols', fitCells: true, lead: true,
+    simple: true, cls: 'data-table project-devices-table settings-master-cols', fitCells: true, lead: true,
     columns: [
       { key: 'schema', title: t('Schema'), sample: t('{schema} (ETS {version})', { schema: '99', version: t('ab {version}', { version: '6.2' }) }) },
       { key: 'version', title: t('Version'), sample: '1747' },
@@ -73,7 +71,7 @@ export function createMasterSection({ api, sectionHead, errorText = defaultError
       { key: 'size', title: t('Größe'), sample: '1.134 KiB' },
       { key: 'state', title: t('Zustand'), grow: 2, sample: t('vorhanden') },
     ],
-    items: visible(), onChange: redraw, defaultSort: { key: 'schema', dir: 1 },
+    items: visible(), emptyText: t('Noch kein Master geladen.'), onChange: redraw, defaultSort: { key: 'schema', dir: 1 },
     value: (r, k) => ({ schema: r.schema, version: Number(r.version) || 0, date: r.present ? String(r.fetchedAt ?? '') : '', size: r.present ? r.size ?? 0 : -1, state: loading.has(r.schema) ? 0 : has(r) ? 2 : 1 })[k],
     row: (r) => {
       const tr = el('tr', r.schema === selected ? 'selected' : '', { 'data-schema': String(r.schema), tabindex: '-1' });
@@ -190,7 +188,7 @@ export function createMasterSection({ api, sectionHead, errorText = defaultError
   on(removeBtn, 'click', () => run('remove'));
   on(fileInput, 'change', () => { const f = fileInput.files?.[0]; fileInput.value = ''; if (f) upload(f); });
   on(box, 'contextmenu', (e) => {
-    if (e.target.closest?.('tbody tr')) return;
+    if (e.defaultPrevented || e.target.closest?.('thead, tbody tr')) return;
     e.preventDefault();
     sel.clear();
     openMenu(e);
@@ -202,7 +200,7 @@ export function createMasterSection({ api, sectionHead, errorText = defaultError
   const element = el('section', 'settings-section settings-master', { 'data-section': 'master' },
     sectionHead('database-outline', t('KNX-Master')),
     el('p', 'settings-hint', { text: hint }),
-    list, empty);
+    list);
 
   redraw();
   reload();

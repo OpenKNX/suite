@@ -14,6 +14,8 @@ export const HIT_TTL_MS = 30 * 60_000;
 const HIT_MAX = 5000;
 export const RESULT_TTL_MS = 60_000;
 const RESULT_MAX = 50;
+const CHECK_TTL_MS = 5 * 60_000;
+const CHECK_TIMEOUT_MS = 10_000;
 
 const MANUFACTURER_FILTER = 'Hersteller:';
 const defaultSleep = (ms, signal) => new Promise((resolve, reject) => {
@@ -48,7 +50,7 @@ export function createProductSearch({ token = () => '', masterOf = null, fetch =
     return makers ? { items: makers, source: 'master' } : { items: [], source: 'none' };
   }
 
-  async function request(url, { signal, timeoutMs }) {
+  async function request(url, { signal, timeoutMs, maxRetries = MAX_RETRIES }) {
     const bearer = token();
     if (!bearer) throw productSearchError('noToken', NO_TOKEN_TEXT);
     for (let attempt = 0; ; attempt++) {
@@ -75,7 +77,7 @@ export function createProductSearch({ token = () => '', masterOf = null, fetch =
           const reset = resetOf(body.resetAt);
           throw productSearchError('dailyLimit', reset ? N_('Das Tageskontingent für Downloads bei KNX Product Search Database ist erschöpft (zurückgesetzt am {reset} UTC).') : N_('Das Tageskontingent für Downloads bei KNX Product Search Database ist erschöpft.'), reset ? { reset } : null);
         }
-        if (attempt >= MAX_RETRIES) {
+        if (attempt >= maxRetries) {
           throw st === 429 ? productSearchError('rateLimit', N_('KNX Product Search Database begrenzt gerade die Anfragen – bitte später erneut versuchen.'))
             : productSearchError('http', N_('KNX Product Search Database antwortete mit Fehler {status}.'), { status: st });
         }
@@ -118,6 +120,33 @@ export function createProductSearch({ token = () => '', masterOf = null, fetch =
     return value;
   }
 
+  let checked = null;
+  async function check({ signal, force = false } = {}) {
+    const bearer = token();
+    if (!bearer) { checked = null; return { state: 'none' }; }
+    const t = now();
+    if (!force && checked && checked.forToken === bearer && t - checked.at < CHECK_TTL_MS) return checked.value;
+    const url = new URL('/api/files', base);
+    url.searchParams.set('q', `knx ${PRODUCT_SEARCH_FILE_FILTER}`);
+    url.searchParams.set('offset', '0');
+    url.searchParams.set('limit', '1');
+    let value;
+    try {
+      const res = await request(url, { signal, timeoutMs: CHECK_TIMEOUT_MS, maxRetries: 0 });
+      await drain(res);
+      value = { state: 'active' };
+    } catch (e) {
+      if (!(e instanceof ProductSearchError)) throw e;
+      if (e.code === 'aborted') throw e;
+      if (e.code === 'unauthorized') value = { state: 'invalid' };
+      else if (e.code === 'bearerNotAllowed') value = { state: 'active' };
+      else if (e.code === 'dailyLimit') value = { state: 'limit', ...(e.params?.reset && { resetAt: e.params.reset }) };
+      else value = { state: 'unreachable' };
+    }
+    if (value.state !== 'unreachable' && token() === bearer) checked = { at: t, forToken: bearer, value };
+    return value;
+  }
+
   function remember(it, t) {
     hits.delete(it.id);
     hits.set(it.id, { sha256: it.sha256, size: it.size, file: it.file, type: it.type, at: t });
@@ -138,7 +167,7 @@ export function createProductSearch({ token = () => '', masterOf = null, fetch =
     return { bytes, fileName: hit.file, type: hit.type, sha256: sha };
   }
 
-  return { status, manufacturers, search, download, ProductSearchError };
+  return { status, check, manufacturers, search, download, ProductSearchError };
 }
 
 async function drain(res) { try { await res.arrayBuffer(); } catch { } }

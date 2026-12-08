@@ -2,7 +2,7 @@
 export const PENDING_POLL = 1500;
 
 export function createPlantStore(api) {
-  const state = { name: '', area: null, persistent: false, coupling: null, lines: [], interfaces: [], warnings: [], products: null, entries: new Map(), connection: 'connecting', loaded: false, error: null, boot: null };
+  const state = { name: '', area: null, persistent: false, coupling: null, lines: [], interfaces: [], warnings: [], externPorts: [], products: null, entries: new Map(), connection: 'connecting', loaded: false, error: null, boot: null };
   const listeners = new Set();
   const emit = (ev) => { for (const fn of [...listeners]) fn(ev); };
   let events = null;
@@ -19,7 +19,7 @@ export function createPlantStore(api) {
       const [snap, fetched] = await Promise.all([api.snapshot(), state.products ? Promise.resolve(state.products) : api.products().catch(() => null)]);
       if (stopped || mine !== loadSeq) return;
       const products = productsAt === productsSeq ? fetched : state.products;
-      Object.assign(state, { name: snap.name, area: snap.area, persistent: snap.persistent, coupling: snap.coupling ?? null, lines: snap.lines, interfaces: snap.interfaces, warnings: snap.warnings ?? [], products, loaded: true, error: null });
+      Object.assign(state, { name: snap.name, area: snap.area, persistent: snap.persistent, coupling: snap.coupling ?? null, lines: snap.lines, interfaces: snap.interfaces, warnings: snap.warnings ?? [], externPorts: snap.externPorts ?? [], products, loaded: true, error: null });
       state.entries = new Map([...snap.couplers, ...snap.devices].map((d) => [d.key, d]));
       emit({ kind: 'load' });
     })().catch((e) => { if (!stopped && mine === loadSeq) { state.error = e; emit({ kind: 'load' }); } });
@@ -43,6 +43,17 @@ export function createPlantStore(api) {
     return run;
   }
 
+  let externSeq = 0;
+  async function refreshExternPorts() {
+    const mine = ++externSeq;
+    try {
+      const r = await api.externPorts();
+      if (stopped || mine !== externSeq) return;
+      state.externPorts = r.externPorts ?? [];
+      emit({ kind: 'externPort' });
+    } catch { }
+  }
+
   function setConnection(connection) {
     if (state.connection === connection) return;
     state.connection = connection;
@@ -53,9 +64,11 @@ export function createPlantStore(api) {
     for (const ev of list) {
       if (ev.type === 'hello') {
         if (ev.boot) { if (state.boot && state.boot !== ev.boot) emit({ kind: 'restarted' }); state.boot = ev.boot; }
+        emit({ kind: 'hello', event: { boot: ev.boot, rev: ev.rev, dev: ev.dev } });
         if (++hellos > 1 || !state.loaded) load();
         continue;
       }
+      if (ev.type === 'reload') { emit({ kind: 'reload' }); continue; }
       if (ev.type === 'device' && ev.device) {
         state.entries.set(ev.key, ev.device);
         emit({ kind: 'device', key: ev.key });
@@ -68,6 +81,8 @@ export function createPlantStore(api) {
       } else if (ev.type === 'coupling' && ev.coupling) {
         state.coupling = ev.coupling;
         emit({ kind: 'coupling' });
+      } else if (ev.type === 'externPort') {
+        refreshExternPorts();
       } else if (ev.type === 'settings' && ev.settings) {
         emit({ kind: 'settings', settings: ev.settings });
       } else if (ev.type === 'plant' && ev.action === 'products') {
@@ -101,6 +116,11 @@ export function createPlantStore(api) {
       if (!device?.key) return;
       state.entries.set(device.key, device);
       emit({ kind: 'device', key: device.key });
+    },
+    applyExternPort(ep, bus = ep?.bus) {
+      const list = state.externPorts.filter((x) => x.bus !== bus);
+      state.externPorts = ep ? [...list, ep] : list;
+      emit({ kind: 'externPort', bus });
     },
     refreshProducts,
     stop() { stopped = true; clearTimeout(pendingTimer); events?.close(); listeners.clear(); },

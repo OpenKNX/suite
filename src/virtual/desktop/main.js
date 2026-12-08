@@ -7,6 +7,7 @@ import { main as startVirtual } from '../bin/openknx-virtual.mjs';
 import { createLog, loadWindowState, saveWindowState, initialWindow, isAppUrl, isExternalUrl, claimSingleInstance, redirectElectronPaths, MIN_SIZE, needsNoSandbox, APPARMOR_USERNS_FILE } from '../../shared/desktop-kit/runtime.mjs';
 import { createViewStore, attachViewStore } from '../../shared/desktop-kit/view-store.mjs';
 import { attachZoom, loadZoom } from '../../shared/desktop-kit/zoom.mjs';
+import { attachVersionTitle } from '../../shared/desktop-kit/window-title.mjs';
 import { attachPermissionPolicy } from '../../shared/desktop-kit/permissions.mjs';
 import { APP_NAME, macMenuTemplate, virtualPaths, cliArgs, resourcePaths, dialogLang, startupErrorText, crashText, startOnFreePort, attachLocalToken } from './launch.mjs';
 import { newToken } from '../control/access.mjs';
@@ -74,6 +75,7 @@ function run() {
       width: start.width, height: start.height, minWidth: MIN_SIZE.width, minHeight: MIN_SIZE.height,
       title: APP_NAME, backgroundColor: '#ffffff', show: false, autoHideMenuBar: true, webPreferences: mainPreferences,
     });
+    attachVersionTitle(win, typeof OPENKNX_VERSION === 'string' && OPENKNX_VERSION ? OPENKNX_VERSION : null, { title: APP_NAME });
     win.once('ready-to-show', () => { if (start.maximized) win.maximize(); win.show(); });
     zoom = attachZoom(win, { level: loadZoom(paths.window) });
     win.on('close', () => saveWindowState(paths.window, { bounds: win.getNormalBounds(), maximized: win.isMaximized(), zoom: zoom.level }));

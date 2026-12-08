@@ -4,10 +4,10 @@ import { scanLine } from '../../../shared/core/line-scan.js';
 import { createDeviceSession, PROGRAM_SESSION_TIMING, PROGRAM_RECONNECT_MS, switchProgModeOff, setRfBidirTimeout, setProgMode, RF_BIDIR_TIMEOUT, ProgModeError } from '../../../shared/core/prog-mode.js';
 import { createSecureSession, etsSequence } from '../../../shared/server/knx-secure/session.js';
 import { withSecureIa } from './ia-secure.js';
-import { runProcedure, LoadRunError, maskHasLongApdu, stepsUnsupported } from '../../core/load-run.js';
+import { runProcedure, LoadRunError, maskHasLongApdu, stepsUnsupported, maskAccepted } from '../../core/load-run.js';
 import { checkDeviceForPartial } from '../../core/partial-check.js';
 import { readCurrentIp } from '../../core/ip-read.js';
-import { askUser as askUserNow, askView } from './program-ask.js';
+import { askUser as askUserNow, askView, answerPending } from './program-ask.js';
 import { createApduCache, effectiveApdu, normalizeApdu, etsInterfaceApdu, etsFallbackApdu, wayCap, ETS_MAX_COMMUNICATION_APDU, APDU_STD } from '../../../shared/core/apdu.js';
 import { discoverWayPath, learnCouplerApdu, readDeviceApdu } from '../../../shared/core/apdu-discover.js';
 import { iaText } from '../../../shared/core/knxip.js';
@@ -28,6 +28,7 @@ import { deactivateOnDevice } from './secure-off.js';
 import { openProxyWhiteList } from './proxy-white.js';
 import { createOperationLinks } from './operation-links.js';
 import { CLOUD_FINAL } from '../../../shared/core/cloud-connect.js';
+import { isUniqueError } from './tunnel-unique.js';
 import { DeviceError } from './device.js';
 
 const RECONNECT_WAIT_MS = 30000;
@@ -61,7 +62,7 @@ function markIpFailure(e) {
 function errorBase(e) {
   if (e instanceof LoadRunError) return { code: e.code, params: e.params, stepIndex: e.stepIndex, op: e.op, wrote: e.wrote, unloaded: e.unloaded, deviceUnloaded: e.deviceUnloaded };
   if (e instanceof IaProgramError || e instanceof RfCouplerError || e instanceof DeviceResetError || e instanceof ProgramError) return { code: e.code, params: e.params };
-  if (e instanceof BusError) return { code: e.code, detail: e.detail };
+  if (e instanceof BusError) return { code: e.code, detail: e.detail, ...(e.params && { params: e.params }) };
   return { code: e?.code === 'ownAddress' ? 'closed' : 'connect', detail: String(e?.detail ?? e?.message ?? e) };
 }
 
@@ -84,9 +85,21 @@ const visibleIssue = (i) => VISIBLE_ISSUES.has(i?.code) && (i.code !== 'ipConfig
 const visibleNotes = (issues) => (issues ?? []).filter(visibleIssue).map(({ code, links, reason }) => ({ code, ...(Number.isInteger(links) ? { links } : {}), ...(code === 'ipConfigSkipped' ? { reason } : {}) }));
 function logIssues(action, item, ctx) {
   if (!action?.note || !ctx.issues?.length) return;
-  for (const { code, ...rest } of ctx.issues) {
+  for (const i of ctx.issues) {
+    if (ctx.issueLogged?.has(i)) continue;
+    const { code, ...rest } = i;
     try { action.note('issue', { device: item.address ?? item.name ?? null, code: code ?? 'unknown', ...rest }); } catch { }
   }
+}
+function logIssueNow(action, spec, ctx, issue) {
+  if (!issue || typeof issue !== 'object' || !ctx.issues) return;
+  const n = ctx.issues.length;
+  collectIssues(ctx, [issue]);
+  if (ctx.issues.length === n) return;
+  (ctx.issueLogged ??= new Set()).add(ctx.issues[n]);
+  if (!action?.note) return;
+  const { code, ...rest } = issue;
+  try { action.note('issue', { device: spec.address ?? spec.name ?? null, code: code ?? 'unknown', ...rest }); } catch { }
 }
 
 function logProcedureHead(action, spec, plan, kind, offer) {
@@ -164,7 +177,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
     for (;;) {
       try { const r = await fn(); if (consume) lostLinks.delete(key); return r; } catch (e) {
         const m = lostLinks.get(key) ?? (hold ? { at: since } : null);
-        if (!m || CLOUD_FINAL.has(e?.code) || e?.name === 'AbortError' || signal?.aborted || now() - m.at >= R.waitMs) throw e;
+        if (!m || CLOUD_FINAL.has(e?.code) || isUniqueError(e) || e?.name === 'AbortError' || signal?.aborted || now() - m.at >= R.waitMs) throw e;
         try { b.reconcile?.(); } catch { }
         await pause(R.everyMs, signal);
       }
@@ -292,6 +305,10 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
     switch (viaReset || appViaReset ? 'factoryReset' : meta.kind) {
       case 'ia': {
         const opts = { link, ia, signal, timing: { ...T.session, ...T.ia }, ignoreIas: ignoreProgMode, quiet: quietBlink, onState: (s) => { phase(s.phase); if (s.round) item.round = s.round; item.progModeCount = s.phase === 'multipleProgMode' || s.phase === 'foreignProgMode' ? s.count : null; } };
+        if (spec.maskExpect && meta.mode === 'button' && !spec.secure) {
+          const me = spec.maskExpect;
+          opts.maskCheck = { accepts: (m) => maskAccepted(m, me.mask, me.compatible), expected: me.expected };
+        }
         const secured = (fn) => withSecureIa({ link, secure: spec.secure, signal, timing: T, now: T.secureNow, ia }, fn);
         const ipSkip = (reason, e = null) => collectIssues(ctx, [{ code: 'ipConfigSkipped', reason, ...(e ? { cause: e.code, ...(e.params?.op ? { op: e.params.op } : {}), ...(e.params?.family ? { family: e.params.family } : {}) } : {}) }]);
         let ipConfigDone = false;
@@ -429,6 +446,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
             throw new LoadRunError('differentProgramLoaded', { found: report.found?.id ?? null, expected: want.applicationId ?? want.appId4 ?? want.programVersion ?? null });
           }
           if (back?.reason === 'deviceAp2Mismatch') throw new LoadRunError('ap2ProgramMismatch', { found: report.found?.id ?? null, expected: spec.deviceCheck.applicationId2 ?? null });
+          if (back?.reason === 'deviceCheckFailed' && spec.plan.standardCheck === true) { item.upToDate = true; return { upToDate: true }; }
           if (back) spec.plan = { ...spec.replanFull(), fallback: back };
           spec.deviceCheck = null;
         }
@@ -504,6 +522,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
         };
         const ranFull = (x) => x?.partialToFull === true || (x?.issues ?? []).some((i) => i?.code === 'partialToFull');
         for (;;) {
+          delete spec.objectFullPlan;
           const hook = secure ? ss.bind({ src: link.ia, key: new Uint8Array(16) }) : null;
           const session = createDeviceSession({ link, ia, own: link.ia, timing: sessionTiming, maxApdu: T.apdu ?? APDU_STD, repeats: 3, ...(hook ? { secure: hook } : {}) });
           const secureRun = secure ? { commissioning: secure.commissioning, own: link.ia, ia, ss, hook, keys: secure.keys, tables: secure.tables, proxyKeys: secure.proxyKeys, ipSecure: secure.ipSecure, stamp: () => etsSequence(T.secureNow?.()), onSecure: secure.onSecure, syncMs: T.secureSyncMs, syncGapMs: T.secureSyncGapMs, toJSON: () => '[secure]' } : null;
@@ -512,6 +531,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
             const r = await runProcedure(plan.steps, session, {
               secureRun, deviceApdu: deviceApduOf(meta.project, ia), apduRetryPossible: !fellBack, ...(fastMode ? { beforeConnect: fastMode } : {}),
               image: plan.image, tables: plan.tables, values: plan.runValues, expect: plan.expect, signal, part: plan.part ?? null, readDiff: plan.readDiff === true, loadedImage: plan.loadedImage ?? null, timing: T.run,
+              standardCheck: plan.standardCheck === true,
               tablePolicy: plan.tablePolicy ?? null,
               toFull: plan.part && typeof spec.replanFull === 'function' ? () => { const f = fullOf(); return { steps: f.steps, image: f.image, tables: f.tables, values: f.runValues, part: f.part ?? null }; } : null,
               prefer: plan.preferPartial && spec.preferCheck ? { check: (s, report) => checkDeviceForPartial({ session: s, check: spec.preferCheck, signal, report }), loadedImage: plan.preferImage ?? null, steps: plan.preferSteps ?? null, part: plan.preferPart ?? null } : null, wayApdu: offer,
@@ -520,9 +540,12 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
                 item.work = e.work;
                 if (e.kind === 'step') item.step = { index: e.index, count: e.count, op: e.op, state: e.state };
                 else if (e.kind === 'procedure') logProcedureSteps(ctx.action, spec, e);
+                else if (e.kind === 'issue') logIssueNow(ctx.action, spec, ctx, e.issue);
               },
             });
             collectIssues(ctx, r.issues);
+            if ((r.alreadyCurrent === true || r.upToDate === true) && !r.aborted) item.upToDate = true;
+            if (!r.aborted && Array.isArray(r.objectToFull) && r.objectToFull.length && typeof spec.replanFull === 'function') spec.objectFullPlan = fullOf(); else delete spec.objectFullPlan;
             if (ranFull(r) && (!r.aborted || r.wrote === true || r.unloaded === true)) toFullPlan();
             if (secure && plan.ipSecure && !r.aborted) { try { secure.onSecure({ kind: 'ipSecure' }); } catch { } }
             let relinked = null;
@@ -653,7 +676,8 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
     const bound = batchLinks.keyOf(batch, choice);
     const forIa = forTarget(items[0]?.address ?? null, fixedOf?.(typeof project === 'string' && project ? project : null) ?? null, multicastOf?.(typeof project === 'string' && project ? project : null) ?? null, typeof project === 'string' && project ? project : null);
     const b = gate(bound, forIa);
-    const first = bound ?? b.status(undefined, { forIa }).target?.key ?? null;
+    const auto = !bound && b.autoFor?.({ forIa }) === true;
+    const first = bound ?? (auto ? null : b.status(undefined, { forIa }).target?.key ?? null);
     const hold = !!bound && batchLinks.connected(batch);
     const meta = {
       kind, project, mode, keepIa: keepIa === true, keepProgMode: keepProgMode === true, startedAt: startOf(startedAt, receivedAt), finishedAt: null, source: null, failure: null, current: -1,
@@ -751,6 +775,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
             const wasTolerant = tolerant || guard.tolerating();
             ctx.issues = [];
             ctx.issueKeys = new Set();
+            ctx.issueLogged = new Set();
             try {
               if (item.secureOff && !item.secureOff.done && (meta.kind === 'full' || meta.kind === 'partial')) {
                 const sl = (interfaceLink ? await interfaceLink(ctx.link, guard.signal).catch((e) => { if (guard.signal.aborted) throw e; return ctx.link; }) : ctx.link);
@@ -829,7 +854,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
           view.finishedAt = new Date().toISOString();
           if (error) { view.state = 'error'; view.error = error; } else if (cancelled) { view.state = 'cancelled'; view.result = result; } else { view.state = 'done'; view.result = result; }
           logIssues(action, item, ctx);
-          action?.device('device-end', { device: item.address, state: view.state, ...(result?.linkLostAfterRestart && { linkLostAfterRestart: 1 }), ...(error && { code: error.code, error }), ...(result?.upToDate && { upToDate: 1 }), ...(view.apdu && { apdu: view.apdu.used, apduDevice: view.apdu.device ?? 'unknown' }) });
+          action?.device('device-end', { device: item.address, state: view.state, ...(result?.linkLostAfterRestart && { linkLostAfterRestart: 1 }), ...(error && { code: error.code, error }), ...(result?.upToDate && { upToDate: 1 }), ...(result?.alreadyCurrent && { alreadyCurrent: 1 }), ...(view.apdu && { apdu: view.apdu.used, apduDevice: view.apdu.device ?? 'unknown' }) });
           if (error) action?.result({ result: 'error', code: error.code, error, failedDevices: meta.items.filter((x) => x.state === 'error').length });
           if (onDevice && (result || error || cancelled)) {
             try { await onDevice({ item, kind: phase.kind, result, error, cancelled }); } catch (e) { view.projectError = { code: e?.code ?? 'project', detail: String(e?.message ?? e) }; }
@@ -871,12 +896,8 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
     start, view, busy, timing,
     get: (id) => jobs.get(id),
     cancel: (id) => jobs.cancel(id),
-    answer(id, yes) {
-      const pending = jobs.get(id)?.meta?.pending;
-      if (!pending) return false;
-      pending.answer(yes === true);
-      return true;
-    },
+    answer: (id, yes) => answerPending(jobs.get(id)?.meta, yes),
+    asksDevice: (id) => !!jobs.get(id)?.meta?.pending,
     latest: () => last,
     cancelAll: () => jobs.cancelAll(),
     plannedTarget({ project = null, address = null, batch = null } = {}) {

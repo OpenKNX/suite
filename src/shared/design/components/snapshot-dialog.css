@@ -18,3 +18,5 @@
 .snapshot-actions { flex-wrap: wrap; }
 .snapshot-note { color: var(--color-text-muted); line-height: var(--line-height); white-space: normal; }
 .snapshot-note[hidden] { display: none; }
+.snapshot-foot { color: var(--color-text-muted); line-height: var(--line-height); white-space: normal; }
+.snapshot-foot[hidden] { display: none; }

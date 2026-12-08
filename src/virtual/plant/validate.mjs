@@ -265,6 +265,24 @@ export function checkConfig(raw, { products = null, baseDir = process.cwd(), mig
   });
   checkRfInterfaces(config, { e, lineKnown, segmentsOf: (l) => lines.get(l) ?? 1, takeIa });
 
+  const externBuses = new Set();
+  const externPortsUsed = new Set();
+  config.externPorts.forEach((x, i) => {
+    const path = `externPorts[${i}]`;
+    if (x.port !== undefined) {
+      if (externPortsUsed.has(x.port)) e(`${path}.port`, N_('Der Port {port} ist für den externen Zugang doppelt vergeben'), { port: x.port });
+      else externPortsUsed.add(x.port);
+    }
+    if (!lineKnown(`${path}.line`, x.line)) return;
+    const count = lines.get(x.line) ?? 1;
+    if (x.segment >= count) { e(`${path}.segment`, N_('Die Linie {line} hat nur {count} Segmente: Segment {segment} gibt es nicht'), { line: x.line, count, segment: x.segment }); return; }
+    const bus = x.segment ? `${x.line}#${x.segment}` : x.line;
+    const medium = busMedium(config, x.line, x.segment);
+    if (medium !== 'TP') { e(`${path}.line`, N_('Ein externer Zugang gehört an eine TP-Linie bzw. ein TP-Segment, nicht an {bus} (Medium {medium})'), { bus, medium }); return; }
+    if (externBuses.has(bus)) e(`${path}.line`, N_('Der Bus {bus} hat den externen Zugang schon'), { bus });
+    else externBuses.add(bus);
+  });
+
   for (const { entry } of pendingSerials) {
     const offered = wasWithoutSerial(entry.mask, entry.style) ? normalizeSerial(String(entry.info?.serial ?? '')) : null;
     const hex = offered && serialUsable(offered) && !serials.has(offered) ? offered : derivedSerial({ ia: entry.ia ?? null, line: entry.line ?? lineOfIa(entry.ia), used: new Set(serials.keys()) });

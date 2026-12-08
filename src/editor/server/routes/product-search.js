@@ -15,6 +15,7 @@ export function createProductSearchRoutes(service) {
     if (path !== 'product-search' && !path.startsWith('product-search/')) return null;
     try {
       if (path === 'product-search' && method === 'GET') return { status: 200, json: service.status() };
+      if (path === 'product-search/check' && method === 'GET') return { status: 200, json: await service.check({ signal, force: query.force === '1' }) };
       if (path === 'product-search/manufacturers' && method === 'GET') return { status: 200, json: await service.manufacturers() };
       if (path === 'product-search/search' && method === 'GET') {
         const r = await service.search({ q: String(query.q ?? ''), manufacturer: query.manufacturer ? String(query.manufacturer) : undefined, offset: query.offset, limit: query.limit, signal });

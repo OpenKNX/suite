@@ -156,7 +156,7 @@ export function createPlantView({ host, api, store, restore = null, onNav = () =
     { key: 'appId', title: t('Applikation'), minWidth: 120, grow: 2, hidden: true },
     { key: 'line', title: t('Linie'), sample: '14.1.0' },
     { key: 'load', title: t('Gerätestatus'), sample: 'nicht programmiert' },
-    { key: 'prog', title: t('Programmiermodus'), sample: 'aus' },
+    { key: 'prog', title: t('Prog.'), tip: t('Programmiermodus'), sample: 'aus' },
     { key: 'power', title: t('Spannung'), sample: 'aus' },
   ];
   const sortValue = (e, k) => ({ ia: e.ia, serial: e.serialText ?? e.serial ?? '', kind: e.kind === 'coupler' ? couplerKindText(e.couplerKind) : t('Endgerät'), mask: e.mask, product: productText(e, store.state.products),

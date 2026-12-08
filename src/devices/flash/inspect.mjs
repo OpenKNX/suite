@@ -14,7 +14,7 @@ export function inspectFirmware(buffer, name = '', deviceFirmware = null) {
   }
   const cls = classifyEspImage(buf, name);
   if (cls.kind === 'app') return { ...base, kind: 'esp-app', chip: cls.chip };
-  if (cls.kind === 'complete') return { ...base, kind: 'esp-complete', chip: cls.chip };
+  if (cls.kind === 'complete') return { ...base, kind: 'esp-complete', chip: cls.chip, otaApp: cls.otaApp ?? null };
   if (uf2.error === 'empty') return { ...base, kind: 'invalid', error: 'empty' };
   if (cls.kind === 'uf2' || (uf2.error !== 'not-uf2' && uf2.error !== 'esp-image')) return { ...base, kind: 'invalid', error: uf2.error };
   if (/\.bin$/i.test(base.name)) return { ...base, kind: 'bin' };

@@ -44,13 +44,14 @@ export function createCatalogAddDialog(host, initial = {}) {
   const list = () => props.targetsOf(view) ?? [];
   function renderTargets() {
     const items = list();
-    targetSel.setOptions(items.map((x) => ({ value: x.value, label: x.label })));
-    if (!items.some((x) => x.value === value)) value = items[0]?.value ?? null;
+    targetSel.setOptions(items.map((x) => ({ value: x.value, label: x.label, ...(x.disabled && { disabled: true }), ...(x.title && { title: x.title }) })));
+    const usable = items.filter((x) => !x.disabled);
+    if (!usable.some((x) => x.value === value)) value = usable[0]?.value ?? null;
     targetSel.value = value ?? '';
-    targetSel.disabled = !items.length;
-    hint.textContent = items.length ? '' : t('Diese Sicht hat im Projekt kein Ziel für Geräte.');
-    hint.hidden = !!items.length;
-    ok.disabled = !items.length || value === null;
+    targetSel.disabled = !usable.length;
+    hint.textContent = usable.length ? '' : items.length ? t('Kein Ziel dieser Sicht passt zu allen markierten Produkten.') : t('Diese Sicht hat im Projekt kein Ziel für Geräte.');
+    hint.hidden = !!usable.length;
+    ok.disabled = !usable.length || value === null;
   }
   viewSel.value = view;
   viewSel.addEventListener('change', () => { view = viewSel.value; props.onViewChange?.(view); renderTargets(); });

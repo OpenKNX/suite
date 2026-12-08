@@ -7,6 +7,7 @@ import { sendSaveState as defaultSendSaveState, touchBootloader as defaultTouchB
 import { parseUf2 } from './uf2.mjs';
 
 export const INFO_FILE = 'INFO_UF2.TXT';
+const SURE_OTHER = new Set(['openknx', 'ignored', 'foreign', 'not-ready']);
 const CHIP_NAME = { rp2040: 'RP2040', rp2350: 'RP2350' };
 
 export function createBootDriveFinder({ fs = nodeFs, platform = process.platform, run = runCommand, probeTimeoutMs = 1500 } = {}) {
@@ -18,6 +19,8 @@ export function createBootDriveFinder({ fs = nodeFs, platform = process.platform
     return watch.list().filter((d) => d.kind === 'bootloader').map((d) => ({ mount: d.mount, chip: d.chip, boardId: d.board ?? null }));
   };
   find.known = () => watch.status().seen.map((s) => s.mount);
+  find.state = () => watch.status().seen.map((s) => ({ mount: s.mount, result: s.result }));
+  find.forget = () => watch.forget();
   return find;
 }
 
@@ -52,7 +55,15 @@ export async function flashRp({
   } else {
     let first;
     try { first = await find(); } catch (e) { steps.push(`drives: ${e?.message ?? e}`); return fail('drives-unknown', { info }); }
-    const before = new Set([...first.map((d) => d.mount), ...knownMounts, ...(typeof find.known === 'function' ? find.known() : [])].map(norm));
+    const blocked = new Set();
+    const result = new Map();
+    for (const e of knownMounts) { if (typeof e === 'string') blocked.add(norm(e)); else if (e?.mount) result.set(norm(e.mount), e.result ?? null); }
+    if (typeof find.state === 'function') for (const e of find.state()) { const k = norm(e.mount); if (result.get(k) !== 'bootloader' || SURE_OTHER.has(e.result)) result.set(k, e.result ?? null); }
+    else if (typeof find.known === 'function') for (const m of find.known()) blocked.add(norm(m));
+    for (const d of first) result.set(norm(d.mount), 'bootloader');
+    for (const [m, r] of result) if (matchDrive ? r === 'bootloader' : !SURE_OTHER.has(r)) blocked.add(m);
+    steps.push(`drives before: ${[...result].map(([m, r]) => `${m}=${r}`).join(' ') || '-'}${blocked.size ? ` (never new: ${[...blocked].join(' ')})` : ''}`);
+    const before = blocked;
     progress({ phase: 'prelude' });
     const a = await sendSaveState({ path: port, platform, run, fs, setTimer, clearTimer });
     steps.push(`save-state: ${a.ok ? 'ok' : a.error}`, ...a.steps.map((s) => `  ${s}`));
@@ -136,8 +147,14 @@ export async function flashRp({
     const end = now() + driveTimeoutMs;
     let first = null;
     let firstAt = 0;
+    let lastSeen = '';
     for (;;) {
+      find.forget?.();
       const fresh = (await find().catch(() => [])).filter((d) => !before.has(norm(d.mount)));
+      if (typeof find.state === 'function') {
+        const text = find.state().map((e) => `${e.mount}=${e.result}${before.has(norm(e.mount)) ? '!' : ''}`).join(' ');
+        if (text !== lastSeen) { lastSeen = text; steps.push(`wait: ${text || '-'}`); }
+      }
       if (matchDrive) {
         const hit = fresh.filter((d) => { try { return !!matchDrive({ ...d }); } catch { return false; } });
         if (hit.length === 1) return { mount: hit[0].mount };

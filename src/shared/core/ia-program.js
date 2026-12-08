@@ -6,7 +6,7 @@ import { serialBytes } from './mgmt-frames.js';
 import { defaultSleep as pause } from './abort.js';
 import { hexText as hex } from './hex.js';
 
-export const IA_TIMING = { loopMs: 1000, snWaitMs: 3000, timeoutMs: 120000, occupiedWaitMs: 10000, verifyTries: 3, rfSettleMs: 100, rfReopenMs: 29000, rfTimeoutMs: 300000, rfVerifyMs: 60000, rfVerifyEveryMs: 500 };
+export const IA_TIMING = { loopMs: 1000, snWaitMs: 3000, timeoutMs: 300000, verifyTries: 3, rfSettleMs: 100, rfReopenMs: 29000, rfTimeoutMs: 300000, rfVerifyMs: 60000, rfVerifyEveryMs: 500 };
 export function scaleTiming(base, factor = 1) {
   const keep = new Set(['repeats', 'verifyTries', 'restoreTries', 'maxProcessS', 'graceMs']);
   return Object.fromEntries(Object.entries(base).map(([k, v]) => [k, typeof v === 'number' && !keep.has(k) ? Math.max(1, Math.round(v * factor)) : v]));
@@ -90,7 +90,7 @@ async function probe(ctx, ia) {
   } finally { await s.close().catch(() => {}); }
 }
 
-async function finish(ctx, ia, { restart, onState, progModeOff = false, masterReset = false }) {
+async function finish(ctx, ia, { restart, onState, progModeOff = false, masterReset = false, maskCheck = null }) {
   onState({ phase: 'verifying', ia });
   let mask = null;
   let step = 'connect';
@@ -110,6 +110,10 @@ async function finish(ctx, ia, { restart, onState, progModeOff = false, masterRe
         if (i + 1 >= ctx.T.verifyTries) throw new IaProgramError('verifyFailed', { ia, step, reason: e.code });
         await pause(ctx.T.loopMs, ctx.signal);
       }
+    }
+    if (maskCheck && session.hasConflict?.() !== true && !maskCheck.accepts(mask)) {
+      try { await switchProgModeOff(session, mask); } catch (e) { if (!(e instanceof ProgModeError)) throw e; }
+      throw new IaProgramError('maskMismatch', { ia, found: mask.toString(16).toUpperCase().padStart(4, '0'), expected: maskCheck.expected ?? null, written: true });
     }
     let access = null;
     if (progModeOff) {
@@ -134,9 +138,9 @@ async function finish(ctx, ia, { restart, onState, progModeOff = false, masterRe
   } finally { await session?.close().catch(() => {}); }
 }
 
-async function waitProgDevice(ctx, { target, occupied, onState, rf = null, multi = false, slow = false, expect = null }) {
+async function waitProgDevice(ctx, { target, occupied, onState, rf = null, multi = false, slow = false, expect = null, maskCheck = null }) {
   const searchMs = rf ? ctx.T.rfTimeoutMs : ctx.T.timeoutMs;
-  const limit = Date.now() + (occupied ? Math.min(searchMs, ctx.T.occupiedWaitMs) : searchMs);
+  const limit = Date.now() + searchMs;
   let reopenAt = Date.now() + ctx.T.rfReopenMs;
   let many = false;
   if (rf && (multi || slow) && typeof rf.setMode === 'function') {
@@ -151,14 +155,27 @@ async function waitProgDevice(ctx, { target, occupied, onState, rf = null, multi
     if (expect !== null && !many && ias.length === 1 && ias[0] !== expect) onState({ phase: 'foreignProgMode', round, count: 1 });
     else if (many) onState({ phase: 'multipleProgMode', round, count: ias.length, ias });
     else if (ias.length === 1) {
+      if (maskCheck) await checkProgMask(ctx, { target, found: ias[0], maskCheck });
       if (occupied && ias[0] !== target) throw new IaProgramError('iaOccupied', { ia: target, progModeIa: ias[0] });
       return ias[0];
     }
     if (Date.now() >= limit) {
       if (many) throw new IaProgramError('multipleProgMode', { ias, count: ias.length });
-      throw occupied ? new IaProgramError('iaOccupied', { ia: target }) : new IaProgramError('noProgMode', { timeoutMs: searchMs });
+      throw new IaProgramError('noProgMode', { timeoutMs: searchMs });
     }
   }
+}
+
+async function checkProgMask(ctx, { target, found, maskCheck }) {
+  const s = ctx.session(found);
+  let mask = null;
+  let conflict = false;
+  try {
+    try { await s.open(); mask = await s.deviceDescriptor(); conflict = s.hasConflict?.() === true; } catch (e) { if (e instanceof ProgModeError) return; throw e; }
+  } finally { await s.close().catch(() => {}); }
+  if (!Number.isInteger(mask) || conflict) return;
+  maskCheck.judged = true;
+  if (!maskCheck.accepts(mask)) throw new IaProgramError('maskMismatch', { ia: target, progModeIa: found, found: mask.toString(16).toUpperCase().padStart(4, '0'), expected: maskCheck.expected ?? null });
 }
 
 async function verifyUnloadedByProgMode(ctx, { onState, ia }) {
@@ -237,17 +254,13 @@ async function writeCouplerDoa(ctx, { sn, doa, onState, ia }) {
   });
 }
 async function searchCouplerSnp(ctx, { ia, occupied, onState, doa }) {
-  let hit;
-  try { hit = await searchSnp(ctx, { rf: { systemBroadcast: false }, onState, limitMs: occupied ? Math.min(ctx.T.timeoutMs, ctx.T.occupiedWaitMs) : ctx.T.timeoutMs }); } catch (e) {
-    if (occupied && e instanceof IaProgramError && e.code === 'noProgMode') throw new IaProgramError('iaOccupied', { ia });
-    throw e;
-  }
+  const hit = await searchSnp(ctx, { rf: { systemBroadcast: false }, onState, limitMs: ctx.T.timeoutMs });
   if (occupied && hit.ia !== ia) throw new IaProgramError('iaOccupied', { ia, progModeIa: hit.ia });
   if (!serialUsable(hit.serial)) throw new IaProgramError('serialUnusable', { serial: hit.serial });
   const { silent } = await writeCouplerDoa(ctx, { sn: hit.serial, doa, onState, ia });
   return { ...hit, doaSilent: silent };
 }
-async function viaButton({ link, ia, signal, timing, sleep, onState = () => {}, restart = true, serialInProgMode = null, secure = null, rf = null, couplerSnp = null, serial: knownSerial = null, ignoreIas = null, quiet = null, beforeRestart = null }, { unload }) {
+async function viaButton({ link, ia, signal, timing, sleep, onState = () => {}, restart = true, maskCheck = null, serialInProgMode = null, secure = null, rf = null, couplerSnp = null, serial: knownSerial = null, ignoreIas = null, quiet = null, beforeRestart = null }, { unload }) {
   checkIa(ia, { allowFactory: unload, own: link.ia });
   const ctx = context({ link, timing, signal, sleep, secure, ignoreIas, quiet, beforeRestart: unload ? null : beforeRestart });
   try {
@@ -255,13 +268,14 @@ async function viaButton({ link, ia, signal, timing, sleep, onState = () => {}, 
       if (unload) return await unloadRfButton(ctx, { ia, rf, onState });
       return await withRfCoupler(rf, () => serialRf(ctx, { sn: knownSerial, button: true, ia, rf, onState, restart }));
     }
+    const mc = maskCheck && !unload && !secure && !couplerSnp ? { ...maskCheck, judged: false } : null;
     let occupied = false;
     if (!unload) {
       onState({ phase: 'probing', ia });
       occupied = (await probe(ctx, ia)).occupied;
     }
     const snp = couplerSnp && !unload && !secure ? await searchCouplerSnp(ctx, { ia, occupied, onState, doa: couplerSnp.doa ?? null }) : null;
-    const previousIa = snp ? snp.ia : await waitProgDevice(ctx, { target: ia, occupied, onState });
+    const previousIa = snp ? snp.ia : await waitProgDevice(ctx, { target: ia, occupied, onState, maskCheck: mc });
     const written = previousIa !== ia;
     if (unload && written) {
       const prep = await prepareUnload(ctx, previousIa, { onState });
@@ -289,7 +303,7 @@ async function viaButton({ link, ia, signal, timing, sleep, onState = () => {}, 
       onState({ phase: 'done', ia });
       return { via: 'progMode', ia, previousIa, written, mask: null, restarted: false, progModeOff: false };
     }
-    const { mask, restarted, linkLost } = await finish(ctx, ia, { restart, onState });
+    const { mask, restarted, linkLost } = await finish(ctx, ia, { restart, onState, maskCheck: mc && !mc.judged && !snp && written ? mc : null });
     onState({ phase: 'done', ia });
     return { via: 'progMode', ia, previousIa, written, mask, restarted, ...(linkLost && { linkLost: true }), ...(serial !== null && { serial }), ...(issues.length && { issues }) };
   } finally { ctx.dispose(); }
@@ -424,11 +438,7 @@ async function serialRf(ctx, { sn: knownSn, ia, rf, onState, restart, button = f
   };
   if (occupied && sn !== null && !secure) await sameCheck(sn);
   if (snp) {
-    let hit;
-    try { hit = await searchSnp(ctx, { rf, onState, serial: sn, alternate: multi, limitMs: button && occupied ? Math.min(ctx.T.rfTimeoutMs, ctx.T.occupiedWaitMs) : ctx.T.rfTimeoutMs }); } catch (e) {
-      if (button && occupied && e instanceof IaProgramError && e.code === 'noProgMode') throw new IaProgramError('iaOccupied', { ia });
-      throw e;
-    }
+    const hit = await searchSnp(ctx, { rf, onState, serial: sn, alternate: multi, limitMs: ctx.T.rfTimeoutMs });
     if (sn === null) {
       sn = hit.serial;
       if (!serialUsable(sn)) throw new IaProgramError('serialUnusable', { serial: sn });
@@ -634,7 +644,7 @@ async function setProgModeAt(ctx, ia, on) {
 
 export async function overwriteIa({ link, oldIa, ia, signal, timing, sleep, onState = () => {}, restart = true, ignoreIas = null, quiet = null, beforeRestart = null }) {
   checkIa(ia, { own: link.ia });
-  checkIa(oldIa, { own: link.ia });
+  if (!Number.isInteger(oldIa) || oldIa < 1 || oldIa > 0xffff) throw new IaProgramError('invalidIa', { ia: oldIa });
   const ctx = context({ link, timing, signal, sleep, ignoreIas, keep: [oldIa], quiet, beforeRestart });
   let progModeOn = false;
   let at = oldIa;
@@ -652,7 +662,9 @@ export async function overwriteIa({ link, oldIa, ia, signal, timing, sleep, onSt
       onState({ phase: 'probing', ia });
       if ((await probe(ctx, ia)).occupied) throw new IaProgramError('iaOccupied', { ia });
       onState({ phase: 'checkProgMode' });
-      const others = (await ctx.bc.iaRead({ waitMs: ctx.T.loopMs })).filter((x) => x !== oldIa);
+      const first = await ctx.bc.iaRead({ waitMs: ctx.T.loopMs });
+      const skip = first.indexOf(oldIa);
+      const others = first.filter((_x, i) => i !== skip);
       if (others.length) throw new IaProgramError('multipleProgMode', { ias: others });
       onState({ phase: 'progModeOn', ia: oldIa });
       progModeOn = true;

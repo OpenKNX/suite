@@ -16,15 +16,28 @@ export function revealRowCentered(row) {
     && r.top >= view.top && r.bottom <= view.top + view.height) return;
   revealRow(row, 'center');
 }
-export function revealGapCentered(before, after) {
+export function revealGapCentered(before, after, always = false) {
   const one = after ?? before;
   if (!one) return;
   let box = null;
   for (let x = one.parentElement; x; x = x.parentElement) if (x.scrollHeight > x.clientHeight && x.clientHeight > 0) { box = x; break; }
-  if (!box) { revealRowCentered(one); return; }
+  if (!box) { if (always) centerRow(one); else revealRowCentered(one); return; }
   const view = box.getBoundingClientRect();
   const y = before && after ? Math.round((before.getBoundingClientRect().bottom + after.getBoundingClientRect().top) / 2)
     : after ? after.getBoundingClientRect().top : before.getBoundingClientRect().bottom;
-  if (y >= view.top + view.height / 4 && y <= view.top + view.height * 3 / 4) return;
+  if (!always && y >= view.top + view.height / 4 && y <= view.top + view.height * 3 / 4) return;
   box.scrollTop += Math.round(y - (view.top + view.height / 2));
+}
+export function subtreeScroll({ top, bottom, rel, h }) {
+  if (bottom - top > h) return top;
+  if (top < rel) return top;
+  if (bottom > rel + h) return bottom - h;
+  return rel;
+}
+export function revealOpenedSubtree(host, li) {
+  const base = host.getBoundingClientRect().top + (host.clientTop || 0);
+  const r = li.getBoundingClientRect();
+  const rel = host.scrollTop;
+  const want = Math.round(subtreeScroll({ top: r.top - base + rel, bottom: r.bottom - base + rel, rel, h: host.clientHeight }));
+  if (want !== Math.round(rel)) host.scrollTop = want;
 }

@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { comFunctionText } from '../../../../shared/core/com-settings.js';
+import { koEntriesOf, packKoEntries } from '../../../../shared/core/ko-tree.js';
+import { appLang } from '../../../../shared/core/knxprod.js';
 import { visibleComs } from '../../../../shared/core/upgrade.js';
 import { initialValues, restoreOverlay, restoreValues } from '../../../../shared/core/logic.js';
 import { activeComRefsKey } from '../../../core/device-tables.js';
@@ -11,7 +13,7 @@ import { fmt } from '../../../../shared/core/logic.js';
 import { late } from './ctx.js';
 import { hashValues } from './xml-read.js';
 import { cancelDeferred } from './deferred.js';
-import { DERIVE_CODE_VERSION, instanceModelFor, onDropMemory, READER_VERSION, readDerivedFile, writeDerivedFile } from './derive.js';
+import { DERIVE_CODE_VERSION, instanceModelFor, KO_TREE_VERSION, onDropMemory, READER_VERSION, readDerivedFile, writeDerivedFile } from './derive.js';
 
 const FILE_KEY = { kind: 'com-facts', v: 5, reader: READER_VERSION, code: DERIVE_CODE_VERSION };
 const fileOf = (id) => `cofacts-${id}.json`;
@@ -53,12 +55,22 @@ export function comEntries(model, stValues, appId, keys = [], full = undefined) 
   return coms;
 }
 
+export function treeEntries(model, full, appId, lang) {
+  try { return JSON.parse(JSON.stringify({ lang, ...packKoEntries(koEntriesOf(model, full, appId)) })); } catch { return null; }
+}
+
+export function treeField(model, full, appId, lang) {
+  const t = treeEntries(model, full, appId, lang);
+  return { tree: t ? { [lang]: t } : {}, treeV: KO_TREE_VERSION };
+}
+const treeOk = (e) => !!e && e.tree !== undefined && e.treeV === KO_TREE_VERSION;
+
 const hashOf = (values) => crypto.createHash('sha1').update(JSON.stringify(values ?? {})).digest('base64url');
 export const activeKeyOf = (pid, stamp, appId, values) => `${pid}|${stamp}|${appId}|${hashValues(values ?? {})}`;
 const keyOf = (pid, stamp, appId, lang, values) => `${pid}|${stamp}|${appId}|${lang}|${hashOf(values)}`;
 
 export function createComFacts(ctx) {
-  const { boxOf, localizedTemplate, productStamp, readState, residentTemplate } = late(ctx, 'boxOf', 'localizedTemplate', 'productStamp', 'readState', 'residentTemplate');
+  const { readIndexShared, boxOf, localizedTemplate, productStamp, readState, residentTemplate } = late(ctx, 'readIndexShared', 'boxOf', 'localizedTemplate', 'productStamp', 'readState', 'residentTemplate');
   const stores = new Map();
   const stats = { computed: 0, staleServed: 0, marked: 0, renewed: 0, activeComputed: 0 };
   const ref = new WeakRef(stores);
@@ -75,6 +87,14 @@ export function createComFacts(ctx) {
     }
     s.used = Date.now();
     return s;
+  }
+  function resolveLang(prj, d, saved, want) {
+    let app = null;
+    try { app = readIndexShared(prj).find((e) => e.id === d.pid)?.apps?.find((a) => a.id === d.appId) ?? null; } catch { app = null; }
+    const pick = (l) => (typeof l === 'string' && l ? l : '');
+    if (!app?.defaultLanguage) return pick(saved) || pick(want) || 'de-DE';
+    const has = (l) => [app.defaultLanguage, ...(app.languages ?? [])].some((x) => x.toLowerCase() === l.toLowerCase());
+    return appLang(app, (pick(saved) && has(pick(saved)) ? pick(saved) : '') || pick(want) || 'de-DE');
   }
   const validEntry = (e) => !!e && typeof e === 'object' && typeof e.key === 'string' && typeof e.pid === 'string' && typeof e.appId === 'string' && e.coms && typeof e.coms === 'object';
   function loadEntry(box, s, id) {
@@ -114,7 +134,7 @@ export function createComFacts(ctx) {
     } catch { return null; }
   }
 
-  function comFactsOf(prj, d, keys, { resident = false, exact = true } = {}) {
+  function comFactsOf(prj, d, keys, { resident = false, exact = true, tree = false } = {}) {
     if (!d?.appId || !d.pid) return null;
     const stamp = productStamp(prj, d.pid);
     if (!stamp) return null;
@@ -139,12 +159,12 @@ export function createComFacts(ctx) {
     if (!x) return null;
     const lang = x.st.lang ?? 'de-DE';
     const key = keyOf(d.pid, stamp, d.appId, lang, x.st.values);
-    if (e && e.key === key && !e.pending && sameRef(e, d, stamp) && hasAll(e, want)) return viewOf(e, keys);
+    if (e && e.key === key && !e.pending && sameRef(e, d, stamp) && hasAll(e, want) && (!tree || treeOk(e))) return viewOf(e, keys);
     let model;
     try { model = x.modelOf(lang); } catch { return null; }
     if (!model) return null;
     stats.computed++;
-    e = { key, pid: d.pid, appId: d.appId, lang, stamp, pending: false, coms: computeFacts(prj, d, model, x.st.values, want) };
+    e = { key, pid: d.pid, appId: d.appId, lang, stamp, pending: false, ...computeFacts(prj, d, model, x.st.values, want, lang) };
     saveEntry(box, s, d.id, e);
     ctx.factsFresh?.(prj, d.id);
     return viewOf(e, keys);
@@ -163,7 +183,8 @@ export function createComFacts(ctx) {
     let lang = null;
     if (x) { lang = x.st.lang ?? 'de-DE'; try { model = x.modelOf(lang); } catch { model = null; } }
     if (x && sameRef(e, d, stamp) && e.key === keyOf(d.pid, stamp, d.appId, lang, x.st.values)) {
-      if (e.pending) saveEntry(box, s, d.id, { ...e, pending: false });
+      const tree = model && !treeOk(e) ? treeField(model, restoreValues(model, x.st.values), d.appId, resolveLang(prj, d, null, lang)) : undefined;
+      if (e.pending || tree) saveEntry(box, s, d.id, { ...e, pending: false, ...tree });
       if (model) activeFor(prj, d, x.st.values ?? {}, model);
       return 'current';
     }
@@ -173,7 +194,7 @@ export function createComFacts(ctx) {
     }
     stats.computed++;
     stats.renewed++;
-    saveEntry(box, s, d.id, { key: keyOf(d.pid, stamp, d.appId, lang, x.st.values), pid: d.pid, appId: d.appId, lang, stamp, pending: false, coms: computeFacts(prj, d, model, x.st.values, Object.keys(d.links ?? {})) });
+    saveEntry(box, s, d.id, { key: keyOf(d.pid, stamp, d.appId, lang, x.st.values), pid: d.pid, appId: d.appId, lang, stamp, pending: false, ...computeFacts(prj, d, model, x.st.values, Object.keys(d.links ?? {}), lang) });
     return 'renewed';
   }
   function exactFactOf(prj, d, key, values) {
@@ -229,7 +250,7 @@ export function createComFacts(ctx) {
     if (!stamp) return false;
     const box = boxOf(prj);
     const e = loadEntry(box, storeOf(prj, box), d.id);
-    return !e || !sameRef(e, d, stamp);
+    return !e || !sameRef(e, d, stamp) || !treeOk(e);
   }
   const validActive = (e) => !!e && typeof e === 'object' && typeof e.key === 'string' && typeof e.pid === 'string' && typeof e.appId === 'string' && typeof e.refsKey === 'string' && e.coms && typeof e.coms === 'object';
   function rememberActive(s, id, e) {
@@ -294,11 +315,36 @@ export function createComFacts(ctx) {
     saveActive(box, storeOf(prj, box), d.id, { ...e, key });
     return true;
   }
-  function computeFacts(prj, d, model, saved, keys) {
+  function computeFacts(prj, d, model, saved, keys, lang) {
     const init = initialValues(model);
-    const coms = comEntries(model, saved, d.appId, keys, restoreValues(model, saved, { base: init }));
+    const full = restoreValues(model, saved, { base: init });
+    const coms = comEntries(model, saved, d.appId, keys, full);
     try { if (!activeOf(prj, d, saved ?? {})) storeActive(prj, d, saved ?? {}, model, { init }); } catch { }
-    return coms;
+    return { coms, ...treeField(model, full, d.appId, resolveLang(prj, d, null, lang)) };
+  }
+
+  function koTreeOf(prj, d, { lang: want } = {}) {
+    if (!d?.appId || !d.pid) return null;
+    const stamp = productStamp(prj, d.pid);
+    if (!stamp) return null;
+    const box = boxOf(prj);
+    const s = storeOf(prj, box);
+    let saved = null;
+    try { saved = readState(prj, d)?.lang ?? null; } catch { saved = null; }
+    const target = resolveLang(prj, d, saved, want);
+    const pending = !!loadEntry(box, s, d.id)?.pending;
+    if (!comFactsOf(prj, d, [], { exact: pending })) return null;
+    const e = loadEntry(box, s, d.id);
+    if (!e) return null;
+    if (treeOk(e) && e.tree[target]) return e.tree[target];
+    const x = stateOf(prj, d, { load: true });
+    if (!x) return null;
+    let model;
+    try { model = x.modelOf(target); } catch { return null; }
+    if (!model) return null;
+    const tree = treeEntries(model, restoreValues(model, x.st.values), d.appId, target);
+    if (tree && e.key === keyOf(d.pid, stamp, d.appId, e.lang, x.st.values)) saveEntry(box, s, d.id, { ...e, tree: { ...(treeOk(e) ? e.tree : {}), [target]: tree }, treeV: KO_TREE_VERSION });
+    return tree;
   }
 
   function cloneFacts(prj, fromId, toId) {
@@ -316,7 +362,7 @@ export function createComFacts(ctx) {
     for (const it of items) {
       const stamp = productStamp(prj, it.pid);
       if (!stamp) continue;
-      if (it.coms) saveEntry(box, s, it.id, { key: keyOf(it.pid, stamp, it.appId, it.lang, it.values), pid: it.pid, appId: it.appId, lang: it.lang, stamp, pending: false, coms: it.coms });
+      if (it.coms) saveEntry(box, s, it.id, { key: keyOf(it.pid, stamp, it.appId, it.lang, it.values), pid: it.pid, appId: it.appId, lang: it.lang, stamp, pending: false, coms: it.coms, ...(it.tree !== undefined && { tree: it.tree, treeV: it.treeV }) });
       if (it.active) saveActive(box, s, it.id, { key: activeKeyOf(it.pid, stamp, it.appId, it.values), pid: it.pid, appId: it.appId, stamp, refsKey: it.active.refsKey, coms: it.active.coms });
     }
   }
@@ -333,5 +379,5 @@ export function createComFacts(ctx) {
     timer.unref?.();
   }
 
-  return { comFactsOf, factsRefOf, factsTextsOf, renewFacts, markFacts, dropFactsFiles, factsPendingOf, factsMissing, cloneFacts, comFactsStats: stats, primeComFacts, activeOf, activeFor, activeMissing, activeEnsure, activeRekey, storeActive };
+  return { comFactsOf, koTreeOf, factsRefOf, factsTextsOf, renewFacts, markFacts, dropFactsFiles, factsPendingOf, factsMissing, cloneFacts, comFactsStats: stats, primeComFacts, activeOf, activeFor, activeMissing, activeEnsure, activeRekey, storeActive };
 }

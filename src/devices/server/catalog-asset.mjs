@@ -24,6 +24,8 @@ export function firmwareFilesWithArch(zip) {
   return firmwareFiles(entries).map((f) => ({ ...f, arch: f.kind === 'gz' ? archOf(null, variantLabel(f)) : archOf(zipHead(zip, byName.get(f.name)), variantLabel(f)) }));
 }
 
+const pause = () => new Promise((resolve) => setImmediate(resolve));
+
 const STATUS = { busy: 409, 'remove-failed': 500, 'bad-url': 400, 'download-failed': 502, timeout: 504, 'too-large': 413, 'sha-mismatch': 409, aborted: 499 };
 
 export function zipAssetsOf(releases) {
@@ -54,6 +56,34 @@ export function findAsset(releases, url) {
 }
 
 export function createCatalogAssets({ source, cache, imports = null, send = () => {}, json, access = null }) {
+  const archMemo = new Map();
+  const importArchMemo = new Map();
+  const archsOf = (buffer) => firmwareFilesWithArch(buffer).map((f) => f.arch ?? null);
+  async function cachedArchs(url, digest) {
+    if (archMemo.has(url)) return archMemo.get(url);
+    await pause();
+    const hit = cache?.peek({ url, sha256: digest });
+    if (!hit) return null;
+    let archs = null;
+    try { archs = archsOf(hit.buffer); } catch { archs = null; }
+    archMemo.set(url, archs);
+    return archs;
+  }
+  async function importArchs() {
+    const out = {};
+    for (const e of imports?.list?.() ?? []) {
+      if (!e?.hasFirmware || !e.sha256) continue;
+      if (!importArchMemo.has(e.sha256)) {
+        await pause();
+        let archs = null;
+        try { archs = archsOf(imports.resolve(e.sha256).buffer); } catch { archs = null; }
+        if (archs) importArchMemo.set(e.sha256, archs);
+        else continue;
+      }
+      out[e.sha256] = importArchMemo.get(e.sha256);
+    }
+    return out;
+  }
   const lookup = (url) => {
     const a = findAsset(source?.state().releases, url);
     if (!a) throw new ManagedError(404, 'unknownAsset', N_('Diese Adresse steht nicht im Katalog'));
@@ -64,6 +94,7 @@ export function createCatalogAssets({ source, cache, imports = null, send = () =
     const a = lookup(url);
     if (sha256Param && a.digest && parseDigest(sha256Param) !== a.digest) throw new ManagedError(409, 'sha-mismatch', N_('Die Prüfsumme passt nicht zum Katalog'));
     if (!cache) throw new ManagedError(503, 'noCache', N_('Der Zwischenspeicher für Assets ist nicht verfügbar'));
+    archMemo.delete(url);
     try {
       const r = await cache.load({ url, size: a.size, sha256: a.digest, onProgress: (p) => send('assetload', { url, ...p }) });
       send('assetload', { url, phase: 'done', done: r.size, total: r.size });
@@ -122,6 +153,7 @@ export function createCatalogAssets({ source, cache, imports = null, send = () =
         const a = lookup(url.searchParams.get('url') ?? '');
         if (!cache) throw new ManagedError(503, 'noCache', N_('Der Zwischenspeicher für Assets ist nicht verfügbar'));
         try {
+          archMemo.delete(url.searchParams.get('url'));
           const removed = await cache.remove({ url: url.searchParams.get('url'), sha256: a.digest });
           if (removed) send('assetload', { url: url.searchParams.get('url'), phase: 'removed', done: 0, total: 0 });
           return json(res, 200, { removed });
@@ -142,8 +174,12 @@ export function createCatalogAssets({ source, cache, imports = null, send = () =
         return res.end(data);
       }
       if (p === '/api/catalog/asset-states') {
-        const cached = [...new Set(zipAssetsOf(source?.state().releases).filter((a) => cache?.cached({ url: a.url, sha256: a.digest })).map((a) => a.url))];
-        return json(res, 200, { cached });
+        const hits = zipAssetsOf(source?.state().releases).filter((a) => cache?.cached({ url: a.url, sha256: a.digest }));
+        const cached = [...new Set(hits.map((a) => a.url))];
+        if (url.searchParams.get('archs') !== '1') return json(res, 200, { cached });
+        const archs = {};
+        for (const a of hits) { const list = await cachedArchs(a.url, a.digest); if (list) archs[a.url] = list; }
+        return json(res, 200, { cached, archs, importArchs: await importArchs() });
       }
       if (p === '/api/catalog/asset-state') {
         const a = lookup(target);

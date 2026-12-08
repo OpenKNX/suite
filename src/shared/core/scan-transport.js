@@ -38,6 +38,7 @@ export function createSendQueue({ link, allow = () => true, conMs = SCAN_TRANSPO
       if (!it) { for (const r of idleWaiters.splice(0)) r(); return; }
       if (failure) { it.reject(failure); continue; }
       if (!it.force && signal?.aborted) { it.reject(abortError()); continue; }
+      if (it.drop?.()) { it.resolve({ ok: null, dropped: true, sentAt: null }); continue; }
       busy = true;
       run(it);
     }
@@ -73,12 +74,12 @@ export function createSendQueue({ link, allow = () => true, conMs = SCAN_TRANSPO
   return {
     link,
     get failure() { return failure; },
-    async send(cemi, { urgent = false, force = false, conMs: own = null } = {}) {
+    async send(cemi, { urgent = false, force = false, conMs: own = null, drop = null } = {}) {
       if (!parseLData(cemi) || !allow(cemi)) throw new Error('Sendewarteschlange: dieser Rahmen ist nicht erlaubt');
       if (failure) throw failure;
       if (!force && signal?.aborted) throw abortError();
       return new Promise((resolve, reject) => {
-        const it = { cemi, urgent, force, conMs: own, resolve, reject };
+        const it = { cemi, urgent, force, conMs: own, drop, resolve, reject };
         if (urgent) {
           let i = 0;
           while (i < items.length && items[i].urgent) i++;
@@ -105,16 +106,20 @@ export function noteResponse(conn, c, f) {
   if (list.length > 1) conn.conflict.responses = true;
 }
 
-export function createTlConnection({ ia, own, queue, timing = {}, now = () => Date.now(), signal = null, anyDestination = false }) {
+export function createTlConnection({ ia, own, queue, timing = {}, now = () => Date.now(), signal = null, anyDestination = false, probeAfterDisconnect = false }) {
   if (!Number.isInteger(own) && !anyDestination) throw new RangeError('Verbindung ohne eigene Adresse (own) nicht möglich');
   const T = { ...SCAN_TRANSPORT_TIMING, ...timing };
-  const conn = { ia, seq: 0, rcv: 0, closed: false, closedBy: null, opened: false, stray: 0, answers: 0, lastSentAt: null, seen: new Map(), conflict: { responses: false, disconnect: false }, l2Repeats: 0, stale: 0 };
+  const conn = { ia, seq: 0, rcv: 0, closed: false, closedBy: null, opened: false, stray: 0, answers: 0, lastSentAt: null, seen: new Map(), conflict: { responses: false, disconnect: false }, l2Repeats: 0, stale: 0, dupAcks: 0 };
+  let gen = 0;
   const dups = l2Duplicates(queue.link ?? queue, now);
   const pendingAcks = new Set();
   const sinks = new Set();
   const wakers = new Set();
 
-  const transmit = async (cemi, opts) => { const r = await queue.send(cemi, opts); conn.lastSentAt = r.sentAt ?? now(); return r; };
+  const rcvd = new Map();
+  const dropIfClosed = () => { const g = gen; return () => g !== gen || (conn.closed && (conn.closedBy === 'self' || !probeAfterDisconnect)); };
+  const dropAfterDeviceDisconnect = () => { const g = gen; return () => conn.closedBy === 'device' || g !== gen; };
+  const transmit = async (cemi, opts) => { const r = await queue.send(cemi, opts); if (!r.dropped) conn.lastSentAt = r.sentAt ?? now(); return r; };
   const wake = () => { for (const w of [...wakers]) w(); };
   const waitUntil = (cond, ms) => new Promise((resolve, reject) => {
     if (cond()) { resolve(true); return; }
@@ -127,10 +132,14 @@ export function createTlConnection({ ia, own, queue, timing = {}, now = () => Da
     timer = setTimeout(() => done(false), ms);
     signal?.addEventListener('abort', onAbort, { once: true });
   });
-  const answer = (cemi, key) => {
+  const answer = (cemi, key, repeat = false) => {
     if (pendingAcks.has(key)) return;
+    const e = rcvd.get(key);
+    if (repeat && e && !e.failed && now() - e.t < T.ackDupMs) { conn.dupAcks++; return; }
+    const entry = { t: now(), failed: false };
+    rcvd.set(key, entry);
     pendingAcks.add(key);
-    transmit(cemi, { urgent: true }).catch(() => {}).finally(() => pendingAcks.delete(key));
+    transmit(cemi, { urgent: true, drop: dropAfterDeviceDisconnect() }).then((r) => { if (!r.dropped && r.ok === false) entry.failed = true; }).catch(() => {}).finally(() => pendingAcks.delete(key));
   };
 
   function onFrame(f, c = f ? classify(f) : null) {
@@ -151,7 +160,7 @@ export function createTlConnection({ ia, own, queue, timing = {}, now = () => Da
       noteResponse(conn, c, f);
       if (conn.closed) skip = conn.closedBy === 'self';
       else if (c.seq === conn.rcv) { conn.rcv = (conn.rcv + 1) & 15; answer(linkFrames.ack(ia, c.seq), `ack${c.seq}`); }
-      else if (c.seq === ((conn.rcv - 1) & 15)) { skip = true; answer(linkFrames.ack(ia, c.seq), `ack${c.seq}`); }
+      else if (c.seq === ((conn.rcv - 1) & 15)) { skip = true; answer(linkFrames.ack(ia, c.seq), `ack${c.seq}`, true); }
       else { skip = true; answer(linkFrames.nak(ia, c.seq), `nak${c.seq}`); }
     }
     for (const s of [...sinks]) s(f, c, skip);
@@ -159,7 +168,7 @@ export function createTlConnection({ ia, own, queue, timing = {}, now = () => Da
   }
 
   async function connect() {
-    conn.seq = 0; conn.rcv = 0; conn.closed = false; conn.closedBy = null; conn.opened = true;
+    gen++; rcvd.clear(); conn.seq = 0; conn.rcv = 0; conn.closed = false; conn.closedBy = null; conn.opened = true;
     let r;
     try { r = await transmit(linkFrames.connect(ia), T.connectConMs ? { conMs: T.connectConMs } : undefined); } catch (e) { conn.opened = false; throw e; }
     if (r.ok === false) conn.opened = false;
@@ -187,7 +196,8 @@ export function createTlConnection({ ia, own, queue, timing = {}, now = () => Da
       let accepted = false;
       for (let attempt = 0; attempt <= repeats && !accepted && !st.disc; attempt++) {
         st.nak = false;
-        const r = await transmit(frame);
+        const r = await transmit(frame, { drop: dropIfClosed() });
+        if (r.dropped) return null;
         conOk = r.ok === true;
         try { onCon?.(conOk); } catch { }
         if (r.ok !== false) await waitUntil(() => st.ack || st.nak || st.disc, ackMs);

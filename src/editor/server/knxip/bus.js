@@ -20,13 +20,14 @@ let bindClock = Date.now();
 const hasManual = (result, key) => { const m = /^tunnel:([\d.]+):(\d+)$/.exec(key ?? ''); return !m || (result?.devices ?? []).some((d) => !!d.connection && d.control?.ip === m[1] && d.control?.port === Number(m[2])); };
 
 export { BusError };
+const errorOfState = (x) => Object.assign(new BusError(x.code, x.detail), x.params ? { params: x.params } : {});
 export { createRoutingSeen };
 export { BUS_TIMING };
-const FATAL = new Set(['busmonitorUnsupported', 'busmonitorRouter', 'busmonitorBusy', 'secureNoAccess', 'secureNeedsTcp', 'secureLogin', 'secureServer', ...CLOUD_FINAL]);
+const FATAL = new Set(['busmonitorUnsupported', 'busmonitorRouter', 'busmonitorBusy', 'secureNoAccess', 'secureNeedsTcp', 'secureLogin', 'secureServer', 'autoNone', ...CLOUD_FINAL]);
 
 export const sameLink = (a, b, forIa = null) => typeof a?.key !== 'function' || typeof b?.key !== 'function' || a.key() === b.key(undefined, { forIa });
 
-export function createBus({ monitor, createSocket, timing = {}, mode = 'group', capacity = DEFAULT_MAX_TELEGRAMS, onGroupValue = null, targetKey = null, chosenKey = null, choiceKey = null, holder = mode, lane = null, routingSeen = createRoutingSeen(), reserved = null, telegramLog = null, routingKey = null, routingGroup = null, routingConfirmed = null, routingMissing = null, secureAccess = null, secureKeys = null, log = null, hub = null } = {}) {
+export function createBus({ monitor, createSocket, timing = {}, mode = 'group', capacity = DEFAULT_MAX_TELEGRAMS, onGroupValue = null, targetKey = null, chosenKey = null, choiceKey = null, holder = mode, lane = null, routingSeen = createRoutingSeen(), reserved = null, telegramLog = null, routingKey = null, routingGroup = null, routingConfirmed = null, routingMissing = null, secureAccess = null, secureKeys = null, log = null, hub = null, autoKeys = null, probe = null } = {}) {
   const T = { ...BUS_TIMING, ...timing };
   const busmon = mode === 'busmon';
   const H = hub ?? createBusHub({ timing, ...(createSocket && { createSocket }), secureAccess, routingSeen, routingKey, routingConfirmed, telegramLog, log });
@@ -54,6 +55,7 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
   let error = null;
   let check = null;
   let starting = null;
+  let runSeq = 0;
   let tail = false;
   const cur = () => lease?.conn ?? null;
   const readyConn = () => { const c = cur(); return c?.ready && !c.closing ? c : null; };
@@ -75,6 +77,7 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
     lastFail: null,
     user: () => userName(),
     logs: () => tlogOn(),
+    role: () => ({ kind: holder === 'tools' || job.count > 0 || tail ? 'tools' : busmon || holder === 'busmon' ? 'busMonitor' : 'groupMonitor', lane: lane ?? null }),
     onFrame(cemi) {
       if (busmon) { if (running && !leased && parseBusmon(cemi)) ring.push(Date.now(), TAG.in, cemi); return; }
       const t = parseCemi(cemi);
@@ -140,6 +143,7 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
   function endRun(why = null) {
     if (!running || leased || job.count > 0) return false;
     if (why) error = why;
+    runSeq++;
     recordEvent('stop');
     stoppedAt = Date.now();
     lostUnseen = true;
@@ -190,36 +194,111 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
     if (c && c.key === tg.key && !(c.kind === 'routing' && (secureChanged(c, tg) || c.group !== tg.group))) return;
     if (lease && !c && lease.key === tg.key && lease.opening) return;
     if (lease) leave();
-    if (job.count > 0 && job.pinKey === null) job.pinKey = tg.key;
+    const auto = autoListFor(st, tg);
+    if (!auto && job.count > 0 && job.pinKey === null) job.pinKey = tg.key;
     const prj = job.count > 0 ? job.project : linkPrj();
     const missing = !tg.cloud && tg.kind === 'tunnel' && !!st.projects?.[prj]?.cloud && !connectionAvailable(st.result, tg.key);
-    const h = H.attach(tg, sub);
-    lease = h;
-    const p = (async () => { await h.ready; })();
-    opening = p
-      .then(() => {
-        if (lease !== h) return;
-        if (closed) { leave('stop'); return; }
-        error = null;
-        if (job.count > 0 && tg.kind === 'routing' && job.group === null) job.group = tg.group;
-        if (running && !leased && !rec.key) { rec.key = tg.key; rec.choice = decided; rec.group = tg.kind === 'routing' ? tg.group : null; rec.manual = !!tg.manual; rec.unsure = !!st.projects?.[startProject]?.cloudUnknown; }
-        const conn = h.conn;
-        if (conn?.ready) lastLink = linkOf(conn);
-      })
-      .catch((e) => {
-        if (h.left) return;
-        if (lease === h) lease = null;
-        const failed = missing && ['timeout', 'connect', 'closed'].includes(e?.code ?? 'connect') ? { code: 'localGone', detail: tg.name ?? tg.key } : { code: e?.code ?? 'connect', detail: e?.detail ?? String(e?.message ?? e) };
-        setError(failed);
-        if (FATAL.has(failed.code) || (running && !leased && job.count === 0)) { if (running && !leased) stoppedAt = Date.now(); running = false; setBound(undefined); unbind(); clearInterval(check); check = null; }
-      })
+    let h = null;
+    const seq = runSeq;
+    const run = auto ? openAuto(st, auto, decided, (x) => { h = x; }, seq) : (async () => {
+      h = H.attach(tg, sub);
+      lease = h;
+      try { await h.ready; } catch (e) { failed(h, failureOf(e, tg, missing)); return; }
+      done(h, tg, st, decided);
+    })();
+    opening = run
+      .catch(() => { })
       .finally(() => {
         opening = null;
         if ((!running || closed) && lease) leave('stop');
         else if (running && lease && (target()?.key ?? null) !== lease.key) ensure().catch(() => {});
-        else if (running && !closed && !lease && h.left) ensure().catch(() => {});
+        else if (running && !closed && !lease && h?.left) ensure().catch(() => {});
+        else if (running && !closed && !lease && seq !== runSeq) ensure().catch(() => {});
       });
     await opening;
+  }
+  function done(h, tg, st, decided) {
+    if (lease !== h) return;
+    if (closed) { leave('stop'); return; }
+    error = null;
+    if (job.count > 0 && job.pinKey === null) job.pinKey = tg.key;
+    if (job.count > 0 && tg.kind === 'routing' && job.group === null) job.group = tg.group;
+    if (running && !leased && !rec.key) { rec.key = tg.key; rec.choice = decided; rec.group = tg.kind === 'routing' ? tg.group : null; rec.manual = !!tg.manual; rec.unsure = !!st.projects?.[startProject]?.cloudUnknown; }
+    const conn = h.conn;
+    if (conn?.ready) lastLink = linkOf(conn);
+  }
+  const failureOf = (e, tg, missing = false) => (missing && ['timeout', 'connect', 'closed'].includes(e?.code ?? 'connect') ? { code: 'localGone', detail: tg.name ?? tg.key }
+    : { code: e?.code ?? 'connect', detail: e?.detail ?? String(e?.message ?? e), ...(e?.params && { params: e.params }) });
+  function failed(h, f) {
+    if (h?.left) return;
+    if (h && lease === h) lease = null;
+    setError(f);
+    if (FATAL.has(f.code) || (running && !leased && job.count === 0)) { if (running && !leased) stoppedAt = Date.now(); running = false; setBound(undefined); unbind(); clearInterval(check); check = null; }
+  }
+
+  function autoListFor(st, tg) {
+    if (typeof autoKeys !== 'function' || tg?.cloud) return null;
+    const forJob = job.count > 0 && job.pinKey === null;
+    const forRec = job.count === 0 && running && !leased && !rec.key;
+    if (!forJob && !forRec) return null;
+    let list = null;
+    try { list = autoKeys(st, { forIa: forJob ? job.ia : null }); } catch { list = null; }
+    if (!Array.isArray(list) || !list.length) return null;
+    const out = [...new Set([tg.key, ...list.filter((k) => typeof k === 'string' && !cloudSerialOf(k))])];
+    return out.length > 1 ? out : null;
+  }
+  const NEXT = new Set(['timeout', 'connect', 'bind', 'secureLogin', 'secureServer', 'secureSession', 'secureNoAccess', 'secureNeedsTcp', 'busmonitorBusy', 'busmonitorUnsupported', 'busmonitorRouter', 'routingKeyMissing']);
+  const nextable = (e) => e?.code === 'status' || NEXT.has(e?.code);
+  const logAuto = (event, key, fields) => { if (tlogOn()) { try { telegramLog.conn(event, key, fields); } catch { } } };
+
+  async function openAuto(st, list, decided, track, seq) {
+    const tried = [];
+    const stale = () => !running || closed || seq !== runSeq;
+    for (let i = 0; i < list.length; i++) {
+      if (stale()) return;
+      const key = list[i];
+      const last = i === list.length - 1;
+      const tg = target(st, key);
+      if (!tg) { tried.push({ key, name: key, code: 'none', detail: '' }); continue; }
+      if (!last && tg.kind === 'tunnel' && typeof probe === 'function' && H.releasing?.(tg.key)) {
+        try { await H.settled?.(); } catch { }
+        if (stale()) return;
+      }
+      if (!last && tg.kind === 'tunnel' && typeof probe === 'function' && !H.holds?.(tg.key)) {
+        let v = null;
+        try { v = await probe(tg); } catch { v = null; }
+        if (stale()) return;
+        logAuto('auto-probe', key, { state: v?.state ?? 'unknown', ...(v?.source && { source: v.source }) });
+        if (v?.state === 'busy' || v?.state === 'unreachable') {
+          tried.push({ key, name: tg.name ?? key, code: v.state === 'busy' ? 'probeBusy' : 'probeSilent', detail: '' });
+          logAuto('auto-next', key, { reason: v.state });
+          continue;
+        }
+      }
+      const h = H.attach(tg, sub);
+      lease = h;
+      track(h);
+      try { await h.ready; } catch (e) {
+        if (h.left) return;
+        if (seq !== runSeq) { if (lease === h) leave('stop'); return; }
+        if (!last && nextable(e)) {
+          if (lease === h) lease = null;
+          tried.push({ key, name: tg.name ?? key, code: e?.code ?? 'connect', detail: e?.detail ?? '', ...(e?.params?.tunnels && { tunnels: e.params.tunnels }) });
+          logAuto('auto-next', key, { reason: e?.code ?? 'connect', ...(e?.detail && { detail: e.detail }) });
+          continue;
+        }
+        const f = failureOf(e, tg);
+        if (nextable(e) && tried.length) { tried.push({ key, name: tg.name ?? key, code: f.code, detail: f.detail, ...(e?.params?.tunnels && { tunnels: e.params.tunnels }) }); failed(h, { code: 'autoNone', detail: '', params: { tried } }); return; }
+        if (job.count > 0 && job.pinKey === null) job.pinKey = tg.key;
+        failed(h, f);
+        return;
+      }
+      if (seq !== runSeq) { if (lease === h) leave('stop'); return; }
+      if (tried.length) logAuto('auto-taken', key, { skipped: tried.length });
+      done(h, tg, st, decided);
+      return;
+    }
+    failed(null, tried.length > 1 ? { code: 'autoNone', detail: '', params: { tried } } : { code: 'none', detail: '' });
   }
   const linkOf = (c) => ({ kind: c.kind, name: c.name, ...(c.kind === 'tunnel' && { ip: c.ip, port: c.port, transport: c.tcp ? 'tcp' : 'udp', nat: !!c.nat, ...(c.serial && { serial: c.serial }), ...(c.mac && { mac: c.mac }) }) });
 
@@ -242,6 +321,7 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
       error = null;
       sub.lastFail = null;
       running = true;
+      runSeq++;
       bindFrom(project);
       startProject = boundProject ?? null;
       startedAt = Date.now(); stoppedAt = null; lastLink = null;
@@ -270,6 +350,7 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
       lostUnseen = false;
       if (running && !leased) { recordEvent('stop'); stoppedAt = Date.now(); }
       running = false;
+      runSeq++;
       leased = false;
       setBound(undefined);
       unbind();
@@ -335,6 +416,10 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
     active() { return running; },
     recording() { return running && !leased; },
     reconcile() { if (running) ensure().catch(() => {}); },
+    autoFor({ forIa = null } = {}) {
+      if (typeof autoKeys !== 'function') return false;
+      try { const l = autoKeys(snapFor(forIa), { forIa }); return Array.isArray(l) && l.length > 1; } catch { return false; }
+    },
     key(snap, { forIa = null } = {}) { return target(snap ?? snapFor(forIa), null, forIa)?.key ?? null; },
     targetFor(key) { const tg = key ? target(undefined, key) : null; return tg ? { key: tg.key, kind: tg.kind, ...(tg.kind === 'tunnel' && { medium: tg.medium ?? null, interfaceIa: Number.isInteger(tg.deviceIa) ? iaText(tg.deviceIa) : null }) } : null; },
     bound() {
@@ -371,7 +456,7 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
         if (!running) {
           leased = true;
           await this.start();
-          if (!running && error) throw new BusError(error.code, error.detail);
+          if (!running && error) throw errorOfState(error);
         }
         await opening;
         if (!readyConn() && opening) await opening;
@@ -386,7 +471,7 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
     async ownAddress({ reserved: res = reserved, signal = null } = {}) {
       if (busmon) throw new BusError('passive');
       const c = readyConn();
-      if (!c) throw error ? new BusError(error.code, error.detail) : new BusError('notConnected');
+      if (!c) throw error ? errorOfState(error) : new BusError('notConnected');
       if (c.kind === 'tunnel') return c.ia;
       const own = await routingAddress.own(c, { reserved: typeof res === 'function' ? res() : res, signal });
       if (tlogOn()) { try { telegramLog.conn('own-address', c.key, { ia: iaText(own) }); } catch { } }
@@ -395,7 +480,7 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
     link() {
       if (busmon) throw new BusError('passive');
       const c = readyConn();
-      if (!c) throw error ? new BusError(error.code, error.detail) : new BusError('notConnected');
+      if (!c) throw error ? errorOfState(error) : new BusError('notConnected');
       if (c.kind === 'routing') {
         const own = ownOf(c.card);
         if (own === null) throw new BusError('ownAddress');

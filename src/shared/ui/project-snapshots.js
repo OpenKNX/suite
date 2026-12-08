@@ -39,11 +39,21 @@ const fmtWhen = (iso) => {
   return `${d.toLocaleDateString(locale(), { dateStyle: 'medium' })} ${d.toLocaleTimeString(locale(), { timeStyle: 'medium' })}`;
 };
 
+const checkpointSize = (c) => {
+  if (typeof c.added !== 'number') return fmtSize(c.size);
+  const title = typeof c.files === 'number'
+    ? tn(c.files, 'Stand: {size} in 1 Datei', 'Stand: {size} in {n} Dateien', { size: fmtSize(c.size), n: c.files.toLocaleString(locale()) })
+    : t('Stand: {size}', { size: fmtSize(c.size) });
+  return { text: `+${fmtSize(c.added)}`, title };
+};
+export const checkpointsFoot = (data = {}) => (data.checkpoints?.length && typeof data.checkpointsUsed === 'number'
+  ? t('Checkpoints belegen zusammen {size}.', { size: fmtSize(data.checkpointsUsed) }) : '');
+
 export function snapshotRows({ checkpoints = [], backups = [] } = {}) {
   const lock = (x) => (x.encrypted ? { icon: 'lock-outline', title: t('Verschlüsselt mit dem Projektpasswort') } : {});
   const rows = [
     ...checkpoints.map((c) => ({ ...c, id: `checkpoint:${c.id}`, ref: c, kind: 'checkpoint', icon: 'history',
-      cells: { kind: { text: t('Checkpoint'), icon: 'history' }, name: { text: reasonText(c.reason), ...lock(c) }, created: fmtWhen(c.created), size: fmtSize(c.size) } })),
+      cells: { kind: { text: t('Checkpoint'), icon: 'history' }, name: { text: reasonText(c.reason), ...lock(c) }, created: fmtWhen(c.created), size: checkpointSize(c) } })),
     ...backups.map((a) => ({ ...a, id: `backup:${a.id}`, ref: a, kind: 'backup', icon: 'content-save-outline',
       title: a.file,
       cells: { kind: a.auto ? { text: t('Automatisch'), icon: 'calendar-clock-outline' } : { text: t('Manuell'), icon: 'content-save-outline' },
@@ -61,7 +71,7 @@ export function createProjectSnapshots({ api, setStatus, ask, beforeRestore, aft
     const v = await askForm({
       title: t('Sicherung für Projekt „{name}“ erstellen', { name: prj.name }), icon: 'content-save-outline', okLabel: t('Erstellen'),
       fields: [{ key: 'text', label: t('Text'), value: t('Manuelle Sicherung') }],
-      note: t('Die Sicherung ist eine normale .knxproj-Datei mit dem vollständigen Stand des Projekts und lässt sich direkt wieder importieren. Manuelle Sicherungen löscht nur Sie – automatische (täglich) und Checkpoints räumen sich selbst auf. Ein verschlüsseltes Projekt wird mit dem Projektpasswort verschlüsselt gesichert.'),
+      note: t('Die Sicherung ist eine normale .knxproj-Datei mit dem vollständigen Stand des Projekts und lässt sich direkt wieder importieren. Manuelle Sicherungen werden nie automatisch gelöscht – automatische (täglich) und Checkpoints räumen sich selbst auf. Ein verschlüsseltes Projekt wird mit dem Projektpasswort verschlüsselt gesichert.'),
     });
     if (!v) return null;
     try {
@@ -176,13 +186,14 @@ export function createProjectSnapshots({ api, setStatus, ask, beforeRestore, aft
       let data;
       try { data = await api.projects.snapshots(prj.id); } catch (e) { setStatus(t('Sicherungen von „{name}“ nicht lesbar: {error}', { name: prj.name, error: errorText(e) }), e); return; }
       const reload = async () => {
-        try { dlg.update({ rows: snapshotRows(await api.projects.snapshots(prj.id)) }); } catch (e) { setStatus(errorText(e), e); }
+        try { const d = await api.projects.snapshots(prj.id);
+          dlg.update({ rows: snapshotRows(d), foot: checkpointsFoot(d) }); } catch (e) { setStatus(errorText(e), e); }
       };
       const dlg = createSnapshotDialog(document.body, {
         title: t('Sicherungen – Projekt „{name}“', { name: prj.name }), icon: 'history',
-        columns: COLUMNS(), rows: snapshotRows(data),
+        columns: COLUMNS(), rows: snapshotRows(data), foot: checkpointsFoot(data),
         empty: t('Noch keine Sicherungen. Checkpoints entstehen vor kritischen Änderungen und im eingestellten Takt, eine tägliche Sicherung bei Änderungen, eine manuelle legt „Sicherung erstellen …“ an.'),
-        note: t('Checkpoints (Rücksprung zwischen Versionen) entstehen vor kritischen Änderungen (Löschen, Applikationswechsel …) und im eingestellten Takt und bleiben 24 Stunden. Automatische Sicherungen entstehen täglich bei Änderungen; ältere werden nach den Einstellungen („Sicherung“) entfernt. Manuelle Sicherungen löscht nur Sie. Zurücksetzen setzt das Projekt auf den gewählten Stand – vorher entsteht ein Checkpoint.'),
+        note: t('Checkpoints (Rücksprung zwischen Versionen) entstehen vor kritischen Änderungen (Löschen, Applikationswechsel …) und im eingestellten Takt und bleiben 24 Stunden. Automatische Sicherungen entstehen täglich bei Änderungen; ältere werden nach den Einstellungen („Sicherung“) entfernt. Manuelle Sicherungen werden nie automatisch gelöscht. Zurücksetzen setzt das Projekt auf den gewählten Stand – vorher entsteht ein Checkpoint.'),
         actions: [
           { id: 'create', label: t('Sicherung erstellen …'), icon: 'content-save-outline', enabled: () => true },
           { id: 'restore', label: t('Zurücksetzen …'), icon: 'backup-restore', dbl: true, enabled: (r) => !!r },

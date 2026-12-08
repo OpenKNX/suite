@@ -58,8 +58,8 @@ export function renderApduMaxSection(ctx, { sectionHead }) {
   return el('section', 'settings-section settings-apdu-max', { 'data-section': 'apdu-max' },
     sectionHead('arrow-expand-horizontal', t('Telegrammlänge (APDU)')),
     el('div', 'project-setting', {},
+      el('p', 'settings-hint', { text: t('Gilt für alle Verbindungen über Schnittstelle und Koppler ab dem nächsten Vorgang. 0 = unbegrenzt (es begrenzen nur Gerät, Schnittstelle und Koppler, höchstens 254), sonst 15 bis 254; die ETS6 nutzt 239 (Vorgabe). Unter 34 ist KNX Secure nicht möglich.') }),
       el('div', 'settings-apdu-row', {},
         el('label', 'project-setting-label', { for: 'settings-apdu-max', text: t('Maximale APDU-Länge') }),
-        spin.element),
-      el('p', 'settings-hint', { text: t('Gilt für alle Verbindungen über Schnittstelle und Koppler ab dem nächsten Vorgang. 0 = unbegrenzt (es begrenzen nur Gerät, Schnittstelle und Koppler, höchstens 254), sonst 15 bis 254; die ETS6 nutzt 239 (Vorgabe). Unter 34 ist KNX Secure nicht möglich.') })));
+        spin.element)));
 }

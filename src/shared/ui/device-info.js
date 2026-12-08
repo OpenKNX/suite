@@ -1,7 +1,7 @@
 import { el } from './dom.js';
 import { t } from './i18n.js';
 import { N_ } from '../core/i18n.js';
-import { statusTextKey } from '../core/bus-status-text.js';
+import { statusTextKey, autoNoneText, uniqueErrorText } from '../core/bus-status-text.js';
 import { saveBlob } from './catalog-view.js';
 import { columnState, wireColumns } from './column-table.js';
 import { writeClipboard } from './app-context-menu.js';
@@ -45,7 +45,7 @@ const ERROR_TEXT = {
   secureUnsupported: N_('Das Gerät arbeitet im sicheren Modus (KNX Secure), im Projekt ist die sichere Inbetriebnahme aber nicht aktiviert – bitte im Eigenschaften-Panel des Geräts aktivieren (mit dem Gerätezertifikat) oder das Gerät zurücksetzen.'),
 };
 
-const errorText = (code, detail = '') => t(statusTextKey(code, detail, ERROR_TEXT[code] ?? ERROR_TEXT.connect), { detail });
+export const errorText = (code, detail = '', params = null) => uniqueErrorText({ code, detail, params }, t) ?? autoNoneText({ code, params }, t) ?? t(statusTextKey(code, detail, ERROR_TEXT[code] ?? ERROR_TEXT.connect), { detail });
 const hex4 = (n) => n.toString(16).toUpperCase().padStart(4, '0');
 const dollar = (h) => (h ? `$${String(h).toUpperCase()}` : '');
 const na = () => t('nicht verfügbar');
@@ -258,7 +258,7 @@ export function createDeviceInfo(ctx, deps = {}) {
     st.busy = false;
     st.row = null;
     const vv = st.view;
-    const text = st.error || (vv?.state === 'error' && vv.error ? errorText(vv.error.code, vv.error.detail) : '') || (vv?.state === 'done' && vv.info && !vv.info.reachable ? t('{address}: nicht erreichbar', { address: st.address }) : '');
+    const text = st.error || (vv?.state === 'error' && vv.error ? errorText(vv.error.code, vv.error.detail, vv.error.params) : '') || (vv?.state === 'done' && vv.info && !vv.info.reachable ? t('{address}: nicht erreichbar', { address: st.address }) : '');
     if (st.error || vv?.state === 'error') finishRow(st, row, 'error', text);
     else if (vv?.state === 'cancelled') finishRow(st, row, 'cancelled', t('Abgebrochen'));
     else if (vv?.state === 'done' && vv.info) {
@@ -359,7 +359,7 @@ export function createDeviceInfo(ctx, deps = {}) {
       };
       const bytes = (jobView) => { const s = jobView?.steps?.read; return jobView?.step === 'read' && s?.total ? Math.min(1, (s.done ?? 0) / s.total) : null; };
       if (st.error) return { text: st.error, level: 'error' };
-      if (v?.state === 'error' && v.error) return { text: errorText(v.error.code, v.error.detail), level: 'error' };
+      if (v?.state === 'error' && v.error) return { text: errorText(v.error.code, v.error.detail, v.error.params), level: 'error' };
       if (v?.state === 'cancelled') return { text: t('Abgebrochen') };
       if (v?.state === 'done' && v.info && !v.info.reachable) return { text: t('{address}: nicht erreichbar', { address: st.address }), level: 'error' };
       if (st.busy && v?.waitPress === true) return { text: t(N_('Programmiertaste am Gerät drücken')), level: 'busy' };
@@ -455,7 +455,7 @@ export function createDeviceInfo(ctx, deps = {}) {
         if (!v) { finishRow(st, row, 'cancelled', t('Abgebrochen')); return; }
         st.gjob = null;
         if (v.state === 'done' && v.info) st.gdata = { groups: v.info.groups ?? null, groupsError: v.info.groupsError ?? null, ...(v.info.imageApdu && { imageApdu: v.info.imageApdu }) };
-        else if (v.state === 'error' && v.error) { st.gerror = errorText(v.error.code, v.error.detail); secureCode = v.error.code; }
+        else if (v.state === 'error' && v.error) { st.gerror = errorText(v.error.code, v.error.detail, v.error.params); secureCode = v.error.code; }
         else if (v.state === 'cancelled') st.gerror = t('Abgebrochen');
       } catch (e) { if (gen === st.ggen) { st.gerror = e?.message ?? String(e); secureCode = e?.data?.code ?? ''; } }
       if (st.closed || gen !== st.ggen) { finishRow(st, row, 'cancelled', t('Abgebrochen')); return; }

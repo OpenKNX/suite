@@ -19,7 +19,7 @@ export function renderModelCacheSection(ctx, { sectionHead }) {
       return;
     }
     state.textContent = u.files ? tn(u.files, '1 Datei, {size} belegt', '{n} Dateien, {size} belegt', { size: fmtSize(u.bytes) }) : t('Der Zwischenspeicher ist leer.');
-    limit.textContent = t('Obergrenze: {size}; ist sie erreicht, wird das am längsten nicht benutzte Modell zuerst entfernt.', { size: fmtSize(u.maxBytes) });
+    limit.textContent = t('Obergrenze: {size}; darüber wird das am längsten nicht benutzte Modell entfernt.', { size: fmtSize(u.maxBytes) });
     limit.hidden = false;
     button.disabled = !u.files;
   };
@@ -34,18 +34,14 @@ export function renderModelCacheSection(ctx, { sectionHead }) {
   button.addEventListener('click', () => {
     button.disabled = true;
     ++seq;
-    api().clear().then((r) => {
-      ctx.setStatus?.(r?.files ? tn(r.files, '1 Datei entfernt ({size}).', '{n} Dateien entfernt ({size}).', { size: fmtSize(r.bytes) }) : t('Der Zwischenspeicher war bereits leer.'), false);
-      refresh();
-    }, (e) => { ctx.setStatus?.(e?.message ?? String(e), true); refresh(); });
+    api().clear().then(() => refresh(), (e) => { ctx.setStatus?.(e?.message ?? String(e), true); refresh(); });
   });
   refresh();
 
   return el('section', 'settings-section settings-model-cache', { 'data-section': 'model-cache' },
-    sectionHead('database-clock-outline', t('Zwischenspeicher')),
+    sectionHead('database-clock-outline', t('Zwischenspeicher'), button),
     el('div', 'project-setting', {},
+      el('p', 'settings-hint', { text: t('Damit Geräte nach dem Start schneller öffnen, legt der Editor die abgeleiteten Applikationsmodelle auf der Platte ab – keine Projektdaten, nichts aus Projekten mit Passwort. Leeren macht nur das nächste Öffnen einmal langsamer.') }),
       state,
-      limit,
-      el('div', 'settings-token-row', {}, button),
-      el('p', 'settings-hint', { text: t('Damit das erste Öffnen eines Geräts nach dem Start schneller geht, legt der Editor die aus den Produktdateien abgeleiteten Applikationsmodelle auf der Platte ab. Es sind nur abgeleitete Daten, keine Projektdaten. Produkte aus Projekten mit Passwort werden weder gelesen noch abgelegt. Leeren kostet nichts außer einer einmal langsameren nächsten Öffnung.') })));
+      limit));
 }

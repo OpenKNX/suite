@@ -1,4 +1,5 @@
 import { newState, SAVE_BLOCKED_MSG, SAVE_CONFLICT_MSG } from '../device/state.js';
+import { treeDeviceLabel } from '../platform/description-in-name.js';
 import { deviceLabel } from '../core/device-label.js';
 import { $, el, showDeviceTools } from './dom.js';
 import { applyDevicePart } from './routes.js';
@@ -162,6 +163,7 @@ export function createProjectDeviceAreas(sh) {
     if (sh.editReadOnly(d.id)) tab.state.readonly = true;
     tab.state.busy = sh.deviceBusy(d.id, dv.id);
     tab.state.label = deviceLabel(dv);
+    tab.state.tabLabel = treeDeviceLabel(dv);
     tab.state.device = dv;
     return tab.state;
   }
@@ -195,12 +197,22 @@ export function createProjectDeviceAreas(sh) {
     P.lowerArea?.destroy();
     P.lowerArea = null;
   }
+  function beginOpen(st) { st.opening = (st.opening ?? 0) + 1; }
+  function endOpen(st) {
+    if (--st.opening > 0) return;
+    delete st.opening;
+    delete st.openMark;
+  }
   async function openLowerDevice(d, sel = d.lower.sel) {
     const dv = d.project.devices.find((x) => x.id === sel.dev);
     if (!dv?.appId || !d.lowerOpen) return;
     const entry = entryOf(d, dv);
     if (!entry) { setStatus(t('Produkt des Geräts fehlt im Projektkatalog.'), true); return; }
     const st = deviceState(d, dv, entry);
+    beginOpen(st);
+    try { await openLowerState(d, sel, dv, st); } finally { endOpen(st); }
+  }
+  async function openLowerState(d, sel, dv, st) {
     const switched = P.lowerState !== st;
     if (switched) dropLowerArea();
     P.lowerState = st;
@@ -229,7 +241,6 @@ export function createProjectDeviceAreas(sh) {
     if (st.saveBlocked) { setStatus(t(st.saveConflict ? SAVE_CONFLICT_MSG : SAVE_BLOCKED_MSG), !st.saveWarned); st.saveWarned = true; }
     else if (st.model && !(!modelStatusNote(st) && restoreStatus(st.openMark))) setStatus(modelStatusNote(st));
     if (st.model) markAssignNote(st);
-    delete st.openMark;
     const drawn = lowerDrawn;
     renderWindow(d, 'lower');
     if (lowerDrawn === drawn) renderLowerDevice(d);
@@ -295,6 +306,10 @@ export function createProjectDeviceAreas(sh) {
     const entry = entryOf(d, dv);
     if (!entry) { setStatus(t('Produkt des Geräts fehlt im Projektkatalog.'), true); await redirect(hashOf(d.id, { kind: 'root' })); return; }
     const st = deviceState(d, dv, entry);
+    beginOpen(st);
+    try { await openUpperState(d, devId, part, routed, pc, dv, st); } finally { endOpen(st); }
+  }
+  async function openUpperState(d, devId, part, routed, pc, dv, st) {
     const switched = P.upperState !== st || ctx.view !== 'device';
     const tunnel = d.sel.tunnel !== undefined;
     if (part?.link) setPanelTab(d, 'params');

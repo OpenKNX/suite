@@ -1,5 +1,5 @@
 import { el, NO_AUTOFILL } from './dom.js';
-import { t, tn } from './i18n.js';
+import { t } from './i18n.js';
 import { askForm } from './form-dialog.js';
 import { ask } from './dialog.js';
 import { createKeyringDialog } from './keyring-dialog.js';
@@ -7,6 +7,9 @@ import { parseBackboneKey } from './backbone-key-dialog.js';
 import { saveBlob } from './save-blob.js';
 import { createToolMenu } from './tool-menu.js';
 import { createToolbarFit } from './toolbar-fit.js';
+import { createColumnTable } from './column-table.js';
+import { createContextMenu } from './context-menu.js';
+import { createTableSelection } from './table-select.js';
 
 const IMPORT_MAX_BYTES = 1024 * 1024;
 const FILE_PASSWORD_MAX = 1024;
@@ -35,9 +38,13 @@ export function renderKeyringSection(ctx, { sectionHead }) {
   const body = el('div', 'settings-keyring-body');
   const menu = createToolMenu();
   let seq = 0;
+  const ctxMenu = createContextMenu();
+  let selected = null;
+  let tbl = null;
+  let sel = null;
+  let removeBtn = null;
   let barFit = null;
 
-  const ok = (text) => ctx.setStatus?.(text);
   const bad = (e) => ctx.setStatus?.(message(e), true);
   const button = (action, icon, label, onClick, { title = '' } = {}) => {
     const b = el('button', 'tool-btn', { type: 'button', 'data-action': action, ...(title && { title }) }, el('span', `mdi mdi-${icon}`), el('span', 'tool-btn-text', { text: label }));
@@ -103,11 +110,11 @@ export function renderKeyringSection(ctx, { sectionHead }) {
     } else if (next) { st.s = next; if (!keepError) st.error = ''; } else st.error = failure;
     draw(focus);
   }
-  async function run(fn, success, { focus = captureFocus(), focusOnError = null } = {}) {
+  async function run(fn, { focus = captureFocus(), focusOnError = null } = {}) {
     let failed = false;
     st.error = '';
     setBusy(true);
-    try { await fn(); if (success) ok(success); } catch (e) { failed = true; st.error = message(e); bad(e); }
+    try { await fn(); } catch (e) { failed = true; st.error = message(e); bad(e); }
     st.busy = false;
     await refresh({ keepError: failed, focus: failed && focusOnError ? focusOnError : focus });
   }
@@ -126,38 +133,24 @@ export function renderKeyringSection(ctx, { sectionHead }) {
     const input = el('input', 'project-input settings-keyring-password', { type: 'password', 'data-field': 'unlock-password', 'aria-label': t('Passwort des Schlüsselbunds'), placeholder: t('Passwort des Schlüsselbunds'), spellcheck: 'false', ...NO_AUTOFILL });
     const go = async () => {
       if (!input.value || st.busy) return;
-      await run(() => api().unlock(input.value), t('Schlüsselbund entsperrt.'), { focusOnError: '[data-field="unlock-password"]' });
+      await run(() => api().unlock(input.value), { focusOnError: '[data-field="unlock-password"]' });
     };
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
     return el('div', 'settings-keyring-unlock', {}, input, button('unlock', 'lock-open-outline', t('Entsperren'), go));
   }
 
-  function entryRow({ id, icon, name, details }) {
-    const label = t('„{name}“ entfernen', { name });
-    const del = el('button', 'tool-btn icon-only', { type: 'button', 'data-action': 'remove-entry', title: label, 'aria-label': label }, el('span', 'mdi mdi-delete-outline'));
-    del.addEventListener('click', () => removeEntry(id, name));
-    return el('div', 'settings-keyring-entry', { role: 'listitem', 'data-entry': id },
-      el('span', `mdi mdi-${icon} settings-keyring-entry-icon`, { 'aria-hidden': 'true' }),
-      el('span', 'settings-keyring-entry-name', { text: name }),
-      el('span', 'settings-keyring-entry-details', { text: details }),
-      del);
-  }
   const yesNo = (v) => (v ? t('ja') : t('nein'));
   function entries(s) {
     const rows = [];
     if (s.backbone) {
-      rows.push({ id: 'backbone', icon: 'shield-key-outline', name: t('Backbone Key'), details: [s.backbone.multicast, s.backbone.hasKey ? t('Key gesetzt') : t('Kein Key')].join(' · ') });
+      rows.push({ id: 'backbone', icon: 'shield-key-outline', name: t('Backbone Key'), kind: t('Backbone Key'), address: s.backbone.multicast ?? '', user: '', password: s.backbone.hasKey ? t('Key gesetzt') : t('Kein Key'), authCode: '' });
     }
     for (const i of s.interfaces ?? []) {
       const management = i.user === 1;
       rows.push({
         id: i.id, icon: management ? 'wrench-outline' : 'ethernet-cable', name: i.host,
-        details: [
-          management ? t('Geräteverwaltung (Benutzer 1)') : t('Tunneladresse {ia}', { ia: i.tunnelIa ?? '?' }),
-          ...(management ? [] : [t('Benutzer {user}', { user: i.user })]),
-          t('Passwort: {v}', { v: yesNo(i.hasPassword) }),
-          t('Authentifizierungscode: {v}', { v: yesNo(i.hasAuthCode) }),
-        ].join(' · '),
+        kind: management ? t('Geräteverwaltung (Benutzer 1)') : t('Tunnel-Zugang'),
+        address: management ? '' : i.tunnelIa ?? '?', user: String(i.user), password: yesNo(i.hasPassword), authCode: yesNo(i.hasAuthCode),
       });
     }
     return rows;
@@ -176,13 +169,14 @@ export function renderKeyringSection(ctx, { sectionHead }) {
   const passwordMenuButton = (s) => menuButton('password-menu', 'lock-outline', t('Passwort'), t('Passwort des Schlüsselbunds'), s.protected ? [
     { kind: 'password', action: 'password', icon: 'lock-reset', label: t('Passwort ändern'), run: changePassword },
     { kind: 'remove-password', action: 'remove-password', icon: 'lock-open-variant-outline', label: t('Passwort entfernen'), run: removePassword },
-    { kind: 'lock', action: 'lock', icon: 'lock-outline', label: t('Sperren'), run: () => run(() => api().lock(), t('Schlüsselbund gesperrt.')) },
+    { kind: 'lock', action: 'lock', icon: 'lock-outline', label: t('Sperren'), run: () => run(() => api().lock()) },
   ] : [
     { kind: 'password', action: 'password', icon: 'lock-outline', label: t('Passwort setzen'), run: changePassword },
   ]);
 
   function draw(focus = captureFocus()) {
     menu.close();
+    teardownTable();
     barFit?.destroy();
     barFit = null;
     const s = st.s;
@@ -202,21 +196,61 @@ export function renderKeyringSection(ctx, { sectionHead }) {
       importInput.addEventListener('change', () => { const f = importInput.files?.[0]; importInput.value = ''; if (f) importFile(f); });
       const prio = (b, n) => { b.dataset.fitPrio = String(n); return b; };
       const toolbar = el('div', 'cat-toolbar', {},
-        prio(addMenuButton(), 3),
+        prio(addMenuButton(), 4),
+        prio(removeBtn = button('remove-entry', 'delete-outline', t('Entfernen'), () => removeSelected()), 0),
         el('span', 'tool-sep'),
-        prio(button('import', 'upload-outline', t('Importieren'), () => importInput.click(), { title: t('.knxkeys importieren') }), 1),
-        prio(button('export', 'download-outline', t('Exportieren'), exportKeyring), 0),
+        prio(button('import', 'upload-outline', t('Importieren'), () => importInput.click(), { title: t('.knxkeys importieren') }), 2),
+        prio(button('export', 'download-outline', t('Exportieren'), exportKeyring), 1),
         el('span', 'tool-sep'),
-        prio(passwordMenuButton(s), 2),
+        prio(passwordMenuButton(s), 3),
         importInput);
       const bar = el('div', 'cat-top settings-keyring-bar', {}, toolbar);
-      parts.push(bar);
       barFit = createToolbarFit(toolbar, { room: () => bar.clientWidth });
-      parts.push(el('div', 'settings-keyring-list', { role: 'list' }, ...(rows.length ? rows.map(entryRow) : [el('p', 'settings-hint', { 'data-empty': 'entries', text: t('Noch keine Einträge.') })])));
+      parts.push(entryTable(rows, bar));
     }
     body.replaceChildren(...parts);
     restoreFocus(focus);
   }
+
+  function teardownTable() { sel?.destroy(); tbl?.destroy(); sel = null; tbl = null; removeBtn = null; }
+  const syncRemove = () => { if (removeBtn) removeBtn.disabled = st.busy || selected == null; };
+  function entryTable(rows, bar) {
+    if (selected != null && !rows.some((r) => r.id === selected)) selected = null;
+    const box = el('div', 'settings-master-table');
+    const config = () => ({
+      simple: true, cls: 'data-table project-devices-table settings-master-cols', fitCells: true, lead: true,
+      columns: [
+        { key: 'name', title: t('Name'), sample: '1.1.250' },
+        { key: 'kind', title: t('Art'), grow: 2, sample: t('Geräteverwaltung (Benutzer 1)') },
+        { key: 'address', title: t('Adresse'), sample: '239.255.255.255' },
+        { key: 'user', title: t('Benutzer'), sample: '127' },
+        { key: 'password', title: t('Passwort'), sample: t('Key gesetzt') },
+        { key: 'authCode', title: t('Authentifizierungscode'), sample: t('nein') },
+      ],
+      items: rows, emptyText: t('Noch keine Einträge.'), onChange: () => { tbl?.update(config()); sel?.sync(); }, defaultSort: { key: 'name', dir: 1 },
+      value: (r, k) => (k === 'user' ? Number(r.user) || 0 : r[k]),
+      row: (r) => ({
+        tr: el('tr', r.id === selected ? 'selected' : '', { 'data-entry': r.id, tabindex: '-1' }),
+        lead: el('span', `mdi mdi-${r.icon}`, { 'aria-hidden': 'true' }),
+        cells: { name: r.name, kind: r.kind, address: r.address, user: r.user, password: r.password, authCode: r.authCode },
+      }),
+    });
+    tbl = createColumnTable(box, config());
+    const nameOf = (id) => rows.find((r) => r.id === id)?.name;
+    const removeById = (id) => { const n = nameOf(id); if (n != null && !st.busy) removeEntry(id, n); };
+    const openMenu = (e) => ctxMenu.open([{ action: 'remove', icon: 'delete-outline', label: t('Entfernen'), shortcut: 'delete' }], e.clientX, e.clientY, () => removeSelected(), { target: e.target });
+    sel = createTableSelection(box, {
+      attr: 'data-entry', multi: false,
+      onChange: ({ active }) => { selected = active; syncRemove(); },
+      onContextMenu: (id, e) => { e.preventDefault(); openMenu(e); },
+      keyHandlers: { onDelete: () => { if (selected != null) removeById(selected); } },
+    });
+    if (selected != null) sel.set({ ids: [selected], active: selected, anchor: selected });
+    sel.sync();
+    syncRemove();
+    return el('div', 'settings-master-list', {}, bar, box);
+  }
+  function removeSelected() { const r = selected == null ? null : st.s && entries(st.s).find((x) => x.id === selected); if (r && !st.busy) removeEntry(r.id, r.name); }
 
   async function addInterface() {
     const focus = captureFocus();
@@ -233,7 +267,6 @@ export function renderKeyringSection(ctx, { sectionHead }) {
       validate: interfaceProblem,
       action: (v) => api().addInterface({ host: v.host.trim(), user: Number(v.user), tunnelIa: v.tunnelIa.trim(), password: v.password, authCode: v.authCode }),
     });
-    if (done) ok(t('Zugang im Schlüsselbund gemerkt.'));
     if (done || changed) await refresh({ focus });
   }
 
@@ -246,7 +279,6 @@ export function renderKeyringSection(ctx, { sectionHead }) {
       validate: (v) => (parseBackboneKey(v.key) ? '' : t('Der Backbone Key ist ungültig (32 Hexadezimalzeichen oder 16 Byte).')),
       action: (v) => api().setBackbone(parseBackboneKey(v.key)),
     });
-    if (done) ok(t('Backbone Key im Schlüsselbund gemerkt.'));
     if (done || changed) await refresh({ focus });
   }
 
@@ -254,7 +286,7 @@ export function renderKeyringSection(ctx, { sectionHead }) {
     const focus = captureFocus();
     const yes = await ask(t('Eintrag „{name}“ aus dem Schlüsselbund entfernen?', { name }), { title: t('Eintrag entfernen'), kind: 'danger', icon: 'alert-outline', buttons: [{ label: t('Entfernen'), value: true, danger: true }, { label: t('Abbrechen'), value: false, primary: true }] });
     if (!yes) return;
-    await run(() => api().remove(id), t('Eintrag entfernt.'), { focus });
+    await run(() => api().remove(id), { focus });
   }
 
   async function importFile(file) {
@@ -265,17 +297,12 @@ export function renderKeyringSection(ctx, { sectionHead }) {
       draw(focus);
       return;
     }
-    let result = null;
     const { done, changed } = await entryDialog({
       title: t('.knxkeys importieren'), okLabel: t('Importieren'), icon: 'upload-outline',
       fields: (last) => [{ key: 'password', label: t('Passwort der Datei'), type: 'password', value: last?.password ?? '' }],
       note: t('Datei: {name}. Vorhandene Zugänge mit gleicher Schnittstelle und gleichem Benutzer werden ersetzt.', { name: file.name ?? '' }),
-      action: async (v) => { result = await api().importFile(file, v.password); },
+      action: (v) => api().importFile(file, v.password),
     });
-    if (done) {
-      const n = (result?.interfaces ?? 0) + (result?.backbone ? 1 : 0);
-      ok(tn(n, 'Schlüsselbund importiert (1 Eintrag übernommen).', 'Schlüsselbund importiert ({n} Einträge übernommen).'));
-    }
     if (done || changed) await refresh({ focus });
   }
 
@@ -292,12 +319,11 @@ export function renderKeyringSection(ctx, { sectionHead }) {
         try {
           const { blob, name } = await (withCurrent ? api().exportFile(answer.password, { protectedKeyring: true }) : api().exportFile(answer.password));
           saveBlob(blob, name);
-          ok(t('Schlüsselbund exportiert.'));
         } catch (e) {
           if (!withCurrent || !['password', 'throttle'].includes(e?.data?.code)) throw e;
           again = { error: message(e), password: answer.password };
         }
-      }, null, { focus });
+      }, { focus });
       if (!again) return;
     }
   }
@@ -316,7 +342,6 @@ export function renderKeyringSection(ctx, { sectionHead }) {
       validate: (v) => (v.next !== v.again ? t('Die beiden neuen Passwörter sind nicht gleich.') : ''),
     }), (v) => api().setPassword(protectedNow ? v.current : undefined, v.next));
     if (!done) return;
-    ok(t('Passwort des Schlüsselbunds gespeichert.'));
     await refresh({ focus });
   }
 
@@ -328,7 +353,6 @@ export function renderKeyringSection(ctx, { sectionHead }) {
       note: { text: t('Ohne Passwort liegt der Schlüsselbund praktisch im Klartext auf der Platte.'), warn: true },
     }), (v) => api().setPassword(v.current, ''));
     if (!done) return;
-    ok(t('Passwort des Schlüsselbunds entfernt.'));
     await refresh({ focus });
   }
 
@@ -337,7 +361,7 @@ export function renderKeyringSection(ctx, { sectionHead }) {
     const yes = await ask(t('Die beschädigte Datei wird zur Seite gelegt (nicht gelöscht), danach beginnt ein leerer Schlüsselbund. Neu beginnen?'),
       { title: t('Neu beginnen'), kind: 'danger', icon: 'alert-outline', buttons: [{ label: t('Neu beginnen'), value: true, danger: true }, { label: t('Abbrechen'), value: false, primary: true }] });
     if (!yes) return;
-    await run(() => api().reset(), t('Der Schlüsselbund wurde neu begonnen.'), { focus });
+    await run(() => api().reset(), { focus });
   }
 
   draw();
@@ -347,7 +371,7 @@ export function renderKeyringSection(ctx, { sectionHead }) {
     el('p', 'settings-hint', { 'data-hint': 'intro', text: t('Der Schlüsselbund ermöglicht gesicherte Verbindungen (KNX IP Secure), auch ohne das passende Projekt. Ist es gewählt, werden dessen Zugangsdaten und Backbone Key genutzt. Passwörter und Schlüssel werden nie angezeigt.') }),
     body);
   const ctl = new AbortController();
-  ctl.signal.addEventListener('abort', () => { menu.destroy(); barFit?.destroy(); barFit = null; });
+  ctl.signal.addEventListener('abort', () => { menu.destroy(); ctxMenu.destroy?.(); teardownTable(); barFit?.destroy(); barFit = null; });
   const reread = () => {
     if (!root.isConnected) { ctl.abort(); return; }
     if (root.closest('[hidden]')) return;

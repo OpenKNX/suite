@@ -23,8 +23,6 @@ import { resolveModelKey } from '../../shared/core/id-zeros.js';
 import { removeChannelRefs } from '../../shared/core/functions.js';
 import { fullValues, visibleComs, planApplicationChange, linkedBlock, countLinks, unlinkComs, relinkComs, compatibility, changeWays, droppedLinks } from '../../shared/core/upgrade.js';
 import { changePaths } from '../../shared/core/upgrade-paths.js';
-import { deviceCopy } from '../../shared/core/topology.js';
-import { lineForCopy, findSpace, canHoldDevices, typeIn } from '../../shared/core/buildings.js';
 import { linkedComIds } from '../../shared/core/group-addresses.js';
 import { isCharset } from '../../shared/core/charset.js';
 import { etsSchemaOf } from '../../shared/core/knxproj-master.js';
@@ -235,29 +233,6 @@ export async function openProjectSession(bytes, { password, fileName = 'projekt.
     if (!d) throw new SessionError(404, N_('Gerät nicht gefunden.'));
     return d;
   };
-
-  function duplicate(dev, { space } = {}) {
-    const d = deviceOf(dev);
-    let sp;
-    if (space !== undefined) {
-      if (space === null || space === '') sp = null;
-      else {
-        const found = typeof space === 'string' ? findSpace(project.buildings, space) : null;
-        if (!found) throw new SessionError(404, N_('Ort nicht gefunden.'));
-        if (!canHoldDevices(found.space.type)) throw new SessionError(400, N_('In {where} können keine Geräte liegen – Raum, Treppenhaus, Flur oder Schaltschrank wählen.'), { where: typeIn(found.space.type) });
-        sp = found.space.id;
-      }
-    }
-    const target = sp === undefined ? d.space : sp ?? undefined;
-    const st = d.appId ? state(dev) : null;
-    const copy = deviceCopy(d, { id: '', created: new Date().toISOString(), line: lineForCopy(project.topology, project.buildings, d, target) });
-    if (sp === null) delete copy.space; else if (sp) copy.space = sp;
-    do copy.id = newId(); while (project.devices.some((x) => x.id === copy.id));
-    if (st) states.set(copy.id, { ...structuredClone(st), savedAt: new Date().toISOString() });
-    else states.set(copy.id, {});
-    project.devices.splice(project.devices.indexOf(d) + 1, 0, copy);
-    return copy;
-  }
 
   function changeSetup(dev, { pid, appId, charset } = {}, { external = null, known = [], lang } = {}) {
     const d = deviceOf(dev);
@@ -753,5 +728,5 @@ export async function openProjectSession(bytes, { password, fileName = 'projekt.
     return { ...out, report: { ...out.report, warnings: [...warnings, ...out.report.warnings] } };
   }
 
-  return { project, report, entries: entriesNow, app, state, putState, dpts, associations, gaLengths, titledFunctions, duplicate, addTodo, updateTodo, removeTodo, restoreTodos, changeApplication, checkApplication, ticketInfo, changeWithTicket, undoState, restoreUndo, stats, cover, coverTag, etsApps, etsAppBytes, attachments, attachmentBytes, productFile, share };
+  return { project, report, entries: entriesNow, app, state, putState, dpts, associations, gaLengths, titledFunctions, addTodo, updateTodo, removeTodo, restoreTodos, changeApplication, checkApplication, ticketInfo, changeWithTicket, undoState, restoreUndo, stats, cover, coverTag, etsApps, etsAppBytes, attachments, attachmentBytes, productFile, share };
 }

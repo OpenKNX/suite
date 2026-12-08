@@ -242,10 +242,17 @@ const NO_SECURE_TABLES = { groupKeys: { count: 0 }, individualAddresses: { count
 
 export function tablePolicy({ openKnx = false, allDevices = false } = {}) {
   const on = openKnx || allDevices;
-  return { skipUnchanged: on ? [1, 2] : [], delta: on ? [1, 2] : [] };
+  return { skipUnchanged: on ? [1, 2] : [], delta: on ? [1, 2] : [], bridgeGaps: on };
 }
 
-export function planDeviceProgram({ kind, model, device, tree, values, loaded = {}, charset, master, filterProject = null, ipMulticast = null, loadedImage: loadedImageIn = null, preferPartial = false, secureState = null, rfRoute = null, tablesAllDevices = false, visible: visibleIn = null } = {}) {
+export function planDeviceProgram(args = {}) {
+  const probe = {};
+  try { return planDeviceProgramCore(args, probe); } catch (err) {
+    if (probe.standardCheck === true && typeof probe.upToDate === 'function') return probe.upToDate();
+    throw err;
+  }
+}
+function planDeviceProgramCore({ kind, model, device, tree, values, loaded = {}, charset, master, filterProject = null, ipMulticast = null, loadedImage: loadedImageIn = null, preferPartial = false, secureState = null, rfRoute = null, tablesAllDevices = false, visible: visibleIn = null } = {}, probe = {}) {
   const visible = typeof visibleIn === 'function' ? visibleIn : memoVisible(() => resolveVisible(visibleIn, model, values));
   if (!['full', 'partial', 'unloadApp'].includes(kind)) throw new ProgramError('badKind', { kind });
   if (!model) throw new ProgramError('noApplication');
@@ -319,6 +326,8 @@ export function planDeviceProgram({ kind, model, device, tree, values, loaded = 
   let want = 'all';
   let fallback = null;
   const koBuilt = {};
+  let standardCheck = false;
+  const upToDatePlan = () => ({ ...base, upToDate: true, sub: null, fallback: null, steps: [], image: null, tables: null, parts: [], flags: { set: [], clear: [] } });
   let koStale = false;
   const cfg = kind === 'partial' && configDue(model, device, loaded);
   let cfgOnly = false;
@@ -326,7 +335,10 @@ export function planDeviceProgram({ kind, model, device, tree, values, loaded = 
   if (kind === 'partial') {
     const p = partialSub(loaded);
     if (p.sub === 'par' && koTableStale({ model, device, tree, values, mask, loadedImage, built: koBuilt, visible }) === true) { p.sub = 'par,grp'; koStale = true; }
-    if (p.sub === null && !cfg && !rfCfg) return { ...base, upToDate: true, sub: null, fallback: null, steps: [], image: null, tables: null, parts: [], flags: { set: [], clear: [] } };
+    if (p.sub === null && !cfg && !rfCfg) {
+      if (policy.bridgeGaps === true && familyOfMask(mask) === 'systemB' && rf?.rf !== true && !ap2 && !bimPei) { p.sub = 'par,grp'; standardCheck = true; probe.standardCheck = true; probe.upToDate = upToDatePlan; }
+      else return upToDatePlan();
+    }
     if (p.sub === null) cfgOnly = true;
     else { want = p.sub; fallback = p.fallback; }
   }
@@ -347,6 +359,7 @@ export function planDeviceProgram({ kind, model, device, tree, values, loaded = 
   if (!r.ok && r.error === 'ap2Incompatible') throw new ProgramError('ap2Incompatible', { reason: r.reason ?? null, ap2: ap2?.id ?? null });
   if (!r.ok && r.error === 'moduleMerge') throw moduleMergeError(r);
   if (!r.ok) throw new ProgramError('noProcedure', { reason: r.error, detail: r.reason ?? null });
+  if (standardCheck && !r.steps.some((x) => x.op === 'LoadImageProp' && x.PropId === 27)) return upToDatePlan();
   const part = r.part ?? null;
   const used = part ?? (r.subUsed in PARTS ? r.subUsed : 'all');
   if (r.fallback) fallback = r.fallback;
@@ -517,7 +530,8 @@ export function planDeviceProgram({ kind, model, device, tree, values, loaded = 
     if (!preferSteps) prefer = false;
   }
   const absStamp = absStampSources(checked.entries, mask);
-  return { ...base, style: r.style ?? model.loadStyle ?? null, fragments: (model.loadProc ?? []).map((f) => f.merge ?? null), ...(prefer ? { preferPartial: true, preferImage: loadedImage, preferSteps, ...(preferPart ? { preferPart } : {}) } : {}), ...(absStamp.length ? { absStamp } : {}), runValues, upToDate: false, tablePolicy: policy, sub: used, procedure: r.subUsed, derived: r.derived ?? null, part, readDiff, loadedImage: part ? loadedImage : null, fallback, steps, image, tables, parts: PARTS[used], ...(rfCfg && mask !== 0x2920 ? { rfCfgNeedsAddress: true } : {}), flags: withConfigFlag(loadedAfter(kind, used), (cfg && ip?.inserted === true) || (rfCfg && mask === 0x2920)), issues: [...r.issues, ...tableIssues, ...lsmSpec.issues, ...frame.issues, ...(ip?.issues ?? []), ...checked.issues],
+  if (standardCheck && !checked.entries.some((x) => x.op === 'LoadImageProp' && x.step?.PropId === 27)) return upToDatePlan();
+  return { ...base, ...(standardCheck ? { standardCheck: true } : {}), style: r.style ?? model.loadStyle ?? null, fragments: (model.loadProc ?? []).map((f) => f.merge ?? null), ...(prefer ? { preferPartial: true, preferImage: loadedImage, preferSteps, ...(preferPart ? { preferPart } : {}) } : {}), ...(absStamp.length ? { absStamp } : {}), runValues, upToDate: false, tablePolicy: policy, sub: used, procedure: r.subUsed, derived: r.derived ?? null, part, readDiff, loadedImage: part ? loadedImage : null, fallback, steps, image, tables, parts: PARTS[used], ...(rfCfg && mask !== 0x2920 ? { rfCfgNeedsAddress: true } : {}), flags: withConfigFlag(loadedAfter(kind, used), (cfg && ip?.inserted === true) || (rfCfg && mask === 0x2920)), issues: [...r.issues, ...tableIssues, ...lsmSpec.issues, ...frame.issues, ...(ip?.issues ?? []), ...checked.issues],
     ...(ip?.inserted && secureIp.length ? { ipSecure: true } : {}),
     ...(ip?.inserted && device?.ipConfig?.assign !== 'Fixed' ? { readIp: { ext: propertyExtOf(model), index: mask === 0x091a ? 2 : mask === 0x5705 ? 5 : null } } : {}) };
 }
@@ -603,7 +617,7 @@ function writtenSourceOf(plan, obj) {
   return null;
 }
 
-export function imageOfPlan(plan, { mcb = null, diff, params = null } = {}) {
+export function imageOfPlan(plan, { mcb = null, diff, params = null, fullFor = null } = {}) {
   if (!plan || plan.kind === 'unloadApp' || plan.upToDate || !(plan.parts?.includes('params') || hasKoImageStep(plan))) return null;
   const objects = [];
   for (const s of plan.steps ?? []) {
@@ -617,6 +631,16 @@ export function imageOfPlan(plan, { mcb = null, diff, params = null } = {}) {
   const blocks = [];
   const sums = [];
   for (const obj of objects) {
+    const reported = mcb ? (mcb.find((m) => m.object === obj)?.entries ?? null) : undefined;
+    if (fullFor?.plan && fullFor.objects?.includes(obj)) {
+      const srcF = writtenSourceOf(fullFor.plan, obj);
+      const zero = Array.isArray(reported) && reported.length > 0 && reported.every((e) => e.size === 0);
+      const ownF = srcF && reported !== null && !zero ? relativeStand(fullFor.plan, obj, srcF, reported, [], { table: isTableObject(fullFor.plan, obj) }) : null;
+      if (!ownF) { if (isTableObject(fullFor.plan, obj)) continue; return null; }
+      blocks.push(...ownF.blocks);
+      sums.push({ obj, entries: ownF.entries });
+      continue;
+    }
     if (obj < STAMP_FIRST_OBJECT) {
       if (!Object.values(plan.tables ?? {}).some((t) => t && typeof t === 'object' && t.object === obj && t.bytes?.length)) continue;
       const reportedT = mcb ? (mcb.find((m) => m.object === obj)?.entries ?? null) : undefined;
@@ -649,7 +673,6 @@ export function imageOfPlan(plan, { mcb = null, diff, params = null } = {}) {
       continue;
     }
     const src = writtenTo.has(obj) ? writtenSourceOf(plan, obj) : null;
-    const reported = mcb ? (mcb.find((m) => m.object === obj)?.entries ?? null) : undefined;
     if (ko.has(obj)) {
       const none = reported === null || (Array.isArray(reported) && reported.length > 0 && reported.every((e) => e.size === 0));
       const own = none ? null : src ? relativeStand(plan, obj, src, reported, diff, { table: true, params: Array.isArray(params) && params.includes(obj) }) : keptStand(plan, obj, reported);
@@ -677,6 +700,8 @@ export function imageOfPlan(plan, { mcb = null, diff, params = null } = {}) {
   }
   return { blocks, objects: sums };
 }
+
+const isTableObject = (plan, obj) => Object.values(plan?.tables ?? {}).some((t) => t && typeof t === 'object' && t.object === obj && t.bytes?.length);
 
 function relativeStand(plan, obj, src, reported, diff, { table = false, params = false } = {}) {
   const blocks = [];

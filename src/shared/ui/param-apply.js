@@ -56,6 +56,63 @@ export function createFocusTarget(doc) {
   return { watch, apply, destroy: () => ac.abort() };
 }
 
+const CLICKABLE = 'button, input[type=checkbox], input[type=radio], label.ui-radio';
+
+function clickTarget(target) {
+  const t = target?.closest?.(CLICKABLE);
+  return t?.matches('label.ui-radio') ? t.querySelector('input[type=radio]') : t;
+}
+
+export function clickKey(target) {
+  const t = clickTarget(target);
+  if (!t) return null;
+  if (t.matches('.ui-updown-btn')) {
+    const id = t.closest('.ui-updown')?.querySelector('input')?.id;
+    return id ? `${t.classList.contains('ui-updown-up') ? 'up' : 'down'}:${id}` : null;
+  }
+  if (t.type === 'radio') {
+    const g = t.closest('.ui-radio-group')?.id;
+    return g ? `radio:${g}:${t.value}` : null;
+  }
+  if (t.dataset?.id && t.tagName === 'BUTTON') return `btn:${t.dataset.id}`;
+  return t.id ? `id:${t.id}` : null;
+}
+
+const gesperrt = (el) => !!(el.disabled || el.closest('[disabled], .is-disabled, dialog'));
+
+export function createClickRescue() {
+  const ac = new AbortController();
+  const opts = { capture: true, signal: ac.signal };
+  const watched = new WeakSet();
+  let down = null;
+
+  const onDown = (host) => (e) => {
+    down = null;
+    if (e.button !== 0) return;
+    const el = clickTarget(e.target);
+    const key = clickKey(el);
+    if (key && !gesperrt(el)) down = { el, key, host };
+  };
+  const onUp = (host) => (e) => {
+    const d = down;
+    down = null;
+    if (!d || e.button !== 0 || d.host !== host || d.el.isConnected) return;
+    const el = clickTarget(e.target);
+    if (!el || el === d.el || gesperrt(el) || clickKey(el) !== d.key) return;
+    el.click();
+  };
+  function watch(host) {
+    if (!host || watched.has(host)) return;
+    watched.add(host);
+    host.addEventListener('mousedown', onDown(host), opts);
+    host.addEventListener('mouseup', onUp(host), opts);
+    const weg = () => { down = null; };
+    host.addEventListener('mouseleave', weg, { signal: ac.signal });
+    host.addEventListener('mouseenter', weg, { signal: ac.signal });
+  }
+  return { watch, destroy: () => ac.abort() };
+}
+
 export function createParamApply(ctx, deps) {
   const { redrawOf, recalc, orphaned, rejectValue, rejectOverflow, paintValidity, validityKey, inputSeq } = deps;
   const put = (st, rs, v) => { const ok = setAll(st.model, st.values, rs, v); ctx.syncModel?.(st); return ok; };

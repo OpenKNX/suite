@@ -33,6 +33,6 @@ export function compareDevicesByAddress(a, b) {
   return NAME_ORDER.compare(deviceName(a), deviceName(b));
 }
 
-export function deviceLabel(device) {
-  return [deviceAddressText(device), deviceDescriptionText(device), deviceName(device)].filter(Boolean).join(' ');
+export function deviceLabel(device, { description = true } = {}) {
+  return [deviceAddressText(device), description ? deviceDescriptionText(device) : '', deviceName(device)].filter(Boolean).join(' ');
 }

@@ -15,12 +15,13 @@ import { modelStatusNote, idleNote, markAssignNote, syncAssignStatus } from './m
 import { ensureUiSelect } from './ui-select.js';
 import { hasDeviceSearch, deviceSearchText, deviceSearchSpecFor } from './device-search-state.js';
 import { centerRow } from './reveal-row.js';
+import { navTokens, navText, setNavTokens } from './nav-text.js';
 import { createTabScroll, ownTabScroll, tabScrollKey } from './view-scroll.js';
 
 export function createDeviceView(ctx) {
   const setIdle = () => {
     const mark = ctx.S.openMark;
-    delete ctx.S.openMark;
+    if (!ctx.S.opening) delete ctx.S.openMark;
     markAssignNote(ctx.S);
     if (!modelStatusNote(ctx.S) && ctx.restoreStatus?.(mark)) return;
     ctx.setStatus(idleStatus());
@@ -239,12 +240,74 @@ export function createDeviceView(ctx) {
 
   function renderTitle() {
     if (!mainShown()) return;
-    $('#device-title').textContent = titleOf(ctx.S);
+    const el = $('#device-title');
+    wireNavTitle(el);
+    showNavTitle(el, ctx.S);
     syncParamTools();
   }
 
-  function titleOf(V) {
-    if (V.tab === 'assocs') return '';
+  function wireNavTitle(el) {
+    if (!el) return;
+    el.onclick = () => {
+      if (globalThis.getSelection?.()?.toString()) return;
+      const st = mainState();
+      if (!st?.model) return;
+      const prev = ctx.S;
+      ctx.S = st;
+      try { centerNavTitle('main'); } finally { ctx.S = prev; }
+    };
+  }
+
+  function centerNavTitle(area = 'main') {
+    const V = area === 'split' ? ctx.S?.split : ctx.S;
+    if (!V || !ctx.S?.model) return;
+    if (ctx.S.prj) ctx.centerNavTree?.(ctx.S, area);
+    centerParamPage(area);
+  }
+
+  function centerParamPage(area = 'main', id = null) {
+    const V = area === 'split' ? ctx.S?.split : ctx.S;
+    if (!V || !ctx.S?.model || V.tab !== 'params' || !V.expanded || !(area === 'split' ? splitShown() : mainShown())) return false;
+    if (id === null) {
+      const closed = (findPath(ctx.S.pages ?? [], V.selected.params) ?? []).slice(0, -1).filter((p) => !V.expanded.has(p.id));
+      if (closed.length) { for (const p of closed) V.expanded.add(p.id); ctx.renderTree?.(area); }
+      if (area === 'main') mainScroll.cancel();
+    }
+    const host = area === 'split' ? ctx.splitTree?.() : (ctx.treeHost?.() ?? $('#tree'));
+    const li = id === null ? null : [...(host?.querySelectorAll('li.tree-node') ?? [])].find((x) => x.dataset.key === id);
+    const row = id === null ? host?.querySelector('.tree-item.selected') : li?.querySelector(':scope > .tree-item');
+    if (!row) return false;
+    centerRow(row);
+    return true;
+  }
+
+  function centerChannelIn(st, area, id) {
+    const prev = ctx.S;
+    ctx.S = st;
+    try { return centerParamPage(area, id); } finally { ctx.S = prev; }
+  }
+
+  function showNavTitle(el, V) {
+    if (!el) return;
+    const tokens = navTokens(navPartsOf(V));
+    const text = navText(tokens);
+    const full = titleOf(V);
+    const tip = full || text;
+    setNavTokens(el, tokens);
+    if (el.dataset.tooltipTitle !== undefined) { if (tip && el.dataset.tooltipTitle !== tip) el.dataset.tooltipTitle = tip; return; }
+    if ((el.getAttribute('title') ?? '') !== tip) { if (tip) el.setAttribute('title', tip); else el.removeAttribute('title'); }
+  }
+
+  function navPartsOf(V) {
+    if (V.tab === 'params') return pathPartsOf(V);
+    const many = V === ctx.S ? ctx.multiDevices?.() : null;
+    const name = many ? appTitle(ctx.S) : ctx.S.label || appTitle(ctx.S);
+    return (many ? [tn(many.states.length, '1 Gerät', '{n} Geräte'), name] : [name]).map(singleLine);
+  }
+
+  const titleOf = (V) => navText(navTokens(pathPartsOf(V)));
+  function pathPartsOf(V) {
+    if (V.tab === 'assocs') return [];
     const many = V === ctx.S ? ctx.multiDevices?.() : null;
     const parts = [many ? appTitle(ctx.S) : ctx.S.label || appTitle(ctx.S)];
     if (many) parts.unshift(tn(many.states.length, '1 Gerät', '{n} Geräte'));
@@ -260,7 +323,7 @@ export function createDeviceView(ctx) {
       const seg = ctx.S.model.segments?.find((s) => s.id === V.mem.seg);
       if (seg) parts.push(seg.name);
     } else parts.push(t('Kanäle'));
-    return parts.map(singleLine).reduce((acc, p, i) => (i === 0 ? p : p ? `${acc} > ${p}` : `${acc} >`), '');
+    return parts.map(singleLine);
   }
 
   let titleFit = null;
@@ -415,7 +478,7 @@ export function createDeviceView(ctx) {
     ctx.renderHelpPane();
     sidebar().hidden = !HAS_TREE.has(ctx.S.tab);
     const title = $('#device-title');
-    (title.closest('.device-titlebar') ?? title).hidden = ctx.S.tab === 'channels';
+    (title.closest('.device-titlebar') ?? title).hidden = false;
     syncParamTools();
     fitTitlebar();
     $('#badge-channels').textContent = String(ctx.buildChannels().length);
@@ -433,5 +496,5 @@ export function createDeviceView(ctx) {
   }
 
   const syncAssignNote = () => syncAssignStatus(ctx.S, ctx.setStatus);
-  return { tabScrollMemo, syncAssignNote, showDevice, guardMemoryTab, syncTunnelTabs, syncSearch, onSearchInput, syncDeviceTools, renderTitle, titleOf, syncToolsOf, syncParamTools, mainState, render, renderMainContent, mainShown, splitShown, areaHosts, areaView, activeArea, activeView, setActiveArea, syncFocus, noteAreaContext, contentFocus, paramLeave, paramPointerAway };
+  return { tabScrollMemo, syncAssignNote, showDevice, guardMemoryTab, syncTunnelTabs, syncSearch, onSearchInput, syncDeviceTools, renderTitle, titleOf, showNavTitle, centerNavTitle, centerParamPage, centerChannelIn, syncToolsOf, syncParamTools, mainState, render, renderMainContent, mainShown, splitShown, areaHosts, areaView, activeArea, activeView, setActiveArea, syncFocus, noteAreaContext, contentFocus, paramLeave, paramPointerAway };
 }

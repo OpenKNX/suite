@@ -1,5 +1,5 @@
 import { N_ } from './i18n.js';
-import { initialValues, restoreValues, isFixedRef } from './logic.js';
+import { initialValues, restoreValues } from './logic.js';
 import { visibleComs } from './upgrade.js';
 import { startValues } from './start-values.js';
 import { reconstructMode, applyParams } from './memory.js';
@@ -248,8 +248,6 @@ export function reconstructValues(model, image, { saved = {}, defaults = initial
   }
   const keyOf = image?.properties?.length ? propertyKeyMapper(model) : null;
   const blocks = imageBlocks(keyOf ? { ...image, properties: image.properties.map((p) => ({ ...p, key: keyOf(p.key) })) } : image);
-  const fixedSaved = Object.keys(saved).filter((k) => model.memParams?.[model.params?.[k]?.pid] && isFixedRef(model, k));
-  if (fixedSaved.length) { saved = { ...saved }; for (const k of fixedSaved) delete saved[k]; }
   const devMask = Number.isInteger(mask) ? mask : Number.isInteger(image?.mask) ? image.mask : null;
   const lost = overwritten ?? new Set(overwrittenParams(model, memoryPlan(model, { mask: devMask }), { hasAp2, counts: { ...tableCounts(image), ...counts }, device: deviceOfImage(image, blocks) }).keys());
   const det = decodeMemoryDetailed(model, blocks, { overwritten: lost, defaults, keep: restoreValues(model, saved, { base: defaults }), skipOverlaps: true, infer: true, linked, start: startValues(model, { defaults }).saved, onProgress, calc, ...(charset ? { charset } : {}) });

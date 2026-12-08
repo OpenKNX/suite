@@ -144,7 +144,7 @@ export function createProjectHash(sh) {
     const sel = selFromRoute(sub, line, space, ga, dev, page, func, fga, trade, tunnel);
     const pk = page ? decodePart(page) : null;
     const kp = devKey ? decodePart(devKey) : null;
-    const part = pk !== null ? { tab: 'params', key: pk } : devTab && (!devKey || kp !== null) ? { tab: devTab, key: kp } : null;
+    const part = pk !== null ? { tab: 'params', key: pk } : devTab && devTab !== 'app' && (!devKey || kp !== null) ? { tab: devTab, key: kp } : null;
     return { sel: selValid(d, sel) ? sel : { kind: 'root' }, view, tab, part };
   }
   function applyLowerState(d, spec, { step = false } = {}) {

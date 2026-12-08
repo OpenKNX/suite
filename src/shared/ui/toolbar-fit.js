@@ -8,6 +8,8 @@ const WRAP = 'is-fit-wrap';
 const NOLABEL = 'is-fit-nolabel';
 const CONN = 'is-fit-conn';
 const SEARCH = 'is-fit-search';
+const SHORT = 'is-fit-short';
+const NAV = '.nav-text';
 const NOCHEV = 'is-fit-nochev';
 const COMPACT = 'is-fit-compact';
 const MEASURE = 'is-fit-measure';
@@ -37,6 +39,7 @@ export function measureRow(row) {
     n++;
     sum += margin(k, kcs, 'left') + margin(k, kcs, 'right');
     if (k.classList.contains('spacer')) continue;
+    if (row.classList.contains(SHORT) && k.matches(NAV)) { sum += num(kcs.paddingLeft) + num(kcs.paddingRight) + num(kcs.borderLeftWidth) + num(kcs.borderRightWidth); continue; }
     if (searchRow && !row.classList.contains(ALL) && !row.classList.contains(FIELDS) && (k.classList.contains('search-box') || (num(kcs.flexShrink) > 0 && kcs.minWidth.endsWith('px') && !k.classList.contains('tool-btn')))) {
       const keep = k.style.flexShrink;
       k.style.flexShrink = '0';
@@ -68,6 +71,7 @@ export function createToolbarFit(host, { grow = null, room = null, watch = [], w
   let hasConn = false;
   let hasLabel = false;
   let hasChev = false;
+  let hasNav = false;
   let plan = [{}];
   let needs = null;
   let raf = 0;
@@ -87,6 +91,7 @@ export function createToolbarFit(host, { grow = null, room = null, watch = [], w
     hasConn = [...host.querySelectorAll('[data-fit-conn]')].some((c) => !hiddenIn(c));
     hasLabel = [...host.querySelectorAll('.diag-field-label')].some((c) => !hiddenIn(c));
     hasChev = shown.some((b) => b.querySelector(':scope > .mdi-chevron-down'));
+    hasNav = [...host.querySelectorAll(':scope > .nav-text')].some((c) => !hiddenIn(c));
     plan = buildPlan();
   };
   function buildPlan() {
@@ -97,6 +102,7 @@ export function createToolbarFit(host, { grow = null, room = null, watch = [], w
     if (L > 0) out.push({ all: true, fin: !lastBtn });
     if (lastBtn) out.push({ all: L > 0, fields: true }, { all: L > 0, fields: true, last: true, fin: true });
     else if (L === 0 && (hasConn || hasLabel || boxes.length)) out.push({ fields: true });
+    if (hasNav) out.push({ ...out.at(-1), short: true });
     if (hasLabel) out.push({ ...out.at(-1), label: true });
     if (hasConn) out.push({ ...out.at(-1), conn: true });
     if (boxes.length) out.push({ ...out.at(-1), search: true });
@@ -114,6 +120,7 @@ export function createToolbarFit(host, { grow = null, room = null, watch = [], w
     }
     host.classList.toggle(ALL, !!d.fin);
     host.classList.toggle(FIELDS, !!d.fields);
+    host.classList.toggle(SHORT, !!d.short);
     host.classList.toggle(NOLABEL, !!d.label);
     host.classList.toggle(CONN, !!d.conn);
     host.classList.toggle(SEARCH, !!d.search);
@@ -275,7 +282,7 @@ export function createToolbarFit(host, { grow = null, room = null, watch = [], w
         if (m.hint) b.setAttribute('title', m.hint); else b.removeAttribute('title');
         if (m.aria !== null && b.getAttribute('aria-label') === m.aria) b.removeAttribute('aria-label');
       }
-      host.classList.remove(ALL, FIELDS, NOLABEL, CONN, SEARCH, NOCHEV, WRAP);
+      host.classList.remove(ALL, FIELDS, SHORT, NOLABEL, CONN, SEARCH, NOCHEV, WRAP);
       connLabels();
       for (const b of boxes) b.classList.remove(COMPACT, MEASURE);
     },

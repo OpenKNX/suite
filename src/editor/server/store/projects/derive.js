@@ -17,6 +17,8 @@ import { PLAIN, rawMissingError, rawPath, readBytes, writeAtomicNoSync } from '.
 export const READER_VERSION = 12;
 export const DERIVE_CODE_VERSION = 7;
 
+export const KO_TREE_VERSION = 1;
+
 export const DERIVE_MODES = ['incremental', 'full', 'verify'];
 let deriveMode = DERIVE_MODES.includes(process.env.OPENKNX_DERIVE_MODE) ? process.env.OPENKNX_DERIVE_MODE : 'incremental';
 export const getDeriveMode = () => deriveMode;

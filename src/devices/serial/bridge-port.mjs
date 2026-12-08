@@ -165,6 +165,12 @@ export function createBridgePort({
       if (tokens.length) await command(`S ${tokens.join(' ')}`);
     },
 
+    async setBaudRate(baud) {
+      const n = Number(baud);
+      if (!Number.isInteger(n) || n < 300 || n > 4_000_000) throw fail(`bad-args: invalid baud rate ${baud}`);
+      await command(`B ${n}`);
+    },
+
     async close() {
       const c = child;
       const live = !exited;

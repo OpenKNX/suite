@@ -109,7 +109,7 @@ export function rewriteLocation(loc, { prefix, port, origin }) {
   return origin ? `${origin}${rest}` : rest;
 }
 
-export function createGateway({ apps = [], password = '', localToken = null, restarts = false, allowedProxies = [], allowedPeers = null, publicPort = '', startDir = null, now = () => Date.now(), sessionTtlMs = SESSION_TTL_MS, sessionMaxAgeMs = SESSION_MAX_AGE_MS, maxSessions = MAX_SESSIONS, sessionsPerAddress = SESSIONS_PER_ADDRESS, sessionWindowMs = SESSION_WINDOW_MS, healthTimeoutMs = 4000, healthCacheMs = HEALTH_CACHE_MS, request = http.request, log = () => {} } = {}) {
+export function createGateway({ apps = [], password = '', localToken = null, restarts = false, allowedProxies = [], allowedPeers = null, publicPort = '', startDir = null, versionInfo = null, now = () => Date.now(), sessionTtlMs = SESSION_TTL_MS, sessionMaxAgeMs = SESSION_MAX_AGE_MS, maxSessions = MAX_SESSIONS, sessionsPerAddress = SESSIONS_PER_ADDRESS, sessionWindowMs = SESSION_WINDOW_MS, healthTimeoutMs = 4000, healthCacheMs = HEALTH_CACHE_MS, request = http.request, log = () => {} } = {}) {
   const pw = typeof password === 'string' ? password : '';
   const cookieName = publicPort === '' || publicPort === null || publicPort === undefined ? SESSION_COOKIE_PREFIX : sessionCookieName(publicPort);
   const byName = new Map(apps.map((a) => [a.name, a]));
@@ -367,7 +367,7 @@ export function createGateway({ apps = [], password = '', localToken = null, res
       if (seg && !app && TOOL_NAMES.includes(seg[1])) return replyError(res, 404, 'Not Found', {}, { kind: 'tool-off', tool: seg[1] });
       if (p === '/') {
         if (!read) return replyError(res, 405, 'Method Not Allowed', { Allow: 'GET, HEAD' });
-        const html = startPage({ apps: apps.map((a) => a.name), lang: langOfAcceptLanguage(req.headers['accept-language']) });
+        const html = startPage({ apps: apps.map((a) => a.name), about: versionInfo?.(), lang: langOfAcceptLanguage(req.headers['accept-language']) });
         return reply(res, 200, html, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'Content-Security-Policy': START_CSP, Vary: 'Accept-Language', 'Referrer-Policy': 'no-referrer' });
       }
       if (p.startsWith(START_PATH)) {

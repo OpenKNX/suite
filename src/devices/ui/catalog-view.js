@@ -8,17 +8,17 @@ import { createSearchBox } from '../../shared/ui/search-box.js';
 import { createToolMenu } from '../../shared/ui/tool-menu.js';
 import { DEVICE_ICON } from '../../shared/ui/device-icon.js';
 import { viewStorage } from '../../shared/platform/view-storage.js';
-import { messageBox, ask, createDialog, messageBlocks, YES_NO_SAFE } from '../../shared/ui/dialog.js';
-import { loadingBox } from '../../shared/ui/loading-box.js';
+import { messageBox, ask, YES_NO_SAFE } from '../../shared/ui/dialog.js';
 import { N_ } from '../../shared/core/i18n.js';
 import { createColumnTable, columnState } from '../../shared/ui/column-table.js';
 import { createTableSelection } from '../../shared/ui/table-select.js';
 import { buildCatalog, compareVersion, parseVersion, normalizeAppId } from '../../shared/core/openknx-catalog-model.js';
 import { saveBlob } from '../../shared/ui/save-blob.js';
-import { signHintShown, setSignHintShown } from './sign-hint.js';
+import { createKnxprodExport } from './knxprod-export.js';
 import { errorText } from './labels.js';
 import { createCatalogProps } from './catalog-props.js';
 import { zipParts, zipVariant } from '../catalog/model/zip-name.mjs';
+import { GROUP_LISTED, GROUP_OTHER, GROUP_FAVORITES, GROUP_IMPORTED, GROUP_ICON, APP_ICON, appIcon, repoKey, favKey, impApp, importKey, favoriteApps, groupApps } from './catalog-groups.js';
 import { createTabBar } from './tab-bar.js';
 import { dateText, sizeText, errorTexts } from './catalog-format.js';
 
@@ -27,23 +27,14 @@ const PANELS = [
   { value: 'apps', icon: 'package-variant-closed', label: () => t('Anwendungen') },
   { value: 'devices', icon: DEVICE_ICON, label: () => t('Geräte'), disabled: true, title: () => t('Kommt später') },
 ];
-const GROUP_LISTED = 'group:listed';
-const GROUP_OTHER = 'group:other';
-const GROUP_FAVORITES = 'group:favorites';
 const IMPORT_ID = '~imported';
-const GROUP_IMPORTED = 'group:imported';
-const GROUP_ICON = { [GROUP_LISTED]: 'view-grid-outline', [GROUP_OTHER]: 'archive-outline', [GROUP_FAVORITES]: 'star', [GROUP_IMPORTED]: 'tray-arrow-down' };
-const APP_ICON = 'package-variant-closed';
-const appIcon = (app) => (app.archived ? 'archive-outline' : APP_ICON);
 const MAIN_KEY = 'openknx.devices.catalogMain';
 const MAIN_TABS = [['releases', 'tag-multiple-outline', N_('Releases')], ['devices', 'chip', N_('Geräte')]];
 const GROUPS_KEY = 'openknx.devices.catalogGroups';
-const repoKey = (repository) => `repo:${repository}`;
-const favKey = (repository) => `fav:${repository}`;
 const isGroup = (key) => key.startsWith('group:');
-const impApp = (imp) => zipParts(imp.name)?.app ?? imp.appName ?? String(imp.name ?? '').replace(/\.zip$/i, '');
 const repoOf = (key) => (key.startsWith('repo:') ? key.slice(5) : key.startsWith('fav:') ? key.slice(4) : null);
 const isZipAsset = (a) => a.zip === true || /\.zip$/i.test(a.name);
+const zipBase = (r, src) => (r.import ? r.import.appName ?? null : src?.repo ?? null);
 const COLS_KEY = 'openknx.cols.devicesReleases';
 const IMPORT_COLS_KEY = 'openknx.cols.devicesImports';
 const DEFAULT_SORT = { key: 'date', dir: -1 };
@@ -51,7 +42,7 @@ const textCmp = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensiti
 const SORT_COLS = [
   { key: 'version', cmp: { key: (r) => r.parts, compare: (a, b) => compareVersion(a, b) } },
   { key: 'name', cmp: { key: (r) => (r.import ? impApp(r.import) : null), compare: textCmp } },
-  { key: 'variant', cmp: { key: (r, src) => { const a = r.assets.find(isZipAsset); return a ? zipVariant(a.name, src.repo ?? '') : null; }, compare: textCmp } },
+  { key: 'variant', cmp: { key: (r, src) => { const a = r.assets.find(isZipAsset); return a ? zipVariant(a.name, zipBase(r, src)) : null; }, compare: textCmp } },
   { key: 'date', cmp: { key: (r) => (r.publishedAt ? Date.parse(r.publishedAt) : null), compare: (a, b) => a - b } },
   { key: 'appid', cmp: { key: (r, src) => src.ids(r).map((a) => a.appId).join(', ') || null, compare: textCmp } },
   { key: 'file', cmp: { key: (r) => r.assets.find(isZipAsset)?.name ?? null, compare: textCmp } },
@@ -76,7 +67,6 @@ export const importColumns = () => [
   { key: 'file', title: t('Datei'), grow: 1, minWidth: 120, shrink: 'middle' },
   { key: 'size', title: t('Größe'), grow: 0, minWidth: 90, cls: 'catalog-size', sample: '2.048 KiB', optional: 1 },
 ];
-const importKey = (imp) => imp.sha256 ?? imp.id;
 const importRelease = (imp) => ({
   tag: importKey(imp), version: zipParts(imp.name)?.version ?? imp.version ?? null, parts: parseVersion(zipParts(imp.name)?.version ?? imp.version)?.parts ?? null, publishedAt: Number.isFinite(imp.importedAt) ? new Date(imp.importedAt).toISOString() : null, prerelease: false, body: '', url: null,
   assets: [{ name: imp.name, size: imp.size, sha256: imp.sha256 ?? null, zip: true }], import: imp,
@@ -169,11 +159,8 @@ export function createCatalogView({ host, store, toolsHost = null, initial = nul
     if (!m) return [];
     const q = query.trim().toLowerCase();
     const hit = (a) => !q || [a.repository, a.description, ...a.appIds.map((x) => x.appId)].some((x) => String(x ?? '').toLowerCase().includes(q));
-    const listed = m.apps.filter((a) => a.listed && hit(a));
-    const other = m.apps.filter((a) => !a.listed && hit(a));
-    const favs = favApps().filter(hit);
     const starOf = (a) => (favSet().has(a.repository) ? 'star' : null);
-    const imps = importsList().filter((i) => !q || [i.name, i.appName, i.version, impApp(i)].some((x) => String(x ?? '').toLowerCase().includes(q)));
+    const { imports: imps, favorites: favs, listed, other } = groupApps(m, { favorites: store.state.favorites ?? [], imports: importsList(), hit, hitImport: (i) => !q || [i.name, i.appName, i.version, impApp(i)].some((x) => String(x ?? '').toLowerCase().includes(q)) });
     return [
       ...(imps.length ? [{ key: GROUP_IMPORTED, label: t('Importiert'), icon: GROUP_ICON[GROUP_IMPORTED], indent: true, count: imps.length }] : []),
       ...(favs.length ? [{ key: GROUP_FAVORITES, label: t('Favoriten'), icon: GROUP_ICON[GROUP_FAVORITES], collapsible: true, count: favs.length, kids: favs.map((a) => appNode(a, favKey(a.repository))) }] : []),
@@ -182,7 +169,7 @@ export function createCatalogView({ host, store, toolsHost = null, initial = nul
     ];
   }
   const favSet = () => new Set(store.state.favorites ?? []);
-  const favApps = () => { const set = favSet(); return (ensureModel()?.apps ?? []).filter((a) => set.has(a.repository)); };
+  const favApps = () => favoriteApps(ensureModel(), store.state.favorites ?? []);
   const importsList = () => store.state.imports ?? [];
   const appOfKey = (key) => { const repo = repoOf(key); return repo === null ? null : ensureModel()?.apps.find((a) => a.repository === repo) ?? null; };
   const newestZip = (app) => {
@@ -260,57 +247,15 @@ export function createCatalogView({ host, store, toolsHost = null, initial = nul
     return body;
   }
 
-  const SIGN_WHY = { unsupported: N_('Die Produktdatei kann nicht signiert werden. Voraussetzung ist die Desktopversion des Gerätemanagers unter Windows sowie eine originale ETS inkl. gültiger Lizenz.'), 'no-ets': N_('Die Produktdatei kann nicht signiert werden, weil auf diesem Rechner keine passende ETS gefunden wurde. Voraussetzung ist eine originale ETS inkl. gültiger Lizenz.'), failed: N_('Die Produktdatei konnte nicht signiert werden. Voraussetzung ist eine originale ETS inkl. gültiger Lizenz.') };
   const busy = new Set();
   const busyKey = (kind, repository, r, asset) => `${kind}|${repository}|${r.tag}|${asset}`;
   const refOf = (repository, r, asset) => (r.import ? { import: importKey(r.import) } : { repository, tag: r.tag, asset });
-  async function signing(ref) {
-    const ctl = new AbortController();
-    let finished = false;
-    const wait = createDialog(document.body, {
-      title: t('Produktdatei wird signiert …'), kind: 'info', icon: 'information-outline', text: '',
-      content: loadingBox(t('Die ETS signiert die Produktdatei. Das kann einen Moment dauern.'), true),
-      buttons: [{ label: t('Abbrechen'), value: 'cancel', cancel: true }],
-    });
-    wait.result.then(() => { if (!finished) ctl.abort(); });
-    const close = () => wait.destroy();
-    ac.signal.addEventListener('abort', close, { once: true });
-    try {
-      return await store.knxprodExport({ ...ref, sign: true, signal: ctl.signal });
-    } catch (e) {
-      if (!ctl.signal.aborted && alive) onError(e);
-      return null;
-    } finally {
-      finished = true;
-      ac.signal.removeEventListener('abort', close);
-      wait.destroy();
-    }
-  }
+  const knxprod = createKnxprodExport({ store, onError: (e) => onError(e), setStatus: (text, art) => setStatus(text, art), isAlive: () => alive, signal: ac.signal });
   async function exportKnxprod(repository, r, asset) {
     const key = busyKey('knxprod', repository, r, asset);
     if (busy.has(key)) return;
     busy.add(key);
-    try {
-      const sign = await guard(() => store.knxprodSign());
-      if (!sign) return;
-      const unsignedOk = async (why, error = null) => {
-        if (!signHintShown()) return true;
-        const r = await ask(t(SIGN_WHY[why] ?? SIGN_WHY.unsupported), {
-          title: t('Produktdatei kann nicht signiert werden'), kind: 'warning', icon: 'alert-outline',
-          buttons: [{ label: t('Unsigniert herunterladen'), value: true, primary: true }, { label: t('Abbrechen'), value: false }],
-          check: { label: t('Diesen Dialog erneut anzeigen'), checked: true },
-          ...(error?.params?.reason ? { content: messageBlocks([t('Ursache: {reason}', { reason: error.params.reason })]) } : {}),
-        });
-        if (r.value && !r.checked) setSignHintShown(false);
-        return r.value;
-      };
-      if (!sign.available && (!(await unsignedOk(sign.reason)) || !alive)) return;
-      const out = sign.available ? await signing(refOf(repository, r, asset)) : await guard(() => store.knxprodExport(refOf(repository, r, asset)));
-      if (!out || !alive) return;
-      if (sign.available && out.sign !== 'signed' && (!(await unsignedOk(out.sign ?? 'failed', out.sign === 'failed' ? out.signError : null)) || !alive)) return;
-      saveBlob(out.blob, out.name ?? `${asset.replace(/\.zip$/i, '')}${out.sign === 'signed' ? '' : '.nosign'}.knxprod`);
-      for (const w of out.warnings ?? []) setStatus(t(w.text, w.params ?? undefined), 'hint');
-    } finally { busy.delete(key); }
+    try { await knxprod.exportKnxprod(refOf(repository, r, asset), asset); } finally { busy.delete(key); }
   }
   async function exportZip(repository, r, asset) {
     const key = busyKey('zip', repository, r, asset);
@@ -403,7 +348,7 @@ export function createCatalogView({ host, store, toolsHost = null, initial = nul
       return {
         name: r.import ? el('span', '', { text: impApp(r.import), title: a?.name ?? '' }) : '–',
         version: el('span', '', { title: r.tag }, el('span', 'catalog-version', { text: src.versionText(r) }), ...(r.prerelease ? [el('span', 'catalog-pre', { text: t('Vorabversion') })] : [])),
-        variant: (a && zipVariant(a.name, src.repo ?? '')) || '–',
+        variant: (a && zipVariant(a.name, zipBase(r, src))) || '–',
         date: dateText(r.publishedAt),
         appid: ids.length ? el('span', 'catalog-appid', { text: ids.map((x) => x.appId).join(', '), title: ids.map((x) => (x.label ? `${x.appId} (${x.label})` : x.appId)).join(', ') }) : '–',
         file: a ? el('span', '', { text: a.name, title: a.name }) : '–',

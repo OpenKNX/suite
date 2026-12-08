@@ -166,6 +166,7 @@ export function createShell(ctx) {
     ctx.layoutProject?.();
     $('#tree').replaceChildren();
     $('#device-title').textContent = '';
+    $('#device-title').removeAttribute('title');
     $('#content').replaceChildren(el('p', 'empty', {}, el('span', 'mdi mdi-loading mdi-spin'), document.createTextNode(' ' + t('Lade Applikation …'))));
     if (only !== 'main') ctx.renderSplit?.();
     ctx.renderHelpPane?.();
@@ -291,7 +292,7 @@ export function createShell(ctx) {
       ...(ctx.projectTabs?.(tab) ?? []),
       ...own.map((d) => {
         const st = d.state;
-        const title = deviceTitle(st, t);
+        const title = st.tabLabel ?? deviceTitle(st, t);
         return tab({ key: `dev:${d.key}`, icon: 'network-outline', title, active: free && ctx.view === 'device' && ctx.S === st,
           onClick: () => { location.hash = ctx.deviceHash(st) ?? d.lastHash ?? `#/p/${st.pid}/${encodeURIComponent(st.appId)}`; },
           onClose: () => closeTab(d.key), drag: { group: 'dev', id: d.key },

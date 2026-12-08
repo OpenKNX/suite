@@ -219,6 +219,9 @@ export function plantXml({ raw, records = new Map() }) {
         [...commentEl(x), ...endpointEls(x.endpoint), ...t.children, ...cl.children, ...stateOf(x)]);
     })));
   }
+  if (Array.isArray(raw.externPorts) && raw.externPorts.length) {
+    root.children.push(el('externPorts', {}, raw.externPorts.map((x) => el('externPort', { line: sc(x.line), segment: sc(x.segment), port: sc(x.port), active: typeof x.active === 'boolean' ? String(x.active) : sc(x.active) }, commentEl(x)))));
+  }
   const rest = [...records].filter(([serial]) => !taken.has(serial));
   if (rest.length) root.children.push(el('states', {}, rest.map(([key, rec]) => el('state', { key }, encProps(rec)))));
   const out = [`<?xml version="1.0" encoding="UTF-8"?>`, `<!-- ${HEADER_COMMENT} -->`];
@@ -397,9 +400,21 @@ export function parsePlantXml(text) {
       return o;
     });
   }
+  const exts = kid(root, 'externPorts');
+  if (exts) {
+    raw.externPorts = kids(exts, 'externPort').map((x) => {
+      const o = {};
+      put(o, 'line', x.attrs.line);
+      put(o, 'segment', x.attrs.segment !== undefined ? int(x.attrs.segment) : undefined);
+      put(o, 'port', x.attrs.port !== undefined ? int(x.attrs.port) : undefined);
+      if (x.attrs.active !== undefined) o.active = x.attrs.active === 'true' ? true : x.attrs.active === 'false' ? false : x.attrs.active;
+      put(o, 'comment', textOf(x, 'comment'));
+      return o;
+    });
+  }
   for (const e of kids(kid(root, 'states') ?? el('states'), 'state')) state(e.attrs.key ?? e.attrs.serial, undefined, e);
   put(raw, 'comment', textOf(root, 'comment'));
-  const order = ['format', 'formatVersion', 'name', 'area', 'sendLimit', 'backboneKey', 'products', 'interface', 'lines', 'couplers', 'devices', 'interfaces', 'comment'];
+  const order = ['format', 'formatVersion', 'name', 'area', 'sendLimit', 'backboneKey', 'products', 'interface', 'lines', 'couplers', 'devices', 'interfaces', 'externPorts', 'comment'];
   return { raw: Object.fromEntries(order.filter((k) => k in raw).map((k) => [k, raw[k]])), records };
 }
 

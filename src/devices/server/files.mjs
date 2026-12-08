@@ -6,7 +6,7 @@ import { iaText, connectionAvailable } from '../../shared/core/knxip.js';
 import { connectionTargetOf, TunnelError } from '../filetransfer/tunnel-link.mjs';
 import { isMulticastAddress } from '../../shared/core/backbone-security.js';
 import { openLink } from '../filetransfer/link.mjs';
-import { pingAddress, createPingQueue } from '../filetransfer/ping.mjs';
+import { pingAddress, createPingQueue, serialText, sameSerial, PID_SERIAL_NUMBER } from '../filetransfer/ping.mjs';
 import { readInterfaceApdu } from '../../shared/server/knxip/interface-apdu.js';
 import { createFileTransport, FILE_SESSION_TIMING } from '../filetransfer/session.mjs';
 import { discoverWayPath, projectCouplersOf } from '../../shared/core/apdu-discover.js';
@@ -14,17 +14,24 @@ import { createApduCache } from '../../shared/core/apdu.js';
 import { createFileTransferClient, FILE_TIMING, normalizeTreePath } from '../filetransfer/client.mjs';
 import { FileTransferError } from '../filetransfer/protocol.mjs';
 import { fileCrc32 } from '../checksum/crc.mjs';
-import { prepareFirmware, readDeviceFirmware, compareFirmware, FIRMWARE_PATH } from '../filetransfer/firmware.mjs';
+import { prepareFirmware, readDeviceFirmware, readOpenKnxFirmware, compareFirmware, firmwareNumberText, firmwareVersionText, FIRMWARE_PATH } from '../filetransfer/firmware.mjs';
+import { waitRestart, targetOfKnx, RESTART_TIMEOUT_MS, RESTART_POLL_MS } from './restart-wait.mjs';
+import { sha256Of } from './flash-log.mjs';
+import { describeCemi } from '../../shared/core/cemi-describe.js';
 
 export const MAX_UPLOAD = 16 * 1024 * 1024;
 const MUTATING = new Set(['upload', 'upload-local', 'download-local', 'delete', 'rename', 'mkdir', 'rmdir', 'rmtree', 'format', 'fwupdate']);
-const ROUTE = /^\/api\/files\/(version|features|list|exists|info|download|upload|upload-local|download-local|delete|rename|mkdir|rmdir|rmtree|format|fwupdate|cancel)$/;
+const ROUTE = /^\/api\/files\/(version|features|list|exists|info|download|upload|upload-local|download-local|delete|rename|mkdir|rmdir|rmtree|format|fwupdate|cancel|retry-now|firmware)$/;
 export const RETRY_WAITS_MS = [2000, 5000, 10000];
+export const RETRY_LONG_MS = 30000;
+export const STALL_MS = 300000;
 const RETRYABLE = new Set(['noReply', 'unreachable', 'closed', 'tooManyErrors', 'heartbeat', 'fileNotOpen']);
 export const SHORT_TIMEOUT_MS = 30000;
 export const HUB_OPEN_MS = 15000;
 export const CLOSE_MS = 3000;
 export const PING_SLOTS = 5;
+export const DEFAULT_PING_MS = 25000;
+export const DEFAULT_IA = 0xFFFF;
 export const INFO_RESERVE_MS = 5000;
 const hex32 = (n) => n.toString(16).toUpperCase().padStart(8, '0');
 
@@ -50,11 +57,11 @@ export function asManaged(e) {
 }
 const errorOf = (m) => ({ code: m.code, text: m.text, params: m.params, ...(m.status === 422 && { device: true }) });
 
-export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpers, network = false, access = null, catalogFile = null, local = null, secureAccess = null, routingKey = null, routingOpen = null, reserved = null, multicast = null, projectDeviceAt = null, log = () => {}, deps = {} } = {}) {
+export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpers, network = false, access = null, catalogFile = null, local = null, secureAccess = null, flashLog = null, routingKey = null, routingOpen = null, reserved = null, multicast = null, projectDeviceAt = null, log = () => {}, deps = {} } = {}) {
   const {
     openTunnel = (target, { signal = null } = {}) => openLink({ target, secureAccess, routingKey, routingOpen, reserved, ...link, signal }), createTransport = createFileTransport, createClient = createFileTransferClient,
     apduProbe = (endpoint) => (endpoint?.secured ? null : readInterfaceApdu(endpoint)), idleMs = 5000, progressMs = 200, now = () => Date.now(), timers = { setTimeout, clearTimeout },
-    discoverWay = discoverWayPath, wayTiming = {}, wayMaxMs = 120000, wayKeepMs = 1000, link = {}, maxBytes = MAX_UPLOAD, clientTiming = {}, sessionTiming = {}, retryWaitsMs = RETRY_WAITS_MS, shortTimeoutMs = SHORT_TIMEOUT_MS, hubOpenMs = HUB_OPEN_MS, closeMs = CLOSE_MS, infoReserveMs = INFO_RESERVE_MS, ping: pingDep = pingAddress, pingTiming = {}, pingSlots = PING_SLOTS,
+    discoverWay = discoverWayPath, wayTiming = {}, wayMaxMs = 120000, wayKeepMs = 1000, link = {}, maxBytes = MAX_UPLOAD, clientTiming = {}, sessionTiming = {}, retryWaitsMs = RETRY_WAITS_MS, retryLongMs = RETRY_LONG_MS, stallMs = STALL_MS, restartTimeoutMs = RESTART_TIMEOUT_MS, restartPollMs = RESTART_POLL_MS, restartSettleMs = 0, restartAskMs = 5000, restartSilentMs = 30000, shortTimeoutMs = SHORT_TIMEOUT_MS, defaultPingMs = DEFAULT_PING_MS, hubOpenMs = HUB_OPEN_MS, closeMs = CLOSE_MS, infoReserveMs = INFO_RESERVE_MS, ping: pingDep = pingAddress, pingTiming = {}, pingSlots = PING_SLOTS,
   } = deps;
   const { json, readJson } = helpers;
   const infoTimeoutMs = deps.infoTimeoutMs ?? (clientTiming.infoReplyMs ?? FILE_TIMING.infoReplyMs) * ((sessionTiming.appRetries ?? FILE_SESSION_TIMING.appRetries) + 1) + infoReserveMs;
@@ -73,6 +80,24 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
   let pingActive = 0;
   let pinging = 0;
   let busyUntil = 0;
+
+  const tapFrame = (dir, cemi) => {
+    try {
+      let d = null;
+      for (const [ia, j] of jobs) {
+        if (!j.entry) continue;
+        d ??= describeCemi(cemi);
+        const t = iaText(ia);
+        if (d.src === t || d.dst === t) j.entry.frame(dir, cemi);
+      }
+    } catch { }
+  };
+  const tapLink = (l) => {
+    if (!flashLog) return l;
+    const out = Object.create(l);
+    out.send = (cemi, ...a) => { tapFrame('out', cemi); return l.send(cemi, ...a); };
+    return out;
+  };
 
   const within = (p, ms) => new Promise((resolve) => {
     const id = timers.setTimeout(resolve, ms);
@@ -95,7 +120,12 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
     await within(h.close(), closeMs);
   }
   const wakeHubWaiters = () => { for (const w of hubWaiters.splice(0)) w(); };
-  const othersUseHub = (ia) => [...jobs].some(([k, j]) => k !== ia && !j.waiting);
+  const othersUseHub = (ia) => [...jobs].some(([k, j]) => k !== ia && !j.waiting && !j.paused);
+  async function withoutHub(job, fn) {
+    job.paused = true;
+    wakeHubWaiters();
+    try { return await fn(); } finally { job.paused = false; }
+  }
   let pendingKey = null;
   let pendingOwner = null;
   const waitForHub = (signal, budget) => new Promise((resolve, reject) => {
@@ -132,8 +162,8 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
         if (h) return h;
         if (pendingKey === null && st.key !== null) { pendingKey = st.key; pendingOwner = token; }
         const job = jobs.get(ia);
-        if (job) job.waiting = true;
-        try { await waitForHub(signal, budget); } finally { if (job) job.waiting = false; }
+        if (job) job.waiting = (job.waiting ?? 0) + 1;
+        try { await waitForHub(signal, budget); } finally { if (job) job.waiting -= 1; }
         if (closed) throw new ManagedError(503, 'closing', N_('Der Server wird beendet'));
       }
     } finally {
@@ -163,8 +193,8 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
       const opening = (async () => {
         const t = await openTunnel(target, { signal: ac.signal });
         if (abandoned) { await within(t.close?.(), closeMs); throw new TunnelError('closed'); }
-        const h = { key: target.key, link: t.link, close: t.close, sessions: new Map() };
-        t.link.listen(() => {}, () => { if (hub === h) { hub = null; h.pingQueue?.dispose(); for (const s of [...h.sessions.values()]) closeSession(s); } });
+        const h = { key: target.key, link: tapLink(t.link), close: t.close, sessions: new Map() };
+        t.link.listen(flashLog ? (cemi) => tapFrame('in', cemi) : () => {}, () => { if (hub === h) { hub = null; h.pingQueue?.dispose(); for (const s of [...h.sessions.values()]) closeSession(s); } });
         hub = h;
         return h;
       })();
@@ -249,7 +279,7 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
     const run = async () => {
       if (closed) throw new ManagedError(503, 'closing', N_('Der Server wird beendet'));
       let job;
-      try { job = begin(ia, 'ping', { quiet: true }); } catch (e) { if (e instanceof ManagedError && e.code === 'busy') return true; throw e; }
+      try { job = begin(ia, 'ping', { quiet: true }); } catch (e) { if (e instanceof ManagedError && e.code === 'busy') return { reachable: true, firmware: null }; throw e; }
       pinging += 1;
       timers.clearTimeout(pingTimer);
       try {
@@ -257,7 +287,8 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
         const idle = h.sessions.get(ia);
         if (idle) await closeSession(idle);
         h.pingQueue ??= createPingQueue({ link: h.link, timing: pingTiming });
-        return await pingDep({ link: h.link, ia, timing: pingTiming, signal: job.ac.signal, queue: h.pingQueue });
+        const r = await pingDep({ link: h.link, ia, timing: pingTiming, signal: job.ac.signal, queue: h.pingQueue });
+        return typeof r === 'boolean' ? { reachable: r, firmware: null } : { reachable: Boolean(r?.reachable), firmware: r?.firmware ?? null };
       } catch (e) {
         throw asManaged(e);
       } finally {
@@ -280,6 +311,28 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
     return p;
   }
 
+  function pingDefaultOn(h, signal) {
+    if (!h.defaultRun) {
+      h.pingQueue ??= createPingQueue({ link: h.link, timing: pingTiming });
+      const ac = new AbortController();
+      const timer = timers.setTimeout(() => ac.abort(), defaultPingMs);
+      timer.unref?.();
+      const limit = new Promise((_, reject) => { ac.signal.addEventListener('abort', () => reject(abortError()), { once: true }); });
+      limit.catch(() => {});
+      const run = Promise.race([(async () => pingDep({ link: h.link, ia: DEFAULT_IA, timing: pingTiming, signal: ac.signal, queue: h.pingQueue, serial: true }))(), limit])
+        .finally(() => { timers.clearTimeout(timer); if (h.defaultRun === run) h.defaultRun = null; });
+      run.catch(() => {});
+      h.defaultRun = run;
+    }
+    const shared = h.defaultRun;
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted) return reject(abortError());
+      const onAbort = () => reject(abortError());
+      signal?.addEventListener('abort', onAbort, { once: true });
+      shared.then((v) => { signal?.removeEventListener('abort', onAbort); resolve(v); }, (e) => { signal?.removeEventListener('abort', onAbort); reject(e); });
+    });
+  }
+
   function begin(ia, op, { quiet = false } = {}) {
     if (jobs.has(ia)) throw new ManagedError(409, 'busy', N_('Auf dieses Gerät läuft gerade ein Dateivorgang'));
     runs += 1;
@@ -294,7 +347,14 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
     wakeHubWaiters();
     if (!job.quiet) last.set(job.event.target, job.event);
   }
-  const emit = (job, patch) => { job.event = { ...job.event, ...patch }; send('files', job.event); };
+  const emit = (job, patch) => {
+    job.event = { ...job.event, ...patch };
+    send('files', job.event);
+    if (job.entry && patch.phase && patch.phase !== 'done') {
+      if (patch.phase === 'retry') job.entry.note('retry', { n: patch.retry?.n, of: patch.retry?.of, waitS: patch.retry?.waitS });
+      job.entry.step(patch.phase, { done: patch.done, total: patch.total });
+    }
+  };
   function progressOf(job) {
     let at = 0;
     return (p) => {
@@ -304,14 +364,28 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
       emit(job, { phase: p.phase, done: p.done, total: p.total, rate: p.rate, etaS: p.etaS, retry: undefined });
     };
   }
-  function finishOk(job, patch = {}) { emit(job, { running: false, ok: true, phase: 'done', ...patch }); end(job); }
+  const statsOf = (job) => {
+    const s = job.stats;
+    if (!s) return {};
+    const bytes = (job.best ?? s.from) - s.from;
+    const ms = (job.lastProgress ?? s.at) - s.at;
+    return { ...(s.pkg && { pkg: s.pkg }), ...(bytes > 0 && ms > 0 && { rate: Math.round((bytes * 1000) / ms) }) };
+  };
+  function finishOk(job, patch = {}) {
+    emit(job, { running: false, ok: true, phase: 'done', ...patch });
+    const v = patch.verify;
+    if (v) job.entry?.note('verify', v);
+    job.entry?.end({ result: v && (v.state === 'other' || v.state === 'timeout' || v.defaultIa === true) ? 'warning' : 'ok', bytes: patch.bytes ?? null, verify: v?.state ?? null, version: v?.version ?? null, firmware: v?.firmware ?? null, ...statsOf(job), ...(v && { restartSeen: v.sawAbsent === true ? 'yes' : 'no' }), ...(v?.defaultIa === true && { defaultIa: 'yes' }) });
+    end(job);
+  }
   const failedLine = (job, e) => `${iaText(job.ia)}: ${job.op} failed: ${e?.code ?? asManaged(e)?.code ?? e?.name ?? 'error'}${e?.cause?.code ? ` (cause ${e.cause.code})` : ''}`;
-  const QUESTIONS = new Set(['firmwareMismatch', 'firmwareUnchecked', 'versionIncompatible']);
+  const QUESTIONS = new Set(['firmwareMismatch', 'firmwareUnchecked', 'versionIncompatible', 'defaultIaOccupied']);
   function finishError(job, e) {
     const m = asManaged(e);
     if (!job.quiet && m?.code !== 'aborted' && !QUESTIONS.has(m?.code)) log(failedLine(job, e));
-    if (!(m instanceof ManagedError)) { emit(job, { running: false, ok: false, error: { code: 'internal', text: N_('Interner Fehler: {reason}'), params: { reason: e?.message ?? String(e) } } }); end(job); return m; }
+    if (!(m instanceof ManagedError)) { emit(job, { running: false, ok: false, error: { code: 'internal', text: N_('Interner Fehler: {reason}'), params: { reason: e?.message ?? String(e) } } }); job.entry?.end({ result: 'error', code: 'internal', error: e, ...statsOf(job) }); end(job); return m; }
     emit(job, { running: false, ok: false, error: errorOf(m) });
+    job.entry?.end({ result: m?.code === 'aborted' ? 'cancelled' : 'error', code: m?.code ?? null, error: m, ...statsOf(job) });
     end(job);
     return m;
   }
@@ -324,7 +398,8 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
     const onAbort = () => { timers.clearTimeout(id); reject(new FileTransferError('aborted')); };
     signal.addEventListener('abort', onAbort, { once: true });
   });
-  async function attempts(job, ia, run, { mayRetry = async () => true } = {}) {
+  async function attempts(job, ia, run, { mayRetry = async () => true, endless = false } = {}) {
+    if (endless) return attemptsEndless(job, ia, run, { mayRetry });
     const waits = retryWaitsMs;
     for (let n = 0; ; n += 1) {
       let sess = null;
@@ -340,7 +415,45 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
       } finally { release(sess); }
       log(`${failedLine(job, lastError)}, retry ${n + 1}/${waits.length} in ${wait / 1000} s`);
       emit(job, { phase: 'retry', retry: { n: n + 1, of: waits.length, waitS: wait / 1000 }, rate: undefined, etaS: undefined });
-      await pause(wait, job.ac.signal);
+      await withoutHub(job, () => pause(wait, job.ac.signal));
+    }
+  }
+  const pauseWakeable = (job, ms) => new Promise((resolve, reject) => {
+    const signal = job.ac.signal;
+    if (signal.aborted) return reject(new FileTransferError('aborted'));
+    const done = (fn) => { timers.clearTimeout(id); signal.removeEventListener('abort', onAbort); job.wake = null; fn(); };
+    const id = timers.setTimeout(() => done(resolve), ms);
+    const onAbort = () => done(() => reject(new FileTransferError('aborted')));
+    job.wake = () => done(resolve);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  async function attemptsEndless(job, ia, run, { mayRetry }) {
+    const waits = retryWaitsMs;
+    job.lastProgress = now();
+    let n = 0;
+    let seen = job.best ?? 0;
+    for (let attempt = 0; ; attempt += 1) {
+      let sess = null;
+      let lastError = null;
+      try {
+        sess = await acquire(ia, { signal: job.ac.signal });
+        return await run(sess, attempt);
+      } catch (e) {
+        lastError = e;
+        if (job.ac.signal.aborted || !retryable(e) || !(await mayRetry(sess).catch(() => false))) throw e;
+        if ((job.best ?? 0) > seen) { seen = job.best; n = 0; }
+        if (now() - job.lastProgress >= stallMs) throw e;
+      } finally {
+        if (sess && lastError) {
+          await closeSession(sess);
+          if (hub && hub.sessions.size === 0 && pinging === 0) await closeHub();
+        } else release(sess);
+      }
+      const wait = n < waits.length ? waits[n] : retryLongMs;
+      n += 1;
+      log(`${failedLine(job, lastError)}, retry ${n} in ${wait / 1000} s`);
+      emit(job, { phase: 'retry', retry: { n, waitS: wait / 1000 }, rate: undefined, etaS: undefined });
+      await withoutHub(job, () => pauseWakeable(job, wait));
     }
   }
 
@@ -351,8 +464,10 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
   };
   const pathOf = (v) => (typeof v === 'string' ? v : '');
 
-  async function short(ia, op, fn) {
+  async function short(ia, op, fn, { res = null } = {}) {
     const job = begin(ia, op, { quiet: true });
+    const onClose = () => { if (!res.writableEnded) job.ac.abort(); };
+    res?.on('close', onClose);
     let sess = null;
     let timedOut = false;
     let timer = null;
@@ -382,6 +497,7 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
       throw asManaged(e);
     } finally {
       timers.clearTimeout(timer);
+      res?.off('close', onClose);
       if (timedOut) { if (sess) closeSession(sess).catch(() => {}); } else release(sess);
       end(job);
     }
@@ -429,6 +545,19 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
         return { version, features, apdu: transport.info() };
       }));
     }
+    if (op === 'firmware') {
+      return json(res, 200, await short(ia, op, async ({ transport }, signal) => {
+        let onAbort;
+        const aborted = new Promise((_, reject) => { onAbort = () => reject(new FileTransferError('aborted')); if (signal.aborted) onAbort(); else signal.addEventListener('abort', onAbort, { once: true }); });
+        aborted.catch(() => {});
+        let r;
+        try { r = await Promise.race([readOpenKnxFirmware((pid) => transport.readProperty(pid)), aborted]); } finally { signal.removeEventListener('abort', onAbort); }
+        if (signal.aborted) throw new FileTransferError('aborted');
+        if (r === null) throw new ManagedError(504, 'firmwareUnreadable', N_('Die Firmware des Geräts ist nicht lesbar'));
+        if (r === 'foreign') throw new ManagedError(409, 'notOpenKnx', N_('Das Gerät ist kein OpenKNX-Gerät'));
+        return r;
+      }, { res }));
+    }
     if (op === 'list') return json(res, 200, await short(ia, op, async ({ client }, signal) => ({ entries: await client.list(pathOf(get('path')), { signal }) })));
     if (op === 'exists') return json(res, 200, await short(ia, op, async ({ client }) => ({ exists: await client.exists(pathOf(get('path'))) })));
     if (op === 'info') return json(res, 200, await short(ia, op, async ({ client }) => { const i = await client.info(pathOf(get('path'))); return { ...i, crc32Hex: hex32(i.crc32) }; }));
@@ -444,8 +573,15 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
     if (op === 'cancel') {
       const job = jobs.get(ia);
       if (!job) return json(res, 200, { ok: true, running: false });
+      if (job.waitAc) { job.waitAc.abort(); return json(res, 200, { ok: true, running: true }); }
       job.ac.abort();
       return json(res, 200, { ok: true, running: true });
+    }
+    if (op === 'retry-now') {
+      const job = jobs.get(ia);
+      if (!job?.wake) throw new ManagedError(409, 'notWaiting', N_('Das Gerät wartet gerade nicht auf einen neuen Versuch'));
+      job.wake();
+      return json(res, 200, { ok: true });
     }
     if (op === 'download') return download(ia, pathOf(get('path')), pkg, req, res, fail);
     if (op === 'upload') return upload(ia, pathOf(q.get('path')), pkg, q.get('resume') !== '0', req, res);
@@ -567,6 +703,54 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
     return json(res, 202, { id: job.id, run: job.run, target: iaText(ia), localPath: target.path });
   }
 
+  async function verifyRestart(job, ia, current, { prev, target, sn = null }) {
+    job.waitAc = new AbortController();
+    emit(job, { phase: 'restart-wait', done: undefined, total: undefined, rate: undefined, etaS: undefined });
+    const signal = AbortSignal.any([job.waitAc.signal, job.ac.signal]);
+    try {
+      await closeSession(current);
+      const t0 = now();
+      let firstSilent = null;
+      let lastRead = null;
+      const probeOnce = async (signal) => {
+        if (now() - t0 < restartSettleMs) return null;
+        const left = Math.max(1, restartTimeoutMs - (now() - t0));
+        const h = await getHub(ia, { signal, budget: { ms: left } });
+        h.pingQueue ??= createPingQueue({ link: h.link, timing: pingTiming });
+        const pr = await pingDep({ link: h.link, ia, timing: pingTiming, signal, queue: h.pingQueue });
+        if (!(typeof pr === 'boolean' ? pr : pr?.reachable)) return { present: false };
+        if (firstSilent !== null && now() - firstSilent >= restartSilentMs) return { present: true, version: null, firmware: null };
+        if (lastRead !== null && now() - lastRead < restartAskMs) return { present: true, pending: true };
+        let s = null;
+        try {
+          s = await acquire(ia, { signal, budget: { ms: left } });
+          const fw = await readOpenKnxFirmware((pid) => s.transport.readProperty(pid));
+          if (fw === null) { lastRead = now(); firstSilent ??= now(); return { present: true, pending: true }; }
+          lastRead = null; firstSilent = null;
+          return { present: true, version: fw !== 'foreign' ? fw.version : null, firmware: fw !== 'foreign' ? fw.firmware : null };
+        } catch (e) { if (signal.aborted) throw e; lastRead = now(); firstSilent ??= now(); return { present: true, pending: true }; } finally { await closeSession(s); }
+      };
+      const probeDefaultOnce = async (signal) => {
+        if (!sn || ia === DEFAULT_IA || now() - t0 < restartSettleMs) return null;
+        const left = Math.max(1, restartTimeoutMs - (now() - t0));
+        const h = await getHub(ia, { signal, budget: { ms: left }, forPing: true });
+        const pr = await pingDefaultOn(h, signal);
+        if (typeof pr === 'boolean' || !pr?.reachable || !sameSerial(pr.serial, sn)) return null;
+        return { version: pr.firmware?.version ?? null, firmware: pr.firmware?.firmware ?? null };
+      };
+      let active = 0;
+      const using = async (fn) => { active += 1; job.paused = false; try { return await fn(); } finally { active -= 1; if (active === 0) { job.paused = true; wakeHubWaiters(); } } };
+      job.paused = true;
+      wakeHubWaiters();
+      const v = await waitRestart({
+        signal, prev, target, timeoutMs: restartTimeoutMs, pollMs: restartPollMs, now, timers,
+        probe: (sig) => using(() => probeOnce(sig)),
+        probeDefault: sn ? (sig) => using(() => probeDefaultOnce(sig)) : null,
+      });
+      return v;
+    } catch { return { state: 'skipped', version: null, firmware: null, sawAbsent: false }; } finally { job.waitAc = null; job.paused = false; }
+  }
+
   async function fwupdate(ia, q, req, res) {
     const file = await bodyFile(req, q);
     const name = String(q.get('name') ?? q.get('file') ?? '').replace(/[\u0000-\u001f\u007f]/g, '').split(/[\\/]/).pop().slice(0, 120);
@@ -574,6 +758,14 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
     const prep = prepareFirmware({ file, name });
     if (!prep.ok) throw new ManagedError(400, 'invalidFirmware', N_('Die Datei ist keine passende Firmware für den Update über den Bus: {reason}'), { reason: prep.message });
     const job = begin(ia, 'fwupdate');
+    const target = { version: q.get('targetVersion') || targetOfKnx(prep.knx).version || null, firmware: q.get('targetFirmware') || targetOfKnx(prep.knx).firmware || null };
+    const beginEntry = () => {
+      if (!flashLog || job.entry) return;
+      try {
+        job.entry = flashLog.begin({ way: 'knx', mode: 'fwupdate', device: q.get('deviceName') || null, sn: q.get('deviceSn') || null, target: iaText(ia), file: name || null, size: file.length, sha256: sha256Of(file), source: q.get('source') === 'catalog' ? (q.get('import') ? 'import' : 'catalog') : 'local', release: q.get('release') || null, version: target.version, firmware: target.firmware, prev: device ? firmwareVersionText(device) : null, apdu: apduInfo?.apdu ?? null });
+        job.event = { ...job.event, logId: job.entry.id };
+      } catch { job.entry = null; }
+    };
     emit(job, { path: FIRMWARE_PATH, name, total: prep.payload.length, done: 0 });
     let sess = null;
     let device = null;
@@ -582,6 +774,8 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
     let versionOk = false;
     let checked = null;
     let key = null;
+    let sn = q.get('deviceSn') || null;
+    let apduInfo = null;
     try {
       sess = await acquire(ia, { signal: job.ac.signal });
       const feats = await sess.client.features();
@@ -594,13 +788,22 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
       versionOk = !!version && (version.major > 0 || version.minor > 1 || (version.minor === 1 && version.revision >= 5));
       if (version && !version.compatible && q.get('force') !== '1') throw new FileTransferError('versionIncompatible', { params: { version: version.text } });
       device = await readDeviceFirmware((pid) => sess.transport.readProperty(pid));
+      apduInfo = sess.transport.info?.() ?? null;
+      try { sn = serialText(await sess.transport.readProperty(PID_SERIAL_NUMBER)) ?? sn; } catch (e) { if (e?.name === 'AbortError') throw e; }
       issues = compareFirmware(prep.knx, device);
       if (issues.length && !confirmed.has('mismatch')) throw new ManagedError(409, 'firmwareMismatch', N_('Die Firmware passt nicht zur Firmware im Gerät (anderes Gerät, ältere oder gleiche Version)'), { issues: issues.join(',') });
       if ((!prep.knx || !device) && !confirmed.has('unchecked')) throw new ManagedError(409, 'firmwareUnchecked', N_('Ob die Firmware zum Gerät passt, lässt sich nicht prüfen'), { issues: !prep.knx ? 'noTag' : 'noDevice' });
+      if (ia !== DEFAULT_IA && !confirmed.has('defaultIa')) {
+        let occupied = false;
+        try { const pr = sess?.hub ? await pingDefaultOn(sess.hub, job.ac.signal) : null; occupied = typeof pr === 'boolean' ? pr : pr?.reachable === true; } catch (e) { if (job.ac.signal.aborted) throw e; }
+        if (occupied) throw new ManagedError(409, 'defaultIaOccupied', N_('Unter der Standardadresse 15.15.255 antwortet bereits ein Gerät'));
+      }
     } catch (e) {
       release(sess);
+      if (!QUESTIONS.has(asManaged(e)?.code)) beginEntry();
       throw finishError(job, e);
     }
+    beginEntry();
     release(sess);
     const sameWay = (s) => { if (!s || s.hub?.key !== key) throw new ManagedError(409, 'connectionChanged', N_('Die KNX-Verbindung wurde gewechselt; das Gerät wird nicht mehr beschrieben und die Firmware nicht eingespielt. Bitte das Update erneut starten.')); };
     (async () => {
@@ -612,10 +815,10 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
           const f = await s.client.features();
           if (f.legacy && !checked.legacy) { s.client.forgetFeatures(); throw new FileTransferError('noReply'); }
           sameWay(s);
-          const res = await s.client.upload(FIRMWARE_PATH, prep.payload, { resume: versionOk, verify: true, signal: job.ac.signal, onProgress: progressOf(job), onStart: (x) => { sameWay(s); onUploadStart(job)(x); } });
+          const res = await s.client.upload(FIRMWARE_PATH, prep.payload, { resume: versionOk, verify: true, signal: job.ac.signal, onProgress: (p) => { if (p.done > (job.best ?? 0)) { job.best = p.done; job.lastProgress = now(); } progressOf(job)(p); }, onStart: (x) => { sameWay(s); job.stats ??= { at: now(), from: x.from, pkg: x.pkg }; job.stats.pkg = x.pkg; onUploadStart(job)(x); } });
           used = s;
           return res;
-        }, { mayRetry: async () => canResume });
+        }, { mayRetry: async () => canResume, endless: true });
         current = await acquire(ia, { signal: job.ac.signal });
         sameWay(current);
         let crcOk = r.crcOk === true;
@@ -631,7 +834,8 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
         emit(job, { phase: 'start' });
         sameWay(current);
         await current.client.fwUpdate(FIRMWARE_PATH, { signal: job.ac.signal });
-        finishOk(job, { bytes: r.bytes, path: FIRMWARE_PATH, crcOk: true, restarting: true });
+        const verify = await verifyRestart(job, ia, current, { prev: device ? { version: firmwareVersionText(device), firmware: firmwareNumberText(device) } : {}, target, sn });
+        finishOk(job, { bytes: r.bytes, path: FIRMWARE_PATH, crcOk: true, restarting: true, verify });
       } catch (e) { finishError(job, e); } finally {
         await closeSession(current ?? hub?.sessions.get(ia));
         if (hub && hub.sessions.size === 0 && pinging === 0) await closeHub();

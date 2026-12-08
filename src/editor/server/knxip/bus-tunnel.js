@@ -10,10 +10,47 @@ import { openSecureSocket } from '../../../shared/server/knx-secure/ip-secure-tu
 import { openTcpSocket } from '../../../shared/server/knxip/tcp-socket.js';
 import { TCP_ROUTE_BACK_HPAI } from '../../../shared/server/knx-secure/ip-secure-wire.js';
 import { BusError, wait, bind, sendTo, closeSocket } from './bus-util.js';
+import { openInterfaceMgmt } from './interface-mgmt.js';
+import { readTunnels, isUniqueError, UNIQUE_TIMING, UNIQUE_MGMT_TIMING } from './tunnel-unique.js';
 
 const CLOUD_CONNECT_MS = 15000;
 
-export function createTunnelLink({ busmon, T, createSocket, openTcp = openTcpSocket, secureAccess, cloudConnect = null, logConn, logFrame, onFrame, drop, attach, detach }) {
+export function createTunnelLink({ busmon, T, createSocket, openTcp = openTcpSocket, secureAccess, cloudConnect = null, logConn, logFrame, onFrame, drop, attach, detach, connectionsOf = () => [], openMgmt = null, trackClosing = (key, p) => p, settleKey = async () => {} }) {
+  const withOpen = (e, tg, tunnels = null) => {
+    if (!isUniqueError(e)) return e;
+    let open = [];
+    try { open = connectionsOf(tg.key, tg.hubEntry) ?? []; } catch { open = []; }
+    e.params = { ...(e.params ?? {}), open, ...(tunnels && { tunnels }) };
+    return e;
+  };
+  const mgmtOf = (tg, signal) => async () => {
+    await settleKey(tg.key);
+    if (signal?.aborted) throw Object.assign(new Error('Abgebrochen'), { name: 'AbortError' });
+    const s = await (openMgmt ? openMgmt(tg, signal) : openInterfaceMgmt({ ip: tg.ip, port: tg.port, local: tg.local ?? null, nat: !!tg.nat, createSocket, timing: { ...UNIQUE_MGMT_TIMING, ...(T.mgmt ?? {}) }, signal }));
+    let closed = null;
+    return { get channel() { return s.channel; }, read: (o) => s.read(o), close: () => (closed ??= trackClosing(tg.key, s.close())) };
+  };
+  async function explainUnique(tg, first) {
+    const U = { ...UNIQUE_TIMING, ...(T.unique ?? {}) };
+    const outer = tg.uniqueSignal ?? tg.signal ?? null;
+    const ac = new AbortController();
+    const onOuter = () => ac.abort();
+    if (outer?.aborted) ac.abort(); else outer?.addEventListener('abort', onOuter, { once: true });
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; ac.abort(); }, U.totalMs);
+    timer.unref?.();
+    const log = (event, fields) => logConn(event, { key: tg.key, hubEntry: tg.hubEntry }, fields);
+    try {
+      const r = await readTunnels({ openMgmt: mgmtOf(tg, ac.signal), log, timing: U });
+      if (outer?.aborted) throw new BusError('closed');
+      return withOpen(first, tg, r.state === 'ok' ? r : { state: 'unreadable', detail: r.detail });
+    } catch (e) {
+      if (outer?.aborted) throw new BusError('closed');
+      if (e?.name === 'AbortError' && timedOut) { log('unique-unreadable', { detail: 'timeout' }); return withOpen(first, tg, { state: 'unreadable', detail: 'timeout' }); }
+      throw e;
+    } finally { clearTimeout(timer); outer?.removeEventListener('abort', onOuter); }
+  }
+
   const securedKeys = new Set();
   async function open(tg) {
     if (tg.cloud) return openCloud(tg);
@@ -28,22 +65,24 @@ export function createTunnelLink({ busmon, T, createSocket, openTcp = openTcpSoc
   async function openOne(tg, udpOnly = false) {
     if (busmon && tg.router) throw new BusError('busmonitorRouter');
     if (udpOnly && (tg.secured || securedKeys.has(tg.key))) throw new BusError('secureNeedsTcp');
+    const viaSecure = (access) => openVia(tg, access).catch((e) => { throw withOpen(e, tg, { state: 'secure' }); });
     if (tg.secured) {
       const access = (await secureAccess?.(tg)) ?? null;
       if (!access) throw new BusError('secureNoAccess');
-      return openVia(tg, access);
+      return viaSecure(access);
     }
     if (securedKeys.has(tg.key)) {
       const access = (await secureAccess?.(tg)) ?? null;
-      if (access) return openVia(tg, access);
+      if (access) return viaSecure(access);
       securedKeys.delete(tg.key);
     }
     try { return await openVia(tg, null); } catch (e) {
+      if (isUniqueError(e)) { if (busmon) throw withOpen(e, tg, { state: 'busmonitor' }); throw await explainUnique(tg, e); }
       if (e?.code !== 'status' || e.detail !== 'E_CONNECTION_TYPE') throw e;
       securedKeys.add(tg.key);
       if (udpOnly) throw new BusError('secureNeedsTcp');
       const access = (await secureAccess?.(tg)) ?? null;
-      if (access) return openVia(tg, access);
+      if (access) return viaSecure(access);
       throw new BusError('secureNoAccess');
     }
   }
@@ -80,6 +119,7 @@ export function createTunnelLink({ busmon, T, createSocket, openTcp = openTcpSoc
         c.connecting = false;
         if (r.status === 0) { resolve(r); return; }
         const name = CONNECT_STATUS[r.status] ?? `0x${r.status.toString(16)}`;
+        logConn('connect-refused', c, { to: `${tg.ip}:${tg.port}`, status: `0x${r.status.toString(16).padStart(2, '0')}`, name, layer: busmon ? 'busmonitor' : 'link', ...(c.secureSession && { secure: 1 }), ...(tcp && { tcp: 1 }) });
         const code = !busmon ? 'status' : LAYER_REFUSED.has(r.status) ? 'busmonitorUnsupported' : r.status === NO_MORE_CONNECTIONS ? 'busmonitorBusy' : 'status';
         reject(new BusError(code, name));
       };

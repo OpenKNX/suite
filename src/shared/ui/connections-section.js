@@ -5,6 +5,10 @@ import { ask } from './dialog.js';
 import { KNXIP_PORT } from '../core/knxip.js';
 import { tunnelSecure, secureText, createLivePoll } from './connection-select.js';
 import { SECURE_BADGE_CLS } from './secure-shield.js';
+import { createColumnTable } from './column-table.js';
+import { createContextMenu } from './context-menu.js';
+import { createTableSelection } from './table-select.js';
+import { createToolbarFit } from './toolbar-fit.js';
 import { isNoMoreConnections, NO_MORE_CONNECTIONS_TEXT } from '../core/bus-status-text.js';
 
 const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
@@ -18,6 +22,7 @@ export function connectionProblem(v) {
 }
 
 const protocolName = (p) => (p === 'tcp' ? t('TCP') : t('UDP'));
+const protocolLabel = (c) => (c.protocol === 'udp' || c.protocol === 'tcp' ? protocolName(c.protocol) : t('Automatisch'));
 
 function attemptWhy(a) {
   if (a.code === 'timeout') return t('keine Antwort (Zeitüberschreitung)');
@@ -66,30 +71,73 @@ export function testText(r) {
 
 export function renderConnectionsSection(ctx, { sectionHead }) {
   const api = () => ctx.config.api.diagnostics.connections;
-  const list = el('div', 'settings-connections-list', { role: 'list' });
+  const body = el('div', 'settings-connections-body');
   const state = { items: [], loaded: false, error: '', secure: new Set() };
+  const ctxMenu = createContextMenu();
+  let selected = null;
+  let tbl = null;
+  let sel = null;
+  let editBtn = null;
+  let removeBtn = null;
+  let barFit = null;
+  const root = el('section', 'settings-section settings-connections', { 'data-section': 'connections' });
+
+  function teardown() { sel?.destroy(); tbl?.destroy(); barFit?.destroy(); sel = null; tbl = null; barFit = null; editBtn = null; removeBtn = null; }
+  const syncActions = () => { for (const b of [editBtn, removeBtn]) if (b) b.disabled = selected == null; };
+  const button = (action, icon, label, onClick, title = '') => {
+    const b = el('button', 'tool-btn', { type: 'button', 'data-action': action, ...(title && { title }) }, el('span', `mdi mdi-${icon}`), el('span', 'tool-btn-text', { text: label }));
+    b.addEventListener('click', onClick);
+    return b;
+  };
+  const byId = (id) => state.items.find((c) => c.id === id);
 
   function draw() {
-    if (state.error) { list.replaceChildren(el('p', 'settings-hint is-error', { text: state.error })); return; }
-    if (!state.items.length) {
-      list.replaceChildren(el('p', 'settings-hint', { 'data-empty': 'connections', text: state.loaded ? t('Noch keine eigenen Tunnel angelegt.') : t('Tunnel werden gelesen …') }));
-      return;
-    }
-    list.replaceChildren(...state.items.map((c) => {
-      const edit = el('button', 'tool-btn icon-only', { type: 'button', 'data-action': 'edit-connection', title: t('Tunnel bearbeiten'), 'aria-label': t('Tunnel bearbeiten') }, el('span', 'mdi mdi-pencil-outline'));
-      const del = el('button', 'tool-btn icon-only', { type: 'button', 'data-action': 'remove-connection', title: t('Tunnel löschen'), 'aria-label': t('Tunnel löschen') }, el('span', 'mdi mdi-delete-outline'));
-      edit.addEventListener('click', () => editConnection(c));
-      del.addEventListener('click', () => removeConnection(c));
-      return el('div', 'settings-connection', { role: 'listitem', 'data-connection': c.id },
-        state.secure.has(`${c.ip}:${c.port}`)
-          ? el('span', `mdi mdi-pencil-box-outline settings-connection-icon ${SECURE_BADGE_CLS}`, { title: secureText('tunnel'), 'aria-label': secureText('tunnel') })
-          : el('span', 'mdi mdi-pencil-box-outline settings-connection-icon', { 'aria-hidden': 'true' }),
-        el('span', 'settings-connection-name', { text: c.name }),
-        el('span', 'settings-connection-endpoint', { text: `${c.ip}:${c.port}` }),
-        c.protocol === 'udp' || c.protocol === 'tcp' ? el('span', 'settings-connection-protocol', { text: c.protocol === 'tcp' ? t('TCP') : t('UDP'), title: t('Protokoll') }) : null,
-        c.nat ? el('span', 'settings-connection-nat', { text: t('NAT'), title: t('NAT-Modus') }) : null,
-        edit, del);
-    }));
+    teardown();
+    if (state.error) { body.replaceChildren(el('p', 'settings-hint is-error', { text: state.error })); return; }
+    if (selected != null && !byId(selected)) selected = null;
+    const prio = (b, n) => { b.dataset.fitPrio = String(n); return b; };
+    const toolbar = el('div', 'cat-toolbar', {},
+      prio(button('add-connection', 'plus', t('Hinzufügen'), () => editConnection(), t('Eigenen Tunnel hinzufügen')), 2),
+      prio(editBtn = button('edit-connection', 'pencil-outline', t('Bearbeiten'), () => { const c = byId(selected); if (c) editConnection(c); }, t('Tunnel bearbeiten')), 1),
+      prio(removeBtn = button('remove-connection', 'delete-outline', t('Löschen'), () => { const c = byId(selected); if (c) removeConnection(c); }, t('Tunnel löschen')), 0));
+    const bar = el('div', 'cat-top settings-keyring-bar', {}, toolbar);
+    barFit = createToolbarFit(toolbar, { room: () => bar.clientWidth });
+    const box = el('div', 'settings-master-table');
+    const config = () => ({
+      simple: true, cls: 'data-table project-devices-table settings-master-cols', fitCells: true, lead: true,
+      columns: [
+        { key: 'name', title: t('Name'), grow: 2, sample: t('Tunnel hinzufügen') },
+        { key: 'ip', title: t('IP-Adresse'), sample: '192.168.100.200' },
+        { key: 'port', title: t('Port'), sample: '65535' },
+        { key: 'protocol', title: t('Protokoll'), sample: t('Automatisch') },
+        { key: 'nat', title: t('NAT-Modus'), sample: t('nein') },
+      ],
+      items: state.items, emptyText: state.loaded ? t('Noch keine eigenen Tunnel angelegt.') : t('Tunnel werden gelesen …'), onChange: () => { tbl?.update(config()); sel?.sync(); }, defaultSort: { key: 'name', dir: 1 },
+      value: (c, k) => (k === 'port' ? Number(c.port) || 0 : k === 'protocol' ? protocolLabel(c) : k === 'nat' ? (c.nat ? 1 : 0) : c[k]),
+      row: (c) => ({
+        tr: el('tr', c.id === selected ? 'selected' : '', { 'data-connection': c.id, tabindex: '-1' }),
+        lead: state.secure.has(`${c.ip}:${c.port}`)
+          ? el('span', `mdi mdi-pencil-box-outline ${SECURE_BADGE_CLS}`, { title: secureText('tunnel'), 'aria-label': secureText('tunnel') })
+          : el('span', 'mdi mdi-pencil-box-outline', { 'aria-hidden': 'true' }),
+        cells: { name: c.name, ip: c.ip, port: String(c.port), protocol: protocolLabel(c), nat: c.nat ? t('ja') : t('nein') },
+      }),
+    });
+    tbl = createColumnTable(box, config());
+    const openMenu = (e) => ctxMenu.open([
+      { action: 'edit', icon: 'pencil-outline', label: t('Bearbeiten'), shortcut: 'enter' },
+      { action: 'remove', icon: 'delete-outline', label: t('Löschen'), shortcut: 'delete' },
+    ], e.clientX, e.clientY, (action) => { const c = byId(selected); if (!c) return; if (action === 'edit') editConnection(c); else removeConnection(c); }, { target: e.target });
+    sel = createTableSelection(box, {
+      attr: 'data-connection', multi: false, parseId: (v) => v,
+      onChange: ({ active }) => { selected = active; syncActions(); },
+      onContextMenu: (id, e) => { e.preventDefault(); openMenu(e); },
+      onOpen: (id) => { const c = byId(id); if (c) editConnection(c); },
+      keyHandlers: { onOpen: (tr) => { const c = byId(tr?.dataset?.connection ?? selected); if (c) editConnection(c); }, onDelete: () => { const c = byId(selected); if (c) removeConnection(c); } },
+    });
+    if (selected != null) sel.set({ ids: [selected], active: selected, anchor: selected });
+    sel.sync();
+    syncActions();
+    body.replaceChildren(el('div', 'settings-master-list', {}, bar, box));
   }
 
   async function load({ quiet = false } = {}) {
@@ -149,7 +197,6 @@ export function renderConnectionsSection(ctx, { sectionHead }) {
     const body = { name: v.name.trim(), ip: v.ip.trim(), port: Number(v.port), nat: v.nat === true, protocol: v.protocol };
     try {
       if (existing) await api().update(existing.id, body); else await api().add(body);
-      ctx.setStatus?.(t('Gespeichert.'));
     } catch (e) { ctx.setStatus?.(e?.message ?? String(e), true); }
     await reload();
   }
@@ -161,19 +208,18 @@ export function renderConnectionsSection(ctx, { sectionHead }) {
     await reload();
   }
 
-  const add = el('button', 'tool-btn', { type: 'button', 'data-action': 'add-connection', title: t('Eigenen Tunnel hinzufügen') }, el('span', 'mdi mdi-plus'), el('span', '', { text: t('Tunnel hinzufügen') }));
-  add.addEventListener('click', () => editConnection());
   draw();
   load();
   let first = true;
   const follow = createLivePoll(async () => {
     if (first) { first = false; return; }
-    if (!list.isConnected) { follow.stop(); return; }
+    if (!root.isConnected) { follow.stop(); teardown(); ctxMenu.destroy?.(); return; }
     await load({ quiet: true });
   }, () => 3000);
   follow.start();
-  return el('section', 'settings-section settings-connections', { 'data-section': 'connections' },
-    sectionHead('pencil-box-outline', t('Eigene Tunnel'), add),
+  root.append(
+    sectionHead('pencil-box-outline', t('Eigene Tunnel')),
     el('p', 'settings-hint', { text: t('Tunnel, die zusätzlich zu den gefundenen zur Auswahl stehen – etwa für Geräte in einem anderen Netz.') }),
-    list);
+    body);
+  return root;
 }

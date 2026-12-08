@@ -280,6 +280,7 @@ export async function mainPlant(args, { out, input, signals, defaultManifest, at
   for (const r of sim.routers) out(`  IP router ${iaText(r.ia)}: ${r.advertise}:${r.port} (${r.sim.tcp?.listening ? 'UDP + TCP' : 'UDP'})  tunnel ${r.tunnelIas.map(iaText).join(', ')}  – choose this interface in ETS6 (search or manually IP:port)`);
   for (const r of sim.ipDevices) out(`  IP device ${iaText(r.ia)}: ${r.advertise}:${r.port} (${r.sim.tcp?.listening ? 'UDP + TCP' : 'UDP'})  tunnel ${r.tunnelIas.map(iaText).join(', ') || '–'}`);
   for (const r of sim.rfInterfaces ?? []) out(rfInterfaceLine(r));
+  for (const x of plant.externPorts()) if (x.listening) out(`  External access ${x.bus}: 127.0.0.1:${x.port} (TCP)`);
   out(`Devices and couplers (${plant.devices().length}):`);
   for (const l of deviceLines(plant)) out(l);
   if (created && plant.stateFile) out(`Note: There is no plant file yet – an empty plant was created and saved: ${plant.stateFile}.`);

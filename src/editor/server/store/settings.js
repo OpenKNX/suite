@@ -78,18 +78,24 @@ export function createSettingsStore({ dataDir, language }) {
 
   function withLang(settings) {
     const l = lang.get();
-    return l ? { lang: l, ...settings } : settings;
+    const withDesc = lang.getDescription?.() ? { descriptionInName: true, ...settings } : settings;
+    return l ? { lang: l, ...withDesc } : withDesc;
   }
 
   function updateSettings(patch) {
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new StoreError(400, 'Ungültige Einstellungen.');
-    const onlyLang = Object.keys(patch).every((k) => k === 'lang');
+    const onlyLang = Object.keys(patch).every((k) => k === 'lang' || k === 'descriptionInName');
     const next = onlyLang ? {} : { ...current(true).settings };
-    let newLang;
+    let newLang, newDesc;
     for (const [k, v] of Object.entries(patch)) {
       if (k === 'lang') {
         if (v !== null && v !== '' && !isLanguage(v)) throw new StoreError(400, 'Ungültiger Wert für die Einstellung {key}.', { key: k }, { key: k });
         newLang = v ?? '';
+        continue;
+      }
+      if (k === 'descriptionInName') {
+        if (v !== null && typeof v !== 'boolean') throw new StoreError(400, 'Ungültiger Wert für die Einstellung {key}.', { key: k }, { key: k });
+        newDesc = v === true;
         continue;
       }
       if (!SETTING_KEYS.includes(k)) throw new StoreError(400, 'Unbekannte Einstellung: {key}.', { key: k }, { key: k });
@@ -100,6 +106,9 @@ export function createSettingsStore({ dataDir, language }) {
     }
     if (newLang !== undefined) {
       try { lang.set(newLang); } catch (e) { if (e?.name === 'LanguageError') throw new StoreError(e.status, e.text, {}, e.params); throw e; }
+    }
+    if (newDesc !== undefined) {
+      try { lang.setDescription(newDesc); } catch (e) { if (e?.name === 'LanguageError') throw new StoreError(e.status, e.text, {}, e.params); throw e; }
     }
     const written = onlyLang ? current().settings : write(next);
     return withLang(masked(written));

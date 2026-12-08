@@ -282,6 +282,7 @@ export function createPropsPanel(ctx) {
   function renderProps({ keepScroll = false } = {}) {
     const panel = $('#props');
     if (ctx.view === 'start') { dropTodoPanel(); dropHistoryPanel(); dropOpsPanel(); panel.hidden = true; $('#props-rail').hidden = true; return; }
+    if (ctx.view === 'settings' && !ctx.preparingFront?.()) { dropTodoPanel(); dropHistoryPanel(); dropOpsPanel(); panel.hidden = true; $('#props-rail').hidden = true; return; }
     const prep = !!ctx.preparingFront?.();
     const todoInfo = prep ? null : ctx.projectTodos?.() ?? null;
     if (!todoInfo) dropTodoPanel();
@@ -300,13 +301,6 @@ export function createPropsPanel(ctx) {
       count.textContent = todoInfo ? String(n) : '';
       count.classList.toggle('is-run', n > 0);
     }
-    const inSettings = ctx.view === 'settings' && !prep;
-    const open = $('#props-open');
-    if (open) open.disabled = inSettings;
-    const railProps = $('#props-rail-props');
-    if (railProps) railProps.disabled = inSettings;
-    if (railHistory) railHistory.disabled = inSettings;
-    if (inSettings) { dropTodoPanel(); dropHistoryPanel(); dropOpsPanel(); panel.hidden = true; $('#props-rail').hidden = false; return; }
     panel.hidden = !ctx.P.open;
     $('#props-rail').hidden = ctx.P.open;
     if (!ctx.P.open) return;

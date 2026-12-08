@@ -135,7 +135,7 @@ function lateStream(input, to, baggageIndex, options) {
   const parts = toParts(input.chunks ?? input.bytes);
   const head = headOf(parts);
   const schema = schemaOfXml(head);
-  if (schema !== 14 && schema !== 20) throw new StreamUnsupported('Schema');
+  if (schema !== 14 && schema !== ETS5_SCHEMA) throw new StreamUnsupported('Schema');
   if (!(schema < to)) throw new StreamUnsupported('nichts zu tun');
   if (options.knownApplications && Object.keys(options.knownApplications).length) throw new StreamUnsupported('bekannte Applikationen');
   if (schema === 14 && !baggageIndex) throw new StreamUnsupported('Verzeichnis der Baggage fehlt');

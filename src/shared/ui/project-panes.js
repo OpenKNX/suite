@@ -6,7 +6,7 @@ import { deviceLine, deviceSegment, findLine, findSegment } from '../core/topolo
 import { splitDirOf } from './split-button.js';
 import { splitProjectHash } from './routes.js';
 import { BUILDING_SELS, FIXED_SELS, GROUP_SELS, PANEL_SELS, TOPOLOGY_SELS, extViewOf, hostsCatalog, isDevSel, rootOf } from './project-kit.js';
-import { fitViews, canonJson } from '../core/project-views-format.js';
+import { fitViews, canonJson, viewsWithoutMarks, paneEntryWithoutMarks } from '../core/project-views-format.js';
 import { isDeviceTab, panelTabOf } from './panel-tab.js';
 import { viewStorage } from '../platform/view-storage.js';
 
@@ -80,7 +80,7 @@ export function createProjectPanes(sh) {
     let views;
     try { views = sh.views?.dump?.(d); } catch { views = null; }
     if (!views) return Promise.resolve();
-    const entry = { views: fitViews(views, VIEW_BUDGET) };
+    const entry = { views: fitViews(viewsWithoutMarks(views), VIEW_BUDGET) };
     const json = JSON.stringify(entry);
     if (viewSent.get(id) === json) return Promise.resolve();
     let ka = false;
@@ -187,7 +187,7 @@ export function createProjectPanes(sh) {
     const onServer = !panes && isLegacy(view);
     const seed = !failed && !known && !panes && isLegacy(local);
     const mine = (k) => (panes && isSize(panes[k]) ? panes[k] : local?.[k]);
-    const s = panes || onServer ? { ...(panes ?? view), height: mine('height'), width: mine('width') } : seed ? local : { height: local?.height, width: local?.width };
+    const s = panes ? { ...panes, height: mine('height'), width: mine('width') } : onServer ? { ...paneEntryWithoutMarks(view), height: mine('height'), width: mine('width') } : seed ? paneEntryWithoutMarks(local) : { height: local?.height, width: local?.width };
     if (view !== undefined) viewState.set(d.id, failed ? 'failed' : 'ok');
     if (known) { viewSent.set(d.id, JSON.stringify(view)); trimLocal(d.id); } else if (!failed && view !== undefined) viewSent.delete(d.id);
     if (panes || onServer) viewLast.set(d.id, panes ?? view);
@@ -263,19 +263,53 @@ export function createProjectPanes(sh) {
     if (BUILDING_SELS.includes(sel.kind)) follow('buildings');
     if (TOPOLOGY_SELS.includes(sel.kind)) follow('topology');
     if (GROUP_SELS.includes(sel.kind)) follow('groups');
-    if (sel.kind === 'space') B.reveal(x, sel.space);
-    if (isFolderSel(sel) || FIXED_SELS.includes(sel.kind)) x.expanded.delete('search:closed');
-    if (F.owns(sel)) F.reveal(x, sel);
     const assocsRunning = sameSel && x.assocsBusy && x.assocs?.ga === sel.ga && x.assocsGen === sh.api?.writeGeneration?.();
-    if (sel.kind === 'ga') { G.reveal(x, sel.ga); if (!assocsRunning) loadAssocs(x); }
+    if (sel.kind === 'ga') { if (!assocsRunning) loadAssocs(x); }
     if (sel.kind === 'fga') { if (!assocsRunning) loadAssocs(x); loadDpts(x); }
     if (sel.kind === 'func') loadDpts(x);
     if (x.panel === 'groups') loadDpts(x);
     if (isDevSel(sel) && !hasDeviceTree(x)) follow(deviceViewOf(x));
+    revealSel(x, sel);
+  }
+
+  function revealSel(x, sel) {
+    if (sel.kind === 'space') B.reveal(x, sel.space);
+    if (isFolderSel(sel) || FIXED_SELS.includes(sel.kind)) x.expanded.delete('search:closed');
+    if (F.owns(sel)) F.reveal(x, sel);
+    if (sel.kind === 'ga') G.reveal(x, sel.ga);
     if (isDevSel(sel) && x.panel === 'buildings') { const dv = x.project.devices.find((v) => v.id === sel.dev); if (dv?.space) { B.reveal(x, dv.space); x.expanded.add(`space:${dv.space}`); } }
     if (isDevSel(sel) && x.panel === 'topology') { const dv = x.project.devices.find((v) => v.id === sel.dev); if (dv) revealDeviceLine(x, dv); }
     if (sel.kind === 'segment') x.expanded.add('line:0.0').add(`line:${sel.line.split('.')[0]}.0`).add(`line:${sel.line}`);
     if (sel.kind === 'dev' && sel.tunnel !== undefined) x.expanded.add(`dev:${sel.dev}`);
+  }
+
+  function showDevice(x, devId, { trade = null } = {}) {
+    const d = rootOf(x);
+    const dv = d.project.devices.find((v) => v.id === devId);
+    if (!dv) return false;
+    for (const q of [d, d.lower]) {
+      if (!q?.expanded) continue;
+      revealDeviceLine(q, dv);
+      if (dv.space) { B.reveal(q, dv.space); q.expanded.add(`space:${dv.space}`); }
+      if (trade) { F.reveal(q, { kind: 'trade', trade }); q.expanded.add(`trade:${trade}`); } else if (!dv.space) q.expanded.add('noroom');
+    }
+    x.tradeFocus = trade ? { dev: devId, trade } : null;
+    const sel = { kind: 'dev', dev: devId };
+    if (isDevSel(x.sel) && x.sel.tunnel === undefined && x.sel.dev === devId && devShown(x, x.sel)) {
+      x.revealNonce = (Object.hasOwn(x, 'revealNonce') ? x.revealNonce : 0) + 1;
+      savePanes(d);
+      if (x === d) renderWindow(d); else renderPane(x);
+      return true;
+    }
+    keepStatusOnOpen(d, dv);
+    nav(x, sel);
+    return true;
+  }
+
+  function keepStatusOnOpen(d, dv) {
+    if (!dv.appId) return;
+    const entry = sh.entryOf(d, dv);
+    if (entry) sh.deviceState(d, dv, entry).openMark = sh.statusMark() - 1;
   }
 
   function nav(x, sel) {
@@ -397,5 +431,5 @@ export function createProjectPanes(sh) {
     return other;
   }
 
-  return { act, panesOf, savePanes, paneEntry, applyPaneEntry, flushView, forgetPanes, selValid, restorePanes, hasNodeKey, hasDeviceTree, deviceViewOf, revealDeviceLine, koOf, applySel, nav, devShown, foldersChanged, retarget, toggleSplit, setSplitMode, setLower, setPanel };
+  return { act, panesOf, savePanes, paneEntry, applyPaneEntry, flushView, forgetPanes, selValid, restorePanes, hasNodeKey, hasDeviceTree, deviceViewOf, revealDeviceLine, showDevice, koOf, applySel, revealSel, nav, devShown, foldersChanged, retarget, toggleSplit, setSplitMode, setLower, setPanel };
 }

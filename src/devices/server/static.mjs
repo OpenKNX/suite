@@ -6,7 +6,7 @@ export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url
 
 export const PAGE = 'src/devices/ui/index.html';
 export const ERLAUBT = ['src/devices/ui/', 'src/devices/core/', 'src/devices/usb/', 'src/devices/checksum/', 'src/devices/flash-web/', 'src/devices/catalog/model/', 'src/devices/i18n/', 'src/shared/design/', 'src/shared/ui/', 'src/shared/core/', 'src/shared/assets/'];
-export const ERLAUBTE_DATEIEN = ['src/shared/platform/view-storage.js'];
+export const ERLAUBTE_DATEIEN = ['src/shared/platform/view-storage.js', 'src/shared/boot/splash.js', 'src/shared/boot/splash.css'];
 export const GESPERRT = [
   /^src\/shared\/ui\/project-/,
   /^src\/shared\/ui\/settings-view\.js$/,
@@ -14,12 +14,12 @@ export const GESPERRT = [
 ];
 export const TYPEN = TYPES;
 
-export const DEV_RELOAD_DIRS = ['src/shared/ui', 'src/shared/design', 'src/shared/assets', 'src/shared/platform'];
-export const DEV_RELOAD_ONLY = ['src/shared/ui', 'src/shared/design', 'src/shared/assets', 'src/shared/platform/view-storage.js'];
+export const DEV_RELOAD_DIRS = ['src/shared/ui', 'src/shared/design', 'src/shared/assets', 'src/shared/platform', 'src/shared/boot'];
+export const DEV_RELOAD_ONLY = ['src/shared/ui', 'src/shared/design', 'src/shared/assets', 'src/shared/platform/view-storage.js', 'src/shared/boot/splash.js', 'src/shared/boot/splash.css'];
 export const RESTART_PATHS = ['src/devices', 'src/shared/core', 'src/shared/server'];
 
 export function createStatic({ root = REPO_ROOT } = {}) {
-  const files = createStaticFiles({ root, allow: ERLAUBT, files: ERLAUBTE_DATEIEN, deny: GESPERRT, pages: { '/': PAGE, '/index.html': PAGE } });
+  const files = createStaticFiles({ root, allow: ERLAUBT, files: ERLAUBTE_DATEIEN, deny: GESPERRT, pages: { '/': PAGE, '/index.html': PAGE }, revalidate: true });
   const repoPfad = (urlPath) => {
     if (urlPath === '/' || urlPath === '/index.html') return false;
     const r = files.resolve(urlPath);

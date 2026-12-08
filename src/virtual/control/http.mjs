@@ -6,9 +6,11 @@ import { ConfigError, PlantError } from '../plant/errors.mjs';
 import crypto from 'node:crypto';
 import { scrubPaths, scrubParams, gatewayHostError, gatewayConfigError, GATEWAY_TRUST_PROXY, GATEWAY_HOST } from '../bridge/server-access.mjs';
 import { createVirtualAccess, createLocalToken, hintResponse } from './access.mjs';
-import { createStatic } from './static.mjs';
-import { pageCsp, createBuiltUi } from '../bridge/server-static.mjs';
+import { createStatic, DEV_RELOAD_DIRS, DEV_RELOAD_ONLY } from './static.mjs';
+import { pageCsp, createBuiltUi, watchDirs } from '../bridge/server-static.mjs';
 import { ControlError } from './control.mjs';
+import { createDevHash, aboutVersion } from '../bridge/server-static.mjs';
+import { fileURLToPath } from 'node:url';
 import en from '../i18n/en/virtual.js';
 
 const HOST = '127.0.0.1';
@@ -102,7 +104,8 @@ function placeholder(lang) {
   return `<!doctype html>\n<html lang="${lang}"><head><meta charset="utf-8"><title>${title}</title></head><body><h1>${title}</h1><p>${esc(text)}</p></body></html>\n`;
 }
 
-export async function startHttp(control, { port = 0, password = '', now, allowedHosts, bundleMs = 100, maxPending = 10000, heartbeatMs = 20000, timers = { setTimeout, clearTimeout }, staticRoot, uiDir = null, host = HOST, ui = true, log = null, about = null, token = null, browserToken = null, behindGateway = false, publicPort = '', gatewaySecret = '', insecure = false } = {}) {
+export async function startHttp(control, { port = 0, password = '', now, allowedHosts, bundleMs = 100, maxPending = 10000, heartbeatMs = 20000, timers = { setTimeout, clearTimeout }, staticRoot, uiDir = null, host = HOST, ui = true, log = null, about = null, token = null, browserToken = null, behindGateway = false, publicPort = '', gatewaySecret = '', insecure = false, dev = false, watchUi = watchDirs } = {}) {
+  const devHash = about?.version ? null : createDevHash({ cwd: path.dirname(fileURLToPath(import.meta.url)), live: dev });
   if (behindGateway) {
     if (host !== GATEWAY_HOST) throw new Error(gatewayHostError(host) ?? `Behind the gateway the server listens on ${GATEWAY_HOST} only`);
     const bad = gatewayConfigError({ host, publicPort: publicPort || '', secret: gatewaySecret });
@@ -115,6 +118,7 @@ export async function startHttp(control, { port = 0, password = '', now, allowed
   const bootId = crypto.randomUUID();
   const files = uiDir ? createBuiltUi(uiDir) : createStatic(staticRoot ? { root: staticRoot } : undefined);
   const subs = new Set();
+  let rev = 0;
 
   const json = (res, status, body, headers = {}) => {
     const data = Buffer.from(JSON.stringify(body));
@@ -166,7 +170,7 @@ export async function startHttp(control, { port = 0, password = '', now, allowed
         sub.pendingTelegrams++;
         sub.queue.push({ ev });
       } else {
-        const key = ev.type === 'plant' && ev.action === 'products' ? 'products' : ev.type === 'device' ? `device:${ev.key}` : ev.type === 'tunnel' ? `tunnel:${ev.interface}` : ev.type === 'tables' ? `tables:${ev.key}` : null;
+        const key = ev.type === 'plant' && ev.action === 'products' ? 'products' : ev.type === 'device' ? `device:${ev.key}` : ev.type === 'tunnel' ? `tunnel:${ev.interface}` : ev.type === 'tables' ? `tables:${ev.key}` : ev.type === 'externPort' ? `externPort:${ev.bus}` : null;
         const old = key ? sub.keyed.get(key) : null;
         if (old) old.ev = ev;
         else { const item = { ev }; sub.queue.push(item); if (key) sub.keyed.set(key, item); }
@@ -183,7 +187,7 @@ export async function startHttp(control, { port = 0, password = '', now, allowed
     };
     subs.add(sub);
     req.on('close', sub.close);
-    sub.push({ type: 'hello', version: 1, telegramSeq: control.telegramSeq(), boot: bootId });
+    sub.push({ type: 'hello', version: 1, telegramSeq: control.telegramSeq(), boot: bootId, dev: Boolean(dev), rev });
   }
 
   const num = (v) => (v === null ? undefined : Number(v));
@@ -211,7 +215,7 @@ export async function startHttp(control, { port = 0, password = '', now, allowed
     }],
     ['GET', /^\/api\/settings$/, () => control.settings()],
     ['PUT', /^\/api\/settings$/, async (ctx) => control.updateSettings(await readJson(ctx.req))],
-    ['GET', /^\/api\/about$/, () => ({ version: about?.version ?? null, buildTime: about?.buildTime ?? null, suite: behindGateway === true })],
+    ['GET', /^\/api\/about$/, () => ({ ...aboutVersion(about?.version, devHash), buildTime: about?.buildTime ?? null, suite: behindGateway === true })],
     ['GET', /^\/api\/network$/, () => control.network()],
     ['GET', /^\/api\/coupling$/, () => control.coupling()],
     ['GET', /^\/api\/send-limit$/, () => control.sendLimit()],
@@ -239,6 +243,9 @@ export async function startHttp(control, { port = 0, password = '', now, allowed
     ['PUT', /^\/api\/devices\/([^/]+)\/faults$/, async (ctx) => { const body = await readJson(ctx.req); return { device: await control.changeFaults(ctx.arg(1), body) }; }],
     ['POST', /^\/api\/devices\/([^/]+)\/move$/, async (ctx) => { const body = await readJson(ctx.req); return { device: await control.move(ctx.arg(1), body) }; }],
     ['POST', /^\/api\/devices\/([^/]+)\/power$/, async (ctx) => { const body = await readJson(ctx.req); return { device: control.power(ctx.arg(1), body?.on) }; }],
+    ['GET', /^\/api\/extern-ports$/, () => control.externPorts()],
+    ['PUT', /^\/api\/extern-ports\/([^/]+)$/, async (ctx) => { const body = await readJson(ctx.req); return { externPort: await control.setExternPort(ctx.arg(1), body) }; }],
+    ['DELETE', /^\/api\/extern-ports\/([^/]+)$/, (ctx) => control.removeExternPort(ctx.arg(1))],
   ];
 
   async function api(req, res, url) {
@@ -316,9 +323,15 @@ export async function startHttp(control, { port = 0, password = '', now, allowed
   const bound = server.address().port;
   const url = `http://${isLoopback(host) ? host : '127.0.0.1'}:${bound}/`;
 
+  let uiWatch = null;
+  if (dev && ui && !uiDir && !staticRoot) {
+    uiWatch = watchUi({ root: files.root, dirs: DEV_RELOAD_DIRS, only: DEV_RELOAD_ONLY, send: (type) => { if (type === 'reload') rev++; for (const s of subs) s.push({ type }); }, log: (text) => log?.(text) });
+  }
+
   return {
     host, port: bound, url, passwordRequired: access.required, access, server,
     async close() {
+      uiWatch?.close();
       offControl();
       for (const s of [...subs]) s.close();
       await new Promise((resolve) => { server.close(() => resolve()); server.closeAllConnections(); });

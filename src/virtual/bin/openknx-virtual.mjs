@@ -46,7 +46,7 @@ const refuse = (e, port) => (e?.code === 'EADDRINUSE' ? new Error(`Port ${port} 
 export async function main(argv, { out = (t) => console.log(t), err = (t) => console.error(t), input = process.stdin.isTTY ? process.stdin : null, signals = true, defaultManifest, networkInterfaces, env = process.env, password, desktop = false, token = null, localToken = false, now, defaultUiPort = UI_PORT, simExtra = null, args: extra = {}, settingsFile: settingsOpt, languageFile: languageOpt, staticRoot, uiDir = null, host: hostOpt = '127.0.0.1', suite = false, about = null, knxprodWorker = null, masterDir: masterDirOpt, masterFetch: masterFetchOpt, keyring: keyringOpt } = {}) {
   if (argv.includes('--help') || argv.includes('-h')) { out(HILFE); return { code: 0 }; }
   if (argv.includes('--version') || argv.includes('-v')) {
-    out(typeof OPENKNX_VERSION === 'string' ? OPENKNX_VERSION : JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
+    out(typeof OPENKNX_VERSION === 'string' && OPENKNX_VERSION ? OPENKNX_VERSION : JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
     return { code: 0 };
   }
   let uiPort = defaultUiPort;
@@ -123,7 +123,7 @@ export async function main(argv, { out = (t) => console.log(t), err = (t) => con
     out(settingsFile ? `Settings: ${settingsFile}` : 'Settings: in memory only');
     const manifest = defaultManifest !== undefined ? defaultManifest : fs.existsSync(repoManifest()) ? repoManifest() : null;
     const h = await mainPlant(args, {
-      out, input, signals, defaultManifest: manifest, simExtra, caller: 'virtual', knxprodWorker, keyring,
+      out, input, signals, defaultManifest: manifest, simExtra, caller: 'virtual', knxprodWorker, keyring, env,
       attach: async (plant) => {
         const override = hostGiven ? { host: args.host, source: 'host' } : args.isolated ? { host: args.host, source: 'isolated' } : null;
         const network = createNetwork({ plant, settings, networkInterfaces, override });
@@ -133,7 +133,8 @@ export async function main(argv, { out = (t) => console.log(t), err = (t) => con
         if (behindGateway) delete env[PASSWORD_ENV];
         let browserToken = null;
         try { if (!secret && !desktop && !token && !behindGateway && localToken && isLoopbackHost(uiHost)) browserToken = typeof localToken === 'string' ? localToken : resolveBrowserToken({ app: 'virtual', port: uiPort, host: uiHost, dev, env }); } catch (e) { control.stop(); throw e; }
-        try { http = await startHttp(control, { port: uiPort, host: uiHost, password: secret, token, browserToken, ...(behindGateway ? { behindGateway: true, publicPort, gatewaySecret, insecure } : {}), ...(now ? { now } : {}), ...(staticRoot ? { staticRoot } : {}), ...(uiDir ? { uiDir } : {}), ...(about ? { about } : {}) }); } catch (e) { control.stop(); throw refuse(e, uiPort); }
+        const devOption = dev ? { dev: true } : {};
+        try { http = await startHttp(control, { port: uiPort, host: uiHost, password: secret, token, browserToken, ...(behindGateway ? { behindGateway: true, publicPort, gatewaySecret, insecure } : {}), ...(now ? { now } : {}), ...(staticRoot ? { staticRoot } : {}), ...(uiDir ? { uiDir } : {}), ...(about ? { about } : {}), ...devOption }); } catch (e) { control.stop(); throw refuse(e, uiPort); }
         out(`Management UI (user interface and control API): ${browserToken ? consoleUrl('127.0.0.1', http.port, browserToken) : http.url}`);
         out(http.passwordRequired ? `Login with password active (${PASSWORD_ENV}).` : insecure && !suiteLocal ? 'Warning: OPENKNX_INSECURE – no login, the control API is open to everyone who reaches the port.' : behindGateway || !isLoopbackHost(uiHost) ? `Note: network mode without password – every /api route is refused (403 noPassword, only /api/about and /api/auth answer); set ${PASSWORD_ENV} to use Virtual` : browserToken ? `Access only with the token in the address (local access only; a password is set with ${PASSWORD_ENV}).` : `No login (local access only; a password is set with ${PASSWORD_ENV}).`);
         return { control, http, stop: async () => { await http.close(); control.stop(); } };

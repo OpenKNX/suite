@@ -30,6 +30,7 @@ th.sortable { cursor: pointer; user-select: none; }
 th.pin .mdi { display: block; width: var(--size-icon); height: var(--size-icon); font-size: var(--size-icon); line-height: var(--size-icon); color: var(--color-text-muted); }
 .col-table .pin > .cv { text-align: left; }
 .col-table tbody tr.spacer td, .col-table tbody tr.spacer:nth-child(even) td { padding: 0; border: 0; background: none; }
+.col-table tbody tr.empty-row td { color: var(--color-text-muted); }
 .col-table tbody tr:focus { outline: none; }
 .col-table tbody tr.group-row td { padding: 3px var(--space-col-icon-pad-r) 0 var(--space-col-icon-pad); cursor: pointer; background: var(--color-surface); }
 .col-table tbody tr.group-row:hover td { background: var(--color-surface-panel); }
@@ -52,9 +53,10 @@ thead th.drop-after { box-shadow: inset -2px 0 var(--color-accent); }
 
 .col-menu { position: fixed; z-index: 200; box-sizing: content-box; min-width: var(--size-col-menu-w); background: var(--color-surface-chrome); border: 1px solid var(--color-border-tab); box-shadow: 1px 1px 2px var(--color-shadow-menu); color: var(--color-text); font-size: var(--font-size); user-select: none; }
 .col-menu-item { display: flex; align-items: center; height: var(--size-col-menu-item-h); padding-right: 24px; cursor: default; white-space: nowrap; }
-.col-menu-item:hover { background: var(--color-surface-hover); }
+.col-menu-item:hover, .col-menu-item.is-active { background: var(--color-surface-hover); }
 .col-menu-item.is-disabled { color: var(--color-text-disabled); }
 .col-menu-item.is-disabled:hover { background: transparent; }
+.col-menu-head { display: flex; align-items: center; height: var(--size-col-menu-item-h); color: var(--color-text-muted); cursor: default; white-space: nowrap; }
 .col-menu-check { flex: none; box-sizing: border-box; width: var(--size-col-menu-item-h); height: var(--size-col-menu-item-h); display: flex; align-items: center; justify-content: center; }
 .col-menu-check.is-on { background: var(--color-menu-check-bg); border: 1px solid var(--color-menu-check-border); }
 .col-menu-check .mdi { font-size: var(--font-size-m); line-height: 14px; color: var(--color-text); }

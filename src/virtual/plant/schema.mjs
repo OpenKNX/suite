@@ -17,9 +17,10 @@ export const FACTORY_IA = 0xffff;
 export const MAX_SEGMENTS = 16;
 export const MAX_TUNNELS = 16;
 
-const TOP_KEYS = ['format', 'formatVersion', 'name', 'area', 'sendLimit', 'backboneKey', 'products', 'interface', 'interfaces', 'lines', 'couplers', 'devices', 'comment'];
+const TOP_KEYS = ['format', 'formatVersion', 'name', 'area', 'sendLimit', 'backboneKey', 'products', 'interface', 'interfaces', 'externPorts', 'lines', 'couplers', 'devices', 'comment'];
 export const INTERFACE_KINDS = ['rf'];
 const IFACES_KEYS = ['id', 'kind', 'line', 'segment', 'ia', 'serial', 'tunnels', 'endpoint', 'maxApdu', 'name', 'cell', 'comment'];
+const EXTERN_PORT_KEYS = ['line', 'segment', 'port', 'active', 'comment'];
 const PRODUCTS_KEYS = ['manifest', 'comment'];
 const INTERFACE_KEYS = ['host', 'port', 'line', 'ia', 'tunnels', 'maxApdu', 'name', 'comment'];
 const LINE_KEYS = ['id', 'segments', 'medium', 'media', 'domain', 'comment'];
@@ -518,6 +519,28 @@ function parseInterfaces(raw, e) {
   });
 }
 
+function parseExternPorts(raw, e) {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) { e('externPorts', N_('Muss eine Liste sein')); return []; }
+  return raw.map((x, i) => {
+    const base = `externPorts[${i}]`;
+    if (!isObject(x)) { e(base, N_('Muss ein Objekt sein')); return null; }
+    unknownKeys(x, EXTERN_PORT_KEYS, base, e);
+    let segment = 0;
+    if (x.segment !== undefined && x.segment !== null) {
+      if (isInt(x.segment, 0, MAX_SEGMENTS - 1)) segment = x.segment;
+      else e(`${base}.segment`, N_('Die Segmentnummer muss eine ganze Zahl von 0 bis {max} sein'), { max: MAX_SEGMENTS - 1 });
+    }
+    let port;
+    if (x.port === undefined || x.port === null) e(`${base}.port`, N_('Pflichtfeld fehlt'));
+    else if (!isInt(x.port, 1, 65535)) e(`${base}.port`, N_('Der Port muss eine ganze Zahl von 1 bis 65535 sein'));
+    else port = x.port;
+    let active = true;
+    if (x.active !== undefined && x.active !== null) { if (typeof x.active === 'boolean') active = x.active; else e(`${base}.active`, N_('Muss true oder false sein')); }
+    return { line: lineField(x, 'line', base, e, { required: true }), segment, port, active };
+  });
+}
+
 export function parseConfig(raw) {
   const { errors, e } = collector();
   if (!isObject(raw)) { e('', N_('Die Config muss ein JSON-Objekt sein')); return { config: null, errors }; }
@@ -556,6 +579,7 @@ export function parseConfig(raw) {
   const couplers = parseCouplers(raw.couplers, e);
   const devices = parseDevices(raw.devices, e);
   const interfaces = parseInterfaces(raw.interfaces, e);
+  const externPorts = parseExternPorts(raw.externPorts, e);
   if (errors.length) return { config: null, errors };
-  return { config: { format: FORMAT, formatVersion: FORMAT_VERSION, name, area, sendLimit, backboneKey, products, interface: iface, lines, couplers, devices, interfaces }, errors };
+  return { config: { format: FORMAT, formatVersion: FORMAT_VERSION, name, area, sendLimit, backboneKey, products, interface: iface, lines, couplers, devices, interfaces, externPorts }, errors };
 }

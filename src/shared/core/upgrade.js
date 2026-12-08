@@ -91,12 +91,12 @@ export function valueWarning(type, value, t = GERMAN, { charset = DEFAULT_CHARSE
   return textWarning(String(value ?? ''), finite(type.size) ? Math.floor(type.size / 8) : undefined, charset, { t, stored, zeroTerminate });
 }
 
-export function migrateValues(oldModel, newModel, values, { t = GERMAN, charset, defaults } = {}) {
+export function migrateValues(oldModel, newModel, values, { t = GERMAN, charset, defaults, match: given } = {}) {
   const out = { values: {}, mapped: [], dropped: [], warnings: [] };
   const oldParams = oldModel?.params ?? {};
   const newParams = newModel.params ?? {};
   const assigned = new Map();
-  const match = refMatcher(oldParams, oldModel?.id ?? '', newParams, newModel.id);
+  const match = given ?? refMatcher(oldParams, oldModel?.id ?? '', newParams, newModel.id);
   const zeroTerminate = zeroTerminated(newModel);
 
   for (const [ref, raw] of Object.entries(values ?? {})) {
@@ -125,16 +125,43 @@ export function migrateValues(oldModel, newModel, values, { t = GERMAN, charset,
   return out;
 }
 
-export function transferCalcs(oldModel, model, values, m, { defaults, calc, t = GERMAN, oldFull, keep = false, prep = null, seed = null, frozen = null } = {}) {
+export function transferDefaults(oldModel, newModel, values, m, { defaults = initialValues(newModel), match: given, oldFull } = {}) {
+  const oldParams = oldModel?.params ?? {};
+  const oldIds = Object.keys(oldParams);
+  if (!oldIds.length) return m;
+  const newParams = newModel.params ?? {};
+  const match = given ?? refMatcher(oldParams, oldModel.id ?? '', newParams, newModel.id);
+  const full = oldFull ?? fullValues(oldModel, values ?? {});
+  const taken = new Set(m.mapped.map((x) => x.to));
+  const saved = values ?? {};
+  let out = null;
+  for (const from of oldIds) {
+    if (Object.hasOwn(saved, from)) continue;
+    const old = full[from];
+    if (old === undefined) continue;
+    const to = match(from);
+    if (!to || taken.has(to)) continue;
+    const value = String(old);
+    if (checkValue(newModel.types?.[newParams[to]?.type], value)) continue;
+    taken.add(to);
+    if (String(defaults[to] ?? '') === value || (newModel.types && sameOutput(newModel, to, defaults[to], value))) continue;
+    out ??= { ...m, values: { ...m.values } };
+    out.values[to] = value;
+  }
+  return out ?? m;
+}
+
+export function transferCalcs(oldModel, model, values, m, { defaults, calc, t = GERMAN, oldFull, keep = false, prep = null, seed = null, frozen = null, match = null } = {}) {
   if (typeof calc !== 'function' || !model.calcs?.length) return m;
   const oldParams = oldModel?.params ?? {};
-  const { entries, plain } = prep ?? transferEntries(oldModel, model, values, m, { oldFull });
+  const { entries, plain } = prep ?? transferEntries(oldModel, model, values, m, { oldFull, ...(match && { match }) });
   const r = setWithCalcs(model, defaults, entries, calc, { keep, seed, frozen });
   if (!r.written.size && !r.failed.length && !r.skipped.length && !r.blocked.size) return m;
   const idx = calcIndex(model);
   const out = { ...m, values: { ...m.values }, touched: [], blocked: r.blocked };
-  for (const ref of new Set([...r.written, ...r.failed.filter((e) => e.saved).map((e) => e.to)])) {
-    if (plain.has(ref) && !r.computed.has(ref) && !idx.has(ref)) continue;
+  const lost = keep ? [] : r.failed.filter((e) => !e.saved && !r.written.has(e.to)).map((e) => e.to);
+  for (const ref of new Set([...r.written, ...r.failed.filter((e) => e.saved).map((e) => e.to), ...lost])) {
+    if (keep && plain.has(ref) && !r.computed.has(ref) && !idx.has(ref)) continue;
     out.touched.push(ref);
     const v = r.wrote.has(ref) ? r.wrote.get(ref) : defaults[ref];
     if (String(v ?? '') !== String(defaults[ref] ?? '')) out.values[ref] = String(v);
@@ -214,12 +241,13 @@ export const TRANSFER_PASSES = 3;
 export function transferToTemplate(oldModel, newTemplate, values, { inst, calc = null, oldFull: givenFull, progress = null, ...opts } = {}) {
   if (typeof inst !== 'function') throw new Error('transferToTemplate: inst (instantiate bzw. Zwischenspeicher) fehlt');
   let model = inst(newTemplate, {});
-  let oldFull = givenFull ?? undefined;
+  const oldFull = givenFull ?? (oldModel?.params && Object.keys(oldModel.params).length ? fullValues(oldModel, values ?? {}) : {});
   for (let pass = 1; ; pass++) {
     progress?.({ step: 'plan', done: pass, total: TRANSFER_PASSES });
     const defaults = initialValues(model);
-    if (calc && model.calcs?.length && oldModel?.params && Object.keys(oldModel.params).length) oldFull ??= fullValues(oldModel, values);
-    const m = transferCalcs(oldModel, model, values, migrateValues(oldModel, model, values, { ...opts, defaults }), { defaults, calc, t: opts.t, oldFull });
+    const match = refMatcher(oldModel?.params ?? {}, oldModel?.id ?? '', model.params ?? {}, model.id);
+    const m = transferCalcs(oldModel, model, values, transferDefaults(oldModel, model, values, migrateValues(oldModel, model, values, { ...opts, defaults, match }), { defaults, match, oldFull }),
+      { defaults, calc, t: opts.t, oldFull, match });
     const next = inst(newTemplate, m.values);
     const stable = next.instanceKey === model.instanceKey;
     if (stable || pass >= TRANSFER_PASSES) return { ...m, model: next, passes: pass, stable };
@@ -457,7 +485,9 @@ export function planApplicationChange({ oldModel: oldGiven = null, newModel: new
   } else if (migrate) {
     progress?.({ step: 'plan', done: 1, total: 1 });
     const defaults = initialValues(newModel);
-    m = transferCalcs(base, newModel, oldValues ?? {}, migrateValues(base, newModel, oldValues ?? {}, { ...tt, charset, defaults }), { defaults, calc, ...tt, ...(oldFull && { oldFull }) });
+    const match = refMatcher(base.params ?? {}, base.id ?? '', newModel.params ?? {}, newModel.id);
+    m = transferCalcs(base, newModel, oldValues ?? {}, transferDefaults(base, newModel, oldValues ?? {}, migrateValues(base, newModel, oldValues ?? {}, { ...tt, charset, defaults, match }), { defaults, match, ...(oldFull && { oldFull }) }),
+      { defaults, calc, ...tt, ...(oldFull && { oldFull }), match });
   } else { progress?.({ step: 'plan', done: 1, total: 1 }); m = resetValues(base, oldValues ?? {}, tt); }
   const newFull = fullValues(newModel, m.values);
   const transfer = oldModel ? comTransfer(oldModel, oldFull, newModel, newFull) : null;

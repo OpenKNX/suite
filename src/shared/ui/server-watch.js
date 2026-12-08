@@ -1,15 +1,11 @@
 import { viewStorage } from '../platform/view-storage.js';
 import { ApiError, isServerGone } from '../platform/api-client.js';
+import { createReloadWatch, bootChanged, RELOAD_GUARD_KEY, RELOAD_GUARD_MS } from './reload-watch.js';
 
-export const RELOAD_GUARD_KEY = 'openknx.bootReload';
-export const RELOAD_GUARD_MS = 10000;
+export { bootChanged, RELOAD_GUARD_KEY, RELOAD_GUARD_MS };
 
 export function knownBoot(ctx) {
   return ctx.boot ?? ctx.storedBoot ?? null;
-}
-
-export function bootChanged(was, boot) {
-  return typeof boot === 'string' && was != null && was !== boot;
 }
 
 export const OFFLINE_AFTER_MS = 2000;
@@ -23,37 +19,16 @@ export function createServerWatch(ctx, { retryMs = [1000, 2000, 5000], wait = sl
   let attempt = 0;
   let offlineTimer = null;
   const clearOffline = () => { if (offlineTimer != null) { clearTimeout(offlineTimer); offlineTimer = null; } };
-  let lastRev = null;
-
-  const guarded = (from, to) => {
-    try {
-      const m = JSON.parse(sessionStorage.getItem(RELOAD_GUARD_KEY) || 'null');
-      return !!m && m.from === from && m.to === to && Number(m.at) > 0 && now() - Number(m.at) < RELOAD_GUARD_MS;
-    } catch { return false; }
-  };
-  const markReload = (from, to) => { try { sessionStorage.setItem(RELOAD_GUARD_KEY, JSON.stringify({ from, to, at: now() })); } catch { } };
+  const reloadWatch = createReloadWatch({ reload: () => ctx.reloadPage(), busy: () => Boolean(ctx.busy?.()), once: false, getBoot: () => knownBoot(ctx), setBoot: (b) => { ctx.boot = b; }, now });
 
   function onEvent({ type, data }) {
     if (type === 'hello') {
       attempt = 0;
       clearOffline();
       try { viewStorage().resync?.()?.catch?.(() => {}); } catch { }
-      const rev = typeof data?.rev === 'number' ? data.rev : null;
-      const missed = rev != null && lastRev != null && rev !== lastRev;
-      if (rev != null) lastRev = rev;
-      const boot = data?.boot;
-      if (typeof boot !== 'string') { if (missed) ctx.reloadPage(); return; }
-      const was = knownBoot(ctx);
-      if (was == null) { ctx.boot = boot; if (missed) ctx.reloadPage(); return; }
-      if (bootChanged(was, boot)) {
-        if (guarded(was, boot)) return;
-        markReload(was, boot);
-        ctx.reloadPage();
-      } else if (missed) {
-        ctx.reloadPage();
-      }
+      reloadWatch.hello(data);
     } else if (type === 'reload') {
-      ctx.reloadPage();
+      reloadWatch.reload();
     } else if (type === 'view') {
       viewStorage().applyRemote?.(data);
     } else if (type === 'editLock') {
@@ -107,6 +82,7 @@ export function createServerWatch(ctx, { retryMs = [1000, 2000, 5000], wait = sl
     },
     destroy() {
       running = false;
+      reloadWatch.destroy();
       disconnect();
       docCtl?.abort();
       docCtl = null;

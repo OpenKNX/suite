@@ -9,6 +9,11 @@ export function deviceDataRoutes({ app, json, P, projects, startOut, appCheckJob
   app.get(`${P}/:prj/dpts`, handle((req, res) => res.json(projects.listDpts(req.params.prj, { lang: dptLang(uiLangOfHeaders((h) => req.get(h))) }))));
 
   app.get(`${P}/:prj/devices/:dev/state`, handle((req, res) => res.json(projects.getDeviceState(req.params.prj, req.params.dev) ?? {})));
+  app.get(`${P}/:prj/devices/:dev/ko-tree`, handle((req, res) => {
+    const tree = projects.getDeviceKoTree(req.params.prj, req.params.dev, { lang: typeof req.query.lang === 'string' ? req.query.lang : undefined });
+    if (!tree) return res.status(404).json({ code: 'noKoTree' });
+    res.json(tree);
+  }));
   const late = createSupersede();
   app.put(`${P}/:prj/devices/:dev/state`, json, handle((req, res) => {
     const key = deviceKey(req.params.prj, req.params.dev);
@@ -23,7 +28,7 @@ export function deviceDataRoutes({ app, json, P, projects, startOut, appCheckJob
 
   app.post(`${P}/:prj/devices/:dev/reconstruct`, json, handle(async (req, res) => res.json(await projects.reconstructDeviceCalc(req.params.prj, req.params.dev, req.body ?? {}, { t: req.t, lang: req.uiLang }))));
 
-  app.post(`${P}/:prj/devices/:dev/duplicate`, json, handle((req, res) => res.status(201).json(projects.duplicateDevice(req.params.prj, req.params.dev, { space: req.body?.space, links: req.body?.links === true, line: req.body?.line }))));
+  app.post(`${P}/:prj/devices/:dev/duplicate`, json, handle((req, res) => res.status(201).json(projects.duplicateDevice(req.params.prj, req.params.dev, { space: req.body?.space, links: req.body?.links === true, line: req.body?.line, segment: req.body?.segment }))));
 
   const langOf = (req) => (typeof req.query.lang === 'string' ? req.query.lang : undefined);
   const sameDevice = (job, req) => job.prj === req.params.prj && job.dev === req.params.dev;

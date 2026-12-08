@@ -8,7 +8,8 @@ import { highlightOn } from './highlight-layer.js';
 import { markedText } from './search-highlight.js';
 import { t, locale } from './i18n.js';
 import { createContextMenu } from './context-menu.js';
-import { foldMenu, foldChanges, isFoldAction } from './fold-menu.js';
+import { foldMenu, foldChanges, isFoldAction, FOLD_TOGGLE } from './fold-menu.js';
+import { revealOpenedSubtree } from './reveal-row.js';
 import { appTitle } from '../device/app-title.js';
 import { normalizeMulti, nextTreeSelection } from '../core/multi-page.js';
 
@@ -57,6 +58,13 @@ export function pagePathFor(pages, id) {
 
 export function createTree(ctx) {
   let treeMenu = null;
+  let reveal = null;
+  let revealTimer = 0;
+  function markReveal(area, key, on = true) {
+    reveal = on ? { area, key } : null;
+    clearTimeout(revealTimer);
+    revealTimer = setTimeout(() => { reveal = null; }, 0);
+  }
   const deviceQuery = createDeviceQuery();
   const isChanged = (node) => model.isChanged(ctx.S.model, ctx.S.values, ctx.S.defaults, node, ctx.memo.changed);
 
@@ -175,6 +183,10 @@ export function createTree(ctx) {
       }), 0, tree));
     }
     if (top) host.scrollTop = top;
+    if (reveal?.area === area) {
+      const li = [...host.querySelectorAll('li.tree-node')].find((x) => x.dataset.key === reveal.key);
+      if (li) revealOpenedSubtree(host, li);
+    }
     if ([V.selected.params, V.selected.coms, V.mem?.seg].join('\u0000') !== choice0) {
       if (autoSel) { const st = ctx.S; queueMicrotask(() => ctx.syncDeviceHash?.(st, area)); }
       else ctx.pullDeviceHash?.(ctx.S, area);
@@ -218,13 +230,15 @@ export function createTree(ctx) {
       const row = el('div', 'tree-item' + (d.selected ? ' selected' : '') + (highlightOn(ctx, tree.area) && (depth === 0 ? d.changedDeep : d.changed) ? ' is-changed' : ''));
       const tog = el('span', 'tree-toggle mdi ' + (hasKids && d.kind !== 'root' ? (open ? 'mdi-minus' : 'mdi-plus') : ''));
       const toggle = () => { tree.expanded.has(d.key) ? tree.expanded.delete(d.key) : tree.expanded.add(d.key); };
-      tog.addEventListener('click', (e) => { e.stopPropagation(); toggle(); tree.rerender(); });
+      tog.addEventListener('click', (e) => { e.stopPropagation(); const was = tree.expanded.has(d.key); toggle(); markReveal(tree.area, d.key, hasKids && !was); tree.rerender(); });
       row.append(tog, ctx.iconEl(d.icon, 'tree-icon') ?? el('span', 'tree-icon tree-icon--empty'), labelEl(d));
       if (d.count !== undefined) row.append(el('span', 'tree-count', { text: d.count }));
       if (tree.multi) row.addEventListener('mousedown', (e) => { if (e.shiftKey) e.preventDefault(); });
       row.addEventListener('click', (e) => {
         if (tree.multi && (e.ctrlKey || e.metaKey || e.shiftKey)) { d.onSelect(e); return; }
+        const was = tree.expanded.has(d.key);
         if (hasKids && depth === 0 && !(d.active ?? d.selected)) toggle(); else if (hasKids) tree.expanded.add(d.key);
+        markReveal(tree.area, d.key, hasKids && !was && tree.expanded.has(d.key));
         d.onSelect();
       });
       row.addEventListener('contextmenu', (e) => {
@@ -236,9 +250,12 @@ export function createTree(ctx) {
         ];
         treeMenu ??= createContextMenu();
         treeMenu.open(items, e.clientX, e.clientY, (action) => {
-          if (action === 'open') { if (hasKids) tree.expanded.add(d.key); d.onSelect(); return; }
+          if (action === 'open') { const was = tree.expanded.has(d.key); if (hasKids) tree.expanded.add(d.key); markReveal(tree.area, d.key, hasKids && !was); d.onSelect(); return; }
           if (!isFoldAction(action)) return;
-          for (const k of foldChanges(folds.foldables, action, d.key, folds.paths.get(d.key))) tree.expanded.has(k) ? tree.expanded.delete(k) : tree.expanded.add(k);
+          const changes = foldChanges(folds.foldables, action, d.key, folds.paths.get(d.key));
+          const opening = action === FOLD_TOGGLE && changes.length === 1 && !tree.expanded.has(changes[0]);
+          for (const k of changes) tree.expanded.has(k) ? tree.expanded.delete(k) : tree.expanded.add(k);
+          markReveal(tree.area, changes[0], opening);
           tree.rerender();
         }, { target: e.target });
       });

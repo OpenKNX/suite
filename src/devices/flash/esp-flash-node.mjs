@@ -17,9 +17,11 @@ function openLocalPort({ path, usbInfo, signal, platform, spawn, powershell, env
   return createBridgePort(portOptions);
 }
 
-export async function flashEspLocal({ path, image, kind, usbInfo, onProgress, signal, platform = process.platform, spawn, powershell, env, ...rest } = {}) {
+export const LOCAL_FLASH_BAUD = 460800;
+
+export async function flashEspLocal({ path, image, kind, usbInfo, onProgress, signal, platform = process.platform, spawn, powershell, env, baudRate = LOCAL_FLASH_BAUD, ...rest } = {}) {
   const port = openLocalPort({ path, usbInfo, signal, platform, spawn, powershell, env });
-  return flashEsp({ port, image, kind, usbInfo, onProgress, signal, ...rest });
+  return flashEsp({ port, image, kind, usbInfo, onProgress, signal, baudRate, ...rest });
 }
 
 export async function readEspInfoLocal({ path, usbInfo, onProgress, signal, platform = process.platform, spawn, powershell, env, ...rest } = {}) {

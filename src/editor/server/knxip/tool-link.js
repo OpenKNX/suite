@@ -1,7 +1,8 @@
 import { cloudSerialOf } from '../../../shared/core/cloud-connect.js';
-import { connectionAvailable, iaText, pickConnection } from '../../../shared/core/knxip.js';
+import { connectionAvailable, iaText, pickConnection, rankConnections } from '../../../shared/core/knxip.js';
 
-export const monitorKeys = (id) => ({ targetKey: (st) => { const m = st.monitors?.[id]; return (m?.pick ? m.pick() : m?.active) ?? null; }, chosenKey: (st) => st.monitors?.[id]?.chosen ?? null, choiceKey: (st) => st.monitors?.[id]?.chosen ?? null });
+export const monitorKeys = (id) => ({ targetKey: (st) => { const m = st.monitors?.[id]; return (m?.pick ? m.pick() : m?.active) ?? null; }, chosenKey: (st) => st.monitors?.[id]?.chosen ?? null, choiceKey: (st) => st.monitors?.[id]?.chosen ?? null,
+  autoKeys: (st) => { const m = st.monitors?.[id]; return !m || m.chosen || typeof m.pick === 'function' || typeof m.rank !== 'function' ? null : m.rank(); } });
 export const forTarget = (ia, fixed, group = null, project = null) => (fixed || group ? { ia: ia ?? null, fixed: fixed ?? null, ...(group && { group }), ...(project && { project }) } : (ia ?? null));
 export const toolTargetKey = (st, { forIa = null, fixed = null } = {}) => {
   const o = forIa !== null && typeof forIa === 'object' ? forIa : { ia: forIa };
@@ -10,6 +11,14 @@ export const toolTargetKey = (st, { forIa = null, fixed = null } = {}) => {
   if (!(st?.automatic || st?.auto)) return st?.active ?? null;
   if (ia === null) return fx && connectionAvailable(st.result, fx) && !(st.avoid ?? []).includes(fx) ? fx : (st.active ?? (fx && connectionAvailable(st.result, fx) ? fx : null));
   return pickConnection(st.result, { target: ia, fixed: fx, avoid: st.avoid }) ?? st.active ?? null;
+};
+export const toolAutoKeys = (st, { forIa = null, fixed = null } = {}) => {
+  if (!st?.automatic) return null;
+  const o = forIa !== null && typeof forIa === 'object' ? forIa : { ia: forIa };
+  const fx = fixed ?? o.fixed ?? null;
+  const first = toolTargetKey(st, { forIa, fixed });
+  if (!first || (fx && first === fx)) return null;
+  return [...new Set([first, ...rankConnections(st.result, { target: o.ia ?? null, fixed: fx, avoid: st.avoid })])];
 };
 export const choiceTargetKey = (id, avoidOf = null) => (st, opts = {}) => {
   const m = st?.monitors?.[id];
@@ -29,6 +38,20 @@ export const projectTargetKey = (st, opts = {}) => {
   if (m.chosen && !m.auto) return m.active ?? null;
   if (typeof m.pick === 'function') return m.pick(o.ia ?? null);
   return toolTargetKey({ result: st.result, active: m.active ?? st.active ?? null, automatic: true, avoid: st.avoid }, opts);
+};
+
+export const choiceAutoKeys = (id, avoidOf = null) => (st, opts = {}) => {
+  const m = st?.monitors?.[id];
+  if (!m) return toolAutoKeys(st, opts);
+  if (m.chosen || typeof m.pick === 'function') return null;
+  let avoid = [];
+  try { avoid = typeof avoidOf === 'function' ? avoidOf(st.result, id) ?? [] : []; } catch { avoid = []; }
+  return toolAutoKeys({ result: st.result, active: m.active ?? null, automatic: true, avoid }, opts);
+};
+export const projectAutoKeys = (st, opts = {}) => {
+  const o = opts.forIa !== null && typeof opts.forIa === 'object' ? opts.forIa : {};
+  const m = typeof o.project === 'string' ? st?.projects?.[o.project] : null;
+  return !m || (!m.chosen && !m.pick) ? toolAutoKeys(st, opts) : null;
 };
 
 export async function openToolLink(b, { reserved = null, signal = null, project = null } = {}) {

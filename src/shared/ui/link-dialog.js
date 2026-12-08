@@ -7,10 +7,14 @@ import { numberSpinner, parseNumber } from './number-spinner.js';
 import { deviceIconEl } from './device-icon.js';
 import { createGaInput } from './ga-input.js';
 import { createSearchBox } from './search-box.js';
+import { setTip, refreshTip } from './tooltip.js';
+import { gaTipContent } from './ga-tip.js';
 import { guardDialogEsc } from './dialog-search.js';
-import { revealRowCentered, revealGapCentered } from './reveal-row.js';
+import { glideCenter, stopGlide } from './smooth-scroll.js';
 import { N_ } from '../core/i18n.js';
+import { fitMiddle } from '../core/text-fit.js';
 import { compileQuery } from '../core/search-query.js';
+import { viewStorage } from '../platform/view-storage.js';
 
 const LINK_FIELDS = [
   { key: 'ga', aliases: ['adresse', 'address', 'gruppenadresse', 'group'], kind: 'ga', label: N_('Gruppenadresse'), desc: N_('Gruppenadresse (4/1/2; 4/ = Hauptgruppe, 4/1/ = Mittelgruppe)') },
@@ -26,11 +30,15 @@ const linkGet = (g, k) => {
   }
 };
 const COLS_KEY = 'openknx.cols.linkDialog';
+const NAME_SOURCE_KEY = 'openknx.linkDialog.nameSource';
+const NARROW_W = 23;
 const LINK_COLUMNS = [
-  { key: 'secure', title: N_('Sicherheit') },
-  { key: 'address', title: N_('Gruppenadresse') },
+  { key: 'icon', title: '', pinned: true, width: NARROW_W },
+  { key: 'secure', title: N_('Sicherheit'), headIcon: 'shield-lock', fixedWidth: true, width: NARROW_W },
+  { key: 'address', title: N_('Adresse') },
   { key: 'name', title: N_('Name') },
-  { key: 'description', title: N_('Beschreibung') },
+  { key: 'count', title: N_('Anzahl') },
+  { key: 'description', title: N_('Beschreibung'), hidden: true },
 ];
 const T_MIXED_DPT = N_('Datenpunktsubtypen');
 const T_LINK_GA = N_('Mit Gruppenadresse verbinden');
@@ -105,6 +113,35 @@ export function mediumRefusal(e) {
   return linkMessage({ kind: 'error', title: t('Validierung fehlgeschlagen'), sub: [e.data.manufacturer, e.data.name].filter(Boolean).join(' > '), text: e.message });
 }
 
+export function nextFreeAddress(layout, from, gas = [], refused = []) {
+  const style = layout?.style ?? 'ThreeLevel';
+  const sub = (layout?.max ?? (style === 'Free' ? 65535 : style === 'TwoLevel' ? 2047 : 255)) + 1;
+  const sizes = style === 'Free' ? [sub] : style === 'TwoLevel' ? [32, sub] : [32, 8, sub];
+  const total = sizes.reduce((a, b) => a * b, 1);
+  const parse = (a) => { const p = String(a ?? '').trim().split('/'); return p.every((x) => /^\d{1,5}$/.test(x)) ? p.map(Number) : null; };
+  const toIdx = (k) => (k && k.length === sizes.length && k.every((v, i) => v < sizes[i]) ? k.reduce((n, v, i) => n * sizes[i] + v, 0) : null);
+  const fmt = (n) => { const out = []; for (let i = sizes.length - 1; i >= 0; i--) { out.unshift(n % sizes[i]); n = Math.floor(n / sizes[i]); } return out; };
+  const used = new Set([...gas, ...refused].map((g) => toIdx(parse(g.address))).filter((n) => n !== null));
+  const mains = layout?.mains ?? [];
+  const taken = (n) => {
+    if (used.has(n)) return true;
+    const k = fmt(n);
+    if (style === 'Free') {
+      const rs = layout?.ranges ?? [];
+      return !!layout?.used?.has(k[0]) || (rs.length > 0 && !rs.some((r) => k[0] >= r.start && k[0] <= r.end));
+    }
+    const m = mains.find((x) => x.address === k[0]);
+    if (style === 'TwoLevel') return !!m?.used?.has(k[1]);
+    return !!m?.middles?.find((x) => x.address === k[1])?.used?.has(k[2]);
+  };
+  const start = toIdx(parse(from)) ?? 0;
+  for (let i = 1; i < total; i++) {
+    const n = (start + i) % total;
+    if (n !== 0 && !taken(n)) return fmt(n).join('/');
+  }
+  return null;
+}
+
 export function createLinkDialog(host, initial = {}) {
   let props = { device: '', coms: [], gas: [], target: null, placeholder: '', onClose: null, ...initial };
   let resolve;
@@ -114,9 +151,10 @@ export function createLinkDialog(host, initial = {}) {
   let text = '';
   let query = compileQuery('', LINK_FIELDS, { gaStyle: styleOf(props) });
 
-  const frame = createDialogFrame({ kind: 'info', size: 'm', title: t('Mit Gruppenadresse verbinden'), icon: 'link-variant', className: 'link-dialog', enterSubmits: false, escape: false, onCancel: () => done(null) });
+  const frame = createDialogFrame({ kind: 'info', size: 'l', title: t('Mit Gruppenadresse verbinden'), icon: 'link-variant', className: 'link-dialog', enterSubmits: false, escape: false, onCancel: () => done(null) });
   const dlg = frame.dialog;
   const head = el('div', 'link-dialog-head');
+  let headFit = null;
   const searchInput = el('input', '', { type: 'text', placeholder: t('Suchen'), 'aria-label': t('Suchen'), spellcheck: 'false', ...NO_AUTOFILL });
   const search = el('div', 'search-box link-dialog-search', {}, searchInput);
   const list = el('div', 'link-dialog-list');
@@ -145,16 +183,49 @@ export function createLinkDialog(host, initial = {}) {
     const key = `${lay.style}|${lay.max ?? ''}`;
     if (ga && gaKey === key) return;
     const old = ga ? ga.element : addrSpin.element;
-    ga = createGaInput({ style: lay.style, max: lay.max, value: typed ?? '', onInput: onGaInput });
+    ga = createGaInput({ style: lay.style, max: lay.max, value: typed ?? '', onInput: onGaInput, spin: { upTitle: t('Erhöhen'), downTitle: t('Verringern') } });
     gaKey = key;
     old.replaceWith(ga.element);
   }
-  const newBox = el('div', 'link-dialog-new', {}, addrLabel, name);
+  const wandBtn = el('button', 'msg-btn link-dialog-wand', { type: 'button', title: t('Nächste freie Adresse'), 'aria-label': t('Nächste freie Adresse'), hidden: '' }, el('span', 'mdi mdi-auto-fix', { 'aria-hidden': 'true' }));
+  wandBtn.addEventListener('click', () => {
+    if (!ga) return;
+    const v = nextFreeAddress(props.layout, ga.getValue(), props.gas, props.refused ?? []);
+    if (v == null) return;
+    ga.setValue(v);
+    onGaInput(v);
+    ga.focusEdge();
+  });
+  const nameSource = () => (viewStorage().getItem(NAME_SOURCE_KEY) === 'name' ? 'name' : 'fn');
+  const suggestion = () => {
+    const sg = props.suggestions;
+    if (!sg) return props.placeholder ?? '';
+    const first = nameSource();
+    return sg[first] || sg[first === 'fn' ? 'name' : 'fn'] || '';
+  };
+  const srcBtn = el('button', 'msg-btn link-dialog-wand link-dialog-src', { type: 'button', 'aria-pressed': 'false' }, el('span', 'mdi', { 'aria-hidden': 'true' }));
+  function renderSrc() {
+    const byName = nameSource() === 'name';
+    const label = byName
+      ? t('Namensvorschlag aus dem Namen des Kommunikationsobjekts. Klicken, um die Objektfunktion zu verwenden.')
+      : t('Namensvorschlag aus der Objektfunktion des Kommunikationsobjekts. Klicken, um den Namen zu verwenden.');
+    srcBtn.firstChild.className = `mdi mdi-${byName ? 'format-text' : 'function'}`;
+    srcBtn.setAttribute('aria-pressed', String(byName));
+    srcBtn.title = label;
+    srcBtn.setAttribute('aria-label', label);
+    srcBtn.hidden = !props.coms?.length;
+    srcBtn.disabled = !!chosen || name.readOnly;
+  }
+  srcBtn.addEventListener('click', () => {
+    viewStorage().setItem(NAME_SOURCE_KEY, nameSource() === 'name' ? 'fn' : 'name');
+    if (!chosen && !name.readOnly) name.placeholder = suggestion();
+    renderSrc();
+  });
+  const newBox = el('div', 'link-dialog-new', {}, addrLabel, wandBtn, name, srcBtn);
   let typed = null;
   let prevTyped = null;
   let typedName = '';
   let nameEdit = null;
-  let gapKey = '';
   const normAddr = (a) => { const p = String(a).trim().split('/'); return p.every((x) => /^\d{1,5}$/.test(x)) ? p.map(Number).join('/') : null; };
   const gaIdOf = (v) => {
     const n = normAddr(v);
@@ -167,35 +238,31 @@ export function createLinkDialog(host, initial = {}) {
     return k.length === ({ ThreeLevel: 3, TwoLevel: 2, Free: 1 }[props.layout?.style] ?? 3) ? k : null;
   };
   const cmpKey = (a, b) => { for (let i = 0; i < Math.max(a.length, b.length); i++) { if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) - (b[i] ?? 0); } return 0; };
-  function revealInsertion(v) {
+  function placeholderOf(rows) {
+    const v = props.layout ? typed : null;
     const key = fullKey(v);
-    if (!key) { gapKey = ''; return; }
-    const id = key.join('/');
-    if (id === gapKey) return;
-    gapKey = id;
-    let before = null;
-    let after = null;
-    let bk = null;
-    let ak = null;
-    for (const tr of list.querySelectorAll('tbody tr[data-ga]')) {
-      const k = fullKey(gaById(tr.dataset.ga)?.address);
-      if (!k) continue;
-      const c = cmpKey(k, key);
-      if (c < 0 && (!bk || cmpKey(k, bk) > 0)) { before = tr; bk = k; }
-      if (c > 0 && (!ak || cmpKey(k, ak) < 0)) { after = tr; ak = k; }
-    }
-    revealGapCentered(before, after);
+    if (!key) return null;
+    const n = normAddr(v);
+    if (rows.some((g) => normAddr(g.address) === n)) return null;
+    const known = props.gas.find((g) => normAddr(g.address) === n) ?? refusedOf(v);
+    return { key, address: key.join('/'), name: known ? known.name ?? '' : typedName, secure: known?.secure, description: known?.description ?? '' };
+  }
+  let shownPh = '';
+  let lastKey = null;
+  function revealAddress(v, instant = false) {
+    const key = fullKey(v);
+    const jump = !!(key && lastKey && (key[0] !== lastKey[0] || (key.length === 3 && key[1] !== lastKey[1])));
+    if (key) lastKey = key;
+    const row = list.querySelector('tr.selected, tr.is-placeholder');
+    if (row) glideCenter(list, row, { jump, instant });
   }
   function onGaInput(v) {
     typed = v;
     const id = gaIdOf(v);
-    if (id !== chosen) {
-      chosen = id;
-      renderList();
-      revealRowCentered(list.querySelector('tr.selected'));
-    }
-    if (id === null) revealInsertion(v); else gapKey = '';
+    const ph = placeholderOf(filteredRows())?.address ?? '';
+    if (id !== chosen || ph !== shownPh) { chosen = id; renderList(); }
     renderFields();
+    revealAddress(v);
   }
   const label = el('div', 'link-dialog-label', { text: t('Gruppenadresse') });
   frame.body.append(el('div', 'link-dialog-main', {}, head, search, list, label, pathEl, newBox, error));
@@ -205,6 +272,14 @@ export function createLinkDialog(host, initial = {}) {
     if (closed) return;
     closed = true;
     columns?.destroy();
+    headFit?.disconnect();
+    stopGlide(list);
+    if (props.layout && props.onRemember && ga) {
+      const cur = ga.getValue();
+      const res = resolveFull(cur);
+      if (!res.error || res.taken) { const n = normAddr(cur); if (n) props.onRemember(n); }
+    }
+    searchBox.commit();
     searchBox.destroy();
     frame.close();
     props.onClose?.(v);
@@ -219,27 +294,80 @@ export function createLinkDialog(host, initial = {}) {
       return;
     }
     const coms = props.coms ?? [];
-    head.replaceChildren(
-      el('div', 'link-dialog-obj', {}, deviceIconEl(), el('span', '', { text: props.device })),
-      el('div', 'link-dialog-obj is-com', {}, el('span', 'mdi mdi-swap-horizontal is-com'),
-        el('span', '', { text: coms.length === 1 ? coms[0].label : tn(coms.length, '1 Kommunikationsobjekt', '{n} Kommunikationsobjekte') })),
-    );
+    const one = coms.length === 1 ? coms[0] : null;
+    const comMain = one ? (one.number != null && one.name ? `${one.number}: ${one.name}` : one.label ?? '') : tn(coms.length, '1 Kommunikationsobjekt', '{n} Kommunikationsobjekte');
+    const devEl = el('span', 'link-dialog-dev', { text: props.device });
+    const parts = [
+      el('span', 'link-dialog-sep'),
+      el('span', 'mdi mdi-swap-horizontal link-dialog-ko', { 'aria-hidden': 'true' }),
+      el('span', 'link-dialog-com', { text: comMain }),
+      ...(one?.fn && one.number != null && one.name ? [el('span', 'link-dialog-fn', { text: `– ${one.fn}` })] : []),
+      ...(props.size ? [el('span', 'link-dialog-lbl link-dialog-push', { text: t('Größe') }), el('span', 'link-dialog-size', { text: props.size })] : []),
+    ];
+    const line = el('div', 'link-dialog-obj', {}, deviceIconEl(), devEl, ...parts);
+    head.replaceChildren(line);
+    headFit?.disconnect();
+    const fit = () => {
+      const full = String(props.device ?? '');
+      const g2d = document.createElement('canvas').getContext?.('2d');
+      const w = line.clientWidth;
+      if (!g2d || !w) { line.title = ''; return; }
+      const cs = getComputedStyle(devEl);
+      g2d.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+      const gap = parseFloat(getComputedStyle(line).columnGap) || 0;
+      const others = [...line.children].filter((c) => c !== devEl).reduce((s, c) => s + c.getBoundingClientRect().width, 0) + gap * (line.children.length - 1);
+      const text = fitMiddle(full, '', w - others - 1, (s) => g2d.measureText(s).width);
+      if (devEl.textContent !== text) devEl.textContent = text;
+      line.title = text === full ? '' : `${full} · ${comMain}${props.size ? ` · ${props.size}` : ''}`;
+    };
+    if (typeof ResizeObserver === 'function') {
+      headFit = new ResizeObserver(fit);
+      headFit.observe(line);
+    }
+    fit();
   }
 
+  const filteredRows = () => props.gas.filter((g) => query.empty || query.match((k) => linkGet(g, k)));
   function renderList() {
     columns?.destroy();
     columns = null;
-    const rows = props.gas.filter((g) => query.empty || query.match((k) => linkGet(g, k)));
+    const rows = filteredRows();
     if (chosen && !(props.layout ? props.gas : rows).some((g) => g.id === chosen)) chosen = null;
     const st = columnState(COLS_KEY, LINK_COLUMNS);
-    const allCols = LINK_COLUMNS.map((c) => ({ ...c, title: t(c.title) }));
+    const allCols = LINK_COLUMNS.map((c) => ({ ...c, title: c.title ? t(c.title) : '' }));
     const byKey = new Map(allCols.map((c) => [c.key, c]));
-    const cols = st.order.filter((k) => !st.hidden.has(k)).map((k) => byKey.get(k));
-    const cell = (g, c) => (c.key === 'secure'
-      ? el('td', '', {}, el('span', `mdi mdi-${g.secure ? 'shield-lock-outline' : 'view-grid-outline'} is-ga`))
+    const cols = [...allCols.filter((c) => c.pinned), ...st.order.filter((k) => !st.hidden.has(k)).map((k) => byKey.get(k))];
+    const narrow = (c) => c.pinned || c.fixedWidth;
+    const narrowCell = (c, secure) => el('td', 'is-narrow', {}, ...(c.key === 'icon'
+      ? [el('span', 'mdi mdi-view-grid-outline is-ga')]
+      : secure ? [el('span', 'secure-icon mdi mdi-shield-lock')] : []));
+    const countCell = (g) => {
+      const n = Number(g.count) || 0;
+      const td = el('td', 'is-count', { text: g.count === undefined ? '' : String(n) });
+      if (n > 0 && props.tip) {
+        const redraw = () => refreshTip(td);
+        td.addEventListener('pointerenter', () => props.tip.assocs(g.id, { onLoad: redraw, retry: true }));
+        setTip(td, () => gaTipContent({ text: g.address, name: g.name, dpt: props.tip.dpt(g.id), res: props.tip.assocs(g.id, { onLoad: redraw }) }), { delay: 0, at: 'element' });
+      }
+      return td;
+    };
+    const cell = (g, c) => (narrow(c)
+      ? narrowCell(c, g.secure)
+      : c.key === 'count' ? countCell(g)
       : el('td', '', { text: (c.key === 'address' ? g.address : c.key === 'name' ? g.name : g.description) ?? '' }));
     const body = el('tbody');
+    const ph = placeholderOf(rows);
+    shownPh = ph?.address ?? '';
+    let phDone = !ph;
+    const phRow = () => {
+      phDone = true;
+      const val = (c) => (c.key === 'address' ? ph.address : c.key === 'name' ? ph.name : ph.description);
+      return el('tr', 'is-placeholder', { 'aria-disabled': 'true', 'data-placeholder': ph.address }, ...cols.map((c) => (narrow(c)
+        ? narrowCell(c, ph.secure)
+        : c.key === 'count' ? el('td', 'is-count') : el('td', '', { text: val(c) ?? '', 'data-col': c.key }))));
+    };
     for (const g of rows) {
+      if (!phDone) { const k = fullKey(g.address); if (k && cmpKey(k, ph.key) > 0) body.append(phRow()); }
       const tr = el('tr', g.id === chosen ? 'selected' : '', { 'data-ga': g.id }, ...cols.map((c) => cell(g, c)));
       tr.addEventListener('click', () => {
         if (props.layout) {
@@ -251,14 +379,18 @@ export function createLinkDialog(host, initial = {}) {
       onDoubleClick(tr, () => { chosen = g.id; done({ ga: g.id }); });
       body.append(tr);
     }
+    if (!phDone) body.append(phRow());
     const table = el('table');
-    const colEls = new Map(cols.map((c) => [c.key, el('col', '', st.widths[c.key] ? { style: `width:${st.widths[c.key]}px` } : {})]));
-    const thead = el('thead', '', {}, el('tr', '', {}, ...cols.map((c) => el('th', '', { 'data-key': c.key, ...(c.key === 'secure' ? { title: c.title } : {}) }, el('span', '', { text: c.title })))));
+    const colEls = new Map(cols.map((c) => [c.key, el('col', '', narrow(c) ? { style: `width:${NARROW_W}px` } : st.widths[c.key] ? { style: `width:${st.widths[c.key]}px` } : {})]));
+    const head = (c) => (c.key === 'icon' ? el('th', 'is-narrow', { 'data-key': c.key, 'aria-hidden': 'true' })
+      : c.headIcon ? el('th', 'is-narrow', { 'data-key': c.key, title: c.title, 'aria-label': c.title }, el('span', `mdi mdi-${c.headIcon} head-icon`, { 'aria-hidden': 'true' }))
+        : el('th', c.key === 'count' ? 'is-count' : '', { 'data-key': c.key, ...(c.key === 'count' ? { title: t('Anzahl der Verknüpfungen') } : {}) },el('span', '', { text: c.title })));
+    const thead = el('thead', '', {}, el('tr', '', {}, ...cols.map(head)));
     let fixed = false;
     const pin = () => {
       if (fixed) return;
       fixed = true;
-      thead.querySelectorAll('th[data-key]').forEach((th) => { const col = colEls.get(th.dataset.key); if (!col.style.width && th.offsetWidth) col.style.width = `${th.offsetWidth}px`; });
+      thead.querySelectorAll('th[data-key]').forEach((th) => { const col = colEls.get(th.dataset.key); if (!col.style.width && th.offsetWidth) col.style.width = `${Math.floor(th.getBoundingClientRect().width)}px`; });
       table.style.tableLayout = 'fixed';
     };
     columns = wireColumns(thead, st, allCols, {
@@ -270,12 +402,13 @@ export function createLinkDialog(host, initial = {}) {
       },
       onChange: renderList,
     });
-    if (cols.some((c) => st.widths[c.key])) { table.style.tableLayout = 'fixed'; fixed = true; }
+    if (cols.some((c) => !narrow(c) && st.widths[c.key])) { table.style.tableLayout = 'fixed'; fixed = true; }
     table.append(el('colgroup', '', {}, ...colEls.values()), thead, body);
-    list.replaceChildren(table, ...(rows.length ? [] : [el('div', 'link-dialog-empty', { text: t('Keine passende Gruppenadresse.') })]));
+    list.replaceChildren(table, ...(rows.length || ph ? [] : [el('div', 'link-dialog-empty', { text: t('Keine passende Gruppenadresse.') })]));
   }
 
-  function renderFields() {
+  function renderFields() { renderFields0(); renderSrc(); }
+  function renderFields0() {
     const g = chosen ? gaById(chosen) : null;
     const tg = props.target;
     pathEl.replaceChildren(...(g?.path ?? tg?.path ?? []).flatMap((p, i) => [
@@ -287,6 +420,8 @@ export function createLinkDialog(host, initial = {}) {
       if (typed === null) typed = props.layout.first ?? '';
       useGa(true);
       ga.setReadOnly(false);
+      wandBtn.hidden = false;
+      wandBtn.disabled = nextFreeAddress(props.layout, '', props.gas, props.refused ?? []) === null;
       if (ga.getValue() !== typed) ga.setValue(typed);
       if (g) {
         addrLabel.classList.remove('is-invalid');
@@ -295,14 +430,16 @@ export function createLinkDialog(host, initial = {}) {
         name.value = nameEdit ? nameEdit.value : g.name ?? '';
         name.placeholder = '';
         name.readOnly = false;
+        name.classList.remove('is-locked');
         ok.textContent = t('Verbinden');
         ok.disabled = false;
         error.textContent = '';
+        error.title = '';
         return;
       }
       nameEdit = null;
       name.value = typedName;
-      name.placeholder = props.placeholder ?? '';
+      name.placeholder = suggestion();
       name.readOnly = false;
       ok.textContent = t('Erstellen & Verbinden');
       check();
@@ -312,6 +449,7 @@ export function createLinkDialog(host, initial = {}) {
       prefixEl.textContent = '';
       addrLabel.classList.remove('is-invalid');
       useGa(false);
+      wandBtn.hidden = true;
       addr.value = g.address;
       name.value = g.name ?? '';
       name.placeholder = '';
@@ -323,21 +461,32 @@ export function createLinkDialog(host, initial = {}) {
       return;
     }
     useGa(false);
+    wandBtn.hidden = true;
     addr.readOnly = !tg; addrSpin.sync();
     name.readOnly = !tg;
     prefixEl.textContent = tg ? `${tg.prefix}/` : '';
     if (!tg) { addr.value = ''; name.value = ''; }
     else if (addr.value === '' || addr.dataset.free !== String(tg.free)) { addr.value = tg.free ?? ''; addr.dataset.free = String(tg.free); }
     addrSpin.setRange(0, tg?.max ?? 255);
-    name.placeholder = props.placeholder ?? '';
+    name.placeholder = suggestion();
     ok.textContent = t('Erstellen & Verbinden');
     check();
+  }
+  const refusedOf = (address) => {
+    const key = normAddr(address);
+    return key === null ? null : (props.refused ?? []).find((r) => normAddr(r.address) === key) ?? null;
+  };
+  function takenText(address) {
+    const info = refusedOf(address);
+    if (!info) return t('Adresse {address} ist schon vergeben.', { address });
+    const dptPart = info.dpt ? (info.size ? t('DPT {dpt} ({size})', { dpt: info.dpt, size: info.size }) : t('DPT {dpt}', { dpt: info.dpt })) : info.size ?? '';
+    return dptPart ? t('Schon vergeben: {detail} – {reason}', { detail: dptPart, reason: info.reason }) : t('Schon vergeben – {reason}', { reason: info.reason });
   }
   function resolveFull(textIn) {
     const lay = props.layout;
     const text = String(textIn).trim();
     const bad = { error: t('Ungültige Adresse.') };
-    const taken = (a) => ({ error: t('Adresse {address} ist schon vergeben.', { address: a }) });
+    const taken = (a, path = []) => ({ error: takenText(a), path, refused: refusedOf(a), taken: true });
     if (lay.style === 'Free') {
       if (!/^\d{1,5}$/.test(text)) return bad;
       const n = Number(text);
@@ -356,11 +505,11 @@ export function createLinkDialog(host, initial = {}) {
     const shown = two ? `${main}/${sub}` : `${main}/${middle}/${sub}`;
     const mainNode = (lay.mains ?? []).find((x) => x.address === main) ?? null;
     const midNode = two ? null : mainNode?.middles?.find((x) => x.address === middle) ?? null;
-    if ((two ? mainNode : midNode)?.used?.has(sub)) return taken(shown);
+    const path = [mainNode, midNode].filter(Boolean).map((n, i) => ({ text: `${n.address} ${n.name ?? ''}`.trim(), icon: 'view-grid-outline', iconCls: i ? 'is-ga-middle' : 'is-ga-main' }));
+    if ((two ? mainNode : midNode)?.used?.has(sub)) return taken(shown, path);
     const groups = [];
     if (!mainNode) groups.push({ level: 'main', address: main, parent: null });
     if (!two && !midNode) groups.push({ level: 'middle', address: middle, parent: mainNode?.id ?? null });
-    const path = [mainNode, midNode].filter(Boolean).map((n, i) => ({ text: `${n.address} ${n.name ?? ''}`.trim(), icon: 'view-grid-outline', iconCls: i ? 'is-ga-middle' : 'is-ga-main' }));
     return { parent: (two ? mainNode : midNode)?.id ?? null, address: sub, groups, path };
   }
   let resolved = null;
@@ -373,19 +522,31 @@ export function createLinkDialog(host, initial = {}) {
       msg = resolved.error ?? '';
       addrLabel.classList.toggle('is-invalid', !!msg);
       ga?.setInvalid(!!msg);
-      if (!msg) pathEl.replaceChildren(...resolved.path.flatMap((p, i) => [
+      pathEl.replaceChildren(...(resolved.path ?? []).flatMap((p, i) => [
         ...(i ? [el('span', 'mdi mdi-chevron-right')] : []), el('span', `mdi mdi-${p.icon} ${p.iconCls}`), el('span', '', { text: p.text }),
       ]));
-      else pathEl.replaceChildren();
+      const lock = resolved.refused ?? null;
+      if (lock) {
+        name.value = lock.name ?? '';
+        name.placeholder = '';
+        name.readOnly = true;
+        name.classList.add('is-locked');
+      } else if (name.classList.contains('is-locked')) {
+        name.value = typedName;
+        name.placeholder = suggestion();
+        name.readOnly = false;
+        name.classList.remove('is-locked');
+      }
     } else if (!tg) {
       msg = props.twoLevel ? t('Keine Hauptgruppe für eine neue Gruppenadresse – bitte eine vorhandene wählen.')
         : t('Keine Mittelgruppe für eine neue Gruppenadresse – bitte eine vorhandene wählen.');
     } else {
       const n = parseNumber(addr.value, true);
       if (n === null || n < 0 || n > (tg.max ?? 255) || ((tg.zero ?? tg.prefix === '0/0') && n === 0)) msg = t('Ungültige Adresse.');
-      else if (tg.used?.has(n)) msg = t('Adresse {address} ist schon vergeben.', { address: `${tg.prefix}/${n}` });
+      else if (tg.used?.has(n)) msg = takenText(`${tg.prefix}/${n}`);
     }
     error.textContent = msg;
+    error.title = msg;
     ok.disabled = !!msg;
     return !msg;
   }
@@ -396,28 +557,43 @@ export function createLinkDialog(host, initial = {}) {
       return;
     }
     if (!check()) return;
-    if (props.layout) { done({ create: { parent: resolved.parent, address: resolved.address, name: name.value.trim() || props.placeholder || '', groups: resolved.groups } }); return; }
-    done({ create: { parent: props.target.parent, address: parseNumber(addr.value, true), name: name.value.trim() || props.placeholder || '' } });
+    if (props.layout) { done({ create: { parent: resolved.parent, address: resolved.address, name: name.value.trim() || suggestion(), groups: resolved.groups } }); return; }
+    done({ create: { parent: props.target.parent, address: parseNumber(addr.value, true), name: name.value.trim() || suggestion() } });
   }
 
-  const searchBox = createSearchBox(search, { history: false, fields: LINK_FIELDS, gaStyle: styleOf(props),
+  const searchBox = createSearchBox(search, { theme: 'verbinden-ga', inherit: false,
+     fields: LINK_FIELDS, gaStyle: styleOf(props),
     onChange: (v, q) => { text = v; query = q ?? compileQuery(v, LINK_FIELDS, { gaStyle: styleOf(props) }); renderList(); renderFields(); } });
   addr.addEventListener('input', () => { if (props.layout) typed = addr.value; check(); });
   name.addEventListener('input', () => {
     if (!props.layout || name.readOnly) return;
     if (chosen) nameEdit = { id: chosen, value: name.value }; else typedName = name.value;
+    const phName = list.querySelector('tr.is-placeholder td[data-col="name"]');
+    if (phName && !chosen) phName.textContent = typedName;
   });
   for (const inp of [addr, name, searchInput, addrLabel]) inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && inp !== searchInput) { e.preventDefault(); submit(); } });
   ok.addEventListener('click', submit);
   cancel.addEventListener('click', () => done(null));
   guardDialogEsc(dlg, search, () => done(null));
+  let escState = null;
+  dlg.addEventListener('keydown', (e) => {
+    escState = e.key === 'Escape' ? { small: !!e.target?.closest?.('.search-builder-popup') || !!searchInput.value.trim() } : null;
+  }, true);
+  dlg.addEventListener('keydown', (e) => {
+    const st = escState;
+    escState = null;
+    if (e.key !== 'Escape' || !st || st.small || e.defaultPrevented) return;
+    if (document.querySelector('.ctx-menu, .col-menu, .ui-select-list')) return;
+    e.preventDefault();
+    done(null);
+  });
 
   renderHead();
   if (props.layout && props.layout.first != null && !chosen) { typed = props.layout.first; chosen = gaIdOf(typed); }
   renderList();
   renderFields();
   frame.open(host);
-  if (chosen) revealRowCentered(list.querySelector('tr.selected'));
+  if (props.layout && typed) revealAddress(typed, true);
   if (ga) ga.focusEdge();
   else {
     (props.target || props.layout ? addr : searchInput).focus();

@@ -2,7 +2,7 @@ import { mod, inField } from './keys.js';
 import { deviceLabel } from '../core/device-label.js';
 import { subtreeIds, canHoldDevices, canContain } from '../core/buildings.js';
 import { canHoldFunctions } from '../core/functions.js';
-import { findLine, deviceLine } from '../core/topology.js';
+import { findLine, deviceLine, deviceSegment } from '../core/topology.js';
 import { tunnelsOf } from '../core/tunnels.js';
 import { t, tn } from './i18n.js';
 import { isDevSel, rootOf, topoLabel } from './project-kit.js';
@@ -37,6 +37,7 @@ export function createProjectClipboard(sh) {
   const { collectTrades, moveFunctionHere } = sh;
   const moveDevice = (...a) => sh.moveDevice(...a);
   const askCertificates = (...a) => sh.askCertificates(...a);
+  const showDevice = (...a) => sh.showDevice(...a);
 
   function copyableOf(d, key) {
     if (d.panel === 'groups') { const gs = G.selOf(key); return gs?.kind === 'ga' && G.find(rootOf(d), gs.ga) ? { kind: 'ga', id: gs.ga } : null; }
@@ -49,8 +50,20 @@ export function createProjectClipboard(sh) {
   const clipItems = (kind = 'device', off = '') => [
     { action: `copy-${kind}`, icon: 'content-copy', label: t('Kopieren'), shortcut: 'mod+c', disabled: !!off, title: off },
     { action: `cut-${kind}`, icon: 'content-cut', label: t('Ausschneiden'), shortcut: 'mod+x', disabled: !!off, title: off }];
-  function pasteNode(d, key) {
+  function devicePlace(d, key, trade) {
+    const m = /^dev:([^:]+)$/.exec(key ?? '');
+    if (!m || clipOf(d)?.kind !== 'device') return null;
+    const root = rootOf(d);
+    const dv = root.project.devices.find((v) => v.id === m[1]);
+    if (!dv) return null;
+    if (trade && d.panel === 'buildings' && F.tradeOf(root, trade)) return { node: 'trade', id: trade };
+    if (d.panel === 'topology') { const line = deviceLine(dv); return line && findLine(root.project.topology, line) ? { node: 'line', id: line, segment: deviceSegment(dv) ?? null } : null; }
+    if (d.panel !== 'buildings') return null;
+    return dv.space ? { node: 'space', id: dv.space } : { node: 'noroom' };
+  }
+  function pasteNode(d, key, trade = null) {
     if (RO || sh.frozen(d)) return null;
+    { const dp = devicePlace(d, key, trade); if (dp) return dp; }
     if (d.panel === 'groups') {
       if (key === 'groot') return { node: 'groot' };
       const gs = G.selOf(key);
@@ -136,7 +149,7 @@ export function createProjectClipboard(sh) {
   const GA_FREE_HINT = () => t('In der freien Gruppenadressansicht sind Kopieren, Ausschneiden und Einfügen nicht möglich.');
   function withPaste(d, n, items) {
     const cp = copyableOf(d, n.key);
-    const pn = pasteNode(d, n.key);
+    const pn = pasteNode(d, n.key, n.trade);
     if (RO || (!cp && !pn)) return items;
     const freeOff = d.panel === 'groups' && G.isFree(rootOf(d)) ? GA_FREE_HINT() : '';
     const extra = [...(cp ? clipItems(cp.kind, freeOff) : [])];
@@ -149,6 +162,13 @@ export function createProjectClipboard(sh) {
     }
     const at = items.findIndex((it) => it.action === 'rename');
     return at < 0 ? [...items, ...extra] : [...items.slice(0, at), ...extra, ...items.slice(at)];
+  }
+  function devicePasteItems(d, n) {
+    if (RO || sh.frozen(d) || (d.panel !== 'topology' && d.panel !== 'buildings') || !/^dev:[^:]+$/.test(n.key)) return [];
+    const pn = pasteNode(d, n.key, n.trade);
+    const off = pn ? pasteReason(d, pn) : clipItemsOf(d).items.length ? t('Hier kann nichts eingefügt werden.') : t('Die Zwischenablage ist leer.');
+    return [{ action: 'paste-clip', icon: 'content-paste', label: t('Einfügen'), shortcut: 'mod+v', disabled: !!off, title: off },
+      { action: 'paste-clip-links', icon: 'content-paste', label: t('Einfügen mit Verknüpfungen'), shortcut: 'mod+shift+v', disabled: !!off, title: off }];
   }
   const gaClipItems = (d, off = '') => clipItems('ga', off || (G.isFree(rootOf(d)) ? GA_FREE_HINT() : ''));
   const clipOf = (d) => P.clip.get(rootOf(d).id);
@@ -289,8 +309,9 @@ export function createProjectClipboard(sh) {
     const ids = devs.map((v) => v.id);
     if (clip.cut) {
       if (target.line) {
-        if (devs.every((v) => deviceLine(v) === target.line)) { P.clip.delete(d.id); setStatus(t('Die Geräte stehen bereits in dieser Linie.'), 'hint'); return; }
-        if (await moveDevice(x, ids, target.line, { parkIfFull: true })) P.clip.delete(d.id);
+        const inSeg = (v) => target.segment === undefined || (deviceSegment(v) ?? null) === target.segment;
+        if (devs.every((v) => deviceLine(v) === target.line && inSeg(v))) { P.clip.delete(d.id); setStatus(t('Die Geräte stehen bereits in dieser Linie.'), 'hint'); return; }
+        if (await moveDevice(x, ids, target.line, { parkIfFull: true, ...(target.segment !== undefined && { segment: target.segment }) })) P.clip.delete(d.id);
         return;
       }
       const ok = target.trade ? await F.setDeviceTrade(x, target.trade, ids) : await B.moveDevice(x, ids, target.space);
@@ -311,7 +332,7 @@ export function createProjectClipboard(sh) {
     const inOp = (fn) => (op ? op.run(fn) : fn());
     try {
       for (const id of ids) {
-        const c = await inOp(() => api.projects.devices.duplicate(d.id, id, { ...(target.space !== undefined && { space: target.space }), ...(target.line && { line: target.line }), ...(links && { links: true }) }));
+        const c = await inOp(() => api.projects.devices.duplicate(d.id, id, { ...(target.space !== undefined && { space: target.space }), ...(target.line && { line: target.line }), ...(target.segment !== undefined && { segment: target.segment }), ...(links && { links: true }) }));
         made.push(c.id);
         if (target.line && !c.address) parked++;
         lastCopy = c;
@@ -323,6 +344,7 @@ export function createProjectClipboard(sh) {
       for (const q of [d, d.lower]) for (const k of ['line:0.0', `line:${target.line.split('.')[0]}.0`, `line:${target.line}`]) q?.expanded?.add(k);
     }
     if (made.length && target.space) { B.reveal(x, target.space); x.expanded.add(`space:${target.space}`); }
+    if (made.length) showDevice(x, made[0], { trade: target.trade ?? null });
     if (failure) setStatus(made.length ? t('{n} von {total} Geräten eingefügt, dann abgebrochen: {error}', { n: made.length, total: ids.length, error: failure.message }) : failure.message, failure);
     else if (target.line && parked) {
       const line = topoLabel(d.project.topology, target.line);
@@ -470,8 +492,8 @@ export function createProjectClipboard(sh) {
     } catch (e) { setStatus(e.message, e); }
     done(parent && `trade:${parent}`);
   }
-  async function pasteClip(x, key, links) {
-    const pn = pasteNode(x, key);
+  async function pasteClip(x, key, links, trade = null) {
+    const pn = pasteNode(x, key, trade);
     if (!pn) { setStatus(t('Hier kann nichts eingefügt werden.'), 'hint'); return; }
     const off = pasteReason(x, pn);
     if (off) { setStatus(off, 'hint'); return; }
@@ -479,7 +501,7 @@ export function createProjectClipboard(sh) {
     if (clip.kind === 'ga') links = false;
     if (clip.kind === 'link') { await pasteLink(x, pn, clip); return; }
     if (clip.kind !== 'device') { await pasteObject(x, pn, links, clip, items[0]); return; }
-    await pasteDevices(x, pn.node === 'trade' ? { trade: pn.id } : pn.node === 'line' ? { line: pn.id } : { space: pn.node === 'space' ? pn.id : null }, links);
+    await pasteDevices(x, pn.node === 'trade' ? { trade: pn.id } : pn.node === 'line' ? { line: pn.id, ...(pn.segment !== undefined && { segment: pn.segment }) } : { space: pn.node === 'space' ? pn.id : null }, links);
   }
   function devicesInPlace(x, key) {
     const clip = clipOf(x);
@@ -527,12 +549,14 @@ export function createProjectClipboard(sh) {
     if (onKoKey(e, x, k)) return;
     if (k === 'v') {
       const lineTr = row?.kind === 'other' ? e.target.closest?.('tr[data-line]') : null;
-      const rowKey = row && ['space', 'trade', 'ga'].includes(row.kind) ? TABLE_KEYS[row.kind === 'ga' ? 'gas' : `${row.kind}s`](row.id) : lineTr ? TABLE_KEYS.lines(lineTr.getAttribute('data-line')) : null;
+      const rowKey = row && ['space', 'trade', 'ga'].includes(row.kind) ? TABLE_KEYS[row.kind === 'ga' ? 'gas' : `${row.kind}s`](row.id) : row?.kind === 'dev' && clipOf(x)?.kind === 'device' ? `dev:${row.id}` : lineTr ? TABLE_KEYS.lines(lineTr.getAttribute('data-line')) : null;
+      const treeKeyIsDev = !rowKey && /^dev:/.test(treeMarkKey(e) ?? selKey(x.sel) ?? '');
+      const rowTrade = row?.kind === 'dev' && x.panel === 'buildings' && x.sel.kind === 'trade' ? x.sel.trade : treeKeyIsDev && x.panel === 'buildings' ? e.target.closest?.('.topology-tree')?.dataset.pickedTrade || null : null;
       const key = rowKey ?? treeMarkKey(e) ?? selKey(x.sel) ?? (x.sel.kind === 'root' ? (x.panel === 'groups' ? 'groot' : x.panel === 'buildings' ? 'broot' : null) : null);
       e.preventDefault();
-      if (!key || !pasteNode(x, key)) { setStatus(t('Hier kann nichts eingefügt werden.'), 'hint'); return; }
+      if (!key || !pasteNode(x, key, rowTrade)) { setStatus(t('Hier kann nichts eingefügt werden.'), 'hint'); return; }
       if (!treeMarkKey(e) && !e.target.closest?.('.topology-tree') && devicesInPlace(x, key)) { pasteDevices(x, {}, e.shiftKey); return; }
-      pasteClip(x, key, e.shiftKey);
+      pasteClip(x, key, e.shiftKey, rowTrade);
       return;
     }
     if (row && row.kind !== 'other') {
@@ -580,5 +604,5 @@ export function createProjectClipboard(sh) {
     copyObject(x, obj.kind, obj.id, k === 'x');
   }
 
-  return { copyableOf, clipItems, gaClipItems, withPaste, treeMarkedIds, treeMarkedTunnels, markTunnels, treeMarkedGaTree, markGaTree, markDevices, markedDeviceIds, copyDevices, copyObject, markedGaIds, copyGas, cutAssoc, copyAssoc, pasteClip, onClipKey };
+  return { copyableOf, clipItems, gaClipItems, withPaste, devicePasteItems, treeMarkedIds, treeMarkedTunnels, markTunnels, treeMarkedGaTree, markGaTree, markDevices, markedDeviceIds, copyDevices, copyObject, markedGaIds, copyGas, cutAssoc, copyAssoc, pasteClip, onClipKey };
 }

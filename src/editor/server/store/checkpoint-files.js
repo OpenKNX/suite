@@ -66,6 +66,29 @@ export function createCheckpointFiles(c) {
   const publicInfo = (i) => ({ id: i.id, kind: 'checkpoint', ...(i.reason && { reason: i.reason }), created: i.created, size: i.size, files: i.files, encrypted: !!i.encrypted });
 
   const list = (prj) => infosOf(cpStore(prj)).map(publicInfo);
+  function listWithUsage(prj) {
+    const store = cpStore(prj);
+    const infos = infosOf(store);
+    const sizes = new Map();
+    const sizeOf = (n) => {
+      if (!sizes.has(n)) { let v = 0; try { v = fs.statSync(blobFile(store, n)).size; } catch { } sizes.set(n, v); }
+      return sizes.get(n);
+    };
+    const seen = new Set();
+    const added = new Map();
+    let used = 0;
+    for (const i of [...infos].reverse()) {
+      let a = 0;
+      for (const n of new Set(Array.isArray(i.blobs) ? i.blobs.filter((x) => typeof x === 'string' && /^[ce]-[0-9a-f]+$/.test(x)) : [])) {
+        if (seen.has(n)) continue;
+        seen.add(n);
+        const v = sizeOf(n);
+        a += v; used += v;
+      }
+      added.set(i.id, a);
+    }
+    return { checkpoints: infos.map((i) => ({ ...publicInfo(i), added: added.get(i.id) })), used };
+  }
   function check(prj, id) {
     const store = cpStore(prj);
     const s = safeId(id) ? headOf(store, id) : { state: 'missing' };
@@ -277,5 +300,5 @@ export function createCheckpointFiles(c) {
     return moves;
   }
 
-  return { list, newest, pendingDigest, check, create, remove, prune, planRestore, restoreWork, rekeyWork, planRekey };
+  return { list, listWithUsage, newest, pendingDigest, check, create, remove, prune, planRestore, restoreWork, rekeyWork, planRekey };
 }

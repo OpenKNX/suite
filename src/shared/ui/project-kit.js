@@ -8,10 +8,17 @@ import { DEVICE_ICON_PROPS } from './device-icon.js';
 import { secureBadgeProps } from './secure-shield.js';
 import { extraAddressSummary } from '../core/tunnels.js';
 
+export function addressTakenText(notices) {
+  const list = (notices ?? []).filter(Boolean);
+  if (!list.length) return '';
+  if (list.length === 1) return t('Keine physikalische Adresse vergeben: {address} ist bereits vergeben (Gerät „{name}“). Das Gerät ist in Linie {line} geparkt.', { address: list[0].address, name: list[0].name ?? '', line: list[0].line });
+  return t('Für {n} Geräte wurde keine physikalische Adresse vergeben, weil sie bereits vergeben ist. Die Geräte sind in ihrer Linie geparkt.', { n: list.length });
+}
+
 export const PA_MARK_CLS = 'has-pa-mark';
 
 const ID = '[A-Za-z0-9_-]{6,32}';
-export const ROUTE = new RegExp(`^#/prj(?:/(${ID})(?:/(none|noroom|dlreq|bdlreq|cabinets|gunassigned|trades|[tbg]folder/${ID}|line/(\\d{1,2}\\.\\d{1,2}(?:/seg/\\d{1,3})?)|space/(${ID})|ga/(${ID})|dev/(${ID})(?:/page/(.+)|/tunnel/(\\d{1,3})|/(coms|channels|memory)(?:/([^/]+))?)?|func/(${ID})(?:/ga/(${ID}))?|trade/(${ID})))?(?:/tab/([^/]+))?)?$`);
+export const ROUTE = new RegExp(`^#/prj(?:/(${ID})(?:/(none|noroom|dlreq|bdlreq|cabinets|gunassigned|trades|[tbg]folder/${ID}|line/(\\d{1,2}\\.\\d{1,2}(?:/seg/\\d{1,3})?)|space/(${ID})|ga/(${ID})|dev/(${ID})(?:/page/(.+)|/tunnel/(\\d{1,3})|/(coms|channels|memory|app)(?:/([^/]+))?)?|func/(${ID})(?:/ga/(${ID}))?|trade/(${ID})))?(?:/tab/([^/]+))?)?$`);
 export const BUILDING_SELS = ['space', 'noroom', 'bdlreq', 'bfolder', ...FUNCTION_SELS];
 export const TOPOLOGY_SELS = ['line', 'segment', 'none', 'dlreq', 'tfolder'];
 export const FIXED_SELS = ['none', 'noroom', 'gunassigned', 'dlreq', 'bdlreq'];
@@ -50,6 +57,7 @@ export function lineIcon(line, topology) {
 
 export const segmentIcon = (medium) => ({ icon: 'ray-vertex', iconCls: medium === 'IP' ? 'is-ip' : medium === 'RF' ? 'is-rf' : 'is-tp' });
 
+export const groupHead = (f) => (f ? { kind: 'group', level: f.level, address: f.text, name: f.node?.name ?? '' } : null);
 export const deviceIconFor = (dv, appSecure) => (secureState(dv, appSecure) === 'on' ? secureBadgeProps(DEVICE_ICON_PROPS) : DEVICE_ICON_PROPS);
 
 export function deviceTreeIconFor(dv, appSecure) {

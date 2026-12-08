@@ -3,8 +3,8 @@ import { createDialogFrame } from './dialog-frame.js';
 import { t, tn, locale } from './i18n.js';
 import { N_ } from '../core/i18n.js';
 import { columnState, wireColumns } from './column-table.js';
-import { saveBlob } from './catalog-view.js';
-import { kindText } from './program-ops.js';
+import { saveBlob } from './save-blob.js';
+import { kindText } from './program-kind-text.js';
 
 const COLS_KEY = 'openknx.cols.telegramLog';
 const COLUMNS = [
@@ -29,14 +29,17 @@ const actionStatusText = (a) => (a.result ? t(ACTION_RESULT_TEXT[a.result] ?? a.
 
 const when = (iso) => (iso ? new Date(iso).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'medium' }) : '');
 
-export function openTelegramLogDialog(host, { api, setStatus = () => {} }) {
+export function openTelegramLogDialog(host, { api, setStatus = () => {}, labels = {} }) {
+  const colsKey = labels.colsKey ?? COLS_KEY;
+  const actionText = labels.actionText ?? ((a) => `${actionKindText(a.kind)}${a.device ? ` ${a.device}` : ''}`);
+  const statusText = labels.statusText ?? actionStatusText;
   let resolve;
   const result = new Promise((r) => { resolve = r; });
   let closed = false;
   let columns = null;
   const state = { actions: [], status: null, loaded: false, error: '' };
 
-  const frame = createDialogFrame({ kind: 'info', size: 'l', title: t('Telegramm-Protokoll'), icon: 'text-box-search-outline', className: 'telegram-log-dialog', onCancel: () => done() });
+  const frame = createDialogFrame({ kind: 'info', size: 'l', title: labels.title ?? t('Telegramm-Protokoll'), icon: 'text-box-search-outline', className: 'telegram-log-dialog', onCancel: () => done() });
   const dlg = frame.dialog;
   const list = el('div', 'link-dialog-list', { 'data-role': 'telegram-log-table' });
   const full = el('button', 'msg-btn is-primary', { type: 'button', 'data-action': 'telegram-log-full', text: t('Vollständiger Download'), disabled: true });
@@ -56,7 +59,7 @@ export function openTelegramLogDialog(host, { api, setStatus = () => {} }) {
     try {
       const { blob, name } = await getter();
       saveBlob(blob, name);
-    } catch (e) { setStatus(e?.message ?? t('Das Telegramm-Protokoll konnte nicht geladen werden.'), true); }
+    } catch (e) { setStatus(e?.message ?? labels.loadFail ?? t('Das Telegramm-Protokoll konnte nicht geladen werden.'), true); }
   }
 
   function cellOf(a, key) {
@@ -66,8 +69,8 @@ export function openTelegramLogDialog(host, { api, setStatus = () => {} }) {
       return el('td', '', {}, dl);
     }
     if (key === 'date') return el('td', '', { text: when(a.startedAt) });
-    if (key === 'action') return el('td', '', { text: `${actionKindText(a.kind)}${a.device ? ` ${a.device}` : ''}`, title: [a.product, a.app].filter(Boolean).join(' · ') });
-    if (key === 'status') return el('td', '', { text: actionStatusText(a), title: a.error || '', 'data-result': a.result || '' });
+    if (key === 'action') return el('td', '', { text: actionText(a), title: [a.product, a.app].filter(Boolean).join(' · ') });
+    if (key === 'status') return el('td', '', { text: statusText(a), title: a.error || '', 'data-result': a.result || '' });
     return el('td', '', { text: String(a.lines ?? 0), title: tn(a.lines ?? 0, '1 Zeile', '{n} Zeilen') });
   }
 
@@ -75,7 +78,7 @@ export function openTelegramLogDialog(host, { api, setStatus = () => {} }) {
     columns?.destroy();
     columns = null;
     full.disabled = !state.status?.exists;
-    const st = columnState(COLS_KEY, COLUMNS);
+    const st = columnState(colsKey, COLUMNS);
     const allCols = COLUMNS.map((c) => ({ ...c, title: t(c.title) }));
     const byKey = new Map(allCols.map((c) => [c.key, c]));
     const cols = st.order.filter((k) => !st.hidden.has(k)).map((k) => byKey.get(k));
@@ -103,7 +106,7 @@ export function openTelegramLogDialog(host, { api, setStatus = () => {} }) {
     if (cols.some((c) => st.widths[c.key])) { table.style.tableLayout = 'fixed'; fixed = true; }
     table.append(el('colgroup', '', {}, ...colEls.values()), thead, body);
     const hint = state.error ? el('div', 'link-dialog-empty', { text: state.error, 'data-empty': 'error' })
-      : (!state.actions.length ? el('div', 'link-dialog-empty', { 'data-empty': 'telegram-actions', text: state.loaded ? t('Noch keine Aktionen im Telegramm-Protokoll.') : t('Aktionen werden gelesen …') }) : null);
+      : (!state.actions.length ? el('div', 'link-dialog-empty', { 'data-empty': 'telegram-actions', text: state.loaded ? labels.empty ?? t('Noch keine Aktionen im Telegramm-Protokoll.') : t('Aktionen werden gelesen …') }) : null);
     list.replaceChildren(table, ...(hint ? [hint] : []));
   }
 

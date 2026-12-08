@@ -2,9 +2,9 @@ import { buildFrame } from './knxip.js';
 
 export const MGMT_SERVICE = { CONFIGURATION_REQUEST: 0x0310, CONFIGURATION_ACK: 0x0311 };
 export const DEVICE_MGMT_CONNECTION = 0x03;
-export const CEMI_MC = { PROP_READ_REQ: 0xfc, PROP_READ_CON: 0xfb };
-export const OBJECT_TYPE = { DEVICE: 0, CEMI_SERVER: 8 };
-export const PID = { MAX_APDU_LENGTH: 56, MAX_INTERFACE_APDU_LENGTH: 68 };
+export const CEMI_MC = { PROP_READ_REQ: 0xfc, PROP_READ_CON: 0xfb, PROP_WRITE_REQ: 0xf6, PROP_WRITE_CON: 0xf5 };
+export const OBJECT_TYPE = { DEVICE: 0, CEMI_SERVER: 8, KNXNETIP_PARAMETER: 11 };
+export const PID = { MAX_APDU_LENGTH: 56, MAX_INTERFACE_APDU_LENGTH: 68, KNX_INDIVIDUAL_ADDRESS: 52, ADDITIONAL_INDIVIDUAL_ADDRESSES: 53 };
 
 export const buildMgmtConnectRequest = (ctrl, data) => buildFrame(0x0205, ctrl, data, Uint8Array.from([0x02, DEVICE_MGMT_CONNECTION]));
 

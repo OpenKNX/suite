@@ -15,6 +15,8 @@ import { createFlash, crossSite } from './flash.mjs';
 import { createConsoleHub } from '../serial/console-session.mjs';
 import { createConsoleRoutes } from './console.mjs';
 import { createFiles } from './files.mjs';
+import { createFlashLog, createFlashSettings } from './flash-log.mjs';
+import { createFlashLogRoutes } from './flash-log-routes.mjs';
 import { createPing } from './ping.mjs';
 import { routingKeysWithoutKey } from '../filetransfer/routing-link.mjs';
 import { createKeyringRoutes } from './keyring.mjs';
@@ -23,6 +25,7 @@ import { createLocalFiles } from './local-files.mjs';
 import { createCatalogRoutes } from './catalog.mjs';
 import { createViewRoutes, VIEW_BODY_LIMIT } from './view.mjs';
 import { createProjectRoutes } from './projects.mjs';
+import { createProjectWatch } from '../projects/project-watch.mjs';
 import { createBackbone } from './backbone.mjs';
 import { scrubPaths } from '../../shared/server/path-scrub.js';
 import { createLocalToken, hintResponse } from '../../shared/server/access/local-token.js';
@@ -32,6 +35,8 @@ import { createCatalogImports } from './catalog-import.mjs';
 import { trackRequests } from '../../shared/server/request-tracker.js';
 import { createAssetCache } from '../../shared/server/openknx-catalog/asset-cache.mjs';
 import nodePath from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createDevHash, aboutVersion } from '../../shared/server/dev-version.js';
 
 const MAX_BODY = 64 * 1024;
 
@@ -70,7 +75,8 @@ export function sameHostOf(req, { viaGateway = false } = {}) {
   return hops.length === 1 && LOOPBACK_ADDR.test(hops[0]);
 }
 
-export async function startServer({ discovery, knx = null, language = null, view = null, keyring = null, secureAccess = null, managed = null, drives = null, serialList = null, serialSpawn = null, serialRead = readInfoNode, serialRetryMs = [2500, 6000], flashDeps = {}, consoleDeps = {}, filesDeps = {}, pingDeps = {}, localDeps = {}, dataDir = null, catalog = null, projects = null, assetCache = undefined, importDeps = {}, masterOf = null, knxprodSigner = undefined, port = 0, host = '127.0.0.1', access = null, network = false, token = null, browserToken = null, staticRoot, uiDir = null, about = null, behindGateway = false, heartbeatMs = 20000, log = null, dev = false, boot = randomUUID(), watchUi = watchDirs } = {}) {
+export async function startServer({ discovery, knx = null, language = null, view = null, keyring = null, secureAccess = null, managed = null, drives = null, serialList = null, serialSpawn = null, serialRead = readInfoNode, serialRetryMs = [2500, 6000], flashDeps = {}, flashLogDeps = {}, consoleDeps = {}, filesDeps = {}, pingDeps = {}, localDeps = {}, projectWatchDeps = {}, dataDir = null, catalog = null, projects = null, assetCache = undefined, importDeps = {}, masterOf = null, knxprodSigner = undefined, port = 0, host = '127.0.0.1', access = null, network = false, token = null, browserToken = null, staticRoot, uiDir = null, about = null, behindGateway = false, heartbeatMs = 20000, log = null, dev = false, boot = randomUUID(), watchUi = watchDirs } = {}) {
+  const devHash = about?.version ? null : createDevHash({ cwd: nodePath.dirname(fileURLToPath(import.meta.url)), live: dev });
   const files = uiDir ? createBuiltUi(uiDir) : createStatic(staticRoot ? { root: staticRoot } : undefined);
   const tokenGate = browserToken ? createLocalToken({ token: browserToken, browser: true }) : token ? createLocalToken({ token }) : null;
   const streams = new Set();
@@ -86,11 +92,34 @@ export async function startServer({ discovery, knx = null, language = null, view
   const imports = createCatalogImports({ dir: catalog?.dir ?? null, json, readJson: (req, o) => readBody(req, o), ...importDeps });
   const assets = createCatalogAssets({ source: catalog, imports, cache: assetCache === undefined ? (catalog?.dir ? createAssetCache({ dir: nodePath.join(catalog.dir, 'assets') }) : null) : assetCache, send, json, access });
   const knxprod = createCatalogKnxprod({ source: catalog, assets, imports, masterOf, ...(knxprodSigner && { signer: knxprodSigner }), json, readJson: (req) => readBody(req) });
+  const flashSettings = createFlashSettings({ file: dataDir ? nodePath.join(dataDir, 'settings.json') : null, bakFile: dataDir ? nodePath.join(dataDir, 'settings.bak.json') : null, log: (t) => log?.(t) });
+  const flashLog = dataDir ? createFlashLog({ file: nodePath.join(dataDir, 'flash.log'), telegrams: flashSettings.get, info: () => ({ version: about?.version || null, buildTime: about?.buildTime ?? null, platform: process.platform, node: process.version }), warn: (t) => log?.(t), ...flashLogDeps }) : null;
   let consoles = null;
   const flash = createFlash({
     closeConsole: async (path) => { await consoles?.closeByPath(path, 'flash'); },
     catalogFile: assets.catalogFile,
-    discovery, drives, serialList, send, network, access, deps: flashDeps,
+    discovery, drives, serialList, send, network, access, deps: flashDeps, flashLog,
+    usbProbe: async (match, { query = true } = {}) => {
+      const port = serialList?.list().find((d) => d.path && d.kind !== 'bootloader' && match(d));
+      if (!port) return { present: false };
+      if (!query || !isAutoAskOn(port, platformOf()) || consoles?.has(port.path)) return { present: true, port: port.path, asked: false };
+      if (asking.has(port.path)) return { present: true, port: port.path, asked: false, busy: true };
+      const gen = generation(port.path);
+      asking.set(port.path, gen);
+      let r = null;
+      try { r = await serialRead({ path: port.path, chip: port.chip ?? null, kind: port.kind ?? null, platform: serialList.status().platform, ...(serialSpawn ? { spawnReader: serialSpawn } : {}) }); } catch { r = null; } finally { if (asking.get(port.path) === gen) asking.delete(port.path); }
+      const here = serialList.list().find((d) => d.path === port.path);
+      const read = Boolean(r?.status === 'ok' && r.info && here && identityOf(here) === identityOf(port));
+      if (read) adoptRead(port.path, port, r);
+      return { present: true, port: port.path, asked: true, read, version: r?.info?.firmwareVersion ?? null, firmware: r?.info?.firmwareNumber ?? null, sn: r?.info?.serial ?? null };
+    },
+    usbDone: ({ path, read }) => {
+      if (read) return;
+      if (!path) { askMissing(); return; }
+      if (serialInfo.delete(path)) send('serialinfo', { path, forget: true });
+      const here = serialList?.list().find((d) => d.path === path);
+      if (here && isAutoAskOn(here, platformOf())) autoAsk(path);
+    },
     helpers: { json, readJson: (req) => readBody(req) },
     onChipInfo: ({ path, info }) => {
       const at = Date.now();
@@ -108,6 +137,7 @@ export async function startServer({ discovery, knx = null, language = null, view
     hasConsole: (path) => consoles?.has(path) === true,
     askBusy: (path) => asking.has(path),
     firmwareOfPort: (path) => serialInfo.get(path)?.info?.firmwareNumber ?? null,
+    versionOfPort: (path) => serialInfo.get(path)?.info?.firmwareVersion ?? null,
     deviceIdOfPort: (path) => serialInfo.get(path)?.info?.deviceId ?? null,
     deviceIdOfSerial: (serial) => {
       const s = String(serial ?? '').toUpperCase();
@@ -123,7 +153,9 @@ export async function startServer({ discovery, knx = null, language = null, view
       return m ? (m.port.chip === 'esp32' ? 'esp' : m.port.chip === 'rp2040' ? 'rp' : null) : null;
     },
   });
+  const flashLogRoutes = flashLog ? createFlashLogRoutes({ log: flashLog, settings: flashSettings, helpers: { json, readJson: (req) => readBody(req) }, network, access, crossSite }) : null;
   const projectRoutes = createProjectRoutes({ projects, send, json, readJson: (req) => readBody(req), network, access });
+  const projectWatch = projects?.fingerprints ? createProjectWatch({ read: () => projects.fingerprints(), onChange: (ids) => send('projects', { changed: ids }), ...projectWatchDeps }) : null;
   const catalogRoutes = createCatalogRoutes({ source: catalog, send, json, readJson: (req) => readBody(req) });
   const { idleMs = 10000, ...hubOptions } = consoleDeps;
   consoles = createConsoleHub({
@@ -150,7 +182,7 @@ export async function startServer({ discovery, knx = null, language = null, view
     try { for (const d of projects?.selection?.()?.devices ?? []) add(d.address); } catch { }
     return out;
   };
-  const fileTransfer = createFiles({ knx, maxApdu: knx?.connections?.wayCap ? () => knx.connections.wayCap() : null, send, helpers: { json, readJson: (req) => readBody(req) }, network, access, catalogFile: assets.catalogFile, local: localFiles, secureAccess, routingKey: backboneKey, routingOpen: backbone.open, reserved: reservedAddresses, multicast: () => projects?.selection?.()?.ipMulticast ?? null, projectDeviceAt: projects?.deviceAt ? (address) => projects.deviceAt(address) : null, log: (text) => log?.(text), deps: filesDeps });
+  const fileTransfer = createFiles({ knx, maxApdu: knx?.connections?.wayCap ? () => knx.connections.wayCap() : null, send, helpers: { json, readJson: (req) => readBody(req) }, network, access, catalogFile: assets.catalogFile, local: localFiles, secureAccess, flashLog, routingKey: backboneKey, routingOpen: backbone.open, reserved: reservedAddresses, multicast: () => projects?.selection?.()?.ipMulticast ?? null, projectDeviceAt: projects?.deviceAt ? (address) => projects.deviceAt(address) : null, log: (text) => log?.(text), deps: filesDeps });
   const viewRoutes = createViewRoutes({ view, json, readJson: (req) => readBody(req, { limit: VIEW_BODY_LIMIT }), onChange: (c) => send('view', c) });
   const keyringRoutes = createKeyringRoutes({ keyring, secureAccess, readJson: (req) => readBody(req) });
   let idleTimer = null;
@@ -171,6 +203,14 @@ export async function startServer({ discovery, knx = null, language = null, view
     if (serialInfo.delete(path)) send('serialinfo', { path, forget: true });
   }
 
+  function adoptRead(path, port, r) {
+    const hint = serialHint(r.status, r.reason, platformOf());
+    const entry = { path, status: r.status, info: r.info ?? null, at: Date.now(), ...(r.reason ? { reason: String(r.reason).slice(0, 40) } : {}), ...(hint ? { hint } : {}) };
+    setInfo(entry);
+    if (managed && entry.info?.serial) managed.observe({ serial: entry.info.serial, firmware: entry.info.firmwareNumber ?? null, version: entry.info.firmwareVersion ?? null, address: entry.info.individualAddress ?? null, hostname: null, addresses: null, chip: port.chip ?? null, reportedName: entry.info.deviceName ?? null, ...(port.usbSerialOf === 'chip' && text(port.manufacturerSerialCandidate) ? { vendorSerial: text(port.manufacturerSerialCandidate) } : {}) });
+    return entry;
+  }
+
   async function askPort(path, { auto = false } = {}) {
     const port = serialList?.list().find((d) => d.path === path);
     if (!port) throw new ManagedError(404, 'unknownPort', N_('Dieser Anschluss ist nicht in der USB-Liste'));
@@ -189,11 +229,7 @@ export async function startServer({ discovery, knx = null, language = null, view
     if (asking.get(path) === gen) asking.delete(path);
     const here = serialList.list().find((d) => d.path === path);
     if (generation(path) !== gen || !here || identityOf(here) !== identityOf(port)) throw new ManagedError(409, 'changed', N_('Am Anschluss hängt inzwischen ein anderes Gerät'));
-    const hint = serialHint(r.status, r.reason, platformOf());
-    const entry = { path, status: r.status, info: r.info ?? null, at: Date.now(), ...(r.reason ? { reason: String(r.reason).slice(0, 40) } : {}), ...(hint ? { hint } : {}) };
-    setInfo(entry);
-    if (managed && entry.info?.serial) managed.observe({ serial: entry.info.serial, firmware: entry.info.firmwareNumber ?? null, version: entry.info.firmwareVersion ?? null, address: entry.info.individualAddress ?? null, hostname: null, addresses: null, chip: port.chip ?? null, reportedName: entry.info.deviceName ?? null, ...(port.usbSerialOf === 'chip' && text(port.manufacturerSerialCandidate) ? { vendorSerial: text(port.manufacturerSerialCandidate) } : {}) });
-    return entry;
+    return adoptRead(path, port, r);
   }
 
   function autoAsk(path, attempt = 0, gen = generation(path)) {
@@ -244,7 +280,7 @@ export async function startServer({ discovery, knx = null, language = null, view
   }
   const vendorSerialOf = (serial) => { const m = portOfSerial(serial); return m?.port.usbSerialOf === 'chip' ? text(m.port.manufacturerSerialCandidate) : null; };
 
-  const pingRoutes = createPing({ files: fileTransfer, send, helpers: { json, readJson: (req) => readBody(req) }, access, ...pingDeps });
+  const pingRoutes = createPing({ files: fileTransfer, send, helpers: { json, readJson: (req) => readBody(req) }, access, managed, ...pingDeps });
   const snapshot = () => ({ devices: discovery.list(), status: discovery.status(), ...(projects ? { project: projectRoutes.snapshot() } : {}), ...(managed ? { managed: managed.list(), storage: managed.status() } : {}), ...(drives ? { drives: drives.list(), driveStatus: drives.status() } : {}), ...(serialList ? { serialPorts: serialList.list(), serialStatus: serialList.status(), serialInfo: [...serialInfo.values()] } : {}), ...(flash.snapshot().length ? { flash: flash.snapshot() } : {}), ...(chipInfos.size ? { chipInfo: [...chipInfos.values()] } : {}), ...(consoles.snapshot().length ? { consoles: consoles.snapshot() } : {}), ...(fileTransfer.snapshot().length ? { files: fileTransfer.snapshot() } : {}), ...(pingRoutes.snapshot().length ? { reachability: pingRoutes.snapshot() } : {}) });
   const offChange = discovery.on('change', (ev) => {
     send('change', ev);
@@ -348,11 +384,19 @@ export async function startServer({ discovery, knx = null, language = null, view
   function languageRoute(req, res, route) {
     if (route !== '/api/language' || !language) return false;
     const run = async () => {
-      if (req.method === 'GET') return json(res, 200, { lang: language.get() });
+      const both = (lang) => ({ lang, descriptionInName: language.getDescription?.() === true });
+      if (req.method === 'GET') return json(res, 200, both(language.get()));
       if (req.method === 'PUT') {
-        const lang = (await readBody(req))?.lang;
-        if (!isLanguage(lang)) throw new ManagedError(400, 'invalid', N_('Ungültige Sprache.'));
-        try { return json(res, 200, { lang: language.set(lang) }); } catch (e) { if (e?.name === 'LanguageError') throw new ManagedError(e.status, 'invalid', e.text, e.params); throw e; }
+        const body = await readBody(req);
+        const lang = body?.lang;
+        const hasDesc = body?.descriptionInName !== undefined;
+        if (!hasDesc || lang !== undefined) { if (!isLanguage(lang)) throw new ManagedError(400, 'invalid', N_('Ungültige Sprache.')); }
+        if (hasDesc && typeof body.descriptionInName !== 'boolean') throw new ManagedError(400, 'invalid', N_('Ungültiger Wert.'));
+        try {
+          if (lang !== undefined) language.set(lang);
+          if (hasDesc) language.setDescription(body.descriptionInName);
+          return json(res, 200, both(language.get()));
+        } catch (e) { if (e?.name === 'LanguageError') throw new ManagedError(e.status, 'invalid', e.text, e.params); throw e; }
       }
       throw new ManagedError(405, 'method', N_('Diese Methode ist hier nicht erlaubt'));
     };
@@ -401,11 +445,12 @@ export async function startServer({ discovery, knx = null, language = null, view
     res.write(`event: hello\ndata: ${JSON.stringify({ boot, dev: Boolean(dev), rev })}\n\n`);
     res.write(`event: snapshot\ndata: ${JSON.stringify(snapshot())}\n\n`);
     streams.add(res);
+    projectWatch?.start();
     askMissing();
     clearTimeout(idleTimer);
     const beat = setInterval(() => { if (!res.writableNeedDrain) res.write(': keepalive\n\n'); }, heartbeatMs);
     beat.unref();
-    req.on('close', () => { clearInterval(beat); streams.delete(res); checkIdle(); });
+    req.on('close', () => { clearInterval(beat); streams.delete(res); if (streams.size === 0) projectWatch?.stop(); checkIdle(); });
   }
 
   const server = http.createServer((req, res) => {
@@ -429,7 +474,7 @@ export async function startServer({ discovery, knx = null, language = null, view
       }
       if (route.startsWith('/api/')) {
         if (network && !access?.required && !(route === '/api/about' && (req.method === 'GET' || req.method === 'HEAD'))) return failure(res, 403, 'noPassword', N_('Ohne Passwort im Netzbetrieb nicht erlaubt: Zugriff auf den OpenKNX Gerätemanager. Bitte OPENKNX_PASSWORD setzen.'));
-        if (managedRoute(req, res, route) || serialRoute(req, res, route) || knxRoute(req, res, route) || apduMaxRoute(req, res, route) || languageRoute(req, res, route) || viewRoutes.route(req, res, route, fail) || projectRoutes.route(req, res, route, fail) || flash.route(req, res, url, fail) || consoleRoutes.route(req, res, url, fail) || fileTransfer.route(req, res, url, fail) || pingRoutes.route(req, res, url, fail) || keyringRoutes.route(req, res, url, fail) || localFiles.route(req, res, url, fail) || imports.route(req, res, url, fail) || assets.route(req, res, url, fail) || knxprod.route(req, res, url, fail) || catalogRoutes.route(req, res, route, fail)) return undefined;
+        if (managedRoute(req, res, route) || serialRoute(req, res, route) || knxRoute(req, res, route) || apduMaxRoute(req, res, route) || languageRoute(req, res, route) || viewRoutes.route(req, res, route, fail) || projectRoutes.route(req, res, route, fail) || flashLogRoutes?.route(req, res, url, fail) || flash.route(req, res, url, fail) || consoleRoutes.route(req, res, url, fail) || fileTransfer.route(req, res, url, fail) || pingRoutes.route(req, res, url, fail) || keyringRoutes.route(req, res, url, fail) || localFiles.route(req, res, url, fail) || imports.route(req, res, url, fail) || assets.route(req, res, url, fail) || knxprod.route(req, res, url, fail) || catalogRoutes.route(req, res, route, fail)) return undefined;
         if (!access && route === '/api/auth' && (req.method === 'GET' || req.method === 'HEAD')) return json(res, 200, { required: false, ok: true });
         if (req.method !== 'GET' && req.method !== 'HEAD') return failure(res, 405, 'method', N_('Diese Methode ist hier nicht erlaubt'));
         if (route === '/api/discovered') return json(res, 200, snapshot());
@@ -437,7 +482,7 @@ export async function startServer({ discovery, knx = null, language = null, view
           if (!access && crossSite(req)) return failure(res, 403, 'forbiddenOrigin', N_('Anfrage von einer fremden Seite abgelehnt'));
           return events(req, res);
         }
-        if (route === '/api/about') return json(res, 200, { version: about?.version ?? null, buildTime: about?.buildTime ?? null, desktop: Boolean(staticRoot), localUsb: about?.localUsb !== false, sameHost: sameHostOf(req, { viaGateway: behindGateway && Boolean(access) }), askLocked: Boolean(network && !access?.required), espLocal: flash.espLocalAvailable(), suite: about?.suite === true, boot });
+        if (route === '/api/about') return json(res, 200, { ...aboutVersion(about?.version, devHash), buildTime: about?.buildTime ?? null, desktop: Boolean(staticRoot), localUsb: about?.localUsb !== false, sameHost: sameHostOf(req, { viaGateway: behindGateway && Boolean(access) }), askLocked: Boolean(network && !access?.required), espLocal: flash.espLocalAvailable(), suite: about?.suite === true, boot });
         return failure(res, 404, 'notFound', N_('Unbekannte Adresse {path}'), { path: route }, `Unknown address ${route}`);
       }
       if (files.serve(req, res, route)) return undefined;
@@ -474,6 +519,7 @@ export async function startServer({ discovery, knx = null, language = null, view
       flash.close();
       fileTransfer.close().catch(() => {});
       clearTimeout(idleTimer);
+      projectWatch?.stop();
       consoles.destroy();
       catalogRoutes.close();
       for (const res of streams) res.end();

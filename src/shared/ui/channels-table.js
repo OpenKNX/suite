@@ -16,11 +16,14 @@ export function createChannelsTable(ctx) {
     ctx.notePanelTab?.(ctx.S, 'main');
     document.querySelectorAll('.device-tabs button[data-tab]').forEach((x) => x.classList.toggle('active', x.dataset.tab === 'params'));
     ctx.render();
+    ctx.centerParamPage?.('main');
     ctx.syncDeviceHash?.(ctx.S, 'main');
   }
 
   function renderChannelsContent(host = $('#content'), { state = ctx.S, search = '', rerender = () => ctx.render(true), onOpenPage = openMainPage } = {}) {
     const vs = state;
+    const owner = ctx.S;
+    const area = state === owner ? 'main' : 'split';
     const q = deviceQuery('channels', search, {}, state === ctx.S ? 'main' : 'split');
     const ss = sortState('openknx.sort.channels');
     const chans = sortList(ctx.buildChannels().filter((c) => !q || q.match((k) => (k === 'name' ? c.title : undefined))), ss.sort,
@@ -46,7 +49,8 @@ export function createChannelsTable(ctx) {
         el('td', '', { text: '' }),
         el('td', '', { text: (ctx.projectChannelFunctions?.(c.id) ?? []).join(', ') }),
         el('td', 'fill'));
-      tr.addEventListener('click', () => { vs.selChannel = c.id; tb.querySelectorAll('tr.selected').forEach((x) => x.classList.remove('selected')); tr.classList.add('selected'); });
+      tr.addEventListener('click', () => { vs.selChannel = c.id; tb.querySelectorAll('tr.selected').forEach((x) => x.classList.remove('selected')); tr.classList.add('selected'); ctx.centerChannelIn?.(owner, area === 'main' ? 'split' : 'main', c.id); });
+
       const openChannel = () => {
         (vs.expanded ?? ctx.S.expanded).add(c.id);
         const page = findPage(ctx.buildPages(ctx.S.model.dynamic), c.id);

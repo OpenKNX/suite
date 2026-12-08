@@ -21,4 +21,7 @@
 .os-bar--h .os-thumb::before { bottom: var(--space-overlay-scrollbar-edge); left: 0; right: 0; height: var(--size-overlay-scrollbar); }
 .os-bar--v .os-thumb.is-hot::before { width: var(--size-overlay-scrollbar-hot); right: calc(var(--space-overlay-scrollbar-edge) - (var(--size-overlay-scrollbar-hot) - var(--size-overlay-scrollbar)) / 2); }
 .os-bar--h .os-thumb.is-hot::before { height: var(--size-overlay-scrollbar-hot); bottom: calc(var(--space-overlay-scrollbar-edge) - (var(--size-overlay-scrollbar-hot) - var(--size-overlay-scrollbar)) / 2); }
+.os-field.is-left .os-bar--v { right: auto; left: var(--space-overlay-scrollbar-inset); }
+.os-field.is-left .os-bar--v .os-thumb::before { right: auto; left: var(--space-overlay-scrollbar-edge); }
+.os-field.is-left .os-bar--v .os-thumb.is-hot::before { right: auto; left: calc(var(--space-overlay-scrollbar-edge) - (var(--size-overlay-scrollbar-hot) - var(--size-overlay-scrollbar)) / 2); }
 .os-thumb.is-hot::before { background: var(--color-overlay-scrollbar-hot); }

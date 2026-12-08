@@ -19,6 +19,7 @@ import { gaStyleOf } from '../core/group-addresses.js';
 import { compareDevicesByAddress, deviceAddressText, deviceName } from '../core/device-label.js';
 import { projectOp, stepLabel as L, stepSel, created } from './project-step.js';
 import { withSel } from './with-sel.js';
+import { dptNumbers } from './link-next.js';
 
 const FUNC_ICONS = {
   'FT-0': ['repeat', 'is-func-custom'],
@@ -69,7 +70,7 @@ const byLabel = NATURAL_BASE.compare;
 const statusOptions = () => COMPLETION_STATUS.map((o) => ({ value: o.value, label: t(o.label) }));
 
 export function createProjectFunctions(deps) {
-  const { api, setStatus, ask, askForm, askAdd, openLinkDialog, refresh, YES_NO_SAFE, deviceNode, deviceLabel, gaFind, gaTarget, gaRow, gaChoices, gaChain, gaTwoLevel, readonly = false } = deps;
+  const { api, setStatus, ask, askForm, askAdd, openLinkDialog, refresh, YES_NO_SAFE, deviceNode, deviceLabel, treeLabel = deviceLabel, gaFind, gaTarget, gaRow, gaChoices, gaRefused, gaChain, gaTwoLevel, readonly = false } = deps;
   const renderSettings = deps.renderSettings ?? renderSettingsPlain;
   const openChannelDialog = deps.openChannelDialog ?? openFunctionChannelDialog;
 
@@ -93,7 +94,7 @@ export function createProjectFunctions(deps) {
   }
   const functionNodes = (d, s) => [...(s.functions ?? [])].sort((a, b) => byLabel(fname(a), fname(b))).map((f) => funcNode(d, f));
   function tradeNode(d, tr) {
-    const devs = (tr.devices ?? []).map((id) => d.project.devices.find((x) => x.id === id)).filter(Boolean).sort((a, b) => byLabel(deviceLabel(a), deviceLabel(b)));
+    const devs = (tr.devices ?? []).map((id) => d.project.devices.find((x) => x.id === id)).filter(Boolean).sort((a, b) => byLabel(treeLabel(a), treeLabel(b)));
     return { key: `trade:${tr.id}`, label: tname(tr), ...TRADE_ICON, drop: true, dropDevice: true,
       kids: [...[...(tr.trades ?? [])].sort((a, b) => byLabel(tname(a), tname(b))).map((c) => tradeNode(d, c)), ...devs.map((dv) => ({ ...deviceNode(dv), trade: tr.id }))] };
   }
@@ -307,7 +308,8 @@ export function createProjectFunctions(deps) {
     if (!hit) return false;
     const have = new Set((hit.func.groupAddresses ?? []).map((r) => r.ga));
     const gas = gaChoices(d, (g) => !have.has(g.id));
-    const r = await openLinkDialog({ subject: { label: fname(hit.func), ...functionIcon(hit.func.type) }, gas, layout: middleTarget(d, hit.func), twoLevel: gaTwoLevel(d), gaStyle: gaStyleOf(d.project?.groupAddresses), placeholder: fname(hit.func) });
+    const refused = gaRefused ? gaRefused(d, (g) => (have.has(g.id) ? { dpt: d.dpts ? dptNumbers(d.dpts, g.dpt) : '', size: '', reason: t('schon dieser Funktion zugeordnet') } : null)) : [];
+    const r = await openLinkDialog({ subject: { label: fname(hit.func), ...functionIcon(hit.func.type) }, gas, refused, layout: middleTarget(d, hit.func), twoLevel: gaTwoLevel(d), gaStyle: gaStyleOf(d.project?.groupAddresses), placeholder: fname(hit.func) });
     if (!r) return false;
     try {
       let ga = r.ga;

@@ -3,13 +3,14 @@ import { askDeviceFields, askRemove } from './devices-dialogs.js';
 import { foundSeen, foundFields } from './devices-found.js';
 import { normalizeKnxSerial } from '../core/identity.mjs';
 import { t } from '../../shared/ui/i18n.js';
-import { flashWays, runningFirmware, deviceIdOf } from './flash/flash-model.js';
+import { flashWays, runningFirmware, presetFirmware, reportedChipsOf, runningVersion, placeOf, deviceIdOf, deviceSnOf } from './flash/flash-model.js';
 import { createFlashDialog } from './flash/flash-dialog.js';
+import { projectOfNode } from './flash/editor-handoff.js';
 import { readChipInfo } from './flash/chip-read.js';
 import { chipReadChoice } from './chip-info-model.js';
 import { consoleBusy } from './console/console-model.js';
 import { filesChoice } from './files/files-model.js';
-import { pingChoice, pingTargets, pingKeys } from './reachability.js';
+import { pingChoice, pingTargets, pingKeys, ipOf } from './reachability.js';
 
 export { managedKey };
 
@@ -24,7 +25,7 @@ export function createBusyKeys() {
   };
 }
 
-export function createDeviceActions({ store, onError, onNote = () => {}, onBeforeFlash = async () => {}, onOpenFiles = () => {}, alive = () => true, hooks = {} }) {
+export function createDeviceActions({ store, onError, onNote = () => {}, onBeforeFlash = async () => {}, onOpenFiles = () => {}, alive = () => true, hooks = {}, editor = null }) {
   let afterTimer = null;
 
   const flashEnv = () => ({ webSerial: Boolean(globalThis.navigator?.serial), bridge: typeof globalThis.window?.openknxFlash?.allowPort === 'function' });
@@ -62,11 +63,7 @@ export function createDeviceActions({ store, onError, onNote = () => {}, onBefor
     } else if (action === 'flash') {
       const ways = flashWays(node, store.state, flashEnv());
       if (!ways.length) return undefined;
-      const r = await guard(() => createFlashDialog({ store, beforeFlash: onBeforeFlash, deviceName: node.label, ways, firmware: runningFirmware(node), deviceId: deviceIdOf(node) }).result);
-      if (r?.ok && r.mode === 'knx' && r.started && alive()) {
-        const c = filesChoice(node, store.state);
-        if (c.target) onOpenFiles(node, c.target);
-      }
+      const r = await guard(() => createFlashDialog({ store, beforeFlash: onBeforeFlash, deviceName: node.label, ways, firmware: runningFirmware(node), presetFirmware: presetFirmware(node), reportedChips: reportedChipsOf(node), runningVersion: runningVersion(node), place: placeOf(node), deviceId: deviceIdOf(node), deviceSn: deviceSnOf(node), ip: ipOf(node), editor, setStatus: onNote, project: projectOfNode(node) }).result);
       if (r?.ok && r.mode === 'esp' && alive()) {
         const port = portOf(node);
         const usb = usbOf(node);

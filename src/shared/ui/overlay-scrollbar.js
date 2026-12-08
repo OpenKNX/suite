@@ -1,5 +1,6 @@
 
 export const NO_OVERLAY_SCROLLBAR = 'data-no-overlay-scrollbar';
+export const OVERLAY_SCROLLBAR_LEFT = 'data-overlay-scrollbar-left';
 
 const AXES = {
   v: { pos: 'scrollTop', size: 'scrollHeight', client: 'clientHeight', dim: 'height', main: 'clientY', start: 'top', overflow: 'overflowY', by: 'top', delta: 'deltaY' },
@@ -193,6 +194,7 @@ export function installOverlayScrollbars(opts = {}) {
     const w = Math.round(box.right - box.left);
     const h = Math.round(box.bottom - box.top);
     const empty = w <= 0 || h <= 0;
+    overlay.classList.toggle('is-left', el.hasAttribute?.(OVERLAY_SCROLLBAR_LEFT) ?? false);
     overlay.style.left = `${Math.round(box.left - origin.left)}px`;
     overlay.style.top = `${Math.round(box.top - origin.top)}px`;
     overlay.style.width = `${Math.max(w, 0)}px`;

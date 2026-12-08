@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import esbuild from 'esbuild';
 import { repoRoot } from '../../src/shared/repo/root.mjs';
 import { LAYOUT } from '../../src/shared/repo/layout.mjs';
+import { execFileSync } from 'node:child_process';
 import { buildDate, buildStamp } from '../../src/shared/desktop-kit/stamp.mjs';
 import { fingerprint, writeBuildStand } from '../../src/shared/repo/build-stand.mjs';
 import { isMain } from '../../src/shared/repo/main.mjs';
@@ -23,6 +24,12 @@ export const HASH_LEN = 8;
 export const parserSumDefine = () => ({ OPENKNX_PARSER_SUM: JSON.stringify(parserSourceSum().sum) });
 export const ASSET_DIR = 'assets';
 
+export const DEV_BUILD_ENV = 'OPENKNX_DEV_BUILD';
+const gitHashNow = () => { try { return execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim() || null; } catch { return null; } };
+export const stampFor = (date, env = process.env) => (date === undefined && !env.SOURCE_DATE_EPOCH && env[DEV_BUILD_ENV] === '1'
+  ? { version: '', iso: null, devHash: gitHashNow() }
+  : buildStamp(date ?? buildDate(env)));
+
 const minifyCss = (css) => esbuild.transformSync(css, { loader: 'css', minify: true, legalComments: 'none' }).code;
 
 export const hashOf = (content) => crypto.createHash('sha256').update(content).digest('hex').slice(0, HASH_LEN);
@@ -33,7 +40,7 @@ async function bundleWorker(stamp, legal) {
     bundle: true, format: 'iife', platform: 'browser', target: 'es2020', minify: true, legalComments: legal ? 'external' : 'none', write: false, ...(legal && { outfile: path.join(root, 'engine.js') }),
     alias: { 'adm-zip': at(`${LAYOUT.apps.viewer.worker}/adm-zip.js`) },
     inject: [at(`${LAYOUT.apps.viewer.worker}/buffer-inject.js`)],
-    define: { global: 'globalThis', ...(stamp && { OPENKNX_VERSION: JSON.stringify(stamp.version), OPENKNX_BUILD_TIME: JSON.stringify(stamp.iso) }) },
+    define: { global: 'globalThis', ...(stamp && { OPENKNX_VERSION: JSON.stringify(stamp.version), OPENKNX_BUILD_TIME: JSON.stringify(stamp.iso), OPENKNX_DEV_HASH: JSON.stringify(stamp.devHash ?? null) }) },
   });
   return takeLegal(r, legal);
 }
@@ -134,10 +141,10 @@ async function buildUi({ page, entry, base, out, worker, standalone = false, sta
 
   const engine = worker ? emit('engine', '.js', await bundleWorker(stamp, legal)) : null;
   let appJs = await bundleApp(entry, engine, standalone ? 'iife' : 'esm', legal);
-  if (rootRefs) {
+  {
     let text = Buffer.from(appJs).toString('utf8');
     text = text.replace(/(["'`])\/?src\/(shared\/assets\/[A-Za-z0-9._-]+\.(?:svg|png))\1/g, (all, q, rel) => `${q}${emitFile(at(`src/${rel}`))}${q}`);
-    const rest = text.match(/["'`]\/?src\/[^"'`]*["'`]/);
+    const rest = rootRefs && text.match(/["'`]\/?src\/[^"'`]*["'`]/);
     if (rest) throw new Error(`${path.relative(root, entry)}: Verweis ${rest[0]} im gebauten Code nicht aufgelöst`);
     appJs = text;
   }
@@ -198,10 +205,10 @@ const uiOf = (name) => {
   return { page: at(b.page), entry: at(b.entry), base: at(b.base), worker: b.worker, standalone: b.standalone };
 };
 
-export async function buildViewer({ out = VIEWER_OUT, date = buildDate() } = {}) {
+export async function buildViewer({ out = VIEWER_OUT, date } = {}) {
   const stand = standVorBau('viewer', out, VIEWER_OUT);
   cleanOut(out);
-  const stamp = buildStamp(date);
+  const stamp = stampFor(date);
   const r = { ...(await buildUi({ ...uiOf('viewer'), out, stamp })), version: stamp.version, buildTime: stamp.iso };
   writeBuildStand('viewer', { root, stand });
   return r;
@@ -234,11 +241,11 @@ export async function bundleProbeWorker(outfile) {
   return outfile;
 }
 
-export async function buildEditor({ out = EDITOR_OUT, date = buildDate() } = {}) {
+export async function buildEditor({ out = EDITOR_OUT, date } = {}) {
   const stand = standVorBau('editor', out, EDITOR_OUT);
   cleanOut(out);
   const ui = await buildUi({ ...uiOf('editor'), out: path.join(out, 'public') });
-  const stamp = buildStamp(date);
+  const stamp = stampFor(date);
   const version = stamp.version;
   const server = await bundleServer(version);
   fs.writeFileSync(path.join(out, 'server.mjs'), server.js);
@@ -271,10 +278,10 @@ function copyDir(from, to) {
 
 const writeStartFiles = (dir) => writeStartFilesOf(root, dir);
 
-export async function buildSuite({ out = SUITE_OUT, date = buildDate() } = {}) {
+export async function buildSuite({ out = SUITE_OUT, date } = {}) {
   const stand = standVorBau('suite', out, SUITE_OUT);
   cleanOut(out);
-  const stamp = buildStamp(date);
+  const stamp = stampFor(date);
   const apps = LAYOUT.apps;
   const rooted = (app, entry) => ({ page: at(app.page), entry: at(entry), base: '.', worker: false, standalone: false, stamp, rootRefs: true, extraRoots: [app.root] });
   const uiLegal = { editor: [], devices: [], virtual: [] };
@@ -300,7 +307,7 @@ export async function buildSuite({ out = SUITE_OUT, date = buildDate() } = {}) {
   }
   copyDir(at(apps.virtual.products), path.join(out, 'virtual', 'products'));
   writeStartFiles(path.join(out, 'start'));
-  fs.writeFileSync(path.join(out, 'THIRD-PARTY-LICENSES.txt'), `Third-party licenses of the bundled code (OpenKNX Suite ${stamp.version})\n\n${legal.join('\n\n')}\n`);
+  fs.writeFileSync(path.join(out, 'THIRD-PARTY-LICENSES.txt'), `Third-party licenses of the bundled code (OpenKNX Suite ${stamp.version || 'developer version'})\n\n${legal.join('\n\n')}\n`);
   writeBuildStand('suite', { root, stand });
   return { out, version: stamp.version, buildTime: stamp.iso };
 }

@@ -9,6 +9,6 @@ export function relevant(rel) {
   return relevantIn(rel, LAYOUT.devReload.skip);
 }
 
-export function watchUi({ root, send, watch = fs.watch, debounceMs = 150, log = () => {} }) {
+export function watchUi({ root, send, watch = fs.watch, debounceMs, log = () => {} }) {
   return watchDirs({ root, dirs: WATCHED, skip: LAYOUT.devReload.skip, send, watch, debounceMs, log });
 }

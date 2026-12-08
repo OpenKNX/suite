@@ -22,6 +22,7 @@ export default {
   'Beschreibung': 'Description',
   'Gespeichert.': 'Saved.',
   'Ungültige Sprache.': 'Invalid language.',
+  'Ungültiger Wert.': 'Invalid value.',
   'Die Spracheinstellung (language.json) ist gerade nicht lesbar – es wurde nichts geändert. Bitte später erneut versuchen.': 'The language setting (language.json) cannot be read right now – nothing was changed. Please try again later.',
   'Katalog': 'Catalog',
   'Projekte': 'Projects',

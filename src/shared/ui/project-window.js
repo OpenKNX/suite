@@ -144,6 +144,7 @@ export function createProjectWindow(host, props) {
       syncLower('lower' in next);
     },
     clearSearch(which) { (which === 'lower' ? lower : upper)?.clearSearch(); },
+    centerTree(which) { return (which === 'lower' ? lower : upper)?.centerTree() ?? false; },
     destroy() {
       if (!alive) return;
       alive = false;

@@ -39,6 +39,14 @@ export function busLabel(bus) {
   return t('{line} Linie', { line: bus.line });
 }
 
+export function externStateText(ep) {
+  if (!ep.active) return { text: t('aus'), ok: false };
+  if (ep.error === 'busy') return { text: t('Port belegt'), ok: false };
+  if (ep.error) return { text: t('Fehler {code}', { code: ep.error }), ok: false };
+  if (!ep.listening) return { text: t('aus'), ok: false };
+  return { text: t('offen auf 127.0.0.1:{port}', { port: ep.port }), ok: true };
+}
+
 export function busShort(bus) {
   return bus.kind === 'segment' ? `${bus.line} #${bus.segment}` : bus.line;
 }

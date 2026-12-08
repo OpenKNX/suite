@@ -1,8 +1,10 @@
-import { setUiLang, uiLang, t, createLogin, uiLangForLang, installRegionMark, installOverlayScrollbars, createTooltips, linkSuiteHome, createAppContextMenu, createStatusNotify, ask } from './bridge/editor-ui.mjs';
+import { setUiLang, uiLang, t, createLogin, uiLangForLang, installRegionMark, installOverlayScrollbars, createTooltips, linkSuiteHome, setLogoTooltip, createAppContextMenu, createStatusNotify, ask, createReloadWatch, openDialogCount, wireStoreOffline, probeVia, N_ } from './bridge/editor-ui.mjs';
 import en from '../i18n/en/virtual.js';
 import { createApi } from './api.js';
 import { createPlantStore } from './plant-store.js';
 import { createAppShell } from './app-shell.js';
+
+const splashStep = (text, pct) => globalThis.__splash?.step?.(text, pct);
 
 const asked = new URLSearchParams(location.search).get('lang');
 const override = asked === 'de' || asked === 'en' ? asked : null;
@@ -15,15 +17,19 @@ installRegionMark();
 installOverlayScrollbars();
 createTooltips();
 setUiLang(pickLang(null), { dicts: { en } });
+globalThis.__splash?.lang?.(uiLang());
 document.title = t('OpenKNX Virtual');
 
 const login = createLogin({ api, logo: 'src/shared/assets/logo-badge.svg', productName: 'Virtual', hint: t('Bitte Passwort eingeben, um OpenKNX Virtual zu öffnen.') });
 await login.ensure({ tolerate: (e) => e?.code === 'network' }).catch(() => { });
 login.watch();
+splashStep(N_('Einstellungen …'), 74);
 
 const first = await api.settings().catch(() => null);
 setUiLang(pickLang(first?.settings?.lang), { dicts: { en } });
-api.about().then((about) => linkSuiteHome(about)).catch(() => {});
+globalThis.__splash?.lang?.(uiLang());
+splashStep(N_('Übersetzungen …'), 84);
+api.about().then((about) => { linkSuiteHome(about); setLogoTooltip(about, 'OpenKNX Virtual'); }).catch(() => {});
 document.title = t('OpenKNX Virtual');
 
 const notify = createStatusNotify({ statusEl: null, ask });
@@ -41,6 +47,7 @@ function applyLang(chosen) {
   shell?.relabel();
 }
 
+splashStep(N_('Oberfläche wird aufgebaut …'), 88);
 shell = createAppShell({
   api, store,
   tabsHost: document.getElementById('shell-tabs'),
@@ -48,9 +55,13 @@ shell = createAppShell({
   langOverride: override,
   onSettings: (settings) => applyLang(settings.lang),
 });
+const reloadWatch = createReloadWatch({ guardKey: 'openknx.virtual.bootReload', busy: () => openDialogCount() > 0, reload: () => { try { api.auth.stash(); } catch { } location.reload(); } });
 store.on((ev) => {
   if (ev.kind === 'settings') applyLang(ev.settings.lang);
-  if (ev.kind === 'restarted') { api.auth.stash(); location.reload(); }
+  if (ev.kind === 'hello') reloadWatch.hello(ev.event);
+  else if (ev.kind === 'reload') reloadWatch.reload();
 });
-document.body.removeAttribute('aria-busy');
-store.start().catch(() => { });
+const storeOffline = wireStoreOffline({ store, probe: probeVia(() => api.about()), reload: () => { try { api.auth.stash(); } catch { } location.reload(); } });
+window.addEventListener('pagehide', () => { reloadWatch.destroy(); storeOffline.destroy(); });
+splashStep(N_('Anlage wird geladen …'), 92);
+store.start().catch(() => { }).finally(() => { document.body.removeAttribute('aria-busy'); globalThis.__splash?.done?.(); });

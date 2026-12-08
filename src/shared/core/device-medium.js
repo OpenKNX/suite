@@ -1,5 +1,5 @@
-import { findLine, findSegment } from '../../shared/core/topology.js';
-import { mediumOf } from '../../shared/core/topology-media.js';
+import { findLine, findSegment } from './topology.js';
+import { mediumOf } from './topology-media.js';
 
 const CHECKED = ['TP', 'RF', 'IP'];
 const up = (m) => String(m ?? '').toUpperCase();

@@ -2,7 +2,7 @@
 import { parseXml, child, kids, decode } from './xml.js';
 import { reconstructModeOf } from './reconstruct-mode.js';
 import { schemaOf } from './knxproj-master.js';
-import { etsClassOf, productSchemaAllowed } from './schema-caps.js';
+import { etsClassOf, productSchemaAllowed, ETS6_SCHEMA } from './schema-caps.js';
 import { entryPath } from './zip-path.js';
 import { isTrue } from './xsd-boolean.js';
 import { instantiate } from './instances.js';
@@ -338,7 +338,7 @@ function metaFields(meta, apps) {
     i18n: meta.i18n,
     apps: apps.map((a) => ({
       id: a.id, name: a.name, number: a.number, version: a.version, mask: a.mask, secure: !!a.secure,
-      ...(a.secure && (a.cloudConnect || !(meta.schema < 23)) && { cloudConnect: a.cloudConnect ?? null }),
+      ...(a.secure && (a.cloudConnect || !(meta.schema < ETS6_SCHEMA)) && { cloudConnect: a.cloudConnect ?? null }),
       ipConfig: a.ipConfig === 'Custom' ? 'Custom' : 'Tool',
       downloadPlugin: a.downloadPlugin === true || (meta.noPluginApps ?? []).includes(a.id),
       hasAp2: (meta.ap2Apps ?? []).includes(a.id),
@@ -681,7 +681,7 @@ function rebuiltEntry(entry, fields) {
 const hasAppNames = (entry) => (entry.apps ?? []).every((a) => a && typeof a.tr === 'object' && a.tr !== null);
 const hasReconstructable = (entry) => (entry.apps ?? []).every((a) => a && typeof a.reconstructable === 'string');
 const hasDownloadPlugin = (entry) => (entry.apps ?? []).every((a) => a && typeof a.downloadPlugin === 'boolean');
-const needsCloudConnect = (entry) => !(entry.schema < 23) && (entry.apps ?? []).some((a) => a?.secure && a.cloudConnect === undefined);
+const needsCloudConnect = (entry) => !(entry.schema < ETS6_SCHEMA) && (entry.apps ?? []).some((a) => a?.secure && a.cloudConnect === undefined);
 const hasIpConfig = (entry) => (entry.apps ?? []).every((a) => a && typeof a.ipConfig === 'string');
 
 function fillI18n(entry, zip) {

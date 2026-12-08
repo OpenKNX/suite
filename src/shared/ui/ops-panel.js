@@ -30,7 +30,8 @@ export function createOpsPanel(host, props) {
   const tabBtn = (id, icon, text) => el('button', 'ops-tab', { type: 'button', role: 'tab', id: `ops-tab-${id}`, 'data-tab': id }, mdi(icon), el('span', 'ops-tab-text', { text }), el('span', 'tab-badge'));
   const tabs = el('div', 'ops-tabs', { role: 'tablist', 'aria-label': t('Operationen') }, tabBtn('active', 'play-outline', t('Laufend')), tabBtn('history', 'check-all', t('Verlauf')));
   const list = el('div', 'ops-list', { role: 'tabpanel' });
-  const action = el('button', 'ops-action tool-btn', { type: 'button' });
+  const action = el('button', 'ops-action ops-action-main tool-btn', { type: 'button' });
+  const okAction = el('button', 'ops-action ops-action-done tool-btn', { type: 'button' }, mdi('broom'), el('span', 'ops-btn-text', { text: t('Erfolgreiche entfernen') }));
   const foot = el('div', 'ops-foot', {}, action);
   root.append(tabs, list, foot);
 
@@ -44,6 +45,8 @@ export function createOpsPanel(host, props) {
   }, { signal: ac.signal });
   const scope = () => ({ project: p.project?.() ?? undefined });
   action.addEventListener('click', () => { if (tab === 'active') (p.ops.cancelAll ?? p.ops.cancel)(scope()); else p.ops.clearHistory(scope()); }, { signal: ac.signal });
+
+  okAction.addEventListener('click', () => p.ops.clearDone?.(scope()), { signal: ac.signal });
 
   const hhmmss = (ms) => { const d = new Date(ms); const z = (n) => String(n).padStart(2, '0'); return `${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}`; };
   const durText = (ms) => {
@@ -77,7 +80,7 @@ export function createOpsPanel(host, props) {
   };
   const openOnDblClick = (e, r) => {
     if (!r.canOpen) return;
-    e.addEventListener('dblclick', (ev) => { if (!ev.target.closest?.('input, label')) p.ops.open?.(r.key); }, { signal: ac.signal });
+    e.addEventListener('dblclick', (ev) => { if (!ev.target.closest?.('input, label, .ops-dismiss')) p.ops.open?.(r.key); }, { signal: ac.signal });
     e.addEventListener('contextmenu', (ev) => {
       if (ev.target.closest?.('input, label')) return;
       ev.preventDefault();
@@ -139,11 +142,24 @@ export function createOpsPanel(host, props) {
     ...(r.start ? detailRow(t('Zeitraum:'), `${hhmmss(r.start)} – ${r.end ? hhmmss(r.end) : '…'}`) : []),
     ...(r.apduText ? detailRow(t('APDU:'), r.apduText) : []),
     ...(r.at ? detailRow(t('Abbruch bei:'), r.at) : []));
-  const toggleOnClick = (e, key) => e.addEventListener('click', (ev) => {
-    if (ev.target.closest?.('button, input, label')) return;
-    if (openKeys.has(key)) openKeys.delete(key); else openKeys.add(key);
-    render();
-  }, { signal: ac.signal });
+  const NO_TOGGLE = 'button, input, label, .ops-press, .ops-ask';
+  let downOnControl = false;
+  const toggleOnClick = (e, key) => {
+    e.addEventListener('pointerdown', (ev) => { downOnControl = !!ev.target.closest?.(NO_TOGGLE); }, { signal: ac.signal });
+    e.addEventListener('click', (ev) => {
+      const blocked = downOnControl;
+      downOnControl = false;
+      if (blocked || ev.target.closest?.(NO_TOGGLE)) return;
+      if (openKeys.has(key)) openKeys.delete(key); else openKeys.add(key);
+      render();
+    }, { signal: ac.signal });
+  };
+
+  const dismissBtn = (h) => {
+    const b = el('button', 'ops-dismiss', { type: 'button', title: t('Aus dem Verlauf entfernen'), 'aria-label': t('Aus dem Verlauf entfernen') }, mdi('close'));
+    b.addEventListener('click', () => { openKeys.delete(h.key); p.ops.removeHistory?.(h.key); }, { signal: ac.signal });
+    return b;
+  };
 
   function historyCard(h) {
     const open = openKeys.has(h.key);
@@ -153,7 +169,7 @@ export function createOpsPanel(host, props) {
     extra.push(...fallbackHint(h.connection));
     if (open) extra.push(details(h));
     const e = card(`ops-job is-${h.state} is-fin`, DONE_ICON[h.state] ?? 'help-circle-outline', { 'data-key': h.key, 'aria-expanded': String(open) }, { ...h, status: 'done' }, {
-      pct, text: h.text, right: el('span', 'ops-fin-actions', {}, ...(h.canOpen ? [openBtn(h)] : []), el('span', 'ops-fin-toggle', {}, mdi(open ? 'chevron-up' : 'chevron-down'))), extra,
+      pct, text: h.text, right: el('span', 'ops-fin-actions', {}, ...(h.canOpen ? [openBtn(h)] : []), dismissBtn(h), el('span', 'ops-fin-toggle', {}, mdi(open ? 'chevron-up' : 'chevron-down'))), extra,
     });
     toggleOnClick(e, h.key);
     openOnDblClick(e, h);
@@ -221,6 +237,10 @@ export function createOpsPanel(host, props) {
     }
     action.classList.toggle('is-cancel', tab === 'active');
     action.disabled = tab === 'active' ? !s.running : !s.history.length;
+    const wantOk = tab === 'history';
+    if (wantOk !== (okAction.parentNode === foot)) { if (wantOk) action.before(okAction); else okAction.remove(); }
+    okAction.disabled = !s.history.some((h) => h.state === 'done');
+    okAction.querySelector('.ops-btn-text').textContent = t('Erfolgreiche entfernen');
     if (!rows.length) {
       list.replaceChildren(el('div', 'ops-empty', { text: tab === 'active' ? t('Keine laufende Operation.') : t('Noch keine Operation in dieser Sitzung.') }));
       return;

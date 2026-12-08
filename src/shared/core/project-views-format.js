@@ -120,6 +120,31 @@ export function decodeSnap(x) {
   return x;
 }
 
+const MARK_KEYS = ['tableSel', 'lineSel', 'spaceSel', 'funcSel', 'tradeSel', 'gaSel', 'entrySel'];
+const without = (o, keys) => (plain(o) && keys.some((k) => k in o) ? Object.fromEntries(Object.entries(o).filter(([k]) => !keys.includes(k))) : o);
+export function paneEntryWithoutMarks(e) {
+  if (!plain(e)) return e;
+  const out = without(e, MARK_KEYS);
+  const upper = without(e.upper, [...MARK_KEYS, 'co']);
+  return upper === e.upper ? out : { ...out, upper };
+}
+export function snapWithoutMarks(snap) {
+  if (!plain(snap)) return snap;
+  const out = { ...snap };
+  if (plain(snap.panes)) out.panes = paneEntryWithoutMarks(snap.panes);
+  if (plain(snap.devices)) {
+    out.devices = Object.fromEntries(Object.entries(snap.devices).map(([pane, v]) => [pane, plain(v) && plain(v.view) ? { ...v, view: without(v.view, ['highlightCo', 'comSel']) } : v]));
+  }
+  if (plain(snap.place)) {
+    out.place = Object.fromEntries(Object.entries(snap.place).map(([pane, v]) => [pane, without(v, [...MARK_KEYS, 'co', 'assocSel', 'assocGa'])]));
+  }
+  return out;
+}
+export function viewsWithoutMarks(views) {
+  if (!plain(views) || !Array.isArray(views.list)) return views;
+  return { ...views, list: views.list.map((v) => (plain(v) && plain(v.snap) ? { ...v, snap: snapWithoutMarks(v.snap) } : v)) };
+}
+
 export const viewsSize = (views) => JSON.stringify({ views }).length;
 
 export function fitViews(views, budget) {

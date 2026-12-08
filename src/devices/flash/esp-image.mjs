@@ -1,4 +1,6 @@
 
+import { createHash } from 'node:crypto';
+
 export const ESP_IMAGE_MAGIC = 0xe9;
 export const PARTITION_MAGIC = [0xaa, 0x50];
 export const PARTITION_TABLE_OFFSET = 0x8000;
@@ -28,10 +30,71 @@ function hasPartitionTable(buf) {
 function completeAt(base, buf) {
   for (const off of BOOTLOADER_OFFSETS) {
     const h = headerAt(buf, off);
-    if (h) return { ...base, kind: 'complete', chip: h.chip, chipId: h.chipId, flashOffset: 0, bootloaderOffset: off };
+    if (h) return { ...base, kind: 'complete', chip: h.chip, chipId: h.chipId, flashOffset: 0, bootloaderOffset: off, otaApp: findOtaApp(buf, h.chipId) };
   }
   return null;
 }
+
+export const PARTITION_TABLE_MAX = 0xc00;
+export const PARTITION_ENTRY_SIZE = 32;
+export const PARTITION_MD5_MAGIC = [0xeb, 0xeb];
+export const PARTITION_TYPE_APP = 0x00;
+export const PARTITION_SUBTYPE_FACTORY = 0x00;
+export const PARTITION_SUBTYPE_OTA_0 = 0x10;
+const ESP_IMAGE_HEADER_SIZE = 24;
+const ESP_SEGMENT_HEADER_SIZE = 8;
+const ESP_IMAGE_HASH_SIZE = 32;
+
+export function readAppPartitions(buf) {
+  const apps = [];
+  for (let pos = PARTITION_TABLE_OFFSET; pos < PARTITION_TABLE_OFFSET + PARTITION_TABLE_MAX; pos += PARTITION_ENTRY_SIZE) {
+    if (buf.length < pos + PARTITION_ENTRY_SIZE) return null;
+    const m0 = buf[pos];
+    const m1 = buf[pos + 1];
+    if ((m0 === 0xff && m1 === 0xff) || (m0 === PARTITION_MD5_MAGIC[0] && m1 === PARTITION_MD5_MAGIC[1])) return apps;
+    if (m0 !== PARTITION_MAGIC[0] || m1 !== PARTITION_MAGIC[1]) return null;
+    if (buf[pos + 2] === PARTITION_TYPE_APP) apps.push({ subtype: buf[pos + 3], offset: buf.readUInt32LE(pos + 4), size: buf.readUInt32LE(pos + 8) });
+  }
+  return null;
+}
+
+export function espImageLength(buf, offset) {
+  if (buf.length < offset + ESP_IMAGE_HEADER_SIZE || buf[offset] !== ESP_IMAGE_MAGIC) return null;
+  const segments = buf[offset + 1];
+  if (segments === 0 || segments > 16) return null;
+  let pos = offset + ESP_IMAGE_HEADER_SIZE;
+  for (let i = 0; i < segments; i++) {
+    if (buf.length < pos + ESP_SEGMENT_HEADER_SIZE) return null;
+    pos += ESP_SEGMENT_HEADER_SIZE + buf.readUInt32LE(pos + 4);
+    if (pos > buf.length) return null;
+  }
+  let length = (Math.floor((pos - offset) / 16) + 1) * 16;
+  if (buf[offset + 23] === 1) length += ESP_IMAGE_HASH_SIZE;
+  return offset + length <= buf.length ? length : null;
+}
+
+export function findOtaApp(buffer, chipId) {
+  const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || []);
+  const apps = readAppPartitions(buf);
+  if (!apps || apps.some((p) => p.subtype === PARTITION_SUBTYPE_FACTORY)) return null;
+  const ota0 = apps.find((p) => p.subtype === PARTITION_SUBTYPE_OTA_0);
+  if (!ota0) return null;
+  const h = headerAt(buf, ota0.offset);
+  if (!h || h.chipId !== chipId) return null;
+  const size = espImageLength(buf, ota0.offset);
+  if (size === null || size > ota0.size) return null;
+  if (!hashFits(buf, ota0.offset, size)) return null;
+  return { offset: ota0.offset, size };
+}
+
+function hashFits(buf, offset, size) {
+  if (buf[offset + 23] !== 1) return true;
+  const end = offset + size;
+  const digest = createHash('sha256').update(buf.subarray(offset, end - ESP_IMAGE_HASH_SIZE)).digest();
+  return digest.equals(buf.subarray(end - ESP_IMAGE_HASH_SIZE, end));
+}
+
+export const otaAppSlice = (buffer, otaApp) => buffer.subarray(otaApp.offset, otaApp.offset + otaApp.size);
 
 export function classifyEspImage(buffer) {
   const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || []);

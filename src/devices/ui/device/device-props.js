@@ -37,7 +37,7 @@ export function createDeviceProps({ store, onAction = () => {}, toolState = () =
       body.replaceChildren(el('div', 'props-empty', { text: t('Wähle links ein Gerät, um seine Eigenschaften zu sehen.') }));
       return;
     }
-    const p = propsSections(node, formatTime, store.state.catalogModel, reachState(node, store.state, tileInfo(node, store.state).reachable));
+    const p = propsSections(node, formatTime, store.state.catalogModel, reachState(node, store.state, tileInfo(node, store.state).reachable), store.state);
     const act = TAB_ACTION[tab()];
     body.replaceChildren(
       el('div', 'details-head', {},

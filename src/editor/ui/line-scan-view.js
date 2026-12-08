@@ -161,7 +161,7 @@ export function createLineScanView(ctx, deps) {
     q('[data-action="scan-clear"]').disabled = r || runActive() || (!st.job && !st.run);
     const sel = q('#diag-line');
     if (sel) sel.disabled = r || runActive();
-    if (st.job?.state === 'error' && st.job.error) fail(`job:${st.job.id}`, deps.errorText(st.job.error.code, st.job.error.detail), st.job.error.code);
+    if (st.job?.state === 'error' && st.job.error) fail(`job:${st.job.id}`, deps.errorText(st.job.error.code, st.job.error.detail, st.job.error.params ?? null), st.job.error.code);
     const pv = progressValue();
     const prog = q('.diag-progress');
     prog.max = pv.max;
@@ -367,7 +367,7 @@ export function createLineScanView(ctx, deps) {
       const code = e?.data?.code;
       st.recheck.delete(r.ia);
       if (await handleSecureError({ api: ctx.config.api, unlockProject: ctx.unlockProjectFor, project: deps.project() || '', code, retry: () => recheckRow(r) })) { if (!st.destroyed) redraw(); return; }
-      ask(code === 'busy' ? t('Es läuft bereits ein Linien-Scan.') : deps.errorText(code, e?.data?.detail ?? e?.message ?? ''), { title: t('Linien-Scan'), icon: 'alert-circle-outline', buttons: [{ label: t('OK'), value: true, primary: true }] });
+      ask(code === 'busy' ? t('Es läuft bereits ein Linien-Scan.') : deps.errorText(code, e?.data?.detail ?? e?.message ?? '', e?.data?.params ?? null), { title: t('Linien-Scan'), icon: 'alert-circle-outline', buttons: [{ label: t('OK'), value: true, primary: true }] });
     }
     st.recheck.delete(r.ia);
     if (st.destroyed) return;

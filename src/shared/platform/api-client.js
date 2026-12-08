@@ -684,6 +684,7 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
     },
     productSearch: {
       status: () => call('GET', 'product-search'),
+      check: ({ force = false } = {}) => call('GET', `product-search/check${force ? '?force=1' : ''}`),
       manufacturers: () => call('GET', 'product-search/manufacturers'),
       async search(q, { manufacturer, offset, limit, signal } = {}) {
         const r = await req('GET', `product-search/search?${new URLSearchParams({ q: q ?? '', ...(manufacturer && { manufacturer: String(manufacturer) }), ...(offset && { offset: String(offset) }), ...(limit && { limit: String(limit) }) })}`, { signal });
@@ -1107,6 +1108,7 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
         remove: (prj, dev, { batch } = {}) => call('DELETE', prjPath(prj, `/devices/${enc(dev)}`), undefined, batch ? { headers: { 'X-OpenKNX-Batch': batch } } : undefined),
         addCertificate: (prj, dev, certificate, { takeOver = false } = {}) => call('POST', prjPath(prj, `/devices/${enc(dev)}/certificate`), { certificate, ...(takeOver && { takeOver: true }) }),
         secureImpact: (prj, dev) => call('GET', prjPath(prj, `/devices/${enc(dev)}/secure-impact`)),
+        koTree: (prj, dev, lang) => call('GET', prjPath(prj, `/devices/${enc(dev)}/ko-tree${langQuery(lang)}`)),
         passwords: (prj, dev) => call('GET', prjPath(prj, `/devices/${enc(dev)}/passwords`)),
         checkApplication: (prj, dev, body = {}, opts = {}) => checkApplication(prj, dev, body, opts),
         changeWithTicket: (prj, dev, body = {}, opts = {}) => changeWithTicket(prj, dev, body, opts),

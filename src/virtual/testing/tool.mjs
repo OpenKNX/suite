@@ -5,7 +5,7 @@ import { DUMMY_FAST_FACTOR } from '../device/switches.mjs';
 import { withRf } from '../bus/rf-frame.mjs';
 import { senderKey } from '../device/rf-link.mjs';
 
-export const toolTiming = (factor = DUMMY_FAST_FACTOR) => ({ ackMs: Math.round(1000 * factor), repeats: 3, conMs: Math.round(1000 * factor), replyMs: Math.round(2000 * factor), graceMs: Math.round(300 * factor) });
+export const toolTiming = (factor = DUMMY_FAST_FACTOR) => ({ ackMs: Math.round(1000 * factor), repeats: 3, conMs: Math.round(1000 * factor), replyMs: Math.round(2000 * factor), graceMs: Math.round(300 * factor), ackDupMs: Math.round(1000 * factor) });
 export const TOOL_FAST = toolTiming();
 const hexOf = (b) => [...b].map((x) => x.toString(16).toUpperCase().padStart(2, '0')).join('');
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });

@@ -6,9 +6,11 @@ import { createBusy } from '../../shared/core/busy.js';
 
 const API = 'api/';
 
-function xhrPost(XHR, url, { headers, body, onProgress }) {
+function xhrPost(XHR, url, { headers, body, onProgress, signal = null }) {
   return new Promise((resolve, reject) => {
     const x = new XHR();
+    if (signal?.aborted) { reject(new TypeError('Aborted')); return; }
+    signal?.addEventListener('abort', () => x.abort(), { once: true });
     x.open('POST', url);
     for (const [k, v] of Object.entries(headers ?? {})) x.setRequestHeader(k, v);
     x.responseType = 'blob';
@@ -68,7 +70,7 @@ const signErrorOf = (value) => {
   } catch { return null; }
 };
 
-const HANDLERS = { snapshot: 'onSnapshot', change: 'onChange', status: 'onStatus', managed: 'onManaged', drive: 'onDrive', drivestatus: 'onDriveStatus', serial: 'onSerial', serialstatus: 'onSerialStatus', serialinfo: 'onSerialInfo', flash: 'onFlash', chipinfo: 'onChipInfo', assetload: 'onAssetLoad', catalog: 'onCatalog', console: 'onConsole', files: 'onFiles', ping: 'onPing', project: 'onProject', view: 'onView', hello: 'onHello', reload: 'onReload' };
+const HANDLERS = { snapshot: 'onSnapshot', change: 'onChange', status: 'onStatus', managed: 'onManaged', drive: 'onDrive', drivestatus: 'onDriveStatus', serial: 'onSerial', serialstatus: 'onSerialStatus', serialinfo: 'onSerialInfo', flash: 'onFlash', chipinfo: 'onChipInfo', assetload: 'onAssetLoad', catalog: 'onCatalog', console: 'onConsole', files: 'onFiles', ping: 'onPing', project: 'onProject', projects: 'onProjects', view: 'onView', hello: 'onHello', reload: 'onReload' };
 
 export async function readEvents(body, onEvent) {
   const reader = body.getReader();
@@ -113,10 +115,10 @@ export function createApi({ fetchImpl: rawFetch = (...a) => fetch(...a), auth = 
     return data;
   }
 
-  async function call(path, method = 'GET', body = undefined, { keepalive = false } = {}) {
+  async function call(path, method = 'GET', body = undefined, { keepalive = false, signal = null } = {}) {
     const sent = auth.header()[AUTH_HEADER] ?? null;
     let res;
-    const init = { method, ...(keepalive && { keepalive: true }), cache: 'no-store', credentials: 'same-origin', headers: { ...auth.header(), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) };
+    const init = { method, ...(keepalive && { keepalive: true }), ...(signal && { signal }), cache: 'no-store', credentials: 'same-origin', headers: { ...auth.header(), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) };
     try { res = await fetchImpl(path, init); } catch (e) { throw new ApiError(0, { code: 'network', msg: e?.message }); }
     return read(res, sent);
   }
@@ -135,6 +137,13 @@ export function createApi({ fetchImpl: rawFetch = (...a) => fetch(...a), auth = 
     if (!res.ok) await shaped(() => read(res, sent));
     return { blob: await res.blob(), name: fileNameFromHeader(res.headers.get('Content-Disposition')) ?? 'keyring.knxkeys' };
   }
+  async function downloadGet(path, fallback) {
+    const sent = auth.header()[AUTH_HEADER] ?? null;
+    let res;
+    try { res = await fetchImpl(`${API}${path}`, { method: 'GET', cache: 'no-store', credentials: 'same-origin', headers: { ...auth.header() } }); } catch (e) { throw new ApiError(0, { code: 'network', msg: e?.message }); }
+    if (!res.ok) await read(res, sent);
+    return { blob: await res.blob(), name: fileNameFromHeader(res.headers.get('Content-Disposition')) ?? fallback };
+  }
   const keyring = createKeyringClient({ call: sharedCall, download: downloadFile });
   const knxConnectionsApi = {
     list: () => sharedCall('GET', 'diagnostics/connections'),
@@ -147,12 +156,18 @@ export function createApi({ fetchImpl: rawFetch = (...a) => fetch(...a), auth = 
     put: (body) => sharedCall('PUT', 'diagnostics/secure-access/session', body),
   };
 
-  async function upload(path, file, extra = {}) {
+  async function upload(path, file, extra = {}, onProgress = null, signal = null) {
     const sent = auth.header()[AUTH_HEADER] ?? null;
+    const headers = { ...auth.header(), 'Content-Type': 'application/octet-stream', ...extra };
     let res;
-    try { res = await fetchImpl(path, { method: 'POST', cache: 'no-store', credentials: 'same-origin', headers: { ...auth.header(), 'Content-Type': 'application/octet-stream', ...extra }, body: file }); } catch (e) { throw new ApiError(0, { code: 'network', msg: e?.message }); }
+    try {
+      res = onProgress && XHR && file
+        ? await xhrPost(XHR, path, { headers, body: file, onProgress, signal })
+        : await fetchImpl(path, { method: 'POST', cache: 'no-store', credentials: 'same-origin', headers, body: file, ...(signal ? { signal } : {}) });
+    } catch (e) { throw new ApiError(0, { code: signal?.aborted ? 'aborted' : 'network', msg: e?.message }); }
     return read(res, sent);
   }
+  const aim = (o = {}) => ({ targetVersion: o.targetVersion, targetFirmware: o.targetFirmware, deviceName: o.deviceName, deviceSn: o.deviceSn, release: o.release });
   const fromCatalog = (c) => (c ? { source: 'catalog', ...(c.import ? { import: c.import } : { url: c.url, sha256: c.sha256 }), file: c.file } : {});
   const query = (params) => Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => `${k}=${enc(v)}`).join('&');
 
@@ -208,6 +223,7 @@ export function createApi({ fetchImpl: rawFetch = (...a) => fetch(...a), auth = 
       stash: () => auth.stash(),
       restore: () => auth.restore(),
       get active() { return auth.active; },
+      header: () => auth.header(),
     },
     busy, discovered: () => get(`${API}discovered`), about: () => get(`${API}about`), openEvents,
     managed: () => get(`${API}managed`),
@@ -216,11 +232,20 @@ export function createApi({ fetchImpl: rawFetch = (...a) => fetch(...a), auth = 
     catalog: () => get(`${API}catalog`),
     refreshCatalog: ({ force = false } = {}) => call(`${API}catalog/refresh`, 'POST', { force }),
     askSerial: (path) => call(`${API}serial/ask`, 'POST', { path }),
-    flashInspect: (file, { name, firmware, catalog } = {}) => upload(`${API}flash/inspect?${query({ name, firmware, ...fromCatalog(catalog) })}`, file),
-    flashRp: (file, { path, drive, name, confirm, ident, catalog } = {}) => upload(`${API}flash/rp?${query({ path, drive, name, ident, confirm, ...fromCatalog(catalog) })}`, file),
-    flashOta: (file, { id, name, deviceChip, host, confirm, password, catalog } = {}) => upload(`${API}flash/ota?${query({ id, name, deviceChip, host, confirm, ...fromCatalog(catalog) })}`, file, password ? { 'X-Flash-Password': enc(password) } : {}),
-    flashEspUsb: (file, { path, name, ident, catalog } = {}) => upload(`${API}flash/esp-usb?${query({ path, name, ident, ...fromCatalog(catalog) })}`, file),
+    flashInspect: (file, { name, firmware, catalog, onProgress = null, signal = null } = {}) => upload(`${API}flash/inspect?${query({ name, firmware, ...fromCatalog(catalog) })}`, file, {}, onProgress, signal),
+    flashRp: (file, { path, drive, name, confirm, ident, catalog, ...rest } = {}) => upload(`${API}flash/rp?${query({ path, drive, name, ident, confirm, ...fromCatalog(catalog), ...aim(rest) })}`, file),
+    flashOta: (file, { id, name, deviceChip, host, confirm, password, catalog, ...rest } = {}) => upload(`${API}flash/ota?${query({ id, name, deviceChip, host, confirm, ...fromCatalog(catalog), ...aim(rest) })}`, file, password ? { 'X-Flash-Password': enc(password) } : {}),
+    flashEspUsb: (file, { path, name, ident, confirm, catalog, ...rest } = {}) => upload(`${API}flash/esp-usb?${query({ path, name, ident, confirm, ...fromCatalog(catalog), ...aim(rest) })}`, file),
     flashEspInfo: ({ path, ident } = {}) => call(`${API}flash/esp-info`, 'POST', { path, ident }),
+    flashEspReport: (body) => call(`${API}flash/esp-web-report`, 'POST', body),
+    flashLog: {
+      status: () => get(`${API}flash/log`),
+      setTelegrams: (telegrams) => call(`${API}flash/log`, 'POST', { telegrams }),
+      actions: () => get(`${API}flash/log/actions`),
+      file: () => downloadGet('flash/log/file', 'flash.log'),
+      actionFile: (id) => downloadGet(`flash/log/actions/${enc(id)}/file`, 'flash.log'),
+      actionText: async (id) => (await downloadGet(`flash/log/actions/${enc(id)}/file`, 'flash.log')).blob.text(),
+    },
     reportEspInfo: (info, path) => call(`${API}flash/esp-info-report`, 'POST', { info, ...(path ? { path } : {}) }),
     catalogAsset: ({ url, sha256, import: imported, cachedOnly } = {}) => get(`${API}catalog/asset?${query(imported ? { import: imported } : { url, sha256, ...(cachedOnly ? { cachedOnly: '1' } : {}) })}`),
     catalogAssetFile: async ({ url, sha256, file, import: imported }) => {
@@ -232,7 +257,7 @@ export function createApi({ fetchImpl: rawFetch = (...a) => fetch(...a), auth = 
     },
     catalogAssetState: (url) => get(`${API}catalog/asset-state?${query({ url })}`),
     catalogAssetRemove: (url) => call(`${API}catalog/asset?${query({ url })}`, 'DELETE'),
-    catalogAssetStates: () => get(`${API}catalog/asset-states`),
+    catalogAssetStates: ({ archs = false } = {}) => get(`${API}catalog/asset-states${archs ? '?archs=1' : ''}`),
     catalogKnxprodSign: () => get(`${API}catalog/knxprod-sign`),
     catalogKnxprod: async ({ repository, tag, asset, import: imported, sign = false, signal = null }) => {
       const sent = auth.header()[AUTH_HEADER] ?? null;
@@ -280,6 +305,8 @@ export function createApi({ fetchImpl: rawFetch = (...a) => fetch(...a), auth = 
     filesRename: (target, from, to) => call(`${API}files/rename`, 'POST', { target, from, to }),
     filesFormat: (target) => call(`${API}files/format`, 'POST', { target, confirm: true }),
     filesCancel: (target) => call(`${API}files/cancel`, 'POST', { target }),
+    filesRetryNow: (target) => call(`${API}files/retry-now`, 'POST', { target }),
+    filesFirmware: (target, { signal } = {}) => call(`${API}files/firmware`, 'POST', { target }, { signal }),
     filesUploadFile: (target, path, file, { resume } = {}) => upload(`${API}files/upload?${query({ target, path, resume: resume === false ? '0' : undefined })}`, file),
     filesUploadLocal: (target, path, localPath, { resume } = {}) => call(`${API}files/upload-local`, 'POST', { target, path, localPath, ...(resume === false ? { resume: false } : {}) }),
     filesDownloadLocal: (target, path, localPath, { overwrite, resume } = {}) => call(`${API}files/download-local`, 'POST', { target, path, localPath, ...(overwrite ? { overwrite: true } : {}), ...(resume ? { resume: true } : {}) }),
@@ -289,14 +316,14 @@ export function createApi({ fetchImpl: rawFetch = (...a) => fetch(...a), auth = 
     localRename: (from, to) => call(`${API}local/rename`, 'POST', { from, to }),
     localDelete: (path) => call(`${API}local/delete`, 'POST', { path }),
     localInfo: (path, prefix) => call(`${API}local/info`, 'POST', { path, ...(prefix === undefined ? {} : { prefix }) }),
-    filesFwupdate: (file, { target, name, confirm, force, catalog } = {}) => upload(`${API}files/fwupdate?${query({ target, name, confirm, force: force ? '1' : undefined, ...fromCatalog(catalog) })}`, file),
+    filesFwupdate: (file, { target, name, confirm, force, catalog, ...rest } = {}) => upload(`${API}files/fwupdate?${query({ target, name, confirm, force: force ? '1' : undefined, ...fromCatalog(catalog), ...aim(rest) })}`, file),
     createDevice: (fields) => call(`${API}managed`, 'POST', fields),
     adopt: (serial, extra = {}) => call(`${API}managed/adopt`, 'POST', { ...extra, serial }),
     updateDevice: (key, fields) => call(`${API}managed/${enc(key)}`, 'PATCH', fields),
     removeDevice: (key) => call(`${API}managed/${enc(key)}`, 'DELETE'),
     keyring, diagnostics: { secureSession, connections: knxConnectionsApi, state: () => get(`${API}diagnostics/state`) },
     view: { get: () => call(`${API}view`), patch: (change, opts) => call(`${API}view`, 'PATCH', change, { keepalive: opts?.keepalive === true }), adopt: (entries) => call(`${API}view/adopt`, 'POST', { entries }) },
-    language: { get: () => sharedCall('GET', 'language'), set: (lang) => sharedCall('PUT', 'language', { lang }) },
+    language: { get: () => sharedCall('GET', 'language'), set: (lang) => sharedCall('PUT', 'language', { lang }), setDescriptionInName: (on) => sharedCall('PUT', 'language', { descriptionInName: on }) },
     apduMax: { get: () => sharedCall('GET', 'apdu-max'), set: (apduMax) => sharedCall('PUT', 'apdu-max', { apduMax }) },
     knxState: () => get(`${API}diagnostics/state`),
     setKnxActive: (key) => call(`${API}diagnostics/active`, 'PUT', { key }),

@@ -8,6 +8,7 @@ export const ERLAUBT = ['src/virtual/ui/', 'src/virtual/i18n/', 'src/shared/desi
 export const ERLAUBTE_DATEIEN = [
   'src/shared/platform/sandbox.js', 'src/shared/platform/sandbox-worker.js', 'src/shared/platform/image-src.js',
   'src/shared/device/source.js', 'src/shared/device/structure.js', 'src/shared/device/app-title.js',
+  'src/shared/boot/splash.js', 'src/shared/boot/splash.css',
   'src/shared/platform/view-storage.js',
 ];
 export const GESPERRT = [
@@ -18,6 +19,9 @@ export const GESPERRT = [
 ];
 export const TYPEN = TYPES;
 
+export const DEV_RELOAD_DIRS = ['src/virtual/ui', 'src/shared/ui', 'src/shared/design', 'src/shared/assets', 'src/shared/platform', 'src/shared/device', 'src/shared/boot'];
+export const DEV_RELOAD_ONLY = ['src/virtual/ui', 'src/shared/ui', 'src/shared/design', 'src/shared/assets', ...ERLAUBTE_DATEIEN];
+
 export function createStatic({ root = REPO_ROOT } = {}) {
-  return createStaticFiles({ root, allow: ERLAUBT, files: ERLAUBTE_DATEIEN, deny: GESPERRT });
+  return createStaticFiles({ root, allow: ERLAUBT, files: ERLAUBTE_DATEIEN, deny: GESPERRT, revalidate: true });
 }

@@ -8,12 +8,14 @@ import { keyIdOf } from './routing-secure.js';
 import { BusError, wait, closeSocket } from './bus-util.js';
 import { createTunnelLink } from './bus-tunnel.js';
 import { createRoutingLink } from './bus-routing.js';
+import { createTunnelProbe } from './tunnel-probe.js';
 import { connectionText, closeReason, lostReason, failReason, targetText, openedDetail } from './connection-log.js';
 
-export const BUS_TIMING = { checkMs: 3000, missingMs: 8000, connectMs: 3000, lateConnectMs: 10000, disconnectMs: 1000, settleMs: 200, ...TUNNEL_TIMING,
+const CONN_ALWAYS = new Set(['connect-refused']);
+export const BUS_TIMING = { checkMs: 3000, missingMs: 8000, probeMs: 1000, connectMs: 3000, lateConnectMs: 10000, disconnectMs: 1000, settleMs: 200, ...TUNNEL_TIMING,
   routingGapMs: 20, routingListenMs: 1500, routingProbeMs: 700, routingSyncMs: 3000, secure: IP_SECURE_TIMING };
 
-export function createBusHub({ timing = {}, createSocket = (o) => dgram.createSocket(o), openTcp = undefined, secureAccess = null, cloudConnect = null, routingSeen = createRoutingSeen(), routingKey = null, routingConfirmed = null, telegramLog = null, log = null } = {}) {
+export function createBusHub({ timing = {}, createSocket = (o) => dgram.createSocket(o), openTcp = undefined, openMgmt = null, secureAccess = null, cloudConnect = null, routingSeen = createRoutingSeen(), routingKey = null, routingConfirmed = null, telegramLog = null, log = null } = {}) {
   const T = { ...BUS_TIMING, ...timing };
   const entries = new Map();
   const closing = new Set();
@@ -30,7 +32,36 @@ export function createBusHub({ timing = {}, createSocket = (o) => dgram.createSo
   const nameOf = (s) => { try { return s?.user?.() ?? null; } catch { return null; } };
   function logConn(event, c, fields) {
     if (event === 'opened' && c) { c.logUser = userOf(c); for (const s of [...subsOf(c), c.hubEntry?.opener]) if (s) s.lastFail = null; progLog('opened', c, { detail: openedDetail(c) }); }
-    if (tlogOn(c)) { try { telegramLog.conn(event, c?.key ?? '', fields); } catch { } }
+    const always = CONN_ALWAYS.has(event) || event.startsWith('unique-');
+    let on = false;
+    try { on = always ? !!telegramLog && telegramLog.enabled() : tlogOn(c); } catch { on = false; }
+    if (on) { try { telegramLog.conn(event, c?.key ?? '', fields); } catch { } }
+  }
+  const roleOf = (s) => { try { const r = s?.role?.(); if (r && typeof r === 'object') return { kind: r.kind ?? null, lane: r.lane ?? null }; } catch { } return { kind: s?.busmon ? 'busMonitor' : null, lane: null }; };
+  function connectionsOf(key, except = null) {
+    const out = [];
+    for (const e of entries.values()) {
+      if (e.key !== key || e === except || e.kind === 'routing') continue;
+      out.push({ layer: e.busmon ? 'busmon' : 'link', state: e.state, ...(e.conn?.ready && Number.isInteger(e.conn.ia) && { ia: iaText(e.conn.ia) }), users: [...e.subs].map(roleOf) });
+    }
+    for (const x of closing) if (x.key === key) out.push({ layer: null, state: 'closing', users: [] });
+    return out;
+  }
+  function trackClosing(key, promise) {
+    const x = { key, promise: Promise.resolve(promise).then(() => {}, () => {}) };
+    closing.add(x);
+    x.promise.then(() => closing.delete(x));
+    return promise;
+  }
+  async function settleKey(key) {
+    let waited = false;
+    for (;;) {
+      const before = [...closing].filter((x) => x.key === key);
+      if (!before.length) break;
+      waited = true;
+      await Promise.all(before.map((x) => x.promise));
+    }
+    if (waited) await wait(T.settleMs);
   }
 
   const attachConn = (c) => { const e = c.hubEntry; if (e) e.conn = c; };
@@ -40,13 +71,15 @@ export function createBusHub({ timing = {}, createSocket = (o) => dgram.createSo
     for (const fn of [...c.listeners]) { try { fn(cemi); } catch { } }
     for (const s of [...subsOf(c)]) { try { s.onFrame?.(cemi); } catch { } }
   }
-  const tunnelLink = createTunnelLink({ busmon: false, T, createSocket, ...(openTcp && { openTcp }), secureAccess, cloudConnect, logConn, logFrame, onFrame: onTunnelFrame, drop: lose, attach: attachConn, detach: detachConn });
-  const tunnelBusmon = createTunnelLink({ busmon: true, T, createSocket, ...(openTcp && { openTcp }), secureAccess, cloudConnect, logConn, logFrame, onFrame: onTunnelFrame, drop: lose, attach: attachConn, detach: detachConn });
+  const tunnelLink = createTunnelLink({ busmon: false, T, createSocket, ...(openTcp && { openTcp }), secureAccess, cloudConnect, logConn, logFrame, onFrame: onTunnelFrame, drop: lose, attach: attachConn, detach: detachConn, connectionsOf, openMgmt, trackClosing, settleKey });
+  const tunnelBusmon = createTunnelLink({ busmon: true, T, createSocket, ...(openTcp && { openTcp }), secureAccess, cloudConnect, logConn, logFrame, onFrame: onTunnelFrame, drop: lose, attach: attachConn, detach: detachConn, connectionsOf, openMgmt, trackClosing, settleKey });
   const routing = createRoutingLink({ busmon: false, T, createSocket, routingSeen, routingKey, routingConfirmed, logConn, logFrame,
     record: (t, dir, c) => { for (const s of [...subsOf(c)]) if (!s.busmon) { try { s.onRouting?.(t, dir); } catch { } } },
     recordBusmonRaw: (cemi, c) => { for (const s of [...subsOf(c)]) if (s.busmon) { try { s.onBusmonRaw?.(cemi); } catch { } } },
     passive: (c) => ![...subsOf(c)].some((s) => !s.busmon),
     attach: attachConn, drop: lose });
+
+  const tunnelProbe = createTunnelProbe({ createUdp: () => createSocket({ type: 'udp4' }), ...(openTcp && { openTcp }), timing: { probeMs: T.probeMs } });
 
   function disconnect(c) {
     c.closing = true;
@@ -148,7 +181,7 @@ export function createBusHub({ timing = {}, createSocket = (o) => dgram.createSo
       }
       if (waited) await wait(T.settleMs);
       if (!e.subs.size || e.state !== 'opening') throw new BusError('closed');
-      const t = { ...tg, hubEntry: e, ...(tg.cloud && { signal: e.abort.signal }) };
+      const t = { ...tg, hubEntry: e, uniqueSignal: e.abort.signal, ...(tg.cloud && { signal: e.abort.signal }) };
       await (tg.kind === 'routing' ? routing.open(t, { key: secret }) : (busmon ? tunnelBusmon : tunnelLink).open(t));
     })();
     e.opening.then(() => {
@@ -176,6 +209,9 @@ export function createBusHub({ timing = {}, createSocket = (o) => dgram.createSo
     tunnelSend: (c, cemi, logIt = false) => (c.hubEntry?.busmon ? tunnelBusmon : tunnelLink).send(c, cemi, logIt),
     routing,
     entries: () => [...entries.values()].map((e) => ({ id: e.id, key: e.key, kind: e.kind, busmon: e.busmon, state: e.state, subs: e.subs.size, ready: !!e.conn?.ready })),
+    connectionsOf: (key) => connectionsOf(key),
+    probe: (tg) => tunnelProbe({ ip: tg?.ip, port: tg?.port, protocol: tg?.protocol ?? null }),
+    holds(key) { for (const e of entries.values()) if (e.key === key && e.kind !== 'routing' && (e.state === 'open' || e.state === 'opening')) return true; return false; },
     T,
   };
 }

@@ -6,7 +6,7 @@ import { assocSecureCell } from './secure-shield.js';
 import { createSearchBox, searchDelayFor } from './search-box.js';
 import { createTabFit } from './tab-fit.js';
 import { setRefDrag } from './object-ref-drag.js';
-import { createTopologyTree, isProductDrag, DEVICE_DRAG_TYPE, GA_DRAG_TYPE, COM_DRAG_TYPE, ASSOC_DRAG_TYPE, isComDrag, DRAG_TYPE } from './topology-tree.js';
+import { createTopologyTree, isProductDrag, DEVICE_DRAG_TYPE, GA_DRAG_TYPE, COM_DRAG_TYPE, ASSOC_DRAG_TYPE, MULTI_DRAG_TYPE, isComDrag, isAssocDrag, isMultiDrag, DRAG_TYPE } from './topology-tree.js';
 import { linkText } from './link-drag.js';
 import { createContextMenu } from './context-menu.js';
 import { createGaBusif } from './ga-busif.js';
@@ -23,10 +23,12 @@ import { CATALOG_SEARCH } from './catalog-search-fields.js';
 import { compileQuery } from '../core/search-query.js';
 import { formatShortcut } from './keys.js';
 import { multiSelectTip } from './key-chips.js';
-import { setTip } from './tooltip.js';
+import { setTip, refreshTip } from './tooltip.js';
+import { gaTipContent } from './ga-tip.js';
 import { wireTableKeys } from './table-keys.js';
 import { createTableSelection } from './table-select.js';
 import { centerRow } from './reveal-row.js';
+import { navTokens, setNavTokens } from './nav-text.js';
 import { bindLinkItemClick, linkOpenItems, runLinkOpen } from './link-item-click.js';
 import { BUS_CURRENT_GUESS } from '../core/bus-current.js';
 import { viewStorage } from '../platform/view-storage.js';
@@ -289,7 +291,9 @@ export function createProjectPane(host, props) {
   globalBtn.addEventListener('click', () => { const ids = selectedEntries(); if (ids.length) p.onToGlobal?.(ids); });
   allGlobalBtn.addEventListener('click', () => p.onAllToGlobal?.());
   const searchBox = el('div', 'search-box', { ...(!p.readonly && { 'data-history': 'prjdevices' }) }, el('input', '', { ...(p.searchId && { id: p.searchId }), type: 'text', placeholder: t('Suchen'), spellcheck: 'false', ...NO_AUTOFILL }));
-  const catalogTools = el('div', 'project-catalog-tools', {}, removeBtn, cleanupBtn, globalBtn, allGlobalBtn, searchBox);
+  const navText = el('span', 'project-nav-text nav-text');
+  navText.addEventListener('click', () => { if (globalThis.getSelection?.()?.toString()) return; p.onNavClick?.(); });
+  const catalogTools = el('div', 'project-catalog-tools', {}, navText, removeBtn, cleanupBtn, globalBtn, allGlobalBtn, searchBox);
   [removeBtn.dataset.fitPrio, cleanupBtn.dataset.fitPrio, globalBtn.dataset.fitPrio, allGlobalBtn.dataset.fitPrio] = ['3', '2', '1', '0'];
   const catalogFit = createToolbarFit(catalogTools, { wrap: true });
   const selectedEntries = () => entrySel.ids().filter((id) => p.entries.some((e) => e.id === id));
@@ -539,6 +543,13 @@ export function createProjectPane(host, props) {
     assocMarksSent = s;
     p.onAssocMarks?.(ids);
   }
+  const runAssocAction = (action, d) => {
+    if (action === 'unlink') p.onAssocUnlink?.(d);
+    else if (action === 'send') p.onAssocSend?.(d);
+    else if (action === 'copy') p.onAssocCopy?.(d);
+    else if (action === 'cut') p.onAssocCut?.(d);
+  };
+  const unlinkableMarked = () => assocMarked().some((k) => { const r = assocRowOf(k); return r && !r.bus && r.com; });
   const assocSel = makeSel(assocList, {
     attr: 'data-assoc', selKey: 'assocSel', notify: 'onAssocSel', onChanged: reportAssocMarks,
     onOpen: (id) => { const d = assocRowOf(id); if (alive && d) p.onAssocOpen?.(d.dev); },
@@ -549,19 +560,17 @@ export function createProjectPane(host, props) {
       if (p.readonly && !canOpen) return;
       e.preventDefault();
       const open = canOpen ? [{ action: 'open', icon: 'folder-open-outline', label: t('Öffnen'), shortcut: 'open', gesture: 'dblclick' }, ...(p.readonly ? [] : [{ separator: true }])] : [];
-      assocMenuCtl.open([...open, ...(p.readonly ? [] : assocMenu(d))], e.clientX, e.clientY, (action) => {
+      const own = d.bus ? (unlinkableMarked() ? assocMenu({ send: '' }).filter((i) => i.action === 'unlink') : []) : assocMenu(d);
+      assocMenuCtl.open([...open, ...(p.readonly ? [] : own)], e.clientX, e.clientY, (action) => {
         if (action === 'open') p.onAssocOpen?.(d.dev);
-        else if (action === 'unlink') p.onAssocUnlink?.(d);
-        else if (action === 'send') p.onAssocSend?.(d);
-        else if (action === 'copy') p.onAssocCopy?.(d);
-        else if (action === 'cut') p.onAssocCut?.(d);
+        else runAssocAction(action, d);
       });
     },
     keyHandlers: {
       onOpen: (tr) => { const d = assocRowOf(tr.dataset.assoc); return alive && d ? (p.onAssocOpen?.(d.dev), true) : false; },
       onDelete: (tr) => {
         const d = assocRowOf(tr.dataset.assoc);
-        if (!alive || !d || d.bus || !p.onAssocUnlink || !tr.classList.contains('selected')) return false;
+        if (!alive || !d || (d.bus && !unlinkableMarked()) || !p.onAssocUnlink || !tr.classList.contains('selected')) return false;
         p.onAssocUnlink(d);
         return true;
       },
@@ -699,6 +708,7 @@ export function createProjectPane(host, props) {
       const ids = shownGa(gaSel.dragIds(d.id));
       if (p.linkDrag) p.linkDrag.start(e, { type: GA_DRAG_TYPE, data: JSON.stringify(ids), icon: d.icon ?? 'view-grid-outline', iconCls: d.iconCls ?? 'is-ga' });
       else { e.dataTransfer.setData(GA_DRAG_TYPE, JSON.stringify(ids)); e.dataTransfer.effectAllowed = 'link'; }
+      if (ids.length >= 2 && p.onGaMapDrop) e.dataTransfer.setData(MULTI_DRAG_TYPE, JSON.stringify({ title: p.gaTitle ?? '', head: p.gaHead }));
     });
     tr.addEventListener('dragover', (e) => {
       if (!isComDrag(e.dataTransfer)) return;
@@ -710,9 +720,24 @@ export function createProjectPane(host, props) {
       tr.classList.remove('is-link-target');
       if (!isComDrag(e.dataTransfer) || modified(e)) return;
       e.preventDefault();
-      if (alive) p.onGaDrop?.(e.altKey ? marked() : d.id, e.dataTransfer);
+      if (!alive) return;
+      const marks = gaInOrder();
+      if (!e.altKey && isMultiDrag(e.dataTransfer) && p.onGaMapDrop && marks.length >= 2 && marks.includes(d.id)) { p.onGaMapDrop(marks, e.dataTransfer); return; }
+      p.onGaDrop?.(e.altKey ? marked() : d.id, e.dataTransfer, e.altKey ? undefined : { all: gaOrder });
     });
   }
+  const mapFree = (e) => !p.readonly && !!p.onGaMapDrop && isComDrag(e.dataTransfer) && !isAssocDrag(e.dataTransfer) && isMultiDrag(e.dataTransfer) && !e.target.closest?.('tbody tr[data-ga]');
+  gaList.addEventListener('dragover', (e) => {
+    const ok = mapFree(e) && (p.linkDrag ? p.linkDrag.accept(e, linkText(p.gaTitle || t('Gruppenadressen'))) : (e.preventDefault(), (e.dataTransfer.dropEffect = 'link'), true));
+    gaList.classList.toggle('is-link-target', !!ok);
+  }, true);
+  gaList.addEventListener('dragleave', (e) => { if (!gaList.contains(e.relatedTarget)) gaList.classList.remove('is-link-target'); }, true);
+  gaList.addEventListener('drop', (e) => {
+    gaList.classList.remove('is-link-target');
+    if (!mapFree(e) || e.ctrlKey || e.shiftKey || e.metaKey || e.altKey) return;
+    e.preventDefault();
+    if (alive) p.onGaMapDrop(gaOrder(), e.dataTransfer);
+  }, true);
 
   function gaDptSelect(d) {
     const sel = uiSelect('cell-select', { 'aria-label': t('Datentyp') },
@@ -729,6 +754,14 @@ export function createProjectPane(host, props) {
     for (const ev of ['click', 'dblclick']) sel.addEventListener(ev, (e) => e.stopPropagation());
     queueMicrotask(() => { if (sel.isConnected) sel.focus(); });
     return sel;
+  }
+
+  function gaCountCell(d) {
+    const sp = el('span', 'ga-count', { text: String(d.count) });
+    const redraw = () => refreshTip(sp);
+    sp.addEventListener('pointerenter', () => p.gaTip.assocs(d.id, { onLoad: redraw, retry: true }));
+    setTip(sp, () => gaTipContent({ text: d.address, name: d.name, dpt: p.gaTip.dpt(d.id), res: p.gaTip.assocs(d.id, { onLoad: redraw }) }), { delay: 0, at: 'element' });
+    return sp;
   }
 
   function renderGas() {
@@ -751,6 +784,7 @@ export function createProjectPane(host, props) {
         for (const c of GA_COLUMNS) cells[c.key] = String(d[c.key] ?? '');
         cells.secure = d.secure ? assocSecureCell() : '';
         if (gaDptEdit === d.id && p.onGaDpt) cells.dpt = gaDptSelect(d);
+        if (Number(d.count) > 0 && p.gaTip) cells.count = gaCountCell(d);
         return { tr, cells, lead: el('span', `mdi mdi-${d.icon ?? 'view-grid-outline'} ${d.iconCls ?? 'is-ga'}`) };
       },
     };
@@ -834,11 +868,10 @@ export function createProjectPane(host, props) {
           sp.addEventListener('contextmenu', (e) => {
             e.preventDefault();
             e.stopPropagation();
-            assocSel.only(d.key);
+            assocSel.contextSelect(d.key);
             assocMenuCtl.open(p.readonly ? linkOpenItems(t('Gerät öffnen')).filter((x) => !x.separator) : [...linkOpenItems(t('Gerät öffnen')), ...assocMenu(d)], e.clientX, e.clientY, (action) => {
               if (runLinkOpen(action, openDev)) return;
-              if (action === 'unlink') p.onAssocUnlink?.(d);
-              else if (action === 'send') p.onAssocSend?.(d);
+              runAssocAction(action, d);
             }, { target: e.target });
           });
           cells.device = sp;
@@ -1017,6 +1050,9 @@ export function createProjectPane(host, props) {
     else if (p.panel !== 'products' && !ts.some((x) => x.key === p.center)) p.center = ts[0]?.key ?? 'devices';
     bar.hidden = advanced || ext || (!products && p.mode !== 'table');
     catalogTools.hidden = !hasSearch();
+    const nav = p.navText ?? '';
+    setNavTokens(navText, navTokens(nav ? [nav] : []));
+    if (nav) navText.title = nav; else navText.removeAttribute('title');
     syncToolVisibility();
     list.hidden = p.center !== 'devices';
     lineList.hidden = p.center !== 'lines' && p.center !== 'areas';
@@ -1080,6 +1116,7 @@ export function createProjectPane(host, props) {
       filters.clear();
       renderTable(); renderSimples(); renderGas(); renderAssocs(); renderBusif(); renderEntries();
     },
+    centerTree: () => alive && tree.centerSelected(),
     destroy() {
       if (!alive) return;
       alive = false;

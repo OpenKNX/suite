@@ -13,22 +13,74 @@
     'Server nicht erreichbar – der Start ist gescheitert.': 'Server not reachable – start failed.',
     'Der Start ist gescheitert.': 'Start failed.',
     'Server nicht erreichbar': 'Server not reachable',
-    'Die Verbindung wird automatisch wiederhergestellt.': 'The connection is restored automatically.'
+    'Die Verbindung wird automatisch wiederhergestellt.': 'The connection is restored automatically.',
+    'Die Oberfläche konnte nicht vollständig geladen werden.': 'The interface could not be loaded completely.',
+    'Geräte werden geladen …': 'Loading devices …',
+    'Anlage wird geladen …': 'Loading plant …',
+    'Gerätemanager': 'Device Manager'
   };
+  var CSS_KEY = 'openknx.cssReload', CSS_GAP = 10000, CSS_WAIT = [500, 1000, 2000], cssBusy = false;
+  function cssFailed(url) {
+    if (cssBusy) return;
+    cssBusy = true;
+    var last = 0;
+    try { last = parseInt(sessionStorage.getItem(CSS_KEY), 10) || 0; } catch { }
+    if (last && Date.now() - last < CSS_GAP) { if (window.__splash) window.__splash.fail('Die Oberfläche konnte nicht vollständig geladen werden.', url); return; }
+    var n = 0;
+    function again() { setTimeout(probe, CSS_WAIT[Math.min(n++, CSS_WAIT.length - 1)]); }
+    function probe() {
+      if (typeof fetch !== 'function') { reload(); return; }
+      fetch(url, { cache: 'no-store' }).then(function (r) {
+        var type = (r.headers && r.headers.get && r.headers.get('content-type')) || '';
+        if (r.ok && !/text\/html/i.test(type)) reload(); else again();
+      }, again);
+    }
+    function reload() {
+      try { sessionStorage.setItem(CSS_KEY, String(Date.now())); } catch { }
+      try { var h = window.__splash && window.__splash.onBeforeReload; if (typeof h === 'function') h(); } catch { }
+      location.reload();
+    }
+    again();
+  }
+
+  window.addEventListener('error', function (e) {
+    var t = e.target;
+    if (t && t.tagName === 'SCRIPT') { if (window.__splash) window.__splash.fail('Der Start ist gescheitert.', String(t.getAttribute('src') || '')); }
+    else if (t && t.tagName === 'LINK' && /stylesheet/i.test(String(t.rel || (t.getAttribute && t.getAttribute('rel')) || ''))) cssFailed(String(t.href || t.getAttribute('href') || ''));
+  }, true);
+  (function () {
+    var links = (document.head || document).querySelectorAll('link[rel~="stylesheet"]');
+    for (var i = 0; i < links.length; i++) if (!links[i].sheet) { cssFailed(String(links[i].href || '')); return; }
+  })();
+
   var root = document.getElementById('ld-splash');
   if (!root) return;
   var tpl = root.cloneNode(true);
   var logoImg = root.querySelector('.ld-logo img');
-  var fill, bar, stepEl, msgEl, detEl, retry, retryText;
+  var fill, bar, stepEl, msgEl, detEl, retry, retryText, nameEl;
   function bind() {
     fill = root.querySelector('.ld-fill'); bar = root.querySelector('.ld-bar'); stepEl = root.querySelector('.ld-step');
     msgEl = root.querySelector('.ld-msg'); detEl = root.querySelector('.ld-detail'); retry = root.querySelector('.ld-retry'); retryText = root.querySelector('.ld-retry-text');
+    nameEl = root.querySelector('.ld-name [data-de]');
   }
   bind();
 
   var MIN_MS = window.__OPENKNX_TEST__ ? 0 : 1000, t0 = performance.now();
   var calm = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   var smooth = !calm && !window.__OPENKNX_TEST__;
+  var HEADER_BYTES = 800, WARM_MIN = 5, WARM_RATIO = 0.9, WARM_BYTES = 50000, wHit = 0, wN = 0, wXfer = 0, perfObs = null;
+  try { if (performance.setResourceTimingBufferSize) performance.setResourceTimingBufferSize(1000); } catch { }
+  function tally(list) {
+    for (var i = 0; i < list.length; i++) {
+      var e = list[i];
+      if (!e || typeof e.transferSize !== 'number') continue;
+      var t = e.transferSize, enc = e.encodedBodySize || 0, dec = e.decodedBodySize || 0;
+      if (t === 0) { if (enc > 0 || dec > 0) { wN++; wHit++; } continue; }
+      wN++;
+      if (t <= HEADER_BYTES && (enc === 0 || t < enc)) wHit++; else wXfer += Math.max(0, t - HEADER_BYTES);
+    }
+  }
+  function warm() { return wN >= WARM_MIN && wHit >= WARM_RATIO * wN && wXfer <= WARM_BYTES; }
 
   var FROM = 5, LOAD_TO = 70;
   var STAGES = [5, 70, 74, 78, 80, 84, 88, 92, 97, 100];
@@ -77,6 +129,7 @@
       stepEl.appendChild(document.createTextNode(tr(cur)));
       if (shown < 100) { var p = document.createElement('span'); p.className = 'ld-pct'; p.textContent = ' ' + shown + ' %'; stepEl.appendChild(p); }
     }
+    if (nameEl) nameEl.textContent = tr(nameEl.getAttribute('data-de'));
     retryText.textContent = tr('Erneut versuchen');
     if (errKey) msgEl.textContent = tr(errKey);
     if (detKey) detEl.textContent = tr(detKey);
@@ -103,9 +156,10 @@
       if (room > 0) extra += Math.min(room, 0.5 * dt / 100);
     }
     target = Math.max(target, finished ? 100 : Math.min(pct + extra, cap()));
+    if (finished && MIN_MS > 0 && warm()) MIN_MS = 0;
     var timePct = MIN_MS > 0 ? Math.min(100, Math.floor((now - t0) / MIN_MS * 100)) : 100;
     var goal = Math.min(target, timePct);
-    if (smooth) { disp += (goal - disp) * (1 - Math.exp(-dt / (finished ? 80 : 200))); if (goal - disp < 0.5) disp = goal; } else disp = goal;
+    if (smooth && !(finished && MIN_MS === 0)) { disp += (goal - disp) * (1 - Math.exp(-dt / (finished ? 80 : 200))); if (goal - disp < 0.5) disp = goal; } else disp = goal;
     var next = Math.round(disp);
     if (next > shown) {
       shown = next;
@@ -177,6 +231,7 @@
     offlineShown: function () { return offlineOn && !gone && root.isConnected; },
     done: function () {
       if (finished) return;
+      try { if (perfObs && perfObs.takeRecords) tally(perfObs.takeRecords()); } catch { }
       finished = true; pct = 100; root.classList.remove('is-error');
       root.style.pointerEvents = 'none';
       if (isViewer && !window.__OPENKNX_TEST__) { try { localStorage.setItem(storeKey, String(sum(performance.getEntriesByType('resource')))); } catch { } }
@@ -190,17 +245,14 @@
 
   try {
     if (window.PerformanceObserver) {
-      new window.PerformanceObserver(function (list) {
+      perfObs = new window.PerformanceObserver(function (list) {
         var es = list.getEntries(), n = es.length;
-        nBytes += sum(es);
+        nBytes += sum(es); tally(es);
         if (assets) { pct = Math.max(pct, loadPct()); extra = 0; } else for (var i = 0; i < n; i++) bump();
         tick();
-      }).observe({ type: 'resource', buffered: true });
+      });
+      perfObs.observe({ type: 'resource', buffered: true });
     }
   } catch { }
 
-  window.addEventListener('error', function (e) {
-    var t = e.target;
-    if (t && t.tagName === 'SCRIPT') api.fail('Der Start ist gescheitert.', String(t.getAttribute('src') || ''));
-  }, true);
 })();

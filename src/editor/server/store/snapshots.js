@@ -13,7 +13,8 @@ export function createSnapshots(deps) {
   const partOrThrow = (kind) => part(kind) ?? (() => { throw notFound(); })();
 
   function list(prj, box = null) {
-    return { checkpoints: checkpoints.list(prj), backups: backups.list(prj, box) };
+    const { checkpoints: cps, used } = checkpoints.listWithUsage(prj);
+    return { checkpoints: cps, checkpointsUsed: used, backups: backups.list(prj, box) };
   }
 
   function check(prj, kind, id) {

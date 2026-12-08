@@ -7,7 +7,6 @@ import { secureLock } from './schema-lock.js';
 import { dsec, emptyNote, dptRows } from './props-panel.js';
 import { gaSecure } from '../core/group-security.js';
 import { secureBadgeProps } from './secure-shield.js';
-import { nextLinkTarget } from './link-next.js';
 import { gaText, gaOf, dptById, dptText as dptTextOf, gaNumber, walkGa, gaStyleOf, gaSubMax, inheritedUnfiltered, gaSecurity, canSetSecurity, GA_LEVELS as CORE_LEVELS } from '../core/group-addresses.js';
 import { normalizeDpt, dptFitsBits } from '../core/dpt-spec.js';
 import { directValues } from './dpt-direct-values.js';
@@ -735,15 +734,32 @@ export function createProjectGroups(deps) {
     const start = tg && tg.free !== null ? `${tg.prefix}/${tg.free}` : first;
     return { style: two ? 'TwoLevel' : 'ThreeLevel', max, mains, first: start };
   }
-  function nextLinkStart(d, lastId, accept = () => true, linked = new Set()) {
+  function nextAfterAddress(d, addr) {
+    const p = String(addr).split('/').map(Number);
+    if (p.some((n) => !Number.isInteger(n) || n < 0)) return null;
+    if (isFree(d)) return p.length === 1 && p[0] < 65535 ? { first: String(p[0] + 1) } : null;
+    const two = twoLevel(d);
+    if (p.length !== (two ? 2 : 3)) return null;
+    const max = gaSubMax(tree(d));
+    let [h, m, u] = two ? [p[0], 0, p[1] + 1] : [p[0], p[1], p[2] + 1];
+    if (u > max) { u = 0; m += 1; if (two || m > 7) { m = 0; h += 1; } }
+    return h <= 31 ? { first: two ? gaText(h, undefined, u) : gaText(h, m, u) } : null;
+  }
+  function nextLinkStart(d, lastId, lastAddr = null) {
+    if (lastAddr) return nextAfterAddress(d, lastAddr);
     const f = lastId ? find(d, lastId) : null;
     if (f?.level !== 'ga') return null;
     const free = isFree(d);
-    const box = free ? f.parent : f.middle ?? f.main;
-    if (!box) return null;
-    const hit = nextLinkTarget(box.addresses, f.node.address, accept, linked);
-    if (hit) return { first: free ? String(hit.address) : gaText(f.main.address, f.middle?.address, hit.address) };
-    return { holder: free ? { range: f.parent } : twoLevel(d) ? { main: f.main, middle: null } : f.middle ? { main: f.main, middle: f.middle } : null };
+    const two = twoLevel(d);
+    const max = gaSubMax(tree(d));
+    if (free) {
+      if (f.node.address < 65535) return { first: String(f.node.address + 1) };
+      return { holder: { range: f.parent } };
+    }
+    let [h, m, u] = [f.main.address, two ? 0 : f.middle?.address ?? 0, f.node.address + 1];
+    if (u > max) { u = 0; m += 1; if (two || m > 7) { m = 0; h += 1; } }
+    if (h <= 31) return { first: two ? gaText(h, undefined, u) : gaText(h, m, u) };
+    return { holder: two ? { main: f.main, middle: null } : f.middle ? { main: f.main, middle: f.middle } : null };
   }
   async function addChain(d, create, onCreated = () => {}) {
     let parent = create.parent ?? null;
@@ -757,10 +773,21 @@ export function createProjectGroups(deps) {
   }
   function choices(d, accept = () => true) {
     const out = [];
+    const counts = linkCounts(d);
     eachGa(d, (f) => {
       if (f.level !== 'ga' || !accept(f.node)) return;
       const path = isFree(d) ? (f.chain ?? []).map((r) => ({ text: label({ node: r, text: freeRangeText(r) }), icon: 'view-grid-outline', iconCls: 'is-ga-main' })) : pathOf(f.main, f.middle);
-      out.push({ id: f.node.id, address: f.text, name: f.node.name ?? '', description: f.node.description ?? '', secure: f.node.security === 'on', path });
+      out.push({ id: f.node.id, address: f.text, name: f.node.name ?? '', description: f.node.description ?? '', secure: f.node.security === 'on', count: counts.get(f.node.id) ?? 0, path });
+    });
+    return out;
+  }
+
+  function refused(d, info) {
+    const out = [];
+    eachGa(d, (f) => {
+      if (f.level !== 'ga') return;
+      const x = info(f.node);
+      if (x) out.push({ address: f.text, name: f.node.name ?? '', ...x });
     });
     return out;
   }
@@ -785,5 +812,5 @@ export function createProjectGroups(deps) {
     return true;
   }
 
-  return { treeNodes, nodesOf, selOf, readNumbers, keyOf, reveal, crumbs, holderOf, firstHolder, targetOf, linkLayout, nextLinkStart, addChain, choices, styleField, changeStyle, twoLevel, isFree, move, centerTabs, gaRows, rowOf, addFor, menu, props, add, patch, patchMany, rename, renameMany, remove, find, secureOf, levelOf, allRows, dptText, dptOptions, removeMany, readItems, writeItems, writeTargets, directList, legacyFree, addAsk };
+  return { treeNodes, nodesOf, selOf, readNumbers, keyOf, reveal, crumbs, holderOf, firstHolder, targetOf, linkLayout, nextLinkStart, addChain, choices, refused, styleField, changeStyle, twoLevel, isFree, move, centerTabs, gaRows, rowOf, addFor, menu, props, add, patch, patchMany, rename, renameMany, remove, find, secureOf, levelOf, allRows, dptText, dptOptions, removeMany, readItems, writeItems, writeTargets, directList, legacyFree, addAsk };
 }

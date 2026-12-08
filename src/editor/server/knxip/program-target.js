@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { parseMaster, unloadedIndividualAddress } from '../../core/load-master.js';
+import { parseMaster, unloadedIndividualAddress, masksCompatibleTo } from '../../core/load-master.js';
 import { isSecureApplication } from '../../core/load-run.js';
 import { planDeviceProgram, planIaIpConfig, ProgramError, loadedImageAttrsOfPlan, loadedAfter, prefersPartial, promptsFullDownload, hasKoImageStep } from '../../core/program-plan.js';
 import { partialDeviceCheck } from '../../core/partial-check.js';
@@ -135,6 +135,15 @@ export async function buildProgramTargets({ projects, project, devices, kind, mo
           }
         }
         if (kind === 'ia' && mode === 'button' && base.mask === 0x2920) base.couplerSnp = true;
+        if (kind === 'ia' && mode === 'button' && base.mask !== null) {
+          let compatible = [];
+          if (x.model?.linkable === true) {
+            let text = x.masterXml;
+            if (!text && official) { try { const r = await official(x.schema ?? ETS6_SCHEMA); text = r?.master?.data ? Buffer.from(r.master.data).toString('utf8') : null; } catch { text = null; } }
+            if (text) compatible = masksCompatibleTo(parsedMaster(text), base.mask);
+          }
+          base.maskExpect = { mask: base.mask, compatible, expected: base.mask.toString(16).toUpperCase().padStart(4, '0') };
+        }
         if (kind === 'unloadIa') {
           let text = x.masterXml;
           if (!text && official && base.mask !== null) {
@@ -145,7 +154,7 @@ export async function buildProgramTargets({ projects, project, devices, kind, mo
         if (kind === 'ia' && mode === 'overwrite') {
           const raw = oldIas && typeof oldIas === 'object' ? oldIas[x.id] : null;
           const old = typeof raw === 'string' && raw.trim() ? parseAddress(raw.trim()) : null;
-          if (old === null || old === 0 || old === 0xffff) throw new ProgramError('oldIaInvalid', { device: x.id });
+          if (old === null || old === 0) throw new ProgramError('oldIaInvalid', { device: x.id });
           base.oldIa = old;
         } else if (mode === 'overwrite') throw new ProgramError('invalidMode', { mode });
         if (mode === 'serial') {
@@ -215,6 +224,7 @@ export async function buildProgramTargets({ projects, project, devices, kind, mo
         if (kind === 'partial' && !base.plan.upToDate && base.plan.sub !== 'all' && base.plan.sub !== 'cfg') {
           base.deviceCheck = partialDeviceCheck(x.model, base.plan.mask, { plan: base.plan, downloadCounter: x.downloadCounter });
           if (base.deviceCheck) base.replanFull = () => planDeviceProgram({ kind: 'full', ...input });
+          else if (base.plan.standardCheck === true) base.plan = { ...base.plan, standardCheck: undefined, upToDate: true, sub: null, fallback: null, steps: [], image: null, tables: null, parts: [], flags: { set: [], clear: [] } };
           else if (base.plan.derived && base.plan.derived.legacyCoupler !== true) base.plan = { ...planDeviceProgram({ kind: 'full', ...input }), fallback: { requested: 'partial', used: 'all', reason: 'deviceCheckFailed' } };
         }
         break;
@@ -224,6 +234,12 @@ export async function buildProgramTargets({ projects, project, devices, kind, mo
     out.push(base);
   }
   return out;
+}
+
+function withAssocFormat(plan, format) {
+  const alt = Number.isInteger(format) ? plan?.tables?.associationFormats?.[format] : null;
+  if (!alt || !plan.tables.association) return plan;
+  return { ...plan, tables: { ...plan.tables, association: { ...plan.tables.association, ...alt } } };
 }
 
 export function afterDevice({ projects, project, keepIa = false, now = () => new Date().toISOString(), deflateRaw = deflateRawEts }) {
@@ -258,7 +274,9 @@ export function afterDevice({ projects, project, keepIa = false, now = () => new
         const plan = item.plan;
         const diff = (result.issues ?? []).filter((i) => i.code === 'loadedImageDiff').map((i) => i.object);
         const params = (result.issues ?? []).filter((i) => i.code === 'loadedImageParams').map((i) => i.object);
-        const built = plan.parts.includes('params') || hasKoImageStep(plan) ? loadedImageAttrsOfPlan(plan, deflateRaw, { mcb: result.mcb ?? null, diff, params }) : undefined;
+        const objFull = Array.isArray(result.objectToFull) && result.objectToFull.length ? result.objectToFull : null;
+        const fullFor = objFull ? { plan: item.objectFullPlan ? withAssocFormat(item.objectFullPlan, result.assocFormat) : null, objects: objFull } : null;
+        const built = plan.parts.includes('params') || hasKoImageStep(plan) ? (fullFor && !fullFor.plan ? null : loadedImageAttrsOfPlan(withAssocFormat(plan, result.assocFormat), deflateRaw, { mcb: result.mcb ?? null, diff, params, fullFor })) : undefined;
         const image = built === null && !plan.parts.includes('params') ? undefined : built;
         projects.setLoaded(project, item.id, { set: ['address', ...plan.flags.set], serial: result.serial ?? undefined, ip: result.ip ?? undefined, lastDownload: at, image, downloadCounter: Number.isInteger(result.downloadCounter) ? result.downloadCounter : plan.mask === 0x2920 ? null : undefined });
         break;

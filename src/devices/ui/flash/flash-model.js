@@ -2,7 +2,7 @@ import { t, locale } from '../../../shared/ui/i18n.js';
 import { fmtBytes } from '../../../shared/core/format.js';
 const portOf = (node) => node?.found?.port ?? node?.live?.port ?? null;
 const usbOf = (node) => node?.found?.usb ?? node?.live?.usb ?? null;
-import { foundFields } from '../devices-found.js';
+import { foundFields, firmwareOfProject } from '../devices-found.js';
 import { knxWay, progressView as filesProgress, estimateText } from '../files/files-model.js';
 
 export const WAY_IDS = ['rp-drive', 'rp-usb', 'ota', 'esp-usb', 'knx'];
@@ -15,9 +15,20 @@ function knownChip(found) {
   return c === 'esp32' ? 'esp' : c === 'rp2040' ? 'rp' : null;
 }
 export const driveIdent = (d) => `${d.id}|${d.since ?? ''}|${d.bootloader?.boardId ?? ''}`;
-export const effectiveChip = (way, deviceChip = null) => (way.chipKnown === 'rp' ? (deviceChip === 'rp2040' || deviceChip === 'rp2350' ? deviceChip : 'rp') : way.chipKnown ?? deviceChip ?? null);
-export const chipChoiceNeeded = (way, analysis) => way?.id === 'ota' && (!way.chipKnown || (way.chipKnown === 'rp' && analysis?.kind === 'uf2'));
-export const fileChipOf = (a) => (a?.kind === 'esp-app' ? 'esp' : a?.kind === 'uf2' ? a.chip : a?.kind === 'bin' || a?.kind === 'gzip' ? 'rp' : null);
+export const effectiveChip = (way, deviceChip = null) => deviceChip ?? way?.chipKnown ?? null;
+const chipFrom = (c, exact = false) => { const s = String(c ?? '').toLowerCase(); return s.startsWith('esp32') ? 'esp' : s === 'rp2350' ? (exact ? 'rp2350' : 'rp') : s === 'rp2040' ? (exact ? 'rp2040' : 'rp') : null; };
+export function reportedChipsOf(node) {
+  const found = node?.found ?? node?.live ?? null;
+  const list = [
+    found?.drive?.chip ? chipFrom(found.drive.chip, true) : null,
+    found?.port?.chip ? chipFrom(found.port.chip) : null,
+    found?.usb?.chip ? chipFrom(found.usb.chip) : null,
+    node?.chip?.info?.chip ? chipFrom(node.chip.info.chip) : null,
+    node?.managed?.chip ? chipFrom(node.managed.chip) : null,
+  ];
+  return [...new Set(list.filter(Boolean))];
+}
+export const fileChipOf = (a) => (a?.kind === 'esp-app' || (a?.kind === 'esp-complete' && a.otaApp) ? 'esp' : a?.kind === 'uf2' ? a.chip : a?.kind === 'bin' || a?.kind === 'gzip' ? 'rp' : null);
 export const chipsFit = (file, target) => file === null || target === null || (file === 'esp' ? target === 'esp' : target !== 'esp' && (file === 'rp' || target === 'rp' || file === target));
 
 export function flashWays(node, state = {}, env = {}) {
@@ -54,20 +65,23 @@ export const deviceIdOf = (node) => { const f = node?.found ?? node?.live ?? nul
 
 export const runningFirmware = (node) => { const found = node?.found ?? node?.live ?? null; return found ? foundFields(found).firmware : null; };
 
-export function wayLabel(way) {
-  if (way.id === 'rp-drive') return t('USB – Bootloader-Laufwerk {mount}', { mount: way.mount });
-  if (way.id === 'rp-usb') return t('USB – Anschluss {path}', { path: way.path });
-  if (way.id === 'ota') return t('Netzwerk (OTA) – {host}', { host: way.host });
-  if (way.id === 'knx') return t('KNX (Dateitransfer) – {address}', { address: way.address });
-  if (way.local) return t('USB – Anschluss {path} (direkt vom Programm)', { path: way.path });
-  if (way.granted) return t('USB – im Browser freigegebene Schnittstelle');
-  return way.portName ? t('USB – Anschluss {path}', { path: way.portName }) : t('USB – Anschluss im Browser wählen');
-}
+export const presetFirmware = (node) => runningFirmware(node) ?? node?.managed?.firmware ?? firmwareOfProject((node?.found ?? node?.live ?? null)?.project) ?? null;
 
+export const deviceSnOf = (node) => { const found = node?.found ?? node?.live ?? null; return (found ? foundFields(found).serial : null) ?? node?.managed?.serial ?? null; };
+
+export const runningVersion = (node) => { const found = node?.found ?? node?.live ?? null; return found ? foundFields(found).version ?? null : null; };
+
+export const placeOf = (node) => {
+  const locations = (node?.found ?? node?.live ?? null)?.project?.locations;
+  const first = (Array.isArray(locations) ? locations : []).map((levels) => (Array.isArray(levels) ? levels : []).map((l) => l?.name).filter(Boolean)).find((names) => names.length);
+  return first ? first.join(' > ') : '';
+};
+
+const espChipPart = (chip) => { const c = String(chip ?? '').toLowerCase(); return c.startsWith('esp32') && c !== 'esp32' ? `, ESP32-${c.slice(5).toUpperCase()}` : ''; };
 const KIND_TEXT = {
-  uf2: (a) => t('RP2040/RP2350-Firmware (UF2), {size}', { size: sizeText(a.size) }),
-  'esp-app': (a) => t('ESP32-Anwendungs-Image{chip}, {size}', { chip: a.chip ? ` (${a.chip.toUpperCase()})` : '', size: sizeText(a.size) }),
-  'esp-complete': (a) => t('Komplettes ESP32-Image{chip} (Bootloader, Partitionen und Anwendung), {size}', { chip: a.chip ? ` (${a.chip.toUpperCase()})` : '', size: sizeText(a.size) }),
+  uf2: (a) => t('{chip}-Firmware (UF2), {size}', { chip: a.chip === 'rp2040' || a.chip === 'rp2350' ? a.chip.toUpperCase() : 'RP2040/RP2350', size: sizeText(a.size) }),
+  'esp-app': (a) => t('OTA-Image (ESP32{chip}), {size}', { chip: espChipPart(a.chip), size: sizeText(a.size) }),
+  'esp-complete': (a) => t('Factory-Image (ESP32{chip}), {size}', { chip: espChipPart(a.chip), size: sizeText(a.size) }),
   gzip: (a) => t('Komprimiertes OTA-Image (.bin.gz) für RP2040/RP2350, {size}', { size: sizeText(a.size) }),
   bin: (a) => t('Rohes Programm-Image (.bin), {size}', { size: sizeText(a.size) }),
   invalid: () => t('Beschädigte UF2-Datei'),
@@ -90,8 +104,9 @@ const mismatchWarn = (analysis) => (analysis.check?.result === 'mismatch'
 export function judge(way, analysis, { deviceChip = null } = {}) {
   const r = judgeFile(way, analysis);
   const target = effectiveChip(way, deviceChip);
-  if (r.ok && way.id === 'ota' && !chipsFit(fileChipOf(analysis), target)) {
-    return { ok: false, reject: { code: 'chip', text: t('Die Datei ({file}) passt nicht zum Chip des Geräts ({device}).', { file: fileChipOf(analysis).toUpperCase(), device: target.toUpperCase() }) }, warn: null, notes: [], plan: null };
+  const file = analysis?.kind === 'esp-complete' ? 'esp' : fileChipOf(analysis);
+  if (r.ok && !chipsFit(file, target)) {
+    return { ok: false, reject: { code: 'chip', text: t('Die Datei ({file}) passt nicht zum Chip des Geräts ({device}).', { file: file.toUpperCase(), device: target.toUpperCase() }) }, warn: null, notes: [], plan: null };
   }
   return r;
 }
@@ -123,6 +138,7 @@ function judgeFile(way, analysis) {
   }
 
   if (way.id === 'ota') {
+    if (k === 'esp-complete' && analysis.otaApp) return { ok: true, reject: null, warn: null, notes: [t('Per Netzwerk wird nur die Anwendung aus dem Factory-Image aufgespielt (Partition ota_0). Bootloader und Partitionstabelle bleiben unverändert.')], plan: { mode: 'ota', chip: 'esp' } };
     if (k === 'esp-complete') return reject('complete-for-ota', t('Ein komplettes ESP32-Image (*.factory.bin) lässt sich nicht per OTA aufspielen – nur das Anwendungs-Image (firmware.bin). Das komplette Image geht per USB.'));
     if (k === 'esp-app') return { ok: true, reject: null, warn: null, notes, plan: { mode: 'ota', chip: 'esp' } };
     if (k === 'uf2') {
@@ -139,6 +155,18 @@ function judgeFile(way, analysis) {
   return reject('not-esp', t('Das ist kein ESP32-Image (erwartet: firmware.bin oder *.factory.bin).'));
 }
 
+const CHIP_NAME = { esp: 'ESP32', rp2040: 'RP2040', rp2350: 'RP2350', rp: 'RP2040/RP2350' };
+export function noWayReason(ways, analysis, { deviceChip = null } = {}) {
+  if (!analysis) return null;
+  const file = analysis.kind === 'esp-complete' ? 'esp' : fileChipOf(analysis);
+  if (file && deviceChip && !chipsFit(file, deviceChip)) return t('Die Datei ist für einen {fileChip}. Das Gerät ist ein {deviceChip}.', { fileChip: CHIP_NAME[file] ?? String(file).toUpperCase(), deviceChip: CHIP_NAME[deviceChip] ?? String(deviceChip).toUpperCase() });
+  if (!ways?.length || ways.some((w) => judge(w, analysis).ok)) return null;
+  const k = analysis.kind;
+  if (k === 'esp-complete' && !ways.some((w) => w.id === 'esp-usb')) return t('Ein Factory-Image geht nur über USB. Das Gerät ist aktuell nicht über USB angeschlossen.');
+  if ((k === 'esp-app' || k === 'bin' || k === 'gzip') && !ways.some((w) => w.id === 'ota')) return t('Ein OTA-Image geht nur über das Netzwerk. Das Gerät ist aktuell nicht im Netzwerk erreichbar.');
+  return judge(ways[0], analysis).reject?.text ?? null;
+}
+
 export function bestWay(ways, analysis) {
   if (!ways.length) return null;
   return (analysis && ways.find((w) => judge(w, analysis).ok)) || ways[0];
@@ -153,6 +181,7 @@ const PHASES = {
     copy: (p) => t('Kopieren: {done} von {total}', { done: sizeText(p.done ?? 0), total: sizeText(p.total ?? 0) }),
     eject: () => t('Warten auf den Neustart des Geräts …'),
     confirm: () => t('Warten, bis das Gerät wieder am USB erscheint …'),
+    'restart-wait': () => t('Warten auf Neustart …'),
     done: () => t('Fertig'),
   },
   ota: {
@@ -162,6 +191,7 @@ const PHASES = {
     connect: () => t('Warten auf die Verbindung des Geräts …'),
     upload: (p) => t('Hochladen: {done} von {total}', { done: sizeText(p.done ?? 0), total: sizeText(p.total ?? 0) }),
     finish: () => t('Das Gerät schreibt die Firmware …'),
+    'restart-wait': () => t('Warten auf Neustart …'),
     done: () => t('Fertig'),
   },
   esp: {
@@ -239,6 +269,7 @@ const ESP_ERRORS = {
   'no-sync': () => t('Der ROM-Bootloader des ESP32 antwortet nicht (BOOT-Taste halten und erneut versuchen)'),
   'unsupported-chip': () => t('Dieser Chip wird nicht unterstützt'),
   'bad-image': () => t('Das Image passt nicht zum Chip'),
+  'image-too-big': () => t('Die Firmware ist zu groß für den Speicher des Geräts'),
   'command-failed': () => t('Der Bootloader hat einen Befehl abgelehnt'),
   'timeout-response': () => t('Der Bootloader hat nicht rechtzeitig geantwortet'),
   timeout: () => t('Das Aufspielen hat zu lange gedauert'),
@@ -262,6 +293,20 @@ export function errorText(mode, code) {
 }
 
 const ESP_ERASED_PHASES = new Set(['erase', 'write', 'verify']);
+
+export function verifyView(verify, { app = '', version = '', needsRestart = false, knx = false } = {}) {
+  if (!verify?.state) return null;
+  if (needsRestart) return { text: t('Die Firmware ist aufgespielt. Bitte das Gerät neu starten.'), warn: true };
+  if (verify.defaultIa === true) {
+    if (verify.state === 'other') return { text: verify.version ? t('Die Firmware wurde aufgespielt, auf dem Gerät läuft aber {version}, und zwar unter der Standardadresse 15.15.255 – die Physikalische Adresse muss neu gesetzt werden.', { version: verify.version }) : t('Die Firmware wurde aufgespielt, auf dem Gerät läuft aber eine andere Firmware, und zwar unter der Standardadresse 15.15.255 – die Physikalische Adresse muss neu gesetzt werden.'), warn: true };
+    if (verify.state !== 'ok') return { text: t('Die Firmware wurde aufgespielt; das Gerät meldet sich unter der Standardadresse 15.15.255 – die Physikalische Adresse muss neu gesetzt werden.'), warn: true };
+    return { text: t('{app} {version} läuft, aber unter der Standardadresse 15.15.255 – die Physikalische Adresse muss neu gesetzt werden.', { app: app || t('Firmware'), version: verify.version ?? version }).replace(/\s+/g, ' ').trim(), warn: true };
+  }
+  if (verify.state === 'ok') return { text: t('{app} {version} läuft', { app: app || t('Firmware'), version: verify.version ?? version }).replace(/\s+/g, ' ').trim(), warn: false };
+  if (verify.state === 'other') return { text: verify.version ? t('Die Firmware wurde aufgespielt, auf dem Gerät läuft aber {version}.', { version: verify.version }) : t('Die Firmware wurde aufgespielt, auf dem Gerät läuft aber eine andere Firmware.'), warn: true };
+  if (verify.state === 'timeout') return { text: knx ? t('Die Firmware wurde aufgespielt, das Gerät hat sich aber nicht zurückgemeldet. Es ist womöglich auf die Standardadresse 15.15.255 zurückgefallen und über diese Verbindung dort nicht erreichbar.') : t('Die Firmware wurde aufgespielt, das Gerät hat sich aber nicht zurückgemeldet.'), warn: true };
+  return { text: t('Die Firmware wurde aufgespielt.'), warn: false };
+}
 
 export function resultView(mode, result = {}, { rp = false, phase = null } = {}) {
   if (result.ok) {

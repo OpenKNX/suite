@@ -3,7 +3,7 @@ import { infoRegisters, spiFlashRegs, decodeChipInfo, spiPadRegisters, spiAttach
 
 export const IMAGE_ADDRESS = Object.freeze({ factory: 0x0, app: 0x10000 });
 export const CMD = Object.freeze({
-  FLASH_BEGIN: 0x02, FLASH_DATA: 0x03, FLASH_END: 0x04, SYNC: 0x08, WRITE_REG: 0x09, READ_REG: 0x0A, SPI_SET_PARAMS: 0x0B, SPI_ATTACH: 0x0D, CHANGE_BAUDRATE: 0x0F, SPI_FLASH_MD5: 0x13, GET_SECURITY_INFO: 0x14,
+  FLASH_BEGIN: 0x02, FLASH_DATA: 0x03, FLASH_END: 0x04, SYNC: 0x08, FLASH_DEFL_BEGIN: 0x10, FLASH_DEFL_DATA: 0x11, FLASH_DEFL_END: 0x12, WRITE_REG: 0x09, READ_REG: 0x0A, SPI_SET_PARAMS: 0x0B, SPI_ATTACH: 0x0D, CHANGE_BAUDRATE: 0x0F, SPI_FLASH_MD5: 0x13, GET_SECURITY_INFO: 0x14,
 });
 export const ROM_BAUD = 115200;
 export const FLASH_WRITE_SIZE = 0x400;
@@ -11,7 +11,7 @@ export const CHECKSUM_MAGIC = 0xEF;
 export const MAGIC_REG_ADDR = 0x40001000;
 export const IMAGE_MAGIC = 0xE9;
 export const USB_JTAG_SERIAL = Object.freeze({ vid: 0x303A, pid: 0x1001 });
-const T = Object.freeze({ default: 3000, sync: 100, mdPerMb: 8000, erasePerMb: 30000, resetDelay: 50, extraResetDelay: 550, connectAttempts: 7, syncTries: 5, blockAttempts: 3 });
+const T = Object.freeze({ default: 3000, sync: 100, mdPerMb: 8000, erasePerMb: 30000, writePerMb: 40000, deflBlockMax: 20000, resetDelay: 50, extraResetDelay: 550, connectAttempts: 7, syncTries: 5, blockAttempts: 3 });
 
 export const CHIPS = Object.freeze({
   esp32: { name: 'ESP32', imageChipId: 0, magic: 0x00F01D83, bootloader: 0x1000, beginExtra: false },
@@ -117,6 +117,28 @@ export function identifyChip({ chipId = null, magic = null } = {}) {
   if (chipId !== null && chipId !== undefined) { const hit = list.find(([, c]) => c.magic === null && c.imageChipId === chipId); if (hit) return { key: hit[0], ...hit[1] }; }
   if (magic !== null && magic !== undefined) { const hit = list.find(([, c]) => c.magic === magic); if (hit) return { key: hit[0], ...hit[1] }; }
   return null;
+}
+
+const FLASH_KB = Object.freeze({ 0x12: 256, 0x13: 512, 0x14: 1024, 0x15: 2048, 0x16: 4096, 0x17: 8192, 0x18: 16384, 0x19: 32768, 0x1A: 65536, 0x1B: 131072, 0x1C: 262144, 0x20: 65536, 0x21: 131072, 0x22: 262144, 0x32: 256, 0x33: 512, 0x34: 1024, 0x35: 2048, 0x36: 4096, 0x37: 8192, 0x38: 16384, 0x39: 32768, 0x3A: 65536 });
+const FLASH_KB_ADESTO = Object.freeze({ 0x04: 512, 0x05: 1024, 0x06: 2048, 0x07: 4096, 0x08: 8192, 0x09: 16384 });
+export function flashSizeFromId(flashId) {
+  if (flashId === null || flashId === undefined) return null;
+  const vendor = flashId & 0xFF;
+  const kb = vendor === 0x1F ? FLASH_KB_ADESTO[(flashId >> 8) & 0x1F] : FLASH_KB[(flashId >> 16) & 0xFF];
+  return kb ? kb * 1024 : null;
+}
+
+export async function deflateZlib(bytes) {
+  const CS = globalThis.CompressionStream;
+  if (typeof CS !== 'function') return null;
+  const cs = new CS('deflate');
+  const writer = cs.writable.getWriter();
+  writer.write(bytes).catch(() => {});
+  writer.close().catch(() => {});
+  const reader = cs.readable.getReader();
+  const parts = [];
+  for (;;) { const { done, value } = await reader.read(); if (done) break; parts.push(value); }
+  return concat(...parts);
 }
 
 const isBusy = (e) => /InvalidStateError|SecurityError|NotAllowedError|in use|busy|denied|access|NetworkError/i.test(`${e?.name ?? ''} ${e?.message ?? ''}`);
@@ -270,7 +292,7 @@ class Link {
   }
 
   async command(op, data = new Uint8Array(0), chk = 0, timeout = T.default) {
-    if (op !== CMD.FLASH_DATA) this.trace(`cmd ${hex(op)}`, `${data.length} bytes`);
+    if (op !== CMD.FLASH_DATA && op !== CMD.FLASH_DEFL_DATA) this.trace(`cmd ${hex(op)}`, `${data.length} bytes`);
     await this.write(slipEncode(buildCommand(op, data, chk)));
     for (let i = 0; i < 100; i++) {
       const p = await this.readPacket(timeout);
@@ -355,9 +377,11 @@ async function closeSession(s) {
 async function connectBootloader(s) {
   const { port, link, to, progress, runPlan, sleep, usbInfo: info, connectAttempts } = s;
   link.checkLive();
-  try { await port.open({ baudRate: ROM_BAUD, bufferSize: 16384 }); s.opened = true; link.trace('open', `${ROM_BAUD} baud, ${info ? `usb ${hex(info.usbVendorId ?? 0)}:${hex(info.usbProductId ?? 0)}` : 'no usb info'}`); }
-  catch (e) { if (link.signal?.aborted) throw new EspFlashError('aborted'); throw new EspFlashError(isBusy(e) ? 'busy' : 'open-failed', e?.message ?? String(e)); }
-  link.attach();
+  if (!s.opened) {
+    try { await port.open({ baudRate: ROM_BAUD, bufferSize: 16384 }); s.opened = true; link.trace('open', `${ROM_BAUD} baud, ${info ? `usb ${hex(info.usbVendorId ?? 0)}:${hex(info.usbProductId ?? 0)}` : 'no usb info'}`); }
+    catch (e) { if (link.signal?.aborted) throw new EspFlashError('aborted'); throw new EspFlashError(isBusy(e) ? 'busy' : 'open-failed', e?.message ?? String(e)); }
+    link.attach();
+  }
 
   progress('reset');
   const strategies = resetStrategies(info);
@@ -478,7 +502,7 @@ async function collectInfo(s, chip, strict) {
     return null;
   }
   let flashId = null;
-  try { flashId = await readFlashId(s, chip.key); }
+  try { flashId = await readFlashId(s, chip.key); s.flashId = flashId; }
   catch (e) {
     if (FATAL_CODES.includes(e?.code)) throw e;
     s.link.trace('info', `flash id not readable (${e?.detail ?? e?.message ?? e})`);
@@ -519,8 +543,44 @@ export async function readEspInfo({
   return result;
 }
 
+async function restoreRomBaud(s) {
+  const { port, link } = s;
+  if (typeof port.setBaudRate === 'function') { await port.setBaudRate(ROM_BAUD); return; }
+  await link.release();
+  try { await port.close(); await s.sleep(50); await port.open({ baudRate: ROM_BAUD, bufferSize: 16384 }); }
+  catch (e) { throw new EspFlashError('open-failed', e?.message ?? String(e)); }
+  link.attach();
+}
+
+async function changeBaud(s, baudRate) {
+  const { port, link, to, sleep } = s;
+  try { await link.check('change baud rate', CMD.CHANGE_BAUDRATE, u32(baudRate, 0), 0, 0, to.default); }
+  catch (e) { if (FATAL_CODES.includes(e?.code)) throw e; throw new EspFlashError('baud-failed', e.detail || e.message); }
+  s.hostBaud = baudRate;
+  try {
+    if (typeof port.setBaudRate === 'function') {
+      await port.setBaudRate(baudRate);
+      link.trace('baud', `${baudRate} set on the open port`);
+      await sleep(50);
+      await link.drain(20);
+    } else {
+      await link.release();
+      await port.close(); await sleep(50); await port.open({ baudRate, bufferSize: 16384 });
+      link.attach();
+      link.trace('baud', `${baudRate} by reopening the port`);
+      await link.setSignals({ dtr: false, rts: false });
+      await sleep(50);
+      await link.drain(20);
+    }
+  } catch (e) { if (e instanceof EspFlashError && FATAL_CODES.includes(e.code)) throw e; throw new EspFlashError('baud-failed', e?.message ?? String(e)); }
+  try { await link.check('read target memory', CMD.READ_REG, u32(MAGIC_REG_ADDR), 0, 0, to.default); }
+  catch (e) { if (FATAL_CODES.includes(e?.code)) throw e; throw new EspFlashError('baud-failed', e.detail || e.message); }
+}
+
+const deflBlockTimeout = (to, blockLen, size, compSize) => Math.min(to.deflBlockMax, Math.max(to.default, to.writePerMb * (Math.min(size, blockLen * Math.max(16, 4 * (size / Math.max(1, compSize)))) / 1e6)));
+
 export async function flashEsp({
-  port, image, kind, address, usbInfo, onProgress = () => {}, signal, totalMs, baudRate = ROM_BAUD, flashSizeBytes, force = false,
+  port, image, kind, address, usbInfo, onProgress = () => {}, signal, totalMs, baudRate = ROM_BAUD, flashSizeBytes, force = false, compress = 'auto', compressFn = deflateZlib,
   setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = (h) => clearTimeout(h), sleep = defaultSleep, now = () => Date.now(),
   connectAttempts = T.connectAttempts, timeouts = {}, onTrace,
 } = {}) {
@@ -529,52 +589,77 @@ export async function flashEsp({
   const s = createSession({ port, usbInfo, onProgress, signal, limit, setTimer, clearTimer, sleep, now, timeouts, onTrace, connectAttempts });
   const { link, to, progress, runPlan } = s;
   const perMb = (msPerMb, size) => Math.max(to.default, msPerMb * (size / 1e6));
+  const padded = image.length % 4 ? concat(image, new Uint8Array(4 - (image.length % 4)).fill(0xFF)) : image;
+  const size = padded.length;
 
-  try {
+  const plan = { baud: baudRate, deflate: compress !== false };
+  const fell = { baud: false, deflate: false, write: false };
+  if (plan.baud !== ROM_BAUD && s.jtag) { link.trace('baud', 'USB-Serial/JTAG: staying at 115200 (the rate has no effect there)'); plan.baud = ROM_BAUD; }
+  let packed = null;
+
+  async function attempt() {
+    s.deflStage = null; s.flashId = null;
     const chip = await connectBootloader(s);
     if (!force && target.kind) checkImageForChip(image, target.kind, chip);
 
     await attachFlash(s, chip.key);
-    if (flashSizeBytes) {
-      await link.check('set SPI params', CMD.SPI_SET_PARAMS, u32(0, flashSizeBytes, 64 * 1024, 4096, 256, 0xFFFF), 0, 0, to.default);
-    }
     progress('attach');
 
     link.trace('info', 'read device data');
     const deviceInfo = await collectInfo(s, chip, false);
 
-    if (baudRate !== ROM_BAUD) {
-      await link.command(CMD.CHANGE_BAUDRATE, u32(baudRate, 0), 0, to.default);
-      await link.release();
-      try { await port.close(); await sleep(50); await port.open({ baudRate, bufferSize: 16384 }); }
-      catch (e) { throw new EspFlashError('baud-failed', e?.message ?? String(e)); }
-      link.attach();
-      await link.setSignals({ dtr: false, rts: false });
-      await sleep(50);
-      await link.drain(20);
-      try { await link.check('read target memory', CMD.READ_REG, u32(MAGIC_REG_ADDR), 0, 0, to.default); }
-      catch (e) { throw new EspFlashError('baud-failed', e.detail || e.message); }
-      progress('baud');
+    const flashSize = flashSizeBytes || flashSizeFromId(s.flashId);
+    if (flashSize) {
+      link.trace('flash_size', `${flashSize} bytes${flashSizeBytes ? ' (given)' : ' (from flash id)'}`);
+      if (target.address + image.length > flashSize) throw new EspFlashError('image-too-big', `image of ${image.length} bytes at ${hex(target.address)} does not fit into ${flashSize} bytes of flash`);
+      await link.check('set SPI params', CMD.SPI_SET_PARAMS, u32(0, flashSize, 64 * 1024, 4096, 256, 0xFFFF), 0, 0, to.default);
     }
 
-    const padded = image.length % 4 ? concat(image, new Uint8Array(4 - (image.length % 4)).fill(0xFF)) : image;
-    const size = padded.length;
-    const blocks = Math.ceil(size / FLASH_WRITE_SIZE);
-    const begin = [size, blocks, FLASH_WRITE_SIZE, target.address];
-    if (chip.beginExtra) begin.push(0);
+    if (plan.deflate && !packed) {
+      try { packed = await compressFn(padded); } catch (e) { packed = null; link.trace('compress', `failed (${e?.message ?? e}); sending uncompressed`); }
+      if (packed) link.trace('compress', `${size} -> ${packed.length} bytes`); else { plan.deflate = false; link.trace('compress', 'not available; sending uncompressed'); }
+      link.checkLive();
+    }
+
+    if (plan.baud !== ROM_BAUD) { await changeBaud(s, plan.baud); progress('baud'); }
+
+    const useDeflate = plan.deflate && packed;
+    const extra = chip.beginExtra ? [0] : [];
     progress('erase');
-    link.trace('flash_begin', `${size} bytes, ${blocks} blocks at ${hex(target.address)}`);
-    await link.check('enter flash download mode', CMD.FLASH_BEGIN, u32(...begin), 0, 0, perMb(to.erasePerMb, size));
-    for (let seq = 0; seq < blocks; seq++) {
-      const raw = padded.subarray(seq * FLASH_WRITE_SIZE, (seq + 1) * FLASH_WRITE_SIZE);
-      const block = raw.length < FLASH_WRITE_SIZE ? concat(raw, new Uint8Array(FLASH_WRITE_SIZE - raw.length).fill(0xFF)) : raw;
-      const payload = concat(u32(block.length, seq, 0, 0), block);
-      for (let left = T.blockAttempts - 1; ; left--) {
-        try { await link.check(`write to target flash after seq ${seq}`, CMD.FLASH_DATA, payload, checksum(block), 0, to.default); break; }
-        catch (e) { if (!['command-failed', 'timeout-response'].includes(e.code) || !left) throw e; }
+    if (useDeflate) {
+      const blocks = Math.ceil(packed.length / FLASH_WRITE_SIZE);
+      const eraseSize = Math.ceil(size / FLASH_WRITE_SIZE) * FLASH_WRITE_SIZE;
+      link.trace('flash_defl_begin', `${size} bytes as ${packed.length} compressed, ${blocks} blocks at ${hex(target.address)}`);
+      s.flashBegun = true; s.deflStage = 'begin';
+      await link.check('enter compressed flash mode', CMD.FLASH_DEFL_BEGIN, u32(eraseSize, blocks, FLASH_WRITE_SIZE, target.address, ...extra), 0, 0, perMb(to.erasePerMb, eraseSize));
+      for (let seq = 0; seq < blocks; seq++) {
+        s.deflStage = seq === 0 ? 'first' : null;
+        const block = packed.subarray(seq * FLASH_WRITE_SIZE, (seq + 1) * FLASH_WRITE_SIZE);
+        const payload = concat(u32(block.length, seq, 0, 0), block);
+        const timeout = deflBlockTimeout(to, block.length, size, packed.length);
+        for (let left = T.blockAttempts - 1; ; left--) {
+          try { await link.check(`write compressed data to flash after seq ${seq}`, CMD.FLASH_DEFL_DATA, payload, checksum(block), 0, timeout); break; }
+          catch (e) { if (!['command-failed', 'timeout-response'].includes(e.code) || !left) throw e; }
+        }
+        if (seq === 0 || seq === blocks - 1 || (seq + 1) % 64 === 0) link.trace('block', `${seq + 1}/${blocks}`);
+        progress('write', seq === blocks - 1 ? size : Math.min(size, Math.floor(size * ((seq + 1) * FLASH_WRITE_SIZE) / packed.length)), size);
       }
-      if (seq === 0 || seq === blocks - 1 || (seq + 1) % 32 === 0) link.trace('block', `${seq + 1}/${blocks}`);
-      progress('write', Math.min(size, (seq + 1) * FLASH_WRITE_SIZE), size);
+    } else {
+      const blocks = Math.ceil(size / FLASH_WRITE_SIZE);
+      link.trace('flash_begin', `${size} bytes, ${blocks} blocks at ${hex(target.address)}`);
+      s.flashBegun = true;
+      await link.check('enter flash download mode', CMD.FLASH_BEGIN, u32(size, blocks, FLASH_WRITE_SIZE, target.address, ...extra), 0, 0, perMb(to.erasePerMb, size));
+      for (let seq = 0; seq < blocks; seq++) {
+        const raw = padded.subarray(seq * FLASH_WRITE_SIZE, (seq + 1) * FLASH_WRITE_SIZE);
+        const block = raw.length < FLASH_WRITE_SIZE ? concat(raw, new Uint8Array(FLASH_WRITE_SIZE - raw.length).fill(0xFF)) : raw;
+        const payload = concat(u32(block.length, seq, 0, 0), block);
+        for (let left = T.blockAttempts - 1; ; left--) {
+          try { await link.check(`write to target flash after seq ${seq}`, CMD.FLASH_DATA, payload, checksum(block), 0, to.default); break; }
+          catch (e) { if (!['command-failed', 'timeout-response'].includes(e.code) || !left) throw e; }
+        }
+        if (seq === 0 || seq === blocks - 1 || (seq + 1) % 32 === 0) link.trace('block', `${seq + 1}/${blocks}`);
+        progress('write', Math.min(size, (seq + 1) * FLASH_WRITE_SIZE), size);
+      }
     }
 
     progress('verify');
@@ -588,13 +673,38 @@ export async function flashEsp({
 
     progress('reboot');
     link.trace('reset', 'leave bootloader');
-    try { await link.check('leave flash download mode', CMD.FLASH_END, u32(1), 0, 0, to.default); }
-    catch (e) { if (e.code !== 'timeout-response') throw e; }
-    await runPlan(hardReset(s.jtag));
+    let rebooted = true;
+    try { await runPlan(hardReset(s.jtag)); }
+    catch (e) { rebooted = false; link.trace('error', `reset failed: ${e?.detail ?? e?.message ?? e}`); }
     progress('done', 1, 1);
-    return { chip: chip.name, address: target.address, bytes: size, md5: want, info: deviceInfo, trace: link.log };
+    return { chip: chip.name, address: target.address, bytes: size, md5: want, info: deviceInfo, trace: link.log, compressed: Boolean(useDeflate), baudRate: plan.baud, rebooted };
+  }
+
+  const fallbackFor = (e) => {
+    if (!(e instanceof EspFlashError) || FATAL_CODES.includes(e.code) || signal?.aborted) return null;
+    if (e.code === 'baud-failed' && plan.baud !== ROM_BAUD && !fell.baud) { fell.baud = true; plan.baud = ROM_BAUD; return `baud rate ${hex(s.hostBaud ?? 0)} failed (${e.detail}); back to ${ROM_BAUD}`; }
+    if (['command-failed', 'timeout-response'].includes(e.code) && s.deflStage && plan.deflate && packed && !fell.deflate) { fell.deflate = true; plan.deflate = false; return `compressed transfer failed at ${s.deflStage} (${e.detail}); uncompressed instead`; }
+    if (['timeout-response', 'command-failed', 'md5-mismatch', 'flash-empty'].includes(e.code) && s.flashBegun && plan.baud !== ROM_BAUD && !fell.write) {
+      fell.write = true; fell.baud = true; fell.deflate = true; plan.baud = ROM_BAUD; plan.deflate = false;
+      return `write failed at the raised rate (${e.code}${e.detail ? `: ${e.detail}` : ''}); everything again at ${ROM_BAUD}, uncompressed`;
+    }
+    return null;
+  };
+
+  try {
+    for (;;) {
+      try { return await attempt(); }
+      catch (e) {
+        const why = fallbackFor(e);
+        if (!why) throw e;
+        link.trace('fallback', why);
+        link.deadline = Math.max(link.deadline, now() + limit);
+        if (s.hostBaud && s.hostBaud !== ROM_BAUD) { await restoreRomBaud(s); s.hostBaud = ROM_BAUD; }
+      }
+    }
   } catch (e) {
     annotate(s, e);
+    if (s.resetStarted && !s.flashBegun && e?.code !== 'port-lost') await leaveBootloader(s);
     throw e;
   } finally {
     await closeSession(s);

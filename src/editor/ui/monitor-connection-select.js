@@ -3,7 +3,7 @@ import { t } from '../../shared/ui/i18n.js';
 import { N_ } from '../../shared/core/i18n.js';
 import { SECURE_BADGE_CLS } from '../../shared/ui/secure-shield.js';
 import { createToolMenu } from '../../shared/ui/tool-menu.js';
-import { connectionOptions, secureRow, isCloud, linkIcons, offIcon, plainKey, LIVE_POLL_MS, createLivePoll } from '../../shared/ui/connection-select.js';
+import { connectionOptions, withDeviceNames, secureRow, isCloud, linkIcons, offIcon, plainKey, LIVE_POLL_MS, createLivePoll } from '../../shared/ui/connection-select.js';
 
 const AUTOMATIC = '__auto';
 const AUTOMATIC_ICON = 'auto-fix';
@@ -12,7 +12,7 @@ const TIPS = {
   monitor: {
     autoUnreach: N_('Schnittstelle dieses Monitors: Automatisch ({name}) – zurzeit nicht erreichbar. Sie bleibt; erst nach längerer Zeit ohne Antwort nimmt die Automatik eine andere.'),
     auto: N_('Schnittstelle dieses Monitors: Automatisch ({name})'),
-    autoNone: N_('Schnittstelle dieses Monitors: Automatisch – noch keine Verbindung gefunden'),
+    autoIdle: N_('Schnittstelle dieses Monitors: Automatisch – wird beim Start gewählt'),
     unreach: N_('Schnittstelle dieses Monitors: {name} – zurzeit nicht erreichbar. Die Wahl bleibt; erst nach längerer Zeit ohne Antwort gilt Automatisch.'),
     fallback: N_('Schnittstelle dieses Monitors: {name} – nicht verfügbar, es gilt Automatisch ({active})'),
     fallbackNone: N_('Schnittstelle dieses Monitors: {name} – nicht verfügbar, und Automatisch findet keine Verbindung'),
@@ -21,7 +21,7 @@ const TIPS = {
   tool: {
     autoUnreach: N_('Schnittstelle dieses Bereichs: Automatisch ({name}) – zurzeit nicht erreichbar. Sie bleibt; erst nach längerer Zeit ohne Antwort nimmt die Automatik eine andere.'),
     auto: N_('Schnittstelle dieses Bereichs: Automatisch ({name})'),
-    autoNone: N_('Schnittstelle dieses Bereichs: Automatisch – noch keine Verbindung gefunden'),
+    autoIdle: N_('Schnittstelle dieses Bereichs: Automatisch – wird beim Start gewählt'),
     unreach: N_('Schnittstelle dieses Bereichs: {name} – zurzeit nicht erreichbar. Die Wahl bleibt; erst nach längerer Zeit ohne Antwort gilt Automatisch.'),
     fallback: N_('Schnittstelle dieses Bereichs: {name} – nicht verfügbar, es gilt Automatisch ({active})'),
     fallbackNone: N_('Schnittstelle dieses Bereichs: {name} – nicht verfügbar, und Automatisch findet keine Verbindung'),
@@ -35,6 +35,8 @@ export function createMonitorConnectionSelect(host, { mode = 'group', id = mode,
   let locked = false;
   let state = { chosen: null, active: null, bound: null, auto: false, unreachable: false, options: [], links: {}, busmonitorKey: null };
   const names = new Map();
+  const deviceNames = new Map();
+  let ownPick = null;
   const bus = mode === 'busmon';
   const tips = TIPS[mode === 'linescan' || mode === 'device' ? 'tool' : 'monitor'];
   const menu = createToolMenu();
@@ -46,11 +48,11 @@ export function createMonitorConnectionSelect(host, { mode = 'group', id = mode,
   if (id !== mode) button.dataset.instance = id;
   host.replaceChildren(button);
 
-  const nameOf = (key) => state.options.find((o) => o.key === key)?.name ?? (key ? names.get(key) ?? plainKey(key) : '');
+  const nameOf = (key) => withDeviceNames(state.options, deviceNames, ownPick).find((o) => o.key === key)?.name ?? (key ? names.get(key) ?? plainKey(key) : '');
   const isRouting = (o) => String(o.key).startsWith('routing:');
 
   function entries() {
-    const list = [...state.options];
+    const list = withDeviceNames(state.options, deviceNames, ownPick);
     const a = state.chosen;
     if (a && !list.some((o) => o.key === a)) {
       const text = t('{name} (nicht verfügbar)', { name: names.get(a) ?? plainKey(a) });
@@ -75,22 +77,23 @@ export function createMonitorConnectionSelect(host, { mode = 'group', id = mode,
   function apply() {
     const automatic = state.chosen === null;
     const shownName = automatic ? '' : (entries().find((o) => o.key === state.chosen)?.name ?? plainKey(state.chosen));
-    const ls = state.active ? state.links[state.active] : null;
-    const st = !state.active ? null : ls === 'busy' ? 'busy' : ls === 'open' ? 'on' : ls === 'error' || state.unreachable ? 'err' : 'idle';
-    const [on, busy, off] = linkIcons(state.active);
-    icon.className = `mdi mdi-${st === 'err' ? off : st === 'busy' ? busy : st ? on : AUTOMATIC_ICON} conn-ic${isCloud(state.active) ? ` ${SECURE_BADGE_CLS}` : ''}`;
+    const cur = automatic ? state.bound : state.active;
+    const ls = cur ? state.links[cur] : null;
+    const st = !cur ? null : ls === 'busy' ? 'busy' : ls === 'open' ? 'on' : ls === 'error' || state.unreachable ? 'err' : 'idle';
+    const [on, busy, off] = linkIcons(cur);
+    icon.className = `mdi mdi-${st === 'err' ? off : st === 'busy' ? busy : st ? on : AUTOMATIC_ICON} conn-ic${isCloud(cur) ? ` ${SECURE_BADGE_CLS}` : ''}`;
     button.classList.remove('st-on', 'st-busy', 'st-idle', 'st-err');
     if (st) button.classList.add(`st-${st}`);
     const unreach = !automatic && state.unreachable;
-    label.textContent = automatic ? (state.bound ?? state.active ? t('Automatisch ({name})', { name: nameOf(state.bound ?? state.active) }) : t('Automatisch')) : unreach ? nameOf(state.chosen) : shownName;
-    button.classList.toggle('is-unreachable', state.unreachable);
-    button.classList.toggle('is-none', automatic && !state.active);
+    label.textContent = automatic ? (cur ? t('Automatisch ({name})', { name: nameOf(cur) }) : t('Automatisch')) : unreach ? nameOf(state.chosen) : shownName;
+    button.classList.toggle('is-unreachable', state.unreachable && (!automatic || !!cur));
+    button.classList.toggle('is-none', automatic && !cur);
     button.classList.toggle('is-auto', !automatic && state.auto);
-    const effective = state.active ? nameOf(state.active) : '';
+    const effective = cur ? nameOf(cur) : '';
     const plainName = automatic ? '' : (state.options.find((o) => o.key === state.chosen)?.name ?? plainKey(state.chosen));
     const stText = { on: t('verbunden'), busy: t('verbunden – in Benutzung'), idle: t('nicht verbunden'), err: t('gestört') }[st];
     const base = automatic && effective && state.unreachable ? t(tips.autoUnreach, { name: effective })
-      : automatic ? (effective ? t(tips.auto, { name: effective }) : t(tips.autoNone))
+      : automatic ? (effective ? t(tips.auto, { name: effective }) : t(tips.autoIdle))
       : unreach && isCloud(state.chosen) ? t('Gewählte Verbindung über die KNX Cloud: {name} – das Gerät steht nicht mehr im Projekt. Bitte eine andere Verbindung wählen.', { name: nameOf(state.chosen) })
       : unreach ? t(tips.unreach, { name: nameOf(state.chosen) })
       : state.auto ? (effective
@@ -113,7 +116,7 @@ ${info}` : info;
       const m = s?.monitors?.[id];
       if (!alive || !m) return;
       const options = connectionOptions(s?.result, { multicast: s?.multicast, cloud: m.cloud });
-      for (const o of options) if (!o.own || !names.has(o.key)) names.set(o.key, o.name);
+      for (const o of options) { if (!o.own || !names.has(o.key)) names.set(o.key, o.name); if (!o.own) deviceNames.set(o.key, o.name); }
       state = { chosen: m.chosen ?? null, active: m.active ?? null, bound: m.bound ?? null, auto: !!m.auto, unreachable: !!m.unreachable, options, links: s?.links ?? {}, busmonitorKey: s?.busmonitorKey ?? null };
       apply();
       liveMenu();
@@ -134,6 +137,7 @@ ${info}` : info;
     if (id === MANAGE) { onManage?.(); return; }
     const key = id === AUTOMATIC ? null : id.replace(/^own:/, '');
     const before = state;
+    ownPick = id.startsWith('own:') ? key : null;
     state = { ...state, chosen: key, auto: false, unreachable: false };
     apply();
     try { await setConnection(key); } catch (e) {

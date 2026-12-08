@@ -6,7 +6,7 @@ import AdmZip from 'adm-zip';
 import { canHoldDevices, effectiveLine, lineForCopy, lineForDevice, spaceLine, typeIn } from '../../../../shared/core/buildings.js';
 import { applyComPatch, checkComPatch, comRef } from '../../../../shared/core/com-settings.js';
 import { deviceName } from '../../../../shared/core/device-label.js';
-import { mediumMismatch } from '../../../core/device-medium.js';
+import { mediumMismatch } from '../../../../shared/core/device-medium.js';
 import { applyIpSecurity, newDevicePassword, passwordFlags, withNewPasswords } from '../../../../shared/core/device-security.js';
 import { COM_KEY_RE, walkGa } from '../../../../shared/core/group-addresses.js';
 import { resolveModelKey } from '../../../../shared/core/id-zeros.js';
@@ -28,7 +28,7 @@ import { checkAddress, checkComment, checkDeviceSegment, checkIndex, checkLineTa
 import { late } from './ctx.js';
 
 export function createDevices(ctx) {
-  const { activeFor, activeOf, activeRekey, storeActive, localizedTemplate, xmlDeviceState, fastAckAround, fastAckRelease, fastAckSlots, deviceModels, loadDeviceModel, xmlStageValues, xmlStageView, writeView, appSecure, applyAssignedIp, checkAppId, checkComKey, checkPid, checkProductCapabilities, checkProductSchema, checkpoint, currentPasswords, entrySchema, findSpaceOr404, getCatalogEntry, getProduct, ipCapable, listDpts, pidOfApp, productFile, rawExtras, readIndex, readProject, readProjectShared, readState, requireSchemaFeature, saveProject, backboneAfterDeviceSecurity, autoGroupKeys, gasAffected, proxyFacts, stateFile, tunnelPasswordOf, writePasswordOverrides, writeTunnelPassword } = late(ctx, 'activeFor', 'activeOf', 'activeRekey', 'storeActive', 'localizedTemplate', 'xmlDeviceState', 'fastAckAround', 'fastAckRelease', 'fastAckSlots', 'deviceModels', 'loadDeviceModel', 'xmlStageValues', 'xmlStageView', 'writeView', 'appSecure', 'applyAssignedIp', 'checkAppId', 'checkComKey', 'checkPid', 'checkProductCapabilities', 'checkProductSchema', 'checkpoint', 'currentPasswords', 'entrySchema', 'findSpaceOr404', 'getCatalogEntry', 'getProduct', 'ipCapable', 'listDpts', 'pidOfApp', 'productFile', 'rawExtras', 'readIndex', 'readProject', 'readProjectShared', 'readState', 'requireSchemaFeature', 'saveProject', 'backboneAfterDeviceSecurity', 'autoGroupKeys', 'gasAffected', 'proxyFacts', 'stateFile', 'tunnelPasswordOf', 'writePasswordOverrides', 'writeTunnelPassword');
+  const { koTreeOf, activeFor, activeOf, activeRekey, storeActive, localizedTemplate, xmlDeviceState, fastAckAround, fastAckRelease, fastAckSlots, deviceModels, loadDeviceModel, xmlStageValues, xmlStageView, writeView, appSecure, applyAssignedIp, checkAppId, checkComKey, checkPid, checkProductCapabilities, checkProductSchema, checkpoint, currentPasswords, entrySchema, findSpaceOr404, getCatalogEntry, getProduct, ipCapable, listDpts, pidOfApp, productFile, rawExtras, readIndex, readProject, readProjectShared, readState, requireSchemaFeature, saveProject, backboneAfterDeviceSecurity, autoGroupKeys, gasAffected, proxyFacts, stateFile, tunnelPasswordOf, writePasswordOverrides, writeTunnelPassword } = late(ctx, 'koTreeOf', 'activeFor', 'activeOf', 'activeRekey', 'storeActive', 'localizedTemplate', 'xmlDeviceState', 'fastAckAround', 'fastAckRelease', 'fastAckSlots', 'deviceModels', 'loadDeviceModel', 'xmlStageValues', 'xmlStageView', 'writeView', 'appSecure', 'applyAssignedIp', 'checkAppId', 'checkComKey', 'checkPid', 'checkProductCapabilities', 'checkProductSchema', 'checkpoint', 'currentPasswords', 'entrySchema', 'findSpaceOr404', 'getCatalogEntry', 'getProduct', 'ipCapable', 'listDpts', 'pidOfApp', 'productFile', 'rawExtras', 'readIndex', 'readProject', 'readProjectShared', 'readState', 'requireSchemaFeature', 'saveProject', 'backboneAfterDeviceSecurity', 'autoGroupKeys', 'gasAffected', 'proxyFacts', 'stateFile', 'tunnelPasswordOf', 'writePasswordOverrides', 'writeTunnelPassword');
 
   function findDevice(p, dev) {
     if (!isId(dev)) throw new StoreError(400, 'Ungültige Gerätekennung.');
@@ -171,6 +171,12 @@ export function createDevices(ctx) {
     if (noPa && addr) throw new StoreError(400, 'Dieses Produkt hat keine physikalische Adresse.');
     const sp = checkDeviceSpace(p, space);
     let parkLine = null;
+    let notice = null;
+    const couplerParks = (a, ln) => {
+      if (!a.endsWith('.0') || !isCoupler(prj, d)) return false;
+      notice = takenNotice(p, a, ln);
+      return !!notice;
+    };
     if (line !== undefined && line !== null && line !== '') {
       if (addr) throw new StoreError(400, 'Entweder Adresse oder Linie angeben.');
       const ln = checkLineTarget(line);
@@ -178,13 +184,15 @@ export function createDevices(ctx) {
       if (noPa) parkLine = ln;
       else {
         addr = addressOnLine(prj, p, d, ln);
-        if (!addr) throw new StoreError(409, 'Linie {line} hat keine freie Teilnehmeradresse.', {}, { line: ln });
+        if (addr && couplerParks(addr, ln)) { parkLine = ln; addr = null; }
+        else if (!addr) throw new StoreError(409, 'Linie {line} hat keine freie Teilnehmeradresse.', {}, { line: ln });
       }
     } else if (sp && addr === undefined && !noPa) {
       const { line: cur } = effectiveLine(p.buildings, sp);
       if (cur && findLine(p.topology, cur)) {
         addr = addressOnLine(prj, p, d, cur);
-        if (!addr) throw new StoreError(409, 'Linie {line} hat keine freie Teilnehmeradresse.', {}, { line: cur });
+        if (addr && couplerParks(addr, cur)) { parkLine = cur; addr = null; }
+        else if (!addr) throw new StoreError(409, 'Linie {line} hat keine freie Teilnehmeradresse.', {}, { line: cur });
       }
     }
     if (addr) { assertFreeAddress(p, addr); ensureLine(p.topology, lineOf(addr)); d.address = addr; }
@@ -208,7 +216,12 @@ export function createDevices(ctx) {
     if (newPasswords) writePasswordOverrides(prj, d, newPasswords, p);
     saveProject(p, { t });
     if (d.secureCommissioning === true && newToolKey(prj, p, d)) saveProject(p, { t });
-    return d;
+    return notice ? { ...d, notice } : d;
+  }
+
+  function takenNotice(p, addr, line, exceptId = null) {
+    const own = addressOwner(p.devices, addr, exceptId);
+    return own ? { code: 'addressTaken', address: addr, line, device: own.device.id, name: deviceName(own.device) } : null;
   }
 
   function newToolKey(prj, p, d) {
@@ -405,6 +418,7 @@ export function createDevices(ctx) {
     if (noPa && address !== undefined && address !== null && address !== '' && address !== d.address) throw new StoreError(400, 'Dieses Produkt hat keine physikalische Adresse.');
     let park = (d.address ? lineOf(d.address) : d.parkedOn) ?? null;
     const oldLine = park;
+    let notice = null;
     if (line !== undefined) {
       if (address !== undefined && address !== null) throw new StoreError(400, 'Entweder Adresse oder Linie angeben.');
       if (line === null || line === '') addr = null;
@@ -415,11 +429,12 @@ export function createDevices(ctx) {
         else {
           addr = lineOf(d.address) === ln ? d.address : addressOnLine(prj, p, d, ln, d.id, oldLine === ln);
           if (!addr) throw new StoreError(409, 'Linie {line} hat keine freie Teilnehmeradresse.', { code: 'lineFull' }, { line: ln });
+          if (addr !== d.address && addr.endsWith('.0') && (notice = takenNotice(p, addr, ln, d.id))) { addr = null; park = ln; }
         }
       }
     }
     if (noPa && addr && addr !== d.address) { park = line ? checkLineTarget(line) : park; addr = null; }
-    return { addr, park, oldLine };
+    return { addr, park, oldLine, notice };
   }
   function applyTexts(prj, d, { n, text, cm, hints, st }) {
     if (n !== undefined && n !== (d.name ?? '') && d.loaded?.config && ipCapable(prj, d) && toolIpConfig(prj, d)) resetMediumConfig(d, 'deviceName');
@@ -477,7 +492,7 @@ export function createDevices(ctx) {
     fillProduct(prj, c, { item, productRef });
     updateRetransmitter(prj, c, rfRetransmitter);
     const n = checkDeviceName(prj, d, name, hadProduct);
-    const { addr, park, oldLine } = resolveAddress(prj, p, d, address, line);
+    const { addr, park, oldLine, notice } = resolveAddress(prj, p, d, address, line);
     const newLine = addr === undefined ? oldLine : addr === null ? park : lineOf(addr);
     const segNew = checkDeviceSegment(p, newLine, segment);
     const segAfter = segNew !== undefined ? segNew : newLine === oldLine ? d.segment ?? null : null;
@@ -506,7 +521,7 @@ export function createDevices(ctx) {
     else if (c.keyChange === 'off') backboneAfterDeviceSecurity(prj, p, d);
     if (c.keyChange || moved) autoGroupKeys(prj, p, new Set([...gasBefore, ...gasAffected(prj, p, d)]));
     saveProject(p, { t });
-    return d;
+    return notice ? { ...d, notice } : d;
   }
 
   function checkDeviceSpace(p, space) {
@@ -535,7 +550,7 @@ export function createDevices(ctx) {
     }
   }
 
-  function duplicateDevice(prj, dev, { space, links, line, project = null } = {}) {
+  function duplicateDevice(prj, dev, { space, links, line, segment, project = null } = {}) {
     const p = project ?? readProject(prj);
     const d = findDevice(p, dev);
     let targetLine = null;
@@ -561,7 +576,10 @@ export function createDevices(ctx) {
       if (addr && p.devices.some((x) => x.address === addr)) addr = null;
       if (addr) { delete copy.parkedOn; copy.address = addr; } else copy.parkedOn = targetLine;
     }
-    if (d.segment && deviceLine(copy) === deviceLine(d)) copy.segment = d.segment;
+    if (segment !== undefined) {
+      const seg = checkDeviceSegment(p, deviceLine(copy), segment);
+      if (seg) copy.segment = seg; else delete copy.segment;
+    } else if (d.segment && deviceLine(copy) === deviceLine(d)) copy.segment = d.segment;
     if (deviceLine(copy) !== deviceLine(d)) checkMediumFits(prj, p, copy, deviceLine(copy), copy.segment ?? null);
     if (links === true && d.links && Object.keys(d.links).length) copy.links = structuredClone(d.links);
     do copy.id = newId(); while (p.devices.some((x) => x.id === copy.id) || fs.existsSync(stateFile(prj, copy.id)));
@@ -603,6 +621,10 @@ export function createDevices(ctx) {
     saveProject(p);
     discardDeviceFiles(prj, dev);
     return {};
+  }
+
+  function getDeviceKoTree(prj, dev, { lang } = {}) {
+    return koTreeOf(prj, findDevice(readProjectShared(prj), dev), { lang });
   }
 
   function getDeviceState(prj, dev, { project = null } = {}) {
@@ -837,5 +859,5 @@ export function createDevices(ctx) {
     return { tunnels: d.tunnels };
   }
 
-  return { addDevice, tunnelsForApp, catalogHardware, activeComsChanged, checkDeviceSpace, currentComs, discardDeviceFiles, duplicateDevice, findDevice, getDevice, getDeviceState, listDevices, ownComs, putDeviceState, removeDevice, updateDevice, updateDeviceCom, updateDeviceTunnel, updateTunnelGroups, applySecureTunneling, withoutImage };
+  return { addDevice, tunnelsForApp, catalogHardware, activeComsChanged, checkDeviceSpace, currentComs, discardDeviceFiles, duplicateDevice, findDevice, getDevice, getDeviceState, getDeviceKoTree, listDevices, ownComs, putDeviceState, removeDevice, updateDevice, updateDeviceCom, updateDeviceTunnel, updateTunnelGroups, applySecureTunneling, withoutImage };
 }

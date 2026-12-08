@@ -5,7 +5,7 @@ import { parentSelOf } from './project-tree-actions.js';
 import { isDevSel } from './project-kit.js';
 import { readScroll, applyScroll } from './view-scroll.js';
 import { panelTabOf } from './panel-tab.js';
-import { VIEWS_MAX, cleanViews, encodeSnap, decodeSnap, nextViewNumber, normalizeViewNumbers } from '../core/project-views-format.js';
+import { VIEWS_MAX, cleanViews, snapWithoutMarks, encodeSnap, decodeSnap, nextViewNumber, normalizeViewNumbers } from '../core/project-views-format.js';
 
 const WAIT_MS = 5000;
 const MARKS = ['center', 'tableSel', 'lineSel', 'spaceSel', 'funcSel', 'tradeSel', 'gaSel', 'entrySel'];
@@ -374,7 +374,7 @@ export function createProjectViews(sh) {
     for (const v of got.list) {
       if (taken.has(v.id)) { const id = newId(taken); if (got.current === v.id) got.current = id; v.id = id; }
       taken.add(v.id);
-      if (v.snap) v.snap = decodeSnap(v.snap);
+      if (v.snap) v.snap = decodeSnap(snapWithoutMarks(v.snap));
     }
     return got;
   }

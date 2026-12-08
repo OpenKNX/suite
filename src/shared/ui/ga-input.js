@@ -1,5 +1,6 @@
 import { el, NO_AUTOFILL } from './dom.js';
 import { t } from './i18n.js';
+import { mod } from './keys.js';
 
 function partsOf(style, max) {
   if (style === 'Free') return [{ max: max ?? 65535, label: t('Adresse') }];
@@ -7,7 +8,7 @@ function partsOf(style, max) {
   return [{ max: 31, label: t('Hauptgruppe') }, { max: 7, label: t('Mittelgruppe') }, { max: max ?? 255, label: t('Untergruppe') }];
 }
 
-export function createGaInput({ style = 'ThreeLevel', value = '', max, onInput, drop } = {}) {
+export function createGaInput({ style = 'ThreeLevel', value = '', max, onInput, drop, spin } = {}) {
   const parts = partsOf(style, max).map((p) => ({ ...p, digits: String(p.max).length }));
   const root = el('span', 'ga-input', { role: 'group', 'data-style': style });
   const inputs = parts.map((p) => el('input', 'ga-input-part', {
@@ -28,7 +29,55 @@ export function createGaInput({ style = 'ThreeLevel', value = '', max, onInput, 
     root.append(dropBtn);
   }
 
-  const emit = () => onInput?.(getValue());
+  let spinUp = null;
+  let spinDown = null;
+  if (spin) {
+    spinUp = el('button', 'ui-updown-btn ui-updown-up', { type: 'button', tabindex: '-1', title: spin.upTitle ?? '', 'aria-label': spin.upTitle ?? t('Erhöhen') });
+    spinDown = el('button', 'ui-updown-btn ui-updown-down', { type: 'button', tabindex: '-1', title: spin.downTitle ?? '', 'aria-label': spin.downTitle ?? t('Verringern') });
+    root.classList.add('has-spin');
+    root.append(el('span', 'ui-updown-btns ga-input-spin', {}, spinUp, spinDown));
+  }
+  const lastPart = () => inputs.length - 1;
+  const subMax = () => parts[lastPart()].max;
+  const complete = () => inputs.every((x, i) => x.value !== '' && Number(x.value) <= parts[i].max);
+  const total = () => parts.slice(0, -1).reduce((w, p) => w * (p.max + 1), 1) * (subMax() + 1) - 1;
+  const toNum = () => inputs.reduce((n, x, i) => n * (parts[i].max + 1) + Number(x.value), 0);
+  const stepLimits = () => (style === 'Free' ? [1, subMax()] : [1, total()]);
+  function syncSpin() {
+    if (!spin) return;
+    const off = inputs.some((x) => x.readOnly);
+    let up = false;
+    let down = false;
+    if (complete()) { const [lo, hi] = stepLimits(); const n = toNum(); up = n >= hi; down = n <= lo; }
+    else if (inputs[lastPart()].value !== '') { const n = Number(inputs[lastPart()].value); up = n >= subMax(); down = n <= 0; }
+    spinUp.disabled = off || up;
+    spinDown.disabled = off || down;
+  }
+  function stepField(idx, dir) {
+    if (!spin || inputs.some((x) => x.readOnly)) return;
+    const cur = inputs[idx];
+    const before = getValue();
+    if (complete()) {
+      if (idx === lastPart()) {
+        const [lo, hi] = stepLimits();
+        let n = Math.min(hi, Math.max(lo, toNum() + dir));
+        for (let i = inputs.length - 1; i >= 0; i--) { const w = parts[i].max + 1; inputs[i].value = String(n % w); n = Math.floor(n / w); }
+      } else {
+        const weight = parts.slice(idx + 1).reduce((w, p) => w * (p.max + 1), 1);
+        let n = toNum() + dir * weight;
+        if (n < 1 || n > total()) return;
+        for (let i = inputs.length - 1; i >= 0; i--) { const w = parts[i].max + 1; inputs[i].value = String(n % w); n = Math.floor(n / w); }
+      }
+    } else if (cur.value === '') {
+      const zeros = inputs.every((x, i) => i === idx || x.value === '0');
+      cur.value = style === 'Free' || zeros ? '1' : '0';
+    } else {
+      cur.value = String(Math.min(parts[idx].max, Math.max(0, Number(cur.value) + dir)));
+    }
+    if (getValue() !== before) emit();
+  }
+  const stepSub = (dir) => stepField(lastPart(), dir);
+  const emit = () => { syncSpin(); onInput?.(getValue()); };
   function getValue() {
     const vals = inputs.map((i) => i.value);
     if (vals.every((v) => v === '')) return '';
@@ -82,11 +131,17 @@ export function createGaInput({ style = 'ThreeLevel', value = '', max, onInput, 
         return;
       }
       if (e.key.length === 1 && !/\d/.test(e.key)) { e.preventDefault(); return; }
+      if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && spin && !e.shiftKey && !e.altKey && !mod(e)) {
+        e.preventDefault();
+        stepField(i, e.key === 'ArrowUp' ? 1 : -1);
+        inp.setSelectionRange(0, inp.value.length);
+        return;
+      }
       const atStart = inp.selectionStart === 0 && inp.selectionEnd === 0;
       const atEnd = inp.selectionStart === inp.value.length && inp.selectionEnd === inp.value.length;
       if (e.key === 'Backspace' && inp.value === '' && i > 0) { e.preventDefault(); goto(i - 1, true); emit(); }
-      else if (e.key === 'ArrowLeft' && atStart && i > 0) { e.preventDefault(); goto(i - 1, true); }
-      else if (e.key === 'ArrowRight' && atEnd && !last) { e.preventDefault(); inputs[i + 1].focus(); inputs[i + 1].setSelectionRange(0, 0); }
+      else if (e.key === 'ArrowLeft' && atStart && i > 0) { e.preventDefault(); goto(i - 1, false); }
+      else if (e.key === 'ArrowRight' && atEnd && !last) { e.preventDefault(); goto(i + 1, false); }
     });
     inp.addEventListener('paste', (e) => {
       const text = e.clipboardData?.getData('text') ?? '';
@@ -101,13 +156,21 @@ export function createGaInput({ style = 'ThreeLevel', value = '', max, onInput, 
     armed = false;
     if (e.target instanceof HTMLInputElement) return;
     e.preventDefault();
-    if (dropBtn?.contains(e.target)) return;
+    if (dropBtn?.contains(e.target) || e.target.closest?.('.ga-input-spin')) return;
     focusEdge();
   });
 
   function setValue(v) {
     for (const inp of inputs) inp.value = '';
     if (v !== null && v !== undefined && v !== '') fill(String(v), 0);
+    syncSpin();
+  }
+  for (const [btn, dir] of [[spinUp, 1], [spinDown, -1]]) {
+    btn?.addEventListener('click', () => {
+      stepSub(dir);
+      const cur = inputs.includes(document.activeElement) ? document.activeElement : null;
+      if (cur) cur.setSelectionRange(0, cur.value.length); else goto(lastPart(), false);
+    });
   }
   setValue(value);
 
@@ -120,7 +183,7 @@ export function createGaInput({ style = 'ThreeLevel', value = '', max, onInput, 
     focus() { goto(0, false); },
     select() { goto(0, false); },
     focusEdge,
-    setReadOnly(on) { for (const inp of inputs) inp.readOnly = !!on; root.classList.toggle('is-readonly', !!on); },
+    setReadOnly(on) { for (const inp of inputs) inp.readOnly = !!on; syncSpin(); root.classList.toggle('is-readonly', !!on); },
     setInvalid(on) {
       root.classList.toggle('is-invalid', !!on);
       for (const inp of inputs) { if (on) inp.setAttribute('aria-invalid', 'true'); else inp.removeAttribute('aria-invalid'); }

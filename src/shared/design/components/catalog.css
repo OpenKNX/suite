@@ -56,9 +56,6 @@
 .cat-table .data-row.is-locked .pkg-icon, .col-table tbody tr.is-locked .pkg-icon.mdi { color: var(--color-icon-secure-off); }
 .cat-table mark { background: var(--color-search-hit); color: inherit; padding: 0; }
 
-.cat-details { width: 300px; flex: none; overflow: auto; background: var(--color-surface); border-left: 1px solid var(--color-line); padding: 10px 12px 20px; color: var(--color-text); }
-.details-empty { color: var(--color-text-muted); padding: 10px 0; }
-
 .cat-bottom { flex: none; display: flex; align-items: center; height: var(--size-catalog-bottom-h); padding: 0 var(--size-bar-status-pad); background: var(--color-surface-panel); border-top: 1px solid var(--color-border-tab); color: var(--color-text); }
 .empty-hint { margin: 0; color: var(--color-text-muted); }
 .cat-main > .empty-hint { margin: 12px; }

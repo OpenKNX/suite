@@ -65,6 +65,7 @@ function FromHex([string]$h) {
 $buf = New-Object byte[] 4096
 $clock = [System.Diagnostics.Stopwatch]::StartNew()
 $probeNext = 0
+$spinUntil = 0
 $task = $reader.ReadLineAsync()
 try {
   while ($true) {
@@ -110,7 +111,7 @@ try {
           }
         }
         elseif ($port -eq $null) { Fail 'bad-args' 'port not open' }
-        elseif ($cmd -eq 'W' -and $p.Length -eq 2) { $bytes = FromHex $p[1]; $port.Write($bytes, 0, $bytes.Length); Send 'K' }
+        elseif ($cmd -eq 'W' -and $p.Length -eq 2) { $bytes = FromHex $p[1]; $port.Write($bytes, 0, $bytes.Length); Send 'K'; $spinUntil = $clock.ElapsedMilliseconds + 40 }
         elseif ($cmd -eq 'S' -and $p.Length -ge 2) {
           foreach ($t in $p[1..($p.Length - 1)]) { if ($t -notmatch '^[DR][01]$') { throw ('bad signal step ' + $t) } }
           foreach ($t in $p[1..($p.Length - 1)]) {
@@ -123,7 +124,7 @@ try {
       } catch { Fail 'failed' $_.Exception.Message }
       $task = $reader.ReadLineAsync()
     }
-    if ($idle) { [void]$task.Wait(5) }
+    if ($idle -and $clock.ElapsedMilliseconds -ge $spinUntil) { [void]$task.Wait(5) }
   }
 } catch { Fail 'port-lost' $_.Exception.Message }
 finally {

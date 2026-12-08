@@ -203,7 +203,7 @@ export function createPane({ side, title, columns = { size: true, date: false },
     const entry = name && name !== UP ? visible().find((x) => x.name === name) ?? null : null;
     on.menu?.({ x: e.clientX, y: e.clientY, entry, up: name === UP });
   }
-  body.addEventListener('contextmenu', (e) => { if (!e.target.closest?.('tbody tr[data-name]')) showMenu(e, null); }, { signal });
+  body.addEventListener('contextmenu', (e) => { if (!e.defaultPrevented && !e.target.closest?.('thead, tbody tr[data-name]')) showMenu(e, null); }, { signal });
   body.addEventListener('focus', () => on.activate?.(), { signal });
   body.addEventListener('mousedown', () => on.activate?.(), { signal });
   body.addEventListener('keydown', (e) => {

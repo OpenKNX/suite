@@ -2,6 +2,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+export const DEBOUNCE_MS = 400;
+
 export function relevant(rel, skip = [], only = null) {
   const p = String(rel ?? '').split(path.sep).join('/').replaceAll('\\', '/');
   if (!p || p.endsWith('/')) return false;
@@ -11,7 +13,7 @@ export function relevant(rel, skip = [], only = null) {
   return true;
 }
 
-export function watchDirs({ root, dirs, skip = [], only = null, send, watch = fs.watch, debounceMs = 150, log = () => {} }) {
+export function watchDirs({ root, dirs, skip = [], only = null, send, watch = fs.watch, debounceMs = DEBOUNCE_MS, log = () => {} }) {
   const watchers = [];
   let timer = null;
   for (const dir of dirs) {

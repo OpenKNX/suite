@@ -175,14 +175,15 @@ export const opTitle = (op) => t(OPS[op] ?? N_('Vorgang'));
 const PHASES = {
   connect: N_('Verbindung zum Gerät …'),
   start: N_('Das Gerät startet mit der neuen Firmware neu …'),
+  'restart-wait': N_('Warten auf Neustart …'),
   done: N_('Fertig'),
 };
 
 export function progressView(ev = {}) {
   const phase = ev.phase ?? '';
-  const fraction = ev.total > 0 && Number.isFinite(ev.done) && phase !== 'connect' ? Math.min(1, ev.done / ev.total) : null;
+  const fraction = ev.total > 0 && Number.isFinite(ev.done) && phase !== 'connect' && phase !== 'restart-wait' ? Math.min(1, ev.done / ev.total) : null;
   if (PHASES[phase]) return { fraction: phase === 'done' ? 1 : fraction, text: t(PHASES[phase]) };
-  if (ev.retry) return { fraction, text: t('Wird fortgesetzt … Versuch {n} von {of}', { n: ev.retry.n, of: ev.retry.of }) };
+  if (ev.retry) return { fraction, text: ev.retry.of ? t('Wird fortgesetzt … Versuch {n} von {of}', { n: ev.retry.n, of: ev.retry.of }) : t('Wird fortgesetzt … Versuch {n}', { n: ev.retry.n }) };
   if (ev.op === 'rmtree' && ev.total > 0) return { fraction, text: `${opTitle(ev.op)} – ${t('{done} von {total} Einträgen', { done: ev.done ?? 0, total: ev.total })}` };
   const parts = [opTitle(ev.op)];
   if (ev.total > 0) parts.push(t('{done} von {total}', { done: byteText(ev.done ?? 0), total: byteText(ev.total) }));

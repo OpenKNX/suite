@@ -779,6 +779,8 @@ export function createCatalogView(host, props) {
       pid: x.p.id, appId: x.app?.id, name: x.name, schema: x.p.schema, ...(lockOf(x) && { lockTitle: lockOf(x).title }),
       ...(fassungen && { fassungen: (x.fassungen ?? [x.p]).map((f) => f.id) }),
       ...(x.p.items?.length && { item: x.it.id, ...(x.it.product?.orderNumber && { order: x.it.product.orderNumber }) }),
+      ...(x.it?.medium?.length && { medium: [...x.it.medium] }), ...(x.it?.product?.coupler && { coupler: true }), ...(x.it?.product?.ipEnabled && { ipEnabled: true }),
+      ...(x.it?.product?.text && { productText: x.it.product.text }),
     }));
   }
 

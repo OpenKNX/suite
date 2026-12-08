@@ -38,7 +38,7 @@ export function createContextMenu() {
 
   function close() { menu?.close(); }
 
-  function open(items, x, y, onPick, { target = null, extras = true } = {}) {
+  function open(items, x, y, onPick, { target = null, extras = true, onClose = null } = {}) {
     close();
     if (!alive) return null;
     const ext = { target, items: [], run: null };
@@ -47,13 +47,14 @@ export function createContextMenu() {
     const extraItems = dedupeExtraKeys(own, fromTouchMenu() ? ext.items.map(noKey) : ext.items);
     const extra = new Set(extraItems);
     const list = placeExtras(own, extraItems);
-    if (!list.some((it) => !it.separator)) return null;
+    if (!list.some((it) => !it.separator && !it.header)) return null;
     const ac = new AbortController();
     const host = ext.target?.closest?.('dialog[open]') ?? document.body;
     const levels = [];
     let held = null;
     const releaseHeld = () => { if (!held) return false; const h = held; held = null; h.row?.classList.remove('is-pressed'); try { h.it.onRelease?.(); } catch { } return true; };
-    const done = () => { releaseHeld(); ac.abort(); for (const lv of levels) lv.element.remove(); levels.length = 0; if (menu?.element === root) menu = null; };
+    let closed = false;
+    const done = () => { releaseHeld(); ac.abort(); if (!closed) { closed = true; try { onClose?.(); } catch { } } for (const lv of levels) lv.element.remove(); levels.length = 0; if (menu?.element === root) menu = null; };
     const pick = (it) => {
       if (it.disabled || it.items) return;
       done();
@@ -84,6 +85,7 @@ export function createContextMenu() {
       levels[depth] = lv;
       for (const it of entries) {
         if (it.separator) { m.append(el('div', 'topology-menu-sep', { role: 'separator' })); continue; }
+        if (it.header) { m.append(el('div', 'topology-menu-header', { role: 'presentation' }, el('span', `topology-menu-icon mdi mdi-${it.icon} ${it.iconCls ?? ''}`.trim()), el('span', 'topology-menu-label', { text: it.label, title: it.label }))); continue; }
         const row = el('div', 'topology-menu-item' + (it.disabled ? ' is-disabled' : '') + (it.items ? ' has-sub' : ''),
           { role: 'menuitem', ...(it.action && { 'data-action': it.action }), title: it.title ?? '', 'aria-disabled': String(!!it.disabled), ...(it.items && { 'aria-haspopup': 'menu' }), ...(it.shortcut && { 'aria-keyshortcuts': ariaShortcut(it.shortcut) }) },
           el('span', `topology-menu-icon mdi mdi-${it.icon} ${it.iconCls ?? ''}`.trim()), el('span', 'topology-menu-label', { text: it.label }),

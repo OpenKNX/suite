@@ -279,33 +279,53 @@ function splitIa(ia) {
 
 export const isRfTunnel = (d) => String(d?.medium ?? d?.device?.medium ?? '').toUpperCase() === 'RF';
 
-export function pickConnection(result, { target = null, fixed = null, avoid = [], exclude = [] } = {}) {
+const couplersBetween = (x, t) => (x.b === t.b && x.l === t.l ? 0 : x.b === t.b ? (x.l !== 0 ? 1 : 0) + (t.l !== 0 ? 1 : 0) : (x.l !== 0 ? 1 : 0) + 2 + (t.l !== 0 ? 1 : 0));
+const couplersFromBackbone = (t) => (t.b !== 0 ? 1 : 0) + (t.l !== 0 ? 1 : 0);
+
+export function rankConnections(result, { target = null, fixed = null, avoid = [], exclude = [] } = {}) {
   const skip = new Set((Array.isArray(avoid) ? avoid : []).filter((k) => typeof k === 'string'));
   const ban = new Set((Array.isArray(exclude) ? exclude : []).filter((k) => typeof k === 'string'));
   const fixedOk = !!fixed && !ban.has(fixed) && connectionAvailable(result, fixed);
-  if (fixedOk && !skip.has(fixed)) return fixed;
-  const all = (result?.devices ?? []).filter((d) => isTunnel(d) && d.control && !d.unreachable && !ban.has(`tunnel:${d.control.ip}:${d.control.port}`))
-    .sort((a, b) => ipOrder(a.control.ip) - ipOrder(b.control.ip) || a.control.port - b.control.port);
   const keyOf = (d) => `tunnel:${d.control.ip}:${d.control.port}`;
+  const tunnels = (result?.devices ?? []).filter((d) => isTunnel(d) && d.control && !d.unreachable && !ban.has(keyOf(d)))
+    .sort((a, b) => ipOrder(a.control.ip) - ipOrder(b.control.ip) || a.control.port - b.control.port);
   const t = splitIa(target);
-  const pick = (skip) => {
-    const tunnels = all.filter((d) => !skip.has(keyOf(d)));
-    const wired = tunnels.filter((d) => !isRfTunnel(d));
-    const iface = routingInterfaces(result).find((i) => !skip.has(`routing:${i.name}`) && !ban.has(`routing:${i.name}`));
-    const routing = iface ? `routing:${iface.name}` : null;
-    const first = wired.length ? keyOf(wired[0]) : null;
-    const lastResort = tunnels.length ? keyOf(tunnels[0]) : null;
-    if (t) {
-      const near = (d, line) => { const x = splitIa(d.individualAddress); return !!x && x.b === t.b && (!line || x.l === t.l); };
-      const sameLine = tunnels.find((d) => near(d, true));
-      if (sameLine) return keyOf(sameLine);
-      if (routing) return routing;
-      const sameArea = wired.find((d) => near(d, false));
-      return sameArea ? keyOf(sameArea) : first ?? lastResort;
+  const LAST = 1e6;
+  const list = [];
+  tunnels.forEach((d, i) => {
+    const x = splitIa(d.individualAddress);
+    const rf = isRfTunnel(d);
+    let stage;
+    if (!t) stage = rf ? LAST : 0;
+    else {
+      const c = x ? couplersBetween(x, t) : null;
+      stage = rf ? (c === 0 ? 0 : LAST) : c === null ? LAST - 1 : c;
     }
-    return first ?? routing ?? lastResort;
-  };
-  return (skip.size ? pick(skip) : null) ?? (fixedOk ? fixed : null) ?? pick(new Set());
+    list.push({ key: keyOf(d), stage, tie: 1, n: i });
+  });
+  routingInterfaces(result).forEach((iface, i) => {
+    const key = `routing:${iface.name}`;
+    if (ban.has(key)) return;
+    list.push({ key, stage: t ? couplersFromBackbone(t) : 1, tie: 0, n: i });
+  });
+  list.sort((a, b) => a.stage - b.stage || a.tie - b.tie || a.n - b.n);
+  const ranked = list.map((x) => x.key);
+  const out = [];
+  if (fixedOk && !skip.has(fixed)) out.push(fixed);
+  out.push(...ranked.filter((k) => !skip.has(k)));
+  if (fixedOk && skip.has(fixed)) out.push(fixed);
+  out.push(...ranked.filter((k) => skip.has(k)));
+  return [...new Set(out)];
+}
+
+export function pickConnection(result, opts = {}) {
+  return rankConnections(result, opts)[0] ?? null;
+}
+
+export function tunnelSlotsState(tunnelling, { secured = false } = {}) {
+  const slots = tunnelling?.slots;
+  if (!Array.isArray(slots) || !slots.length) return 'unknown';
+  return slots.some((s) => s?.free && s?.usable && (secured || s?.authorised)) ? 'free' : 'busy';
 }
 
 export const foundSerial = (d) => String(d?.serial ?? '').replace(/[^0-9a-f]/gi, '').toUpperCase();

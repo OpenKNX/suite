@@ -303,6 +303,16 @@ export function createManagedStore({ dir, fsImpl = fs, rename = null, sleep = sl
     try { commit(devices.map((d) => (d.id === old.id ? next : d)), { type: 'updated', device: next }); return true; } catch { return false; }
   }
 
+  function observeFirmware(pa, { firmware, version } = {}) {
+    if (locked || !pa || !firmware || !version) return false;
+    const same = devices.filter((d) => d.pa === pa);
+    if (same.length !== 1) return false;
+    const old = same[0];
+    if (old.firmware === firmware && old.version === version) return false;
+    const next = { ...old, firmware, version };
+    try { commit(devices.map((d) => (d.id === old.id ? next : d)), { type: 'updated', device: next }); return true; } catch { return false; }
+  }
+
   function recordChip({ serials = [], info, at = now() } = {}) {
     if (locked) return null;
     const clean = sanitizeChipInfo(info);
@@ -320,7 +330,7 @@ export function createManagedStore({ dir, fsImpl = fs, rename = null, sleep = sl
     list: () => devices.map(clone),
     get: (id) => { const d = devices.find((x) => x.id === id); return d ? clone(d) : null; },
     findBySerial: (serial) => { const d = devices.find((x) => x.serial === String(serial ?? '').trim().toUpperCase()); return d ? clone(d) : null; },
-    create, update, remove, adopt, observe, recordChip,
+    create, update, remove, adopt, observe, observeFirmware, recordChip,
     status: () => ({ source, locked: Boolean(locked), notice: locked ?? notice }),
     on: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
   };

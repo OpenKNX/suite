@@ -5,7 +5,7 @@ import {
 import { fileCrc32 } from '../checksum/crc.mjs';
 
 export const CLIENT_MAJOR = 0;
-export const FILE_TIMING = Object.freeze({ retries: 3, restarts: 2, retryPauseMs: 200, minPkg: 32, defaultPkg: 128, infoReplyMs: 20000, featuresReplyMs: 2000, listRestarts: 2, rateWindowMs: 10000 });
+export const FILE_TIMING = Object.freeze({ retries: 3, restarts: 2, retryPauseMs: 200, minPkg: 32, infoReplyMs: 20000, featuresReplyMs: 2000, listRestarts: 2, rateWindowMs: 10000 });
 
 const TRANSIENT = new Set(['noReply', 'closed', 'crc', 'sequence', 'badResponse']);
 const defaultSleep = (ms, signal) => new Promise((resolve) => {
@@ -24,7 +24,7 @@ export function normalizeTreePath(path) {
   return `/${out.join('/')}`;
 }
 
-export function createFileTransferClient({ transport, pkg: defaultPkg = FILE_TIMING.defaultPkg, timing = {}, now = () => Date.now(), sleep = defaultSleep, log = () => {} } = {}) {
+export function createFileTransferClient({ transport, pkg: defaultPkg = null, timing = {}, now = () => Date.now(), sleep = defaultSleep, log = () => {} } = {}) {
   const T = { ...FILE_TIMING, ...timing };
   let featuresCache = null;
   let lastCall = now();
@@ -50,7 +50,17 @@ export function createFileTransferClient({ transport, pkg: defaultPkg = FILE_TIM
   function pickPkg(requested) {
     const cap = maxPayload(transport.apdu());
     if (cap < 8) throw new FileTransferError('apduTooSmall');
-    return Math.max(1, Math.min(Number.isInteger(requested) && requested > 0 ? requested : defaultPkg, cap));
+    const want = Number.isInteger(requested) && requested > 0 ? requested : Number.isInteger(defaultPkg) && defaultPkg > 0 ? defaultPkg : cap;
+    return Math.max(1, Math.min(want, cap));
+  }
+  async function ready() {
+    if (!transport.open) return;
+    try { await transport.open(); } catch (e) {
+      if (e instanceof FileTransferError) throw e;
+      if (e?.name === 'AbortError') throw new FileTransferError('aborted');
+      if (e?.code === 'noReply' || e?.code === 'closed') throw Object.assign(new FileTransferError(e.code), { acked: e.acked });
+      throw e;
+    }
   }
 
   function meter(total, onProgress, base = 0) {
@@ -187,14 +197,15 @@ export function createFileTransferClient({ transport, pkg: defaultPkg = FILE_TIM
   const cancel = () => cancelQuiet();
 
   async function download(path, { pkg: want, sink = null, signal = null, onProgress = null, onStart = null, have = 0 } = {}) {
+    await ready();
     let size = pickPkg(want);
     let announced = false;
     const once = async (x) => { if (announced) return; announced = true; await onStart?.(x); };
     for (;;) {
       try {
-        return await downloadWith(path, size, { sink, signal, onProgress, onStart: once, have });
+        return { ...(await downloadWith(path, size, { sink, signal, onProgress, onStart: once, have })), pkg: size };
       } catch (e) {
-        if ((e.firstPacket || e.device === 0x04) && !(have > 0) && size > T.minPkg * 2 - (e.device === 0x04 ? 1 : 0) && !signal?.aborted) { size = Math.max(T.minPkg, size >> 1); log(`file transfer: smaller packets (${size})`); continue; }
+        if ((e.device === 0x04 || (e.firstPacket && !(have > 0))) && size > T.minPkg * 2 - (e.device === 0x04 ? 1 : 0) && !signal?.aborted) { size = Math.max(T.minPkg, size >> 1); log(`file transfer: smaller packets (${size})`); continue; }
         throw e;
       }
     }
@@ -244,13 +255,14 @@ export function createFileTransferClient({ transport, pkg: defaultPkg = FILE_TIM
 
   async function upload(path, data, { pkg: want, resume = true, verify = true, signal = null, onProgress = null, onStart = null } = {}) {
     const buf = data instanceof Uint8Array ? data : Uint8Array.from(data);
-    let size = pickPkg(want);
     pathBytes(path);
+    await ready();
+    let size = pickPkg(want);
     for (;;) {
       try {
-        return await uploadWith(path, buf, size, { resume, verify, signal, onProgress, onStart });
+        return { ...(await uploadWith(path, buf, size, { resume, verify, signal, onProgress, onStart })), pkg: size };
       } catch (e) {
-        if (e.firstPacket && size > T.minPkg * 2 && !signal?.aborted) { size = Math.max(T.minPkg, size >> 1); log(`file transfer: smaller packets (${size})`); continue; }
+        if ((e.firstPacket || e.device === 0x04) && size > T.minPkg * 2 - (e.device === 0x04 ? 1 : 0) && !signal?.aborted) { size = Math.max(T.minPkg, size >> 1); log(`file transfer: smaller packets (${size})`); continue; }
         throw e;
       }
     }
@@ -265,14 +277,14 @@ export function createFileTransferClient({ transport, pkg: defaultPkg = FILE_TIM
       try {
         const dev = await info(path);
         if (dev.size > 0 && dev.size <= total && fileCrc32(buf.subarray(0, dev.size)) === dev.crc32) {
-          if (dev.size === total) { onStart?.({ from: total, total }); return { bytes: total, resumedFrom: total, skipped: true, device: dev, crcOk: true }; }
+          if (dev.size === total) { onStart?.({ from: total, total, pkg: n }); return { bytes: total, resumedFrom: total, skipped: true, device: dev, crcOk: true }; }
           from = Math.floor(dev.size / n) * n;
         }
       } catch (e) {
         if (!(e instanceof FileTransferError) || e.device !== 0x42) throw e;
       }
     }
-    onStart?.({ from, total });
+    onStart?.({ from, total, pkg: n });
     const begin = async (resumeNow) => {
       for (let tries = 0; ; tries += 1) {
         try { checkStatus(await invoke(CMD.upload, uploadStart({ pkg: n, resume: resumeNow, path, legacy: f.legacy }), { signal })); return; } catch (e) {

@@ -3,12 +3,13 @@ import { etsVersion } from '../core/format.js';
 import { secureState } from '../core/device-security.js';
 import { projectBackboneSecure } from '../core/backbone-security.js';
 import { compareDevicesByAddress, deviceLabel, deviceName } from '../core/device-label.js';
+import { treeDeviceLabel } from '../platform/description-in-name.js';
 import { ask, YES_NO_SAFE } from './dialog.js';
 import { askForm } from './form-dialog.js';
 import { openLinkDialog } from './link-dialog.js';
 import { gaLabel as gaLabelOf, comLabel } from '../core/link-rules.js';
-import { buildChannelComTree } from '../core/model.js';
-import { comKey, walkGa, gaStyleOf } from '../core/group-addresses.js';
+import { koEntriesOf as gemeinsameKoEntries, unpackKoEntries } from '../core/ko-tree.js';
+import { walkGa, gaStyleOf } from '../core/group-addresses.js';
 import { createProjectBuildings, tunnelNodes } from './project-buildings.js';
 import { createLimiter } from './load-queue.js';
 import { createProjectGroups, gaIcon } from './project-groups.js';
@@ -24,8 +25,6 @@ import { t } from './i18n.js';
 import { displayManufacturer, displayManufacturerOf } from '../core/meta.js';
 import { parseAppProgramId } from '../core/etsapp-match.js';
 import { withModuleInstance } from '../core/knxproj-write.js';
-import { comRef, comName, comFunctionText } from '../core/com-settings.js';
-import { objectSizeBits } from '../core/dpt.js';
 import { BUILDING_SELS, GROUP_SELS, deviceTreeIconFor, deviceTreeTitle, lineIconFor, rootOf, segmentIcon, topoLabel } from './project-kit.js';
 
 export function createProjectTreeData(sh) {
@@ -111,33 +110,7 @@ export function createProjectTreeData(sh) {
       iconNode: st === ctx.S && pg.icon ? ctx.iconEl(pg.icon, 'topology-icon') : null,
     }));
   }
-  function koEntriesFrom(st) {
-    const m = st.model;
-    const root = buildChannelComTree(m, st.values, m.dynamic);
-    const out = [];
-    const levels = [];
-    const levelOrd = [];
-    let ord = 0;
-    const add = (g, path) => {
-      for (const it of g.items) {
-        if (it.obj) {
-          const o = it.obj;
-          out.push({
-            id: o.id, number: o.number, com: comKey(st.appId, o.oid) ?? o.oid, ref: comRef(st.appId, o.id),
-            name: comName(m, st.values, o), fn: comFunctionText(m, st.values, o), bits: objectSizeBits(o.size), path, ord: ord++,
-          });
-        } else {
-          const sub = it.group;
-          const p = [...path, { key: sub.key, title: sub.title, kind: sub.kind }];
-          levels.push(p); levelOrd.push(ord++); add(sub, p);
-        }
-      }
-    };
-    add(root, []);
-    out.levels = levels;
-    out.levelOrd = levelOrd;
-    return out;
-  }
+  const koEntriesFrom = (st) => gemeinsameKoEntries(st.model, st.values, st.appId);
   const koSignature = (entries) => {
     if (!entries) return '';
     const lv = (entries.levels ?? []).map((l, i) => `${entries.levelOrd?.[i] ?? ''}#${l.map((p) => `${p.key}:${p.title}`).join('/')}`);
@@ -170,11 +143,14 @@ export function createProjectTreeData(sh) {
     return c && c.appId === dv.appId ? c.entries : null;
   }
   const KO_LOADS = 2;
+  const KO_BUSY = ['rekeyBusy', 'restoreBusy', 'upgradeBusy', 'workBusy'];
+  const KO_RETRY_MS = 30_000;
   const opening = (d, dv) => ctx.tabs.some((x) => x.key === tabKey(d.id, dv.id)) || location.hash.includes(`/dev/${dv.id}`);
   function loadKoEntries(d, dv) {
     d.koQueued ??= new Set();
     d.koCache ??= new Map();
     if (d.koQueued.has(dv.id) || !dv.appId || koLoaded(d, dv) || opening(d, dv)) return Promise.resolve();
+    if (Date.now() - (d.koFailed?.get(dv.id) ?? 0) < KO_RETRY_MS) return Promise.resolve();
     d.koQueued.add(dv.id);
     d.koLimit ??= createLimiter(KO_LOADS);
     return d.koLimit(() => loadKoEntriesNow(d, dv)).finally(() => d.koQueued.delete(dv.id));
@@ -189,24 +165,40 @@ export function createProjectTreeData(sh) {
     d.koPending.add(dv.id);
     const appId = dv.appId;
     let entries = [];
+    let transient = false;
     try {
-      const source = api.projects.source(d.id, dv.id);
-      const st = newState(dv.pid, appId, entry, { source, prj: d.id, dev: dv.id });
-      const saved = await fetchState(source, dv.pid, app.id);
-      const langs = [app.defaultLanguage, ...(app.languages ?? [])];
-      const lang = saved?.lang && langs.includes(saved.lang) ? saved.lang : pickLang(app, ctx.config?.settings?.get());
-      let r = await source.model.get(dv.pid, app.id, lang);
-      if (r?.ok && !app.languages?.length && r.data.languages?.length) {
-        const better = pickLang({ defaultLanguage: r.data.defaultLanguage ?? app.defaultLanguage, languages: r.data.languages }, ctx.config?.settings?.get());
-        if (better && better !== r.data.lang) { const again = await source.model.get(dv.pid, app.id, better); if (again?.ok) r = again; }
-      }
-      if (r?.ok) {
-        st.appId = app.id; st.lang = r.data.lang;
-        useTemplate(st, r.data, saved && Object.keys(saved).length ? saved : null);
-        entries = koEntriesFrom(st);
+      if (!RO) {
+        const lang = pickLang({ defaultLanguage: app.defaultLanguage, languages: app.languages ?? [] }, ctx.config?.settings?.get());
+        for (let i = 0; ; i++) {
+          try { entries = unpackKoEntries(await api.projects.devices.koTree(d.id, dv.id, lang)); break; } catch (e) {
+            const busy = e?.status === 409 && KO_BUSY.includes(e?.data?.code);
+            const permanent = e?.status >= 400 && e.status < 500 && !busy;
+            if (permanent) break;
+            if (i >= 5) { transient = true; break; }
+            await new Promise((res) => setTimeout(res, 400 * (i + 1)));
+          }
+        }
+      } else {
+        const source = api.projects.source(d.id, dv.id);
+        const st = newState(dv.pid, appId, entry, { source, prj: d.id, dev: dv.id });
+        const saved = await fetchState(source, dv.pid, app.id);
+        const langs = [app.defaultLanguage, ...(app.languages ?? [])];
+        const lang = saved?.lang && langs.includes(saved.lang) ? saved.lang : pickLang(app, ctx.config?.settings?.get());
+        let r = await source.model.get(dv.pid, app.id, lang);
+        if (r?.ok && !app.languages?.length && r.data.languages?.length) {
+          const better = pickLang({ defaultLanguage: r.data.defaultLanguage ?? app.defaultLanguage, languages: r.data.languages }, ctx.config?.settings?.get());
+          if (better && better !== r.data.lang) { const again = await source.model.get(dv.pid, app.id, better); if (again?.ok) r = again; }
+        }
+        if (r?.ok) {
+          st.appId = app.id; st.lang = r.data.lang;
+          useTemplate(st, r.data, saved && Object.keys(saved).length ? saved : null);
+          entries = koEntriesFrom(st);
+        }
       }
     } catch { entries = []; }
     d.koPending.delete(dv.id);
+    if (transient) { (d.koFailed ??= new Map()).set(dv.id, Date.now()); return; }
+    d.koFailed?.delete(dv.id);
     d.koCache.set(dv.id, { appId, entries });
     if (P.data.get(P.active) === d && panesOf(d).some((x) => hasDeviceTree(x) && x.expanded.has(`dev:${dv.id}`))) renderPanes(d, (x) => hasDeviceTree(x));
   }
@@ -339,10 +331,11 @@ export function createProjectTreeData(sh) {
     return walk(nodes);
   }
 
+  const treeLabel = (dv) => treeDeviceLabel(dv);
   const deviceNode = (dv) => {
     const d = P.data.get(P.active);
     if (d) (d.koSigs ??= new Map()).set(dv.id, koSignature(koEntriesOf(d, dv)));
-    const label = deviceLabel(dv), title = deviceTreeTitle(dv, label);
+    const label = treeLabel(dv), title = deviceTreeTitle(dv, label);
     return { key: `dev:${dv.id}`, label, ...(title && { title }), ...deviceTreeIconFor(dv, appSecureOf(d, dv)), drag: dv.id, kids: [...tunnelNodes(dv, appSecureOf(d, dv)), ...comNodes(dv)] };
   };
 
@@ -354,7 +347,7 @@ export function createProjectTreeData(sh) {
   }
   function downloadNode(d, key) {
     const devs = downloadDevices(d);
-    const byName = (a, b) => deviceLabel(a).localeCompare(deviceLabel(b), 'de', { numeric: true, sensitivity: 'base' });
+    const byName = (a, b) => treeLabel(a).localeCompare(treeLabel(b), 'de', { numeric: true, sensitivity: 'base' });
     const open = !d.expanded?.has('search:closed') && d.expanded?.has(key);
     return {
       key, label: t('Programmieren notwendig'), title: t('Geräte, die noch nicht vollständig programmiert sind'), icon: 'folder', iconCls: 'is-folder', count: devs.length,
@@ -414,8 +407,8 @@ export function createProjectTreeData(sh) {
   const F = createProjectFunctions({
     renderSettings: sh.renderSettings,
     api, setStatus, ask, askForm, askAdd, openLinkDialog, YES_NO_SAFE: YES_NO_SAFE(), readonly: RO,
-    deviceNode, deviceLabel,
-    gaFind: (d, id) => G.find(d, id), gaTarget: (d, id) => { const h = (id ? G.holderOf(d, id) : null) ?? G.firstHolder(d); return h ? G.targetOf(d, h) : null; }, gaRow: (d, id) => G.rowOf(d, id), gaChoices: (d, accept) => G.choices(d, accept), gaChain: (d, create) => G.addChain(d, create), gaTwoLevel: (d) => G.twoLevel(d),
+    deviceNode, deviceLabel, treeLabel,
+    gaFind: (d, id) => G.find(d, id), gaTarget: (d, id) => { const h = (id ? G.holderOf(d, id) : null) ?? G.firstHolder(d); return h ? G.targetOf(d, h) : null; }, gaRow: (d, id) => G.rowOf(d, id), gaChoices: (d, accept) => G.choices(d, accept), gaRefused: (d, info) => G.refused(d, info), gaChain: (d, create) => G.addChain(d, create), gaTwoLevel: (d) => G.twoLevel(d),
     refresh: (d) => refresh(d),
   });
   const assocGa = (d) => (d.sel.kind === 'ga' && inGroups(d) ? d.sel.ga : d.sel.kind === 'fga' && d.panel === 'buildings' ? d.sel.ga : null);

@@ -11,7 +11,6 @@
 .dpt-spin:has(> .dpt-geo) { width: 106px; }
 .dpt-spin:has(> .dpt-scene) { width: 78px; }
 .dpt-spin .dpt-field.dpt-num { width: auto; min-width: 0; height: 100%; padding: 0 4px; border: 0; background: transparent; }
-.dpt-time { width: 80px; text-align: center; }
 .dpt-select { height: var(--size-search-h); }
 .dpt-unit, .dpt-sep { color: var(--color-text); white-space: nowrap; }
 .dpt-range { width: 180px; accent-color: var(--color-accent); }

@@ -485,9 +485,22 @@ export function createControl(plant, { ringSize = RING_SIZE, pollMs = 200, setti
     return plant.removeLine(id, { recursive: recursive === true });
   }
 
+  const externPorts = () => ({ externPorts: plant.externPorts(), suggest: plant.suggestExternPort() });
+  async function setExternPort(bus, spec) {
+    if (spec === null || typeof spec !== 'object' || Array.isArray(spec)) throw new ControlError('badRequest', N_('Der Zugang muss als Objekt angegeben werden'));
+    if (spec.active !== undefined && spec.active !== null && typeof spec.active !== 'boolean') throw new ControlError('badRequest', N_('„active“ muss true oder false sein'));
+    return plant.setExternPort(bus, { port: spec.port, active: spec.active });
+  }
+  async function removeExternPort(bus) {
+    if (typeof bus !== 'string' || !plant.externPorts().some((x) => x.bus === bus)) throw new ControlError('notFound', N_('Kein externer Zugang an {bus}'), { bus: String(bus) }, 404);
+    await plant.removeExternPort(bus);
+    return { bus };
+  }
+
   const offTelegram = plant.onTelegram((t) => { const entry = { seq: 0, ...t }; rings.push(t.line, entry); emit({ type: 'telegram', ...entry }); });
   const offPlant = plant.onEvent((ev) => {
     if (ev.type === 'log') emit({ type: 'log', ...ev.entry });
+    else if (ev.type === 'externPort') emit({ type: 'externPort', bus: ev.bus });
     else if (ev.type === 'added') {
       const device = infoOf(plant.get(ev.key));
       lastDevice.set(ev.key, JSON.stringify(device));
@@ -528,7 +541,7 @@ export function createControl(plant, { ringSize = RING_SIZE, pollMs = 200, setti
     const all = devices();
     return {
       version: 1, name: plant.name, area: plant.area, persistent: !!plant.stateFile,
-      coupling: coupling(), lines: lines({ stats: false }), couplers: all.filter((d) => d.kind === 'coupler'), devices: all.filter((d) => d.kind === 'device'), interfaces: tunnels(),
+      coupling: coupling(), lines: lines({ stats: false }), couplers: all.filter((d) => d.kind === 'coupler'), devices: all.filter((d) => d.kind === 'device'), interfaces: tunnels(), externPorts: plant.externPorts(),
       telegrams: { last: rings.last, size: rings.size },
       warnings: [...(plant.warnings?.() ?? []), ...backboneWarnings()],
     };
@@ -536,7 +549,7 @@ export function createControl(plant, { ringSize = RING_SIZE, pollMs = 200, setti
 
   return {
     snapshot, devices, tables, params, productModel, deviceModel, tunnels, knxipLog, lines, mediaOf, products, productFile, productsZip, importProduct, removeImported, masterList: masterAdmin.list, masterPut: masterAdmin.put, masterLoad: masterAdmin.load, masterRemove: masterAdmin.remove, masterRead: masterAdmin.read, suggestSerial, suggestion, telegrams, telegramSeq: () => rings.last, lineIds,
-    progButton, restart, power, factoryReset, unload, unloadAll, changeIa, changeSerial, changeFdsk, changeMaxApdu, changeFaults, move, addDevice, addCoupler, removeDevice, removeLine,
+    progButton, restart, power, factoryReset, unload, unloadAll, changeIa, changeSerial, changeFdsk, changeMaxApdu, changeFaults, move, addDevice, addCoupler, removeDevice, removeLine, externPorts, setExternPort, removeExternPort,
     coupling, sendLimit, setSendLimit, backboneKey: backboneInfo, unlockKeyring, lockKeyring,
     settings: settingsInfo, updateSettings, network: () => network.state(),
     onEvent: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },

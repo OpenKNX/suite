@@ -24,7 +24,7 @@ export async function sicherBuildAktuell({ key, bau, da = () => true, log = cons
 }
 
 export const bauAlsKind = (skript) => () => new Promise((ok, fehler) => {
-  spawn(NODE, skript, { cwd: root, stdio: 'inherit' }).on('exit', (c) => (c === 0 ? ok() : fehler(new Error(`Bau fehlgeschlagen (Exit ${c})`))));
+  spawn(NODE, skript, { cwd: root, stdio: 'inherit', env: { ...process.env, OPENKNX_DEV_BUILD: '1' } }).on('exit', (c) => (c === 0 ? ok() : fehler(new Error(`Bau fehlgeschlagen (Exit ${c})`))));
 });
 
 export async function main(app, args = []) {

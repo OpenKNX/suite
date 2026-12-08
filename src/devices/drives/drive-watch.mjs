@@ -86,7 +86,13 @@ export function createDriveWatch({
   }
 
   async function probe(root) {
-    try { await fsImpl.promises.stat(root); } catch (e) { if (e?.code === 'ENOENT' || e?.code === 'ENOTDIR') return null; return outcome(e); }
+    let sig;
+    try { sig = signature(await fsImpl.promises.stat(root)); } catch (e) { if (e?.code === 'ENOENT' || e?.code === 'ENOTDIR') return null; return outcome(e); }
+    const r = await probeFiles(root);
+    return r.result === 'openknx' || r.result === 'bootloader' || r.result === 'ignored' || r.result === 'foreign' ? { ...r, sig, uf2: await hasUf2(root) } : r;
+  }
+
+  async function probeFiles(root) {
     let foreign = false;
     for (const [name, parse, build] of [[SUPPORT_FILE, parseSupportFile, buildOpenknx], [UF2_FILE, parseUf2Info, buildBootloader]]) {
       let text;
@@ -101,8 +107,12 @@ export function createDriveWatch({
     return { result: foreign ? 'foreign' : 'ignored' };
   }
 
+  const signature = (st) => `${st?.dev ?? ''}:${st?.ino ?? ''}`;
+
+  async function hasUf2(root) { try { await fsImpl.promises.stat(join(root, UF2_FILE)); return true; } catch { return false; } }
+
   async function alive(root) {
-    try { await fsImpl.promises.stat(root); return true; } catch (e) { if (e?.code === 'ENOENT' || e?.code === 'ENOTDIR') return null; throw e; }
+    try { const sig = signature(await fsImpl.promises.stat(root)); return { sig, uf2: await hasUf2(root) }; } catch (e) { if (e?.code === 'ENOENT' || e?.code === 'ENOTDIR') return null; throw e; }
   }
 
   function buildOpenknx(root, info) {
@@ -155,7 +165,9 @@ export function createDriveWatch({
         if (pending.has(root) || pending.size >= maxPending) { results.push({ root, skipped: true }); continue; }
         pending.add(root);
         const wasKnown = known.has(root);
-        const op = wasKnown ? alive(root).then((a) => (a ? { cached: known.get(root) } : null)) : probe(root);
+        const op = wasKnown
+          ? alive(root).then((a) => { if (a === null) return null; const k = known.get(root); return k && k.sig === a.sig && k.uf2 === a.uf2 ? { cached: k } : probe(root); })
+          : probe(root);
         op.finally(() => pending.delete(root)).catch(() => {});
         results.push({ root, r: await race(op), wasKnown });
       }
@@ -229,6 +241,7 @@ export function createDriveWatch({
     },
     list: () => [...devices.values()].map((d) => ({ ...d })),
     status, scan,
+    forget: () => { known.clear(); },
     on: (type, fn) => { listeners[type].add(fn); return () => listeners[type].delete(fn); },
   };
 }

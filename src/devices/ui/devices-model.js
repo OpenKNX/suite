@@ -1,5 +1,5 @@
 import { addressChoice, conflictText } from './files/files-model.js';
-import { isIp } from './reachability.js';
+import { isIp, fwOf } from './reachability.js';
 import { t, pt, uiLang } from '../../shared/ui/i18n.js';
 import { collatorFor } from '../../shared/ui/collator.js';
 import { flashWays, flashHint } from './flash/flash-model.js';
@@ -8,6 +8,7 @@ import { MANUAL_ADD_ICON, MANUAL_REMOVE_ICON, updateFor, updateRow, updateTitle,
 import { normalizeKnxSerial, reportedName, displayName } from '../core/identity.mjs';
 import { DEVICE_ICON } from '../../shared/ui/device-icon.js';
 import { spaceType } from '../../shared/core/space-types.js';
+import { deviceDescriptionText } from '../../shared/core/device-label.js';
 
 export { deviceKey, deviceLabel };
 export const GROUP_AUTO = 'group:auto';
@@ -91,6 +92,7 @@ function iconsOf(found) {
 const placesOf = (project) => (Array.isArray(project?.locations) ? project.locations : [])
   .map((levels) => (Array.isArray(levels) ? levels : []).filter((l) => l?.name).map((l) => { const type = spaceType(l.type); return [type ? t(type.label) : null, l.name]; }))
   .filter((levels) => levels.length);
+export const placePaths = (node) => placesOf((node?.found ?? node?.live ?? null)?.project).map((levels) => levels.map(([, name]) => name).join(' › '));
 const locationLines = (project) => placesOf(project).flatMap((levels, i) => [...(i ? [''] : []), ...levels.map(([kind, name]) => (kind ? `${kind}: ${name}` : name))]);
 const locationRows = (project) => placesOf(project).flatMap((levels, i) => [...(i ? [['', '']] : []), ...levels.map(([kind, name]) => [kind ?? t('Ort'), name])]);
 const tipOf = (head, rows, project, notes = []) => ({
@@ -156,7 +158,7 @@ function matchManaged(managedList, all) {
   return out;
 }
 
-export function buildTree(state, tab = null) {
+export function buildTree(state, tab = null, { descriptionInName = false } = {}) {
   const managedList = [...(state.managed ?? new Map()).values()];
   const inProject = projectActive(state);
   const all = mergeFound({ discovered: state.discovered, drives: state.drives, ports: enrichPorts(state.serialPorts, state.serialInfo), usb: state.usb ?? new Map(), project: state.projectDevices ?? [], sameHost: state.sameHost === true && state.localUsb !== false, driveSeen: state.driveSeen ?? null });
@@ -178,7 +180,7 @@ export function buildTree(state, tab = null) {
     if (product) return product;
     const own = f?.port?.firmwareName ?? f?.usb?.firmwareName ?? null;
     if (own) return own;
-    const fw = (f ? foundFields(f).firmware : null) ?? m?.firmware ?? firmwareOfProject(f?.project);
+    const fw = fwOf({ kind: 'device', found: f, managed: m }, state).firmware ?? firmwareOfProject(f?.project);
     return (fw && state.catalogModel?.appOf(fw)?.app?.repository) || null;
   };
   const originsOf = (f, m) => [...(m ? ['man'] : []), ...(f?.project ? ['prj'] : []), ...(isReal(f) ? ['auto'] : [])];
@@ -186,25 +188,28 @@ export function buildTree(state, tab = null) {
     ...topFound.map((f) => ({ found: f, managed: null, label: labels.get(f), standard: null })),
     ...all.filter((f) => !claimed.has(f) && f.project).map((f) => ({ found: f, managed: null, label: nameOf(f, null), standard: standardOf(f, null) })),
     ...managedList.map((m) => ({ found: match.get(m.id), managed: m, label: nameOf(match.get(m.id), m), standard: standardOf(match.get(m.id), m) })),
-  ];
-  const withUpdate = (node, { firmware, version }) => {
+  ].map((e) => {
+    const desc = descriptionInName && tab === 'project' && e.found?.project ? deviceDescriptionText({ description: e.found.project.description }) : '';
+    return desc ? { ...e, shownName: `${desc} ${nodeTitle({ label: e.label, standardName: e.standard })}` } : e;
+  });
+  const withUpdate = (node) => {
+    const { firmware, version } = fwOf(node, state);
     const update = updateFor(state.catalogModel ?? null, firmware, version);
     return update ? { ...node, update, badges: [...(node.badges ?? []), UPDATE_ICON], title: `${node.title}\n${updateTitle(update)}`, tip: { ...node.tip, note: [node.tip.note, updateTitle(update)].filter(Boolean).join('\n') } } : node;
   };
   const foundNode = (e) => {
     const f = e.found;
-    return withUpdate({ key: f.key, kind: 'device', label: e.label, standardName: e.standard, ...iconsOf(f), found: f, chip: chipOf(state, { serials: [f.serial], path: f.port?.path, usbId: f.usb?.id ?? null }), ...(f.mdns ? { device: f.mdns } : {}), title: titleOf(f), tip: foundTip(f), kids: [], origins: originsOf(f, null) }, foundFields(f));
+    return withUpdate({ key: f.key, kind: 'device', label: e.label, ...(e.shownName && { shownName: e.shownName }), standardName: e.standard, ...iconsOf(f), found: f, chip: chipOf(state, { serials: [f.serial], path: f.port?.path, usbId: f.usb?.id ?? null }), ...(f.mdns ? { device: f.mdns } : {}), title: titleOf(f), tip: foundTip(f), kids: [], origins: originsOf(f, null) });
   };
   const managedNode = (e) => {
     const m = e.managed;
     const live = e.found ?? null;
-    const now = live ? foundFields(live) : null;
     const reachable = isReal(live) ? `\n${t('Gerade erreichbar über: {sources}', { sources: sourcesText({ ...live, sources: live.sources.filter((s) => s !== 'project') }) })}` : '';
     return withUpdate({
-      key: managedKey(m.id), kind: 'device', label: e.label, standardName: e.standard, icon: DEVICE_ICON, managed: m, live, chip: chipOf(state, { serials: [m.serial, live?.serial], path: live?.port?.path, usbId: live?.usb?.id ?? null, managedChip: m.chipInfo }), badges: [], kids: [], origins: originsOf(live, m),
+      key: managedKey(m.id), kind: 'device', label: e.label, ...(e.shownName && { shownName: e.shownName }), standardName: e.standard, icon: DEVICE_ICON, managed: m, live, chip: chipOf(state, { serials: [m.serial, live?.serial], path: live?.port?.path, usbId: live?.usb?.id ?? null, managedChip: m.chipInfo }), badges: [], kids: [], origins: originsOf(live, m),
       title: `${nodeTitle(e)}\n${originText(m.origin)}${reachable}${e.conflict ? `\n${e.conflict.text}` : ''}${locationLines(live?.project).map((l) => `\n${l}`).join('')}`,
       tip: tipOf(nodeTitle(e), [[t('Herkunft'), originText(m.origin)], ...(isReal(live) ? [[t('Gerade erreichbar über'), sourcesText({ ...live, sources: live.sources.filter((s) => s !== 'project') })]] : []), ...(live ? liveRows(live) : [])], live?.project, [e.conflict?.text]),
-    }, { firmware: now?.firmware ?? m.firmware, version: now?.version ?? m.version });
+    });
   };
   const status = state.status;
   const hint = searchInfo(state);
@@ -213,7 +218,7 @@ export function buildTree(state, tab = null) {
   const topEnts = ents.filter((e) => !e.managed && !e.found.project);
   const lowEnts = ents.filter((e) => e.managed || e.found.project);
   const lowPairs = lowEnts.map((e) => ({ e, node: e.managed ? managedNode(e) : foundNode(e) }));
-  const lowNodes = lowPairs.map((p) => p.node).sort((a, b) => NUMERIC.compare(a.label, b.label) || String(a.managed?.id ?? a.found.id).localeCompare(String(b.managed?.id ?? b.found.id)));
+  const lowNodes = lowPairs.map((p) => p.node).sort((a, b) => NUMERIC.compare(a.shownName ?? a.label, b.shownName ?? b.label) || String(a.managed?.id ?? a.found.id).localeCompare(String(b.managed?.id ?? b.found.id)));
   const topNodeOf = new Map(topEnts.map((e) => [e.found, foundNode(e)]));
   const lowNodeOf = new Map(lowPairs.filter((p) => p.e.found).map((p) => [p.e.found, p.node]));
   const topKids = all.filter(isReal).sort(byLabel(foundLabel)).map((f) => topNodeOf.get(f) ?? lowNodeOf.get(f)).filter(Boolean);
@@ -375,16 +380,16 @@ export function tileInfo(node, state = {}) {
   const live = node.found ?? node.live ?? null;
   const now = live ? foundFields(live) : null;
   const m = node.managed ?? null;
-  const firmware = now?.firmware ?? m?.firmware ?? null;
+  const { firmware, version: fwVersion } = fwOf(node, state);
   const projectOnly = Boolean(live?.project) && live.sources.length === 1;
   const boot = live?.port?.kind === 'bootloader' || live?.drive?.kind === 'bootloader';
-  const fwNumber = projectOnly ? firmwareOfProject(live.project) : firmware;
+  const fwNumber = firmware ?? (projectOnly ? firmwareOfProject(live.project) : null);
   const fwHit = fwNumber && state.catalogModel ? state.catalogModel.appOf(fwNumber) : null;
   const art = boot ? t('Bootloader') : live?.port?.firmwareName ?? live?.usb?.firmwareName ?? live?.drive?.firmwareName ?? fwHit?.app?.repository ?? null;
   const ip = (now?.addresses?.length ? now.addresses : m?.addresses)?.[0] ?? m?.ip ?? null;
   return {
-    name: nodeTitle(node), icon: TILE_ICON,
-    ways: ways(node, live), art, version: now?.version ?? m?.version ?? null, update: node.update ?? null,
+    name: node.shownName ?? nodeTitle(node), ownName: nodeTitle(node), icon: TILE_ICON,
+    ways: ways(node, live), art, version: fwVersion, update: node.update ?? null,
     address: addressChoice(node).address, where: ip ?? live?.port?.path ?? (live?.usb ? t('Web Serial') : null), origins: node.origins ?? [], reachable: m ? Boolean(node.live?.sources?.some((s) => s !== 'project')) : !(live?.sources?.length === 1 && live.sources[0] === 'project'),
   };
 }
@@ -392,7 +397,7 @@ export function tileInfo(node, state = {}) {
 export const DEVICE_SEARCH_FIELDS = [
   { key: 'name', kind: 'text' },
   { key: 'firmware', kind: 'text' },
-  { key: 'pa', kind: 'pa' },
+  { key: 'pa', kind: 'pa', levels: 4 },
   { key: 'ip', kind: 'text' },
   { key: 'serial', kind: 'text' },
   { key: 'port', kind: 'text' },
@@ -408,7 +413,7 @@ export function searchValues(node, state = {}) {
   const path = live?.port?.path ?? null;
   const ips = [...new Set([...(now?.addresses ?? []), ...(m?.addresses ?? []), m?.ip, info.where && info.where !== path && isIp(info.where) ? info.where : null].filter(Boolean))];
   return {
-    name: info.name ?? '',
+    name: info.ownName ?? '',
     firmware: [info.art, info.version].filter(Boolean).join(' '),
     pa: info.address ?? '',
     ip: ips,
@@ -435,7 +440,7 @@ export function ways(node, live = node.found ?? node.live ?? null) {
 const PROPS_USED = () => new Set([t('Name'), t('OpenKNX-SN'), t('Hersteller-Seriennummer'), t('Hersteller-Seriennummer (vom USB)'), t('Chip'), t('Firmware-Nummer'), t('Firmware-Version'),
   t('Physikalische Adresse'), t('Rechnername'), t('IPv4-Adresse'), t('Erkannt über'), t('Gerade erreichbar über'), t('Zuletzt gesehen'), t('Projekt'), t('Name im Projekt')]);
 
-export function propsSections(node, formatTime = (v) => new Date(v).toISOString(), catalog = null, reach = null) {
+export function propsSections(node, formatTime = (v) => new Date(v).toISOString(), catalog = null, reach = null, state = null) {
   const m = node.managed ?? null;
   const raw = node.managed ? node.live ?? null : node.found ?? null;
   const live = raw && !raw.sources ? { mdns: raw, port: null, usb: null, drive: null, sources: ['mdns'] } : raw;
@@ -443,8 +448,7 @@ export function propsSections(node, formatTime = (v) => new Date(v).toISOString(
   const choice = addressChoice(node);
   const ips = now?.addresses?.length ? now.addresses : m?.addresses?.length ? m.addresses : m?.ip ? [m.ip] : [];
   const serial = m?.serial ?? now?.serial ?? null;
-  const firmware = now?.firmware ?? m?.firmware ?? null;
-  const version = now?.version ?? m?.version ?? null;
+  const { firmware, version } = fwOf(node, state);
   const hit = firmware && catalog ? catalog.appOf(firmware) : null;
   const chipSrc = live?.port ?? live?.usb ?? null;
   const chipText = chipSrc ? chipName(chipSrc) : m?.chip ? (m.chip === 'esp32' ? 'ESP32' : m.chip === 'rp2040' ? 'RP2040' : String(m.chip).toUpperCase()) : null;
@@ -474,7 +478,7 @@ export function propsSections(node, formatTime = (v) => new Date(v).toISOString(
     rows: [[t('Chip-Typ'), read[0]?.[1] ?? chipText], [t('Hersteller-Seriennummer'), vendor], ...read.slice(1)],
     ...(node.chip ? {} : { empty: t('Noch nicht gelesen – „Gerätedaten lesen …“') }),
   };
-  if (live?.project) sections.push({ id: 'project', tab: 'general', title: t('Projekt'), rows: [[t('Projekt'), live.project.projectName ?? null], [t('Name in der ETS'), live.project.name ?? null],
+  if (live?.project) sections.push({ id: 'project', tab: 'general', title: t('Projekt'), rows: [[t('Projekt'), live.project.projectName ?? null], [t('Name in der ETS'), live.project.name ?? null], [t('Beschreibung in der ETS'), live.project.description ?? null],
     ...(locationLines(live.project).length ? [[t('Ort im Gebäude'), locationLines(live.project).join('\n')]] : [])] });
   const used = PROPS_USED();
   if (!m) used.delete(t('Name'));

@@ -137,7 +137,7 @@ export function createTasksPage(info) {
     menu.open(items, e.clientX, e.clientY, run, { target: e.target });
   }
   element.addEventListener('contextmenu', (e) => {
-    if (e.target.closest?.('tbody tr, .project-adv-bar') || inField(e.target)) return;
+    if (e.defaultPrevented || e.target.closest?.('thead, tbody tr, .project-adv-bar') || inField(e.target)) return;
     e.preventDefault();
     sel.clear();
     openMenu(e);

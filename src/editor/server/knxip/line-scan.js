@@ -107,7 +107,7 @@ export function createLineScan({ bus, timing = {}, newId = () => crypto.randomBy
         return result;
       } catch (e) {
         const err = guard?.failure() ?? e;
-        if (!signal.aborted) meta.failure = err instanceof BusError ? { code: err.code, detail: err.detail } : { code: err?.code === 'ownAddress' ? 'closed' : 'connect', detail: String(err?.message ?? err) };
+        if (!signal.aborted) meta.failure = err instanceof BusError ? { code: err.code, detail: err.detail, ...(err.params && { params: err.params }) } : { code: err?.code === 'ownAddress' ? 'closed' : 'connect', detail: String(err?.message ?? err) };
         throw err;
       } finally {
         guard?.stop();

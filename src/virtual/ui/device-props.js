@@ -1,5 +1,5 @@
-import { el, t, locale, createAccordion, createSerialInput } from './bridge/editor-ui.mjs';
-import { entryLabel, errorText, fieldErrors, maxApduFixedHint, maxApduPathTitle, apduSecureWarningText, apduSecureWarningTitle, apduSecureWarningIcon, serialCell, iaCellWarn, warnIcon, productText, productTitle, hardwareText, hardwareTitle, applicationInfo, firmwareInfo, deviceState, couplerKindText, typeText, couplerTypeText, domainText, mediumText, fdskCopyHint, fdskText, serialEts, noSerial } from './labels.js';
+import { el, t, ask, locale, createAccordion, createSerialInput } from './bridge/editor-ui.mjs';
+import { entryLabel, busLabel, externStateText, errorText, fieldErrors, maxApduFixedHint, maxApduPathTitle, apduSecureWarningText, apduSecureWarningTitle, apduSecureWarningIcon, serialCell, iaCellWarn, warnIcon, productText, productTitle, hardwareText, hardwareTitle, applicationInfo, firmwareInfo, deviceState, couplerKindText, typeText, couplerTypeText, domainText, mediumText, fdskCopyHint, fdskText, serialEts, noSerial } from './labels.js';
 import { iaParts, busMedium, entryWarnings, PLACE_CODES } from './plant-model.js';
 import { createIaNumber, iaNumberValid, iaNumberError } from './ia-number.js';
 import { serialHex, fdskHex, serialFormatHint, fdskFormatHint } from './identity-fields.js';
@@ -374,6 +374,61 @@ export function createDeviceProps({ store, api = null, actions = null }) {
     return section(t('Kopplung'), [[t('Sendegrenze'), el('span', '', {}, label, error)]]);
   }
 
+  function externSection(node) {
+    const bus = node.bus;
+    if (!api || !bus || bus.kind === 'backbone' || busMedium(bus) !== 'TP') return null;
+    const ep = (store.state.externPorts ?? []).find((x) => x.bus === bus.id);
+    const error = el('div', 'form-error virtual-prop-error', { role: 'alert', hidden: true });
+    const fail = (err) => { const e = fieldErrors(err); error.textContent = e.length ? e.map((x) => x.text).join('; ') : errorText(err); error.hidden = false; };
+    const run = async (btn, fn) => {
+      error.hidden = true; btn.disabled = true;
+      try { await fn(); } catch (err) { fail(err); } finally { btn.disabled = false; }
+    };
+    const button = (name, text, fn, title) => {
+      const b = el('button', 'msg-btn', { type: 'button', 'data-action': name, text, ...(title ? { title } : {}) });
+      b.addEventListener('click', () => run(b, fn));
+      return b;
+    };
+    if (!ep) {
+      const hint = el('span', 'muted', { text: t('Die Linie nimmt keine externen Programme an.') });
+      const setup = button('extern-setup', t('Einrichten'), async () => {
+        const { suggest } = await api.externPorts();
+        store.applyExternPort(await api.setExternPort(bus.id, { port: suggest, active: true }));
+      }, t('Einen Port auf 127.0.0.1 öffnen: externe Programme mit KNX-Stack verbinden sich damit als Teilnehmer dieser Linie'));
+      return section(t('Externer Zugang'), [[t('Zustand'), el('span', '', {}, hint)], ['', el('span', '', {}, el('div', 'virtual-extern-actions', {}, setup), error)]]);
+    }
+    const box = el('input', 'ui-checkbox', { type: 'checkbox', checked: ep.active, 'data-prop': 'externActive', 'aria-label': t('Aktiv') });
+    box.addEventListener('change', () => run(box, async () => {
+      const want = box.checked;
+      try { store.applyExternPort(await api.setExternPort(bus.id, { active: want })); } catch (err) { box.checked = !want; throw err; }
+    }));
+    const portField = editField({
+      value: String(ep.port), label: t('Port'),
+      commit: async (text) => {
+        if (!/^[0-9]+$/.test(text) || Number(text) < 1 || Number(text) > 65535) throw new Error(t('Der Port muss eine ganze Zahl von 1 bis 65535 sein'));
+        store.applyExternPort(await api.setExternPort(bus.id, { port: Number(text) }));
+      },
+    });
+    const st = externStateText(ep);
+    const remove = button('extern-remove', t('Entfernen'), async () => {
+      if (ep.connections.length && !(await ask(t('Den externen Zugang von {line} entfernen? {n} offene Verbindungen werden getrennt.', { line: busLabel(bus), n: ep.connections.length }), { title: t('Externen Zugang entfernen'), kind: 'danger', icon: 'alert-outline', buttons: [{ label: t('Ja'), value: true }, { label: t('Nein'), value: false, primary: true }] }))) return;
+      await api.removeExternPort(bus.id);
+      store.applyExternPort(null, bus.id);
+    }, t('Den externen Zugang dieser Linie entfernen: der Port wird geschlossen'));
+    const time = (ms) => new Date(ms).toLocaleTimeString(locale());
+    const conns = ep.connections.length
+      ? ep.connections.flatMap((c) => [[c.name || c.remote, el('span', 'virtual-extern-conn', { 'data-extern-conn': String(c.id), text: [c.remote, `${t('seit')} ${time(c.since)}`, `${t('Telegramme')}: rx ${c.counters?.rx ?? 0}, tx ${c.counters?.tx ?? 0}${c.counters?.dropped > 0 ? `, ${t('verworfen')} ${c.counters.dropped}` : ''}`].join('\n') })]])
+      : [[t('Verbindungen'), el('span', 'muted', { text: t('Keine Verbindung') })]];
+    return el('div', 'virtual-extern', { 'data-section': 'extern' },
+      section(t('Externer Zugang'), [
+        [t('Aktiv'), el('label', 'virtual-prop-check', {}, box)],
+        [t('Port'), portField.element],
+        [t('Zustand'), el('span', 'virtual-extern-state', { text: st.text, 'data-extern-state': ep.error ?? (st.ok ? 'open' : 'off') })],
+        ['', el('span', '', {}, el('div', 'virtual-extern-actions', {}, remove), error)],
+      ]),
+      section(t('Verbindungen'), conns));
+  }
+
   function nodeBody(node, count) {
     if (!node) return [el('div', 'props-empty', { text: t('Kein Gerät gewählt') })];
     return [
@@ -383,6 +438,7 @@ export function createDeviceProps({ store, api = null, actions = null }) {
         [t('Geräte'), String(count ?? 0)],
       ]),
       node.kind === 'plant' ? couplingSection() : null,
+      node.kind === 'bus' ? externSection(node) : null,
       node.kind === 'bus' && node.bus?.kind === 'backbone' ? createBackboneKeySection({ store, api }) : null,
       telegramsSection(node),
     ].filter(Boolean);
@@ -394,7 +450,8 @@ export function createDeviceProps({ store, api = null, actions = null }) {
     setOpen,
     update({ entry = null, node = null, count = 0 } = {}) {
       if (entry && editing === entry.key && body.contains(document.activeElement) && document.activeElement.classList?.contains('virtual-prop-input') && !document.activeElement.readOnly) return;
-      editing = entry?.key ?? null;
+      if (!entry && node && editing === `node:${node.key}` && body.contains(document.activeElement) && document.activeElement.classList?.contains('virtual-prop-input') && !document.activeElement.readOnly) return;
+      editing = entry ? entry.key : node ? `node:${node.key}` : null;
       body.replaceChildren(...(entry ? deviceBody(entry) : nodeBody(node, count)));
     },
     destroy() { accordion.destroy(); element.remove(); rail.remove(); },

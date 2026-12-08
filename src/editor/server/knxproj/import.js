@@ -8,7 +8,7 @@ import { readProductData, forApps, entryHead } from './products.js';
 import { StoreError } from '../store/projects.js';
 import { unreadableError } from '../store/read-safe.js';
 import { mapStable } from '../store/projects/derive.js';
-import { activeEntries, comEntries } from '../store/projects/com-facts.js';
+import { activeEntries, comEntries, treeField } from '../store/projects/com-facts.js';
 import { readKnxprod, localize, appLang } from '../../../shared/core/knxprod.js';
 import { readMeta, metaFields } from '../../../shared/core/meta.js';
 import { initialValues } from '../../../shared/core/logic.js';
@@ -35,6 +35,10 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 const YIELD_MS = 40;
 const NAME_MAX = 200;
 export const ZIP_NAMES = 1;
+function factsOf(model, values, appId, keys, full, lang) {
+  const all = full ?? fullValues(model, values);
+  return { coms: comEntries(model, values, appId, keys, all), ...treeField(model, all, appId, lang) };
+}
 const sha256Of = (data) => crypto.createHash('sha256').update(data).digest('hex');
 
 export function safePath(base, name) {
@@ -283,7 +287,7 @@ async function prepareFrom({ projects, buffer: given, source, upload, password, 
           try { const pm = m?.template ? cacheM.get(m, v.values) : dm; active = activeEntries(pm, v.values, pm === dm ? defaults : undefined); } catch { active = undefined; }
           if (withFacts || active) {
             stage.aside(`f-${device.id}`, JSON.stringify({ id: device.id, pid: b.pid, appId, lang: 'de-DE', values: v.values, ...(active && { active }),
-              ...(withFacts && { coms: comEntries(mf === m ? dm : deviceModelOf(mf, ets, cacheF), v.values, appId, Object.keys(l.links), mf === m ? fullOf() : undefined) }) }));
+              ...(withFacts && factsOf(mf === m ? dm : deviceModelOf(mf, ets, cacheF), v.values, appId, Object.keys(l.links), mf === m ? fullOf() : undefined, wantLang)) }));
             factItems.push({ id: device.id });
           }
         }

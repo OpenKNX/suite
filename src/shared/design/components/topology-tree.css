@@ -57,6 +57,8 @@
 .topology-menu-item.is-disabled { color: var(--color-text-disabled); }
 .topology-menu-item.is-disabled:hover { background: transparent; }
 .topology-menu-icon { width: var(--size-icon); font-size: var(--size-icon); text-align: center; }
+.topology-menu-header { display: flex; align-items: center; gap: 8px; height: var(--size-col-menu-item-h); padding: 0 22px 0 6px; cursor: default; white-space: nowrap; color: var(--color-text-muted); max-width: 360px; box-sizing: border-box; }
+.topology-menu-header .topology-menu-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .topology-menu-sep { height: 1px; margin: 4px 6px; background: var(--color-border-tab); }
 .topology-icon[class*="is-space-"], .topology-icon[class*="is-usage-"] { font-size: var(--size-space-glyph); }
 .topology-icon[class*="is-space-"]::before, .topology-icon[class*="is-usage-"]::before { margin: 0 -1px; }

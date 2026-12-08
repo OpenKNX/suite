@@ -1,8 +1,8 @@
 import { el } from '../../shared/ui/dom.js';
 import { createToolMenu } from '../../shared/ui/tool-menu.js';
 
-export function createDropButton({ icon = 'menu', text = '', title = '', items = [], onPick = () => {}, disabled = false, action = '' } = {}) {
-  let p = { icon, text, title, items, disabled };
+export function createDropButton({ icon = 'menu', text = '', title = '', items = [], onPick = () => {}, disabled = false, action = '', selected = null, check = false, multi = false } = {}) {
+  let p = { icon, text, title, items, disabled, selected, check };
   let alive = true;
   const ac = new AbortController();
   const menu = createToolMenu();
@@ -22,15 +22,17 @@ export function createDropButton({ icon = 'menu', text = '', title = '', items =
   function openMenu(focus) {
     if (!alive || element.disabled) return;
     if (menu.isOpen(element)) { menu.close(); return; }
-    const list = typeof p.items === 'function' ? p.items() : p.items;
-    menu.open({ items: list, anchor: element, owner: element, cls: 'tool-menu-split', minWidth: element.getBoundingClientRect().width, focus, onPick: (kind) => { if (alive) onPick(kind); } });
+    const list = () => (typeof p.items === 'function' ? p.items() : p.items);
+    const sel = typeof p.selected === 'function' ? p.selected() : p.selected;
+    menu.open({ items: list(), anchor: element, owner: element, cls: 'tool-menu-split', minWidth: element.getBoundingClientRect().width, focus, selected: sel ?? null, check: Boolean(p.check), multi,
+      onPick: (kind) => { if (!alive) return; onPick(kind); if (multi && menu.isOpen(element)) menu.update({ items: list() }); } });
   }
   element.addEventListener('click', (e) => openMenu(e.detail === 0), { signal: ac.signal });
   element.addEventListener('keydown', (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); if (!menu.isOpen(element)) openMenu(true); } }, { signal: ac.signal });
 
   return {
     element,
-    update(next = {}) { if (!alive) return; menu.close(); p = { ...p, ...next }; apply(); },
+    update(next = {}) { if (!alive) return; if ('items' in next || next.disabled) menu.close(); p = { ...p, ...next }; apply(); },
     close: () => menu.close(),
     destroy() { if (!alive) return; alive = false; menu.destroy(); ac.abort(); element.remove(); },
   };

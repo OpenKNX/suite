@@ -3,6 +3,7 @@ import { t, tn } from './i18n.js';
 import { createDialogFrame } from './dialog-frame.js';
 import { createColumnTable } from './column-table.js';
 import { createTableState } from './loading-box.js';
+import { createStepBar } from './step-bar.js';
 
 export function resultNote(result) {
   if (result?.ways?.migrate === 'impossible') return t('Zwischen diesen Versionen ist kein Migrationsweg vorgesehen.');
@@ -11,7 +12,8 @@ export function resultNote(result) {
 }
 
 const pathText = (path) => (path ?? []).map((p) => p.text).join(' › ');
-const effect = (icon, text, cls = '') => el('li', cls, {}, el('span', `mdi mdi-${icon}`, { 'aria-hidden': 'true' }), el('span', '', { text }));
+const effect = (icon, text, cls = '', hint = '') => el('li', cls, {}, el('span', `mdi mdi-${icon}`, { 'aria-hidden': 'true' }),
+  hint ? el('span', 'awd-effect-text', {}, el('span', '', { text }), el('span', 'awd-effect-hint', { text: hint })) : el('span', '', { text }));
 const tip = (text) => el('span', '', { text, title: text });
 
 const VISIBLE_ROWS = 10;
@@ -77,14 +79,8 @@ export function createAppChangeDialog(doc = document, { deviceLabel = '', fromNa
   let lists = [];
   const dropLists = () => { for (const l of lists) l.destroy(); lists = []; };
 
-  const labels = [t('Vorabprüfung'), t('Ergebnis'), t('Übernehmen'), t('Applikation laden')];
-  const stepEls = labels.map((label) => {
-    const icon = el('span', 'mdi mdi-circle-outline', { 'aria-hidden': 'true' });
-    return { icon, node: el('span', 'awd-step', {}, icon, doc.createTextNode(label)) };
-  });
-  const links = labels.slice(1).map(() => el('span', 'awd-link'));
-  const stepsBar = el('div', 'awd-steps');
-  stepsBar.append(...stepEls.flatMap((s, i) => (i ? [links[i - 1], s.node] : [s.node])));
+  const stepBar = createStepBar(doc, [t('Vorabprüfung'), t('Ergebnis'), t('Übernehmen'), t('Applikation laden')]);
+  const stepsBar = stepBar.node;
 
   const runTitle = el('div', 'awd-run-title');
   const fill = el('div', 'import-bar-fill');
@@ -98,16 +94,7 @@ export function createAppChangeDialog(doc = document, { deviceLabel = '', fromNa
   const cancelBtn = el('button', 'msg-btn is-cancel', { type: 'button', text: t('Abbrechen') });
   const goBtn = el('button', 'msg-btn is-primary', { type: 'button', text: t('Fortfahren') });
 
-  const setStepBar = (n) => {
-    stepEls.forEach((s, i) => {
-      const state = i + 1 < n ? 'done' : (i + 1 === n ? 'active' : 'todo');
-      s.node.className = `awd-step${state === 'done' ? ' is-done' : (state === 'active' ? ' is-active' : '')}`;
-      const spin = state === 'active' && n !== 2;
-      const cls = `mdi ${state === 'done' ? 'mdi-check-circle' : (spin ? 'mdi-loading mdi-spin' : (state === 'active' ? 'mdi-arrow-right-circle' : 'mdi-circle-outline'))}`;
-      if (s.icon.className !== cls) s.icon.className = cls;
-    });
-    links.forEach((l, i) => l.classList.toggle('is-done', i + 1 < n));
-  };
+  const setStepBar = (n) => stepBar.set(n, { busy: n !== 2 });
 
   const cancel = (source) => {
     if (destroyed || current > 2) return;
@@ -155,7 +142,7 @@ export function createAppChangeDialog(doc = document, { deviceLabel = '', fromNa
       count.textContent = `${p} %`;
       bar.setAttribute('aria-valuenow', String(p));
     },
-    showResult(result) {
+    showResult(result, { note = '' } = {}) {
       if (destroyed) return Promise.resolve(null);
       settle(null);
       dropLists();
@@ -167,7 +154,7 @@ export function createAppChangeDialog(doc = document, { deviceLabel = '', fromNa
       let choice = impossible ? 'reset' : (ways.preselect === 'reset' ? 'reset' : 'migrate');
 
       const head = el('div', 'awd-head', {}, el('div', 'awd-versions', {}, el('span', '', { text: fromName }), el('span', 'mdi mdi-arrow-right', { 'aria-hidden': 'true' }), el('span', '', { text: toName })),
-        el('div', 'awd-device', { text: deviceLabel }), el('div', 'awd-note', { text: resultNote(result) }));
+        el('div', 'awd-device', { text: deviceLabel }), el('div', 'awd-note', { text: resultNote(result) }), ...(note ? [el('div', 'awd-note', { text: note })] : []));
 
       const card = (key, title, { badge, warnBadge, disabled, effects }) => {
         const input = el('input', '', { type: 'radio', name: radioName, value: key, ...(disabled && { disabled: '' }) });
@@ -187,8 +174,8 @@ export function createAppChangeDialog(doc = document, { deviceLabel = '', fromNa
         const nSettings = (mig.comSettings ?? []).length;
         migEffects = [
           ...(risky ? [effect('alert-outline', t('Möglicherweise wird auch nicht Aufgeführtes nicht übernommen – Applikation auf Funktion prüfen.'), 'is-warn')] : []),
-          effect(nDropped ? 'information-outline' : 'check-circle-outline', tn(nDropped, '1 Einstellung wird nicht übernommen', '{n} Einstellungen werden nicht übernommen'), nDropped ? '' : 'is-ok'),
           effect(nComs ? 'information-outline' : 'check-circle-outline', tn(nComs, '1 Kommunikationsobjekt fällt weg', '{n} Kommunikationsobjekte fallen weg'), nComs ? '' : 'is-ok'),
+          effect(nDropped ? 'information-outline' : 'check-circle-outline', tn(nDropped, '1 Einstellung wird nicht übernommen', '{n} Einstellungen werden nicht übernommen'), nDropped ? '' : 'is-ok', nDropped ? t('Bei einem Versionswechsel ist das durchaus üblich.') : ''),
           ...(nSettings > 0 ? [effect('information-outline', tn(nSettings, '1 KO-Einstellung wird nicht übernommen', '{n} KO-Einstellungen werden nicht übernommen'))] : []),
         ];
       }
@@ -210,12 +197,12 @@ export function createAppChangeDialog(doc = document, { deviceLabel = '', fromNa
       if (!impossible) {
         const dl = droppedTable(mig, doc);
         const cl = comsTable(mig);
-        lists = [dl, cl];
+        lists = [cl, dl];
         const fits = { dropped: dl.fit, coms: cl.fit };
-        const panels = { dropped: el('div', 'awd-tabpanel', { role: 'tabpanel' }, dl.node), coms: el('div', 'awd-tabpanel', { role: 'tabpanel', hidden: '' }, cl.node) };
+        const panels = { coms: el('div', 'awd-tabpanel', { role: 'tabpanel' }, cl.node), dropped: el('div', 'awd-tabpanel', { role: 'tabpanel', hidden: '' }, dl.node) };
         const tabs = {
-          dropped: el('button', 'awd-tab is-active', { type: 'button', role: 'tab', 'aria-selected': 'true' }, t('Nicht übernommene Einstellungen'), el('span', 'awd-count', { text: `(${(mig.dropped ?? []).length})` })),
-          coms: el('button', 'awd-tab', { type: 'button', role: 'tab', 'aria-selected': 'false' }, t('Wegfallende Kommunikationsobjekte'), el('span', 'awd-count', { text: `(${(mig.coms ?? []).length})` })),
+          coms: el('button', 'awd-tab is-active', { type: 'button', role: 'tab', 'aria-selected': 'true' }, t('Wegfallende Kommunikationsobjekte'), el('span', 'awd-count', { text: `(${(mig.coms ?? []).length})` })),
+          dropped: el('button', 'awd-tab', { type: 'button', role: 'tab', 'aria-selected': 'false' }, t('Nicht übernommene Einstellungen'), el('span', 'awd-count', { text: `(${(mig.dropped ?? []).length})` })),
         };
         const show = (k) => {
           for (const key of Object.keys(tabs)) {
@@ -230,11 +217,11 @@ export function createAppChangeDialog(doc = document, { deviceLabel = '', fromNa
           b.addEventListener('keydown', (e) => {
             if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
             e.preventDefault();
-            const other = k === 'dropped' ? 'coms' : 'dropped';
+            const other = k === 'coms' ? 'dropped' : 'coms';
             show(other); tabs[other].focus();
           });
         }
-        tabbox = el('div', 'awd-tabbox', {}, el('div', 'awd-tabs', { role: 'tablist' }, tabs.dropped, tabs.coms), panels.dropped, panels.coms);
+        tabbox = el('div', 'awd-tabbox', {}, el('div', 'awd-tabs', { role: 'tablist' }, tabs.coms, tabs.dropped), panels.coms, panels.dropped);
       }
 
       const sync = () => {

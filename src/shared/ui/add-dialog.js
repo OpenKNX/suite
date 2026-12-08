@@ -155,7 +155,7 @@ export function createAddDialog(host, initial = {}) {
         sel.value = r.medium;
         sel.addEventListener('change', () => { r.medium = sel.value; check(); });
       }
-      const remove = el('button', 'add-dialog-rowbtn', { type: 'button', title: t('Zeile entfernen'), 'aria-label': t('Zeile entfernen'), 'data-row': 'remove' }, el('span', 'mdi mdi-delete-outline'));
+      const remove = el('button', 'add-dialog-rowbtn', { type: 'button', title: t('Zeile entfernen'), 'aria-label': t('Zeile entfernen'), 'data-row': 'remove' }, el('span', 'mdi mdi-minus'));
       if (rows.length < 2) remove.style.visibility = 'hidden';
       remove.addEventListener('click', () => { if (rows.length > 1) { rows.splice(i, 1); renderRows(Math.min(i, rows.length - 1)); } });
       const add = el('button', 'add-dialog-rowbtn', { type: 'button', title: t('Zeile darunter einfügen'), 'aria-label': t('Zeile darunter einfügen'), 'data-row': 'add' }, el('span', 'mdi mdi-plus'));

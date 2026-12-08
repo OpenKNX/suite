@@ -11,7 +11,7 @@ import { listNames } from './name-list.js';
 import { pathUnder } from '../core/catalog-tree.js';
 import { displayManufacturerOf, makerSymbol, makerIconId, findSameVersion } from '../core/meta.js';
 import { isProdFile } from './catalog-view.js';
-import { OK, rootOf } from './project-kit.js';
+import { OK, rootOf, addressTakenText } from './project-kit.js';
 import { N_ } from '../core/i18n.js';
 import { projectOp, beginOp, stepLabel as L, stepSel, created } from './project-step.js';
 
@@ -174,11 +174,12 @@ export function createProjectCatalog(sh) {
     return added;
   }
 
-  async function addDevices(d, { items = [], files = [], line = null, space = null, trade = null, segment = null, unassigned = null, stay = false }) {
+  async function addDevices(d, { items = [], files = [], line = null, space = null, trade = null, segment = null, unassigned = null, stay = false, panel = null }) {
     if (sh.frozen(d)) return [];
     const todo = [...items.map((it) => ({ pid: it.pid, appId: it.appId, item: it.item, order: it.order, label: it.name })), ...files.map((f) => ({ file: f, label: f.name }))];
     const added = [];
     const errors = [];
+    const notices = [];
     const refused = [];
     const run = (fn) => (op ? op.run(fn) : fn());
     const inRooms = unassigned ? unassigned === 'room' : d.panel === 'buildings';
@@ -200,9 +201,10 @@ export function createProjectCatalog(sh) {
           || (it.order && entry.items?.find((x) => x.product?.orderNumber === it.order && (!it.appId || (x.appId ?? undefined) === it.appId || !entry.apps.some((a) => a.id === it.appId)))) || null;
         const appId = pick ? pick.appId ?? null : entry.apps.some((a) => a.id === it.appId) ? it.appId : entry.apps[0]?.id ?? null;
         const item = pick ?? (appId && entry.items?.find((x) => x.appId === appId)) ?? null;
-        const dv = await run(() => api.projects.devices.add(d.id, { pid: entry.id, ...(appId && { appId }), ...(item && { item: item.id }), ...(line && { line }), ...(segment && { segment }), ...(space && { space }) }));
+        const { notice, ...dv } = await run(() => api.projects.devices.add(d.id, { pid: entry.id, ...(appId && { appId }), ...(item && { item: item.id }), ...(line && { line }), ...(segment && { segment }), ...(space && { space }) }));
         d.project.devices.push(dv);
         added.push(dv);
+        if (notice) notices.push(notice);
         prog.ok(i, dv.address ? t('Angelegt: {address}', { address: dv.address }) : t('Angelegt'));
         if (trade) {
           try { await run(() => api.projects.trades.setDevice(d.id, trade, dv.id)); } catch (e) { errors.push(`${it.label}: ${e.message}`); }
@@ -216,9 +218,12 @@ export function createProjectCatalog(sh) {
     const addrs = added.map((x) => x.address).filter(Boolean);
     const msg = [!added.length ? '' : added.length === 1 ? t('Gerät „{name}“ hinzugefügt', { name: deviceLabel(added[0]) })
       : addrs.length ? t('{n} Geräte hinzugefügt ({list})', { n: added.length, list: addrs.join(', ') }) : t('{n} Geräte hinzugefügt', { n: added.length }),
+      addressTakenText(notices),
       errors.length ? t('Fehler: {list}', { list: errors.join('; ') }) : ''].filter(Boolean).join(' · ');
     setStatus(msg || t('Nichts hinzugefügt.'), errors.length > 0 && !added.length);
     const sel = line ? (segment ? { kind: 'segment', line, segment } : { kind: 'line', line }) : space ? { kind: 'space', space } : trade ? { kind: 'trade', trade } : inRooms ? { kind: 'noroom' } : { kind: 'none' };
+    if (!added.length) return added;
+    if (panel && d.panel !== panel) sh.setPanel(d, panel);
     if (line) { d.expanded.add(`line:${line}`); if (segment) d.expanded.add(`segment:${line}:${segment}`); }
     else if (space) { B.reveal(d, space); d.expanded.add(`space:${space}`); } else if (trade) { F.reveal(d, sel); d.expanded.add(`trade:${trade}`); } else d.expanded.add(inRooms ? 'noroom' : 'none');
     if (stay) { renderWindow(d); ctx.renderProps(); await askCertificates(d, added); return added; }

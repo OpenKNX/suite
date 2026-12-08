@@ -31,6 +31,7 @@
 @import url("components/split-view.css");
 @import url("components/form-dialog.css");
 @import url("components/import-dialog.css");
+@import url("components/step-bar.css");
 @import url("components/app-change-dialog.css");
 @import url("components/snapshot-dialog.css");
 @import url("components/online-catalog.css");
@@ -53,6 +54,7 @@
 @import url("components/color-picker.css");
 @import url("components/project-tags.css");
 @import url("components/link.css");
+@import url("components/link-map.css");
 @import url("components/device-info.css");
 @import url("components/select.css");
 @import url("components/accordion.css");

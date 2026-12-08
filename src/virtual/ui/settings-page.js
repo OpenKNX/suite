@@ -1,4 +1,4 @@
-import { el, t, createViewFrame, uiSelect, labelSelect, languageOptions, ask, createStatusNotify, createMasterSection, renderAboutSection } from './bridge/editor-ui.mjs';
+import { el, t, createViewFrame, uiSelect, labelSelect, ask, createStatusNotify, createMasterSection, renderAboutSection, sectionHead as head, resetButton, renderLanguageSection } from './bridge/editor-ui.mjs';
 import { errorText } from './labels.js';
 import { couplingStatus } from './coupling-status.js';
 
@@ -19,17 +19,18 @@ export function createSettingsView({ host, api, store, langOverride = null, onSe
   const content = el('div', 'settings-sections', {});
 
   const hint = (text, cls = '') => el('p', `settings-hint ${cls}`.trim(), { text });
-  function field(id, label, control, hints = []) {
+  function field(id, label, control, hint, after = []) {
     const lab = el('label', 'project-setting-label', { for: id, text: label });
-    labelSelect(lab, control.querySelector?.('.ui-sel'));
-    return el('div', 'project-setting', {}, lab, control, ...hints);
+    labelSelect(lab, control.control);
+    return el('div', 'project-setting', {}, lab, hint ? hint : null, control, ...after);
   }
   function select(id, options, value, onChange) {
     const sel = uiSelect('project-input project-select', { id }, options.map((o) => ({ value: o.value, label: o.label, ...(o.title ? { title: o.title } : {}), selected: value === o.value })), { search: false });
     sel.addEventListener('change', () => onChange(sel.value, sel), { signal: ac.signal });
-    return el('div', 'project-select-box settings-field', {}, sel, el('span', 'project-select-chevron mdi mdi-chevron-down'));
+    const box = el('div', 'project-select-box settings-field', {}, sel, el('span', 'project-select-chevron mdi mdi-chevron-down'));
+    box.control = sel;
+    return box;
   }
-  const head = (icon, title) => el('header', 'settings-section-head', {}, el('span', `settings-section-icon mdi mdi-${icon}`, { 'aria-hidden': 'true' }), el('h3', 'settings-section-title', { text: title }));
 
   async function save(patch, { restore }) {
     try {
@@ -47,15 +48,13 @@ export function createSettingsView({ host, api, store, langOverride = null, onSe
   }
 
   function langCard() {
-    const sel = select('virtual-settings-lang', languageOptions(settings.lang).map((l) => ({ value: l.value, label: l.own ? l.label : t(l.label) })), settings.lang, async (v, s) => {
-      await save({ lang: v }, { restore: () => { s.value = settings.lang; } });
-    });
-    return el('section', 'settings-section', { 'data-section': 'lang' },
-      head('translate', t('Sprache')),
-      field('virtual-settings-lang', t('Sprache der Oberfläche'), sel, [
-        hint(t('Gilt sofort für die ganze Oberfläche, bleibt gespeichert und gilt gemeinsam für OpenKNX Editor und OpenKNX Gerätemanager. „Automatisch“ folgt der Sprache des Browsers, sonst Deutsch. Die Oberfläche gibt es auf Deutsch und Englisch, bei anderen Sprachen auf Englisch.')),
-        ...(langOverride ? [hint(t('Die Adresse enthält ?lang={lang}; diese Angabe gilt vorrangig, solange die Seite so geöffnet ist.', { lang: langOverride }))] : []),
-      ]));
+    const card = renderLanguageSection({ sectionHead: head, id: 'virtual-settings-lang', value: () => settings.lang,
+      extraHints: langOverride ? [t('Die Adresse enthält ?lang={lang}; diese Angabe gilt vorrangig, solange die Seite so geöffnet ist.', { lang: langOverride })] : [],
+      onChange: async (v, s) => {
+        await save({ lang: v }, { restore: () => { s.value = settings.lang; } });
+        card.reset.update();
+      }, signal: ac.signal });
+    return card;
   }
 
   function aboutCard() {
@@ -75,7 +74,7 @@ export function createSettingsView({ host, api, store, langOverride = null, onSe
     if (missing) options.push({ value: missing, label: t('{name} – {address} (nicht verfügbar)', { name: sel.name || '–', address: sel.address }) });
     const value = !sel ? '' : missing ?? `${net.card.name}|${net.card.address}`;
     const stored = () => (!net.selected ? '' : net.missing ? `${net.selected.name}|${net.selected.address}` : `${net.card.name}|${net.card.address}`);
-    const control = select('virtual-settings-network', options, value, async (v, s) => {
+    const apply = async (v, s) => {
       const [name, ...rest] = v.split('|');
       const patch = { network: v ? { name, address: rest.join('|') } : null };
       const r = await save(patch, { restore: () => { s.value = stored(); } });
@@ -83,7 +82,9 @@ export function createSettingsView({ host, api, store, langOverride = null, onSe
       net = await api.network().catch(() => net);
       if (destroyed) return;
       show(current);
-    });
+    };
+    const control = select('virtual-settings-network', options, value, apply);
+    const reset = resetButton('network-default', () => !net.selected, () => { control.control.value = ''; apply('', control.control); });
     const cur = net.current;
     const state = [];
     if (cur.host) state.push(hint(t('Die Schnittstellen liegen auf {address}.', { address: cur.advertise ?? cur.host })));
@@ -94,14 +95,15 @@ export function createSettingsView({ host, api, store, langOverride = null, onSe
     const link = couplingStatus(coupling);
     if (link) state.push(hint(`${link.label}: ${link.tip}`));
     return el('section', 'settings-section', { 'data-section': 'network' },
-      head('ethernet', t('Netzwerkkarte')),
-      field('virtual-settings-network', t('Netzwerkkarte für die Schnittstellen'), control, [
+      head('ethernet', t('Netzwerkkarte'), reset),
+      field('virtual-settings-network', t('Netzwerkkarte für die Schnittstellen'), control,
         hint(t('Auf dieser Karte bietet Virtual seine Schnittstellen an, beantwortet Suchanfragen von Editor und ETS6 und koppelt sein IP-Backbone an den echten Bus. „Automatisch“ nimmt die erste geeignete LAN-Karte (nicht Loopback, nicht virtuell). Die Wahl bleibt gespeichert; ein Wechsel gilt sofort, offene Tunnel werden dabei getrennt.')),
-        ...(net.overridden ? [hint(t('Virtual läuft rein virtuell (--isolated) auf 127.0.0.1; die Wahl hier wird gespeichert, gilt aber erst beim nächsten Start ohne --isolated.'), 'is-error')] : []),
-        ...(net.missing ? [hint(t('Die gewählte Karte {name} ({address}) gibt es auf diesem Rechner nicht; Virtual wählt die Karte automatisch, die Wahl bleibt gespeichert.', { name: sel.name || '–', address: sel.address }), 'is-error')] : []),
-        ...(net.canRebind ? [] : [hint(t('Die Anlage läuft ohne KNXnet/IP-Schnittstellen; die Wahl wird gespeichert und gilt beim nächsten Start.'))]),
-        ...state,
-      ]));
+        [
+          ...(net.overridden ? [hint(t('Virtual läuft rein virtuell (--isolated) auf 127.0.0.1; die Wahl hier wird gespeichert, gilt aber erst beim nächsten Start ohne --isolated.'), 'is-error')] : []),
+          ...(net.missing ? [hint(t('Die gewählte Karte {name} ({address}) gibt es auf diesem Rechner nicht; Virtual wählt die Karte automatisch, die Wahl bleibt gespeichert.', { name: sel.name || '–', address: sel.address }), 'is-error')] : []),
+          ...(net.canRebind ? [] : [hint(t('Die Anlage läuft ohne KNXnet/IP-Schnittstellen; die Wahl wird gespeichert und gilt beim nächsten Start.'))]),
+          ...state,
+        ]));
   }
 
   const areas = () => [

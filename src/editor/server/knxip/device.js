@@ -242,7 +242,7 @@ export function createDeviceService({ bus, buses = null, chosenKey = null, ignor
       } catch (err) {
         const e = first0 && !secureOn ? await secureHint(first0, ia, err) : err;
         if (!signal.aborted || (e && e.name !== 'AbortError')) {
-          meta.failure = e instanceof BusError ? { code: e.code, detail: e.detail } : { code: e?.code ?? 'connect', detail: String(e?.detail ?? e?.message ?? e) };
+          meta.failure = e instanceof BusError ? { code: e.code, detail: e.detail, ...(e.params && { params: e.params }) } : { code: e?.code ?? 'connect', detail: String(e?.detail ?? e?.message ?? e) };
         }
         if (e && 'restored' in e) meta.restored = e.restored;
         throw e;
@@ -321,7 +321,7 @@ export function createDeviceService({ bus, buses = null, chosenKey = null, ignor
     const choice = id ? chosenKey?.(project, from) ?? null : null;
     const bound = operations.keyOf(id, choice);
     const { ia, b, forIa } = gate(address, project, from, bound);
-    const first = id ? bound ?? b.status(undefined, { forIa }).target?.key ?? null : null;
+    const first = id && !bound && b.autoFor?.({ forIa }) === true ? null : id ? bound ?? b.status(undefined, { forIa }).target?.key ?? null : null;
     const meta = { address, appId: model?.id ?? null, params: params !== false, startedAt: new Date().toISOString(), source: null, failure: null, from: busFor(from) !== busOf ? from : null };
     const job = jobs.start(({ progress, signal }) => logged({ id: job.id, kind: 'read-memory', device: address, app: model ? `${model.name ?? ''} ${etsVersion(model.version)}`.trim() : null, project, params: params !== false ? 1 : 0 }, () => body(progress, signal)));
     async function body(progress, signal) {
@@ -350,7 +350,7 @@ export function createDeviceService({ bus, buses = null, chosenKey = null, ignor
         if (plainLink && !secureOn && !guard?.failure()) e = await secureHint(plainLink, ia, e);
         if (!signal.aborted || (e && e.name !== 'AbortError')) {
           meta.failure = e instanceof DeviceReadError ? { code: e.code, detail: e.detail, params: e.params }
-            : e instanceof BusError ? { code: e.code, detail: e.detail } : e instanceof DeviceError ? { code: e.code, detail: '' } : { code: e?.code === 'ownAddress' ? 'closed' : 'connect', detail: String(e?.detail ?? e?.message ?? e) };
+            : e instanceof BusError ? { code: e.code, detail: e.detail, ...(e.params && { params: e.params }) } : e instanceof DeviceError ? { code: e.code, detail: '' } : { code: e?.code === 'ownAddress' ? 'closed' : 'connect', detail: String(e?.detail ?? e?.message ?? e) };
         }
         throw e;
       } finally {
@@ -428,7 +428,7 @@ export function createDeviceService({ bus, buses = null, chosenKey = null, ignor
       } catch (err) {
         let e = guard?.failure() ?? err;
         if (plainLink && !secureOn && !guard?.failure()) e = await secureHint(plainLink, ia, e);
-        if (!signal.aborted || (e && e.name !== 'AbortError')) meta.failure = e instanceof BusError ? { code: e.code, detail: e.detail } : isSecureError(e) || e instanceof DeviceError ? { code: e.code, detail: '' } : { code: e?.code === 'ownAddress' ? 'closed' : 'connect', detail: String(e?.detail ?? e?.message ?? e) };
+        if (!signal.aborted || (e && e.name !== 'AbortError')) meta.failure = e instanceof BusError ? { code: e.code, detail: e.detail, ...(e.params && { params: e.params }) } : isSecureError(e) || e instanceof DeviceError ? { code: e.code, detail: '' } : { code: e?.code === 'ownAddress' ? 'closed' : 'connect', detail: String(e?.detail ?? e?.message ?? e) };
         throw e;
       } finally {
         await sec?.finish();

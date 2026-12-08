@@ -35,7 +35,7 @@ import { createBus, createRoutingSeen } from './knxip/bus.js';
 import { createBusHub } from './knxip/bus-hub.js';
 import { createCloudConnect } from './knxip/cloud-socket.js';
 import { createCloudTokens } from './knxip/cloud-tokens.js';
-import { projectTargetKey, choiceTargetKey, monitorKeys } from './knxip/tool-link.js';
+import { projectTargetKey, choiceTargetKey, monitorKeys, projectAutoKeys, choiceAutoKeys } from './knxip/tool-link.js';
 import { createProjectConnections } from './knxip/project-connections.js';
 import { createSecureAccess } from './knxip/secure-access.js';
 import { createLastValues } from './knxip/last-values.js';
@@ -84,6 +84,7 @@ import { projectRoutes } from './routes/projects.js';
 import { viewRoutes } from './routes/view.js';
 import { createSupersede, deviceKey, sendSuperseded } from './routes/state-supersede.js';
 import { createViewStore, VIEW_PREFIX } from '../../shared/server/view-store.js';
+import { aboutVersion } from '../../shared/server/dev-version.js';
 import { createMakerIconStore } from './store/maker-icons.js';
 
 export { NO_CACHE, CONTENT_HEADERS } from './routes/kit.js';
@@ -164,7 +165,7 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
   const telegramLog = createTelegramLog({
     file: dataLayout(dataDir).editor.telegramLog,
     enabled: () => telegramLogOn,
-    info: () => ({ version: about.version ?? 'Entwicklungsstand', buildTime: about.buildTime ?? null, platform: `${process.platform} ${os.release()} ${process.arch}`, node: process.version }),
+    info: () => ({ version: about.version || 'Entwicklerversion', buildTime: about.buildTime ?? null, platform: `${process.platform} ${os.release()} ${process.arch}`, node: process.version }),
     warn: (m) => console.warn(m),
     ...(timing?.stall ?? {}),
   });
@@ -326,7 +327,7 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
   app.locals.boot = boot;
   app.get('/api/about', (req, res) => {
     const rebuild = catalog.rebuildStatus();
-    res.json({ version: about.version ?? null, buildTime: about.buildTime ?? null, boot, dev: !!dev, suite: behindGateway === true, ...(rebuild.total && { catalogRebuild: rebuild }) });
+    res.json({ ...aboutVersion(about.version, about.devHash), buildTime: about.buildTime ?? null, boot, dev: !!dev, suite: behindGateway === true, ...(rebuild.total && { catalogRebuild: rebuild }) });
   });
   const events = createEvents({ boot, dev });
   app.locals.events = events;
@@ -407,33 +408,34 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
   };
   const cloudTokens = createCloudTokens();
   const hub = createBusHub({ timing: timing?.bus, cloudConnect: createCloudConnect({ toolKey: projects.cloudToolKey, tokens: cloudTokens }), routingSeen, routingKey: (tg) => routingSecure.key(tg), routingConfirmed: (id) => routingSecure.confirmed(id), telegramLog, log, secureAccess: (tg) => (tg.cloud ? projects.cloudTunnelAccess(tg.project, tg.serial) : secureAccess.resolve(tg)) });
+  const tunnelProbe = (tg) => hub.probe(tg);
   let monitors = null;
   const groupValueOf = (inst) => (t, dir) => {
     if (!(monitors?.countsValues(inst) ?? true)) return;
     const prj = inst.cloudProject();
     if (!prj) lastValues.record(t, dir); else if (t.service === 'write' || t.service === 'response') lastValues.receive(prj, t, dir);
   };
-  const bus = createBus({ monitor, onGroupValue: (t, dir) => groupValueOf(bus)(t, dir), capacity: maxTelegrams(), ...monitorKeys('group'), routingSeen, routingKey: (tg) => routingSecure.key(tg), routingGroup: diagMulticast, routingConfirmed: (id) => routingSecure.confirmed(id), routingMissing: (tg) => routingSecure.missingFor(tg), reserved: (prj) => reservedOf(prj), telegramLog, log, timing: timing?.bus, secureAccess: secureAccess.resolve, hub, secureKeys: monitorKeysOfProject });
-  const busmonitor = createBus({ monitor, mode: 'busmon', capacity: maxTelegrams(), ...monitorKeys('busmon'), routingSeen, routingKey: (tg) => routingSecure.key(tg), routingGroup: diagMulticast, routingConfirmed: (id) => routingSecure.confirmed(id), routingMissing: (tg) => routingSecure.missingFor(tg), log, timing: timing?.bus, secureAccess: secureAccess.resolve, hub, secureKeys: monitorKeysOfProject });
-  const toolOptions = { monitor, capacity: 1000, holder: 'tools', routingSeen, routingKey: (tg) => routingSecure.key(tg), routingConfirmed: (id) => routingSecure.confirmed(id), routingMissing: (tg) => routingSecure.missingFor(tg), reserved: (prj) => reservedOf(prj), telegramLog, log, timing: timing?.bus, secureAccess: secureAccess.resolve, hub };
-  const makeToolBus = (targetKey, name, group = null) => createBus({ ...toolOptions, lane: name, targetKey, routingGroup: group ? () => group : diagMulticast });
-  const createLane = (targetKey, name) => {
-    const lane = { bus: makeToolBus(targetKey, name) };
-    lane.pool = createToolsBusPool({ toolBus: lane.bus, diagGroup: diagMulticast, defaultGroup: KNXIP_MULTICAST, create: (g) => makeToolBus(targetKey, name, g) });
+  const bus = createBus({ monitor, onGroupValue: (t, dir) => groupValueOf(bus)(t, dir), capacity: maxTelegrams(), ...monitorKeys('group'), routingSeen, routingKey: (tg) => routingSecure.key(tg), routingGroup: diagMulticast, routingConfirmed: (id) => routingSecure.confirmed(id), routingMissing: (tg) => routingSecure.missingFor(tg), reserved: (prj) => reservedOf(prj), telegramLog, log, timing: timing?.bus, secureAccess: secureAccess.resolve, hub, secureKeys: monitorKeysOfProject, probe: tunnelProbe });
+  const busmonitor = createBus({ monitor, mode: 'busmon', capacity: maxTelegrams(), ...monitorKeys('busmon'), routingSeen, routingKey: (tg) => routingSecure.key(tg), routingGroup: diagMulticast, routingConfirmed: (id) => routingSecure.confirmed(id), routingMissing: (tg) => routingSecure.missingFor(tg), log, timing: timing?.bus, secureAccess: secureAccess.resolve, hub, secureKeys: monitorKeysOfProject, probe: tunnelProbe });
+  const toolOptions = { monitor, capacity: 1000, holder: 'tools', routingSeen, routingKey: (tg) => routingSecure.key(tg), routingConfirmed: (id) => routingSecure.confirmed(id), routingMissing: (tg) => routingSecure.missingFor(tg), reserved: (prj) => reservedOf(prj), telegramLog, log, timing: timing?.bus, secureAccess: secureAccess.resolve, hub, probe: tunnelProbe };
+  const makeToolBus = (targetKey, name, group = null, autoKeys = null) => createBus({ ...toolOptions, lane: name, targetKey, autoKeys, routingGroup: group ? () => group : diagMulticast });
+  const createLane = (targetKey, name, autoKeys = null) => {
+    const lane = { bus: makeToolBus(targetKey, name, null, autoKeys) };
+    lane.pool = createToolsBusPool({ toolBus: lane.bus, diagGroup: diagMulticast, defaultGroup: KNXIP_MULTICAST, create: (g) => makeToolBus(targetKey, name, g, autoKeys) });
     lane.pick = (key = null, forIa = null) => lane.pool.pick(key, forIa);
     lane.buses = () => [lane.bus, ...lane.pool.all()];
     return lane;
   };
   let avoidFor = () => [];
   const lanes = {
-    program: createLane(projectTargetKey, 'Programmieren'),
-    groupSend: createLane(projectTargetKey, 'Gruppe senden'),
+    program: createLane(projectTargetKey, 'Programmieren', projectAutoKeys),
+    groupSend: createLane(projectTargetKey, 'Gruppe senden', projectAutoKeys),
     cloudSend: createLane(projectTargetKey, 'Gruppe senden (Cloud)'),
-    online: createLane(projectTargetKey, 'Online'),
-    project: createLane(projectTargetKey, 'Projekt'),
-    linescan: createLane(choiceTargetKey('linescan', (result, id) => avoidFor(result, id)), 'Linien-Scan'),
-    linescanDevice: createLane(choiceTargetKey('linescan', (result, id) => avoidFor(result, id)), 'Linien-Scan, Gerät'),
-    device: createLane(choiceTargetKey('device', (result, id) => avoidFor(result, id)), 'Gerät'),
+    online: createLane(projectTargetKey, 'Online', projectAutoKeys),
+    project: createLane(projectTargetKey, 'Projekt', projectAutoKeys),
+    linescan: createLane(choiceTargetKey('linescan', (result, id) => avoidFor(result, id)), 'Linien-Scan', choiceAutoKeys('linescan', (result, id) => avoidFor(result, id))),
+    linescanDevice: createLane(choiceTargetKey('linescan', (result, id) => avoidFor(result, id)), 'Linien-Scan, Gerät', choiceAutoKeys('linescan', (result, id) => avoidFor(result, id))),
+    device: createLane(choiceTargetKey('device', (result, id) => avoidFor(result, id)), 'Gerät', choiceAutoKeys('device', (result, id) => avoidFor(result, id))),
   };
   const toolBus = lanes.program.bus;
   const toolsPool = lanes.program.pool;
@@ -451,7 +453,7 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
   };
   const createMonitorInstance = (id, mode) => {
     const inst = createBus({ monitor, mode, capacity: maxTelegrams(), ...monitorKeys(id), holder: mode, ...(mode === 'group' && { onGroupValue: (t, dir) => groupValueOf(inst)(t, dir), reserved: (prj) => reservedOf(prj), telegramLog }),
-      routingSeen, routingKey: (tg) => routingSecure.key(tg), routingGroup: diagMulticast, routingConfirmed: (id2) => routingSecure.confirmed(id2), routingMissing: (tg) => routingSecure.missingFor(tg), log, timing: timing?.bus, secureAccess: secureAccess.resolve, hub, secureKeys: monitorKeysOfProject });
+      routingSeen, routingKey: (tg) => routingSecure.key(tg), routingGroup: diagMulticast, routingConfirmed: (id2) => routingSecure.confirmed(id2), routingMissing: (tg) => routingSecure.missingFor(tg), log, timing: timing?.bus, secureAccess: secureAccess.resolve, hub, secureKeys: monitorKeysOfProject, probe: tunnelProbe });
     return inst;
   };
   monitors = createMonitorRegistry({ group: bus, busmon: busmonitor, create: createMonitorInstance, connections, ...(timing?.monitors ?? {}) });

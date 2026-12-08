@@ -1,9 +1,11 @@
 
+export const SPLASH_STYLE_HASH = 'sha256-37sxwO7ZNlaGPVBtb7GTuvErV4/TX7s72MEF93O94qY=';
+
 const COMMON = [
   ['default-src', ["'none'"]],
   ['script-src', ["'self'", "'unsafe-eval'"]],
   ['connect-src', ["'self'"]],
-  ['style-src', ["'self'"]],
+  ['style-src', ["'self'", `'${SPLASH_STYLE_HASH}'`]],
   ['img-src', ["'self'", 'blob:', 'data:']],
   ['font-src', ["'self'"]],
   ['manifest-src', ["'self'"]],

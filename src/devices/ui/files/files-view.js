@@ -774,8 +774,8 @@ export function createFilesView({ host, toolsHost = null, store, target, ask: as
   const isDone = (q) => q.state === 'done' || q.state === 'same';
   function rowSize(q) {
     if (q.state === 'skipped') return t('übersprungen');
-    if (q.state === 'error') return q.retry ? t('nach {n} Versuchen: {error}', { n: q.retry.of, error: q.error ?? '' }) : q.error ?? '';
-    if (q.state === 'running' && q.retry) return t('Versuch {n} von {of} · in {s} s', { n: q.retry.n, of: q.retry.of, s: q.retry.waitS ?? 0 });
+    if (q.state === 'error') return q.retry ? t('nach {n} Versuchen: {error}', { n: q.retry.of ?? q.retry.n, error: q.error ?? '' }) : q.error ?? '';
+    if (q.state === 'running' && q.retry) return q.retry.of ? t('Versuch {n} von {of} · in {s} s', { n: q.retry.n, of: q.retry.of, s: q.retry.waitS ?? 0 }) : t('Versuch {n} · in {s} s', { n: q.retry.n, s: q.retry.waitS ?? 0 });
     if (!Number.isFinite(q.total)) return '';
     return `${byteText(isDone(q) ? q.total : Math.min(q.done ?? 0, q.total))} / ${byteText(q.total)}`;
   }

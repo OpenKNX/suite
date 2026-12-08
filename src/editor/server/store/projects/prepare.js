@@ -191,7 +191,7 @@ export function createPrepare(ctx) {
     if (deviceDerivedStale({ files: parts.files, structure, device: d, box: parts.box, stamp })) links = derived().links;
     if (factsMissing(prj, d)) {
       links ??= derived().links;
-      if (!comFactsOf(prj, { ...d, links }, [], { exact: true })) throw new Error('KO-Angaben nicht berechnet');
+      if (!comFactsOf(prj, { ...d, links }, [], { exact: true, tree: true })) throw new Error('KO-Angaben nicht berechnet');
     }
     if (activeMissing(prj, d) && !activeEnsure(prj, d)) throw new Error('Liste der aktiven KOs nicht berechnet');
   }

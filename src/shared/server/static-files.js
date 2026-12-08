@@ -10,12 +10,25 @@ export const TYPES = new Map([
 
 export const BASE_HEADERS = Object.freeze({ 'X-Content-Type-Options': 'nosniff' });
 export const NO_STORE = Object.freeze({ 'Cache-Control': 'no-store' });
+export const NO_CACHE = Object.freeze({ 'Cache-Control': 'no-cache' });
+export const IMMUTABLE = 'public, max-age=31536000, immutable';
+export const HASHED_ASSET = /^assets\/[A-Za-z0-9._-]+?-[0-9a-f]{8}\.[a-z0-9]+$/i;
 
-export function createStaticFiles({ root, allow = [], files = [], deny = [], types = TYPES, pages = {}, directories = false, headers = NO_STORE } = {}) {
+function frisch(h = {}, etag, mtimeMs) {
+  const inm = h['if-none-match'];
+  if (inm !== undefined) {
+    const schwach = (t) => t.trim().replace(/^W\//, '');
+    return String(inm).trim() === '*' || String(inm).split(',').some((t) => schwach(t) === schwach(etag));
+  }
+  const ims = Date.parse(h['if-modified-since']);
+  return Number.isFinite(ims) && Math.floor(mtimeMs / 1000) * 1000 <= ims;
+}
+
+export function createStaticFiles({ root, allow = [], files = [], deny = [], types = TYPES, pages = {}, directories = false, headers, revalidate = false, immutable = null } = {}) {
   if (!root) throw new Error('createStaticFiles: root fehlt');
   const base = path.resolve(root);
   const realBase = fs.realpathSync.native(base);
-  const antwortKopf = { ...BASE_HEADERS, ...headers };
+  const antwortKopf = { ...BASE_HEADERS, ...(headers ?? (revalidate ? NO_CACHE : NO_STORE)) };
 
   const zugelassen = (rel, dir) => {
     const voll = dir ? `${rel}/` : rel;
@@ -56,8 +69,19 @@ export function createStaticFiles({ root, allow = [], files = [], deny = [], typ
     const r = resolve(urlPath);
     if (!r || r.dir) return false;
     let data;
-    try { data = fs.readFileSync(r.file); } catch { return false; }
-    res.writeHead(200, { 'Content-Type': r.type, 'Content-Length': data.length, ...antwortKopf });
+    let stat;
+    try { data = fs.readFileSync(r.file); stat = fs.statSync(r.file); } catch { return false; }
+    const kopf = { ...antwortKopf };
+    const rel = path.relative(realBase, r.file).split(path.sep).join('/');
+    if (immutable && immutable.test(rel)) kopf['Cache-Control'] = IMMUTABLE;
+    else if (revalidate) {
+      const etag = `W/"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`;
+      const gmt = stat.mtime.toUTCString();
+      kopf.ETag = etag;
+      kopf['Last-Modified'] = gmt;
+      if (frisch(req.headers, etag, stat.mtimeMs)) { res.writeHead(304, kopf); res.end(); return true; }
+    }
+    res.writeHead(200, { 'Content-Type': r.type, 'Content-Length': data.length, ...kopf });
     res.end(req.method === 'HEAD' ? undefined : data);
     return true;
   }
@@ -66,5 +90,5 @@ export function createStaticFiles({ root, allow = [], files = [], deny = [], typ
 }
 
 export function createBuiltUi(dir, { headers } = {}) {
-  return createStaticFiles({ root: dir, allow: ['assets/'], files: ['index.html'], pages: { '/': 'index.html' }, ...(headers ? { headers } : {}) });
+  return createStaticFiles({ root: dir, allow: ['assets/'], files: ['index.html'], pages: { '/': 'index.html' }, ...(headers ? { headers } : { immutable: HASHED_ASSET }) });
 }

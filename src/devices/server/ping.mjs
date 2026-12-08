@@ -5,16 +5,16 @@ import { ManagedError } from '../store/managed-store.mjs';
 import { crossSite } from './flash.mjs';
 import { pingIp, isCanonicalIpv4 } from '../system/ip-ping.mjs';
 
-export function createPing({ files, send = () => {}, helpers, access = null, now = () => Date.now(), ipPing = pingIp } = {}) {
+export function createPing({ files, send = () => {}, helpers, access = null, managed = null, now = () => Date.now(), ipPing = pingIp } = {}) {
   const results = new Map();
 
-  const record = (kind, target, reachable) => {
-    const entry = { kind, target, reachable, at: now() };
+  const record = (kind, target, reachable, fw) => {
+    const entry = { kind, target, reachable, at: now(), ...(kind === 'knx' ? { firmware: fw?.firmware ?? null, version: fw?.version ?? null } : {}) };
     results.set(`${kind}:${target}`, entry);
     send('ping', entry);
     return entry;
   };
-  const shape = ({ target, reachable, at }) => ({ target, reachable, at });
+  const shape = ({ target, reachable, at, firmware, version }) => ({ target, reachable, at, ...(firmware !== undefined ? { firmware, version } : {}) });
 
   function route(req, res, url, fail) {
     if (url.pathname !== '/api/ping') return false;
@@ -39,7 +39,12 @@ export function createPing({ files, send = () => {}, helpers, access = null, now
       const out = { knx: null, ip: null };
       if (hasIp) out.ip = shape(record('ip', body.ip, ipRes.status === 'fulfilled' ? ipRes.value : null));
       if (hasAddress) {
-        if (knxRes.status === 'fulfilled') out.knx = shape(record('knx', iaText(ia), knxRes.value));
+        if (knxRes.status === 'fulfilled') {
+          const v = knxRes.value;
+          const fw = v?.reachable ? v.firmware : null;
+          out.knx = shape(record('knx', iaText(ia), Boolean(v?.reachable), fw));
+          if (fw) { try { managed?.observeFirmware(iaText(ia), fw); } catch { } }
+        }
         else if (!(hasIp && knxRes.reason instanceof ManagedError && knxRes.reason.code === 'noConnection')) throw knxRes.reason;
       }
       return helpers.json(res, 200, out);

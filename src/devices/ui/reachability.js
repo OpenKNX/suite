@@ -22,6 +22,22 @@ export function ipOf(node) {
 const timeText = (at) => new Date(at).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
 const entry = (state, kind, target) => (target ? state?.reachability?.get?.(`${kind}:${target}`) ?? null : null);
 
+export function fwOf(node, state = null) {
+  const live = node?.found ?? node?.live ?? null;
+  const now = live ? foundFields(live) : null;
+  const m = node?.managed ?? null;
+  let ping = null;
+  if (state?.reachability?.size) {
+    const address = addressChoice(node).address;
+    const ia = addressProblem(address) === null ? parseAddress(address) : null;
+    const e = ia !== null ? entry(state, 'knx', iaText(ia)) : null;
+    if (e?.firmware) ping = e;
+  }
+  const order = [now, ping, m];
+  const first = (k) => order.find((o) => o?.[k])?.[k] ?? null;
+  return { firmware: first('firmware'), version: first('version') };
+}
+
 export function reachState(node, state = {}, found = false) {
   const live = node?.found ?? node?.live ?? null;
   const mdns = Boolean(live?.sources?.includes('mdns'));

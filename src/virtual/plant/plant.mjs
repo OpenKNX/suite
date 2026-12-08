@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { N_, format, iaText } from '../bridge/editor-core.mjs';
+import { N_, format, iaText, PORTS } from '../bridge/editor-core.mjs';
 import { createClock } from '../device/device.mjs';
+import { createExternPorts } from './extern-ports.mjs';
 import { profileOf, maxApduOf, SECURE_APDU_NEEDED } from '../device/profiles.mjs';
 import { readTables } from '../device/tables.mjs';
 import { programmedValues } from './programmed.mjs';
@@ -260,6 +261,8 @@ export async function createPlant(source, {
     } else net = await startSim({ ...built.options, ...sim });
   } catch (e) { stopAll(); throw e; }
 
+  const externMgr = createExternPorts({ busOf: (b) => (net.busOf ? net.busOf(b) : net.lines[b]), onChange: (bus) => emit({ type: 'externPort', bus }), note, now: () => Date.now() });
+
   if (xmlMode && sim !== false && (net.routers?.length || net.ipDevices?.length || net.rfInterfaces?.length)) {
     let changedPorts = false;
     [...net.routers.map((r, n) => ({ r, n, list: 'couplers' })), ...(net.ipDevices ?? []).map((r) => ({ r, n: -1, list: 'devices' }))].forEach(({ r, n, list }) => {
@@ -318,6 +321,7 @@ export async function createPlant(source, {
     if (sf.dirty) await sf.flush();
   } else for (const info of infos.values()) hook(info);
   if (sf) for (const x of ifaceInfos.values()) x.off = x.iface.onChange(() => sf.touch(x.serial));
+  try { await externMgr.sync(config.externPorts); } catch (e) { await externMgr.close(); stopAll(); throw e; }
 
   const onExit = () => { sf?.flushSync(); wl?.flushSync(); };
   if (exitHook && sf) process.on('exit', onExit);
@@ -738,6 +742,7 @@ export async function createPlant(source, {
       const inScope = new Set(names);
       const rfis = config.interfaces.filter((x) => inScope.has(segmentName(x.line, x.segment)));
       const rfi = rfis[0];
+      const exts = config.externPorts.filter((x) => inScope.has(segmentName(x.line, x.segment)));
       if (rfi && !recursive) throw fail(at, N_('{bus} lässt sich nicht löschen: die RF-Schnittstelle {ia} liegt darauf – zuerst die Schnittstelle aus der Config entfernen'), { bus: busText, ia: iaText(rfi.ia) });
       const simsIn = net.couplers.filter((c) => inScope.has(c.primary) || inScope.has(c.secondary));
       const dropC = [...infos.values()].filter((i) => i.kind === 'coupler' && simsIn.some((c) => c.dev === i.dummy));
@@ -754,13 +759,15 @@ export async function createPlant(source, {
       candidate.devices = (raw.devices ?? []).filter((_, i) => !gone.has(keyOf(config.devices[i])));
       candidate.couplers = (raw.couplers ?? []).filter((_, i) => !gone.has(keyOf(config.couplers[i])));
       candidate.interfaces = (raw.interfaces ?? []).filter((_, i) => !goneRf.has(config.interfaces[i]?.serial));
+      if (exts.length) candidate.externPorts = (raw.externPorts ?? []).filter((_, i) => !inScope.has(segmentName(config.externPorts[i].line, config.externPorts[i].segment)));
       if (area) candidate.lines = candidate.lines.filter((l) => !String(l?.id ?? '').startsWith(`${+m[1]}.`));
       else if (k >= 0) { if (seg === 0) candidate.lines.splice(k, 1); else shrinkLine(candidate.lines[k], count - 1); }
       const { config: next, errors } = check(candidate);
       if (errors.length) throw new ConfigError(errors, { file: cfgFile });
-      await writeConfig({ ...raw, lines: candidate.lines, devices: candidate.devices, couplers: candidate.couplers, ...(raw.interfaces ? { interfaces: candidate.interfaces } : {}) });
+      await writeConfig({ ...raw, lines: candidate.lines, devices: candidate.devices, couplers: candidate.couplers, ...(raw.interfaces ? { interfaces: candidate.interfaces } : {}), ...(exts.length ? { externPorts: candidate.externPorts } : {}) });
       raw.lines = candidate.lines;
       if (raw.interfaces) raw.interfaces = candidate.interfaces;
+      if (exts.length) raw.externPorts = candidate.externPorts;
       raw.devices = candidate.devices;
       raw.couplers = candidate.couplers;
       config = next;
@@ -791,13 +798,67 @@ export async function createPlant(source, {
       }
       if (sf && (gone.size || goneRf.size)) await sf.flush();
       for (const i of infos.values()) i.entry = [...next.devices, ...next.couplers].find((x) => keyOf(x) === i.serial) ?? i.entry;
+      if (exts.length) await externMgr.sync(config.externPorts);
       for (const n of names) {
         for (const offs of watchers.values()) { offs.get(n)?.(); offs.delete(n); }
         net.removeBus(n);
       }
       for (const info of [...dropC, ...dropD]) emit({ type: 'removed', key: info.serial, id: info.id, ...(disconnected ? { disconnected } : {}) });
       emit({ type: 'lineRemoved', line: name, removed: names });
-      return { line: name, removed: names, couplers: dropC.map((i) => i.serial), devices: dropD.map((i) => i.serial), interfaces: rfis.map((x) => x.serial), ...(disconnected ? { disconnected } : {}) };
+      return { line: name, removed: names, couplers: dropC.map((i) => i.serial), devices: dropD.map((i) => i.serial), interfaces: rfis.map((x) => x.serial), ...(exts.length ? { externPorts: exts.map((x) => segmentName(x.line, x.segment)) } : {}), ...(disconnected ? { disconnected } : {}) };
+    });
+  }
+
+  const externPorts = () => externMgr.list(config.externPorts);
+  const externBusOf = (bus) => {
+    const m = /^(\d{1,2})\.(\d{1,2})(?:#(\d{1,2}))?$/.exec(String(bus ?? '').trim());
+    if (!m) throw new PlantError(N_('Unbekannte Linie {line}'), { line: String(bus ?? '') });
+    return { line: `${+m[1]}.${+m[2]}`, segment: m[3] === undefined ? 0 : +m[3] };
+  };
+  const syncEntries = (next) => { for (const i of infos.values()) i.entry = [...next.devices, ...next.couplers].find((x) => keyOf(x) === i.serial) ?? i.entry; };
+  function suggestExternPort() {
+    const used = new Set(config.externPorts.map((x) => x.port));
+    let port = PORTS.virtualExtern;
+    while (used.has(port)) port++;
+    return port;
+  }
+  function setExternPort(bus, spec = {}) {
+    return queue(async () => {
+      const { line, segment } = externBusOf(bus);
+      const id = segmentName(line, segment);
+      const candidate = structuredClone(raw);
+      const list = candidate.externPorts = [...(candidate.externPorts ?? [])];
+      const k = list.findIndex((x, i) => { const c = config.externPorts[i]; return c && c.line === line && c.segment === segment; });
+      const given = Object.fromEntries(Object.entries({ port: spec?.port, active: spec?.active }).filter(([, v]) => v !== undefined && v !== null));
+      if (k >= 0) list[k] = { ...list[k], ...given };
+      else list.push({ line, ...(segment ? { segment } : {}), ...given });
+      const { config: next, errors } = check(candidate);
+      if (errors.length) throw new ConfigError(errors, { file: cfgFile });
+      await writeConfig({ ...raw, externPorts: candidate.externPorts });
+      raw.externPorts = candidate.externPorts;
+      config = next;
+      syncEntries(next);
+      await externMgr.sync(config.externPorts);
+      emit({ type: 'externPort', bus: id });
+      return externPorts().find((x) => x.bus === id);
+    });
+  }
+  function removeExternPort(bus) {
+    return queue(async () => {
+      const { line, segment } = externBusOf(bus);
+      const id = segmentName(line, segment);
+      const k = config.externPorts.findIndex((x) => x.line === line && x.segment === segment);
+      if (k < 0) throw new PlantError(N_('Kein externer Zugang an {bus}'), { bus: id });
+      const candidate = structuredClone(raw);
+      candidate.externPorts = (raw.externPorts ?? []).filter((_, i) => i !== k);
+      const { config: next, errors } = check(candidate);
+      if (errors.length) throw new ConfigError(errors, { file: cfgFile });
+      await writeConfig({ ...raw, externPorts: candidate.externPorts });
+      raw.externPorts = candidate.externPorts;
+      config = next;
+      syncEntries(next);
+      await externMgr.sync(config.externPorts);
+      emit({ type: 'externPort', bus: id });
     });
   }
 
@@ -1173,6 +1234,7 @@ export async function createPlant(source, {
     store.dispose();
     for (const info of infos.values()) info.off?.();
     for (const x of ifaceInfos.values()) x.off?.();
+    await externMgr.close();
     await net.stop();
   }
 
@@ -1182,6 +1244,7 @@ export async function createPlant(source, {
     get name() { return config.name; }, get area() { return config.area; }, get config() { return config; }, get raw() { return raw; },
     sim: net, lines: net.lines, stateFile: statePath, writeLogFile: wlPath, configFile: xmlMode ? xmlPath : cfgFile ?? null, logs,
     devices: () => [...infos.values()].map(describe),
+    externPorts, setExternPort, removeExternPort, suggestExternPort,
     interfaces: () => [...ifaceInfos.values()].map((x) => ({ ...x.iface.snapshot(), port: net.rfInterfaces?.find((r) => r.iface === x.iface)?.port ?? null })),
     get: (serial) => { const info = infos.get(normSerial(serial)); return info ? describe(info) : undefined; },
     writeLog: (serial) => { if (serial !== undefined) return infos.get(normSerial(serial))?.dummy.writeLog?.entries.map((e) => ({ ...e })); return Object.fromEntries([...infos.values()].filter((i) => i.dummy.writeLog?.entries.length).map((i) => [i.serial, { id: i.id, entries: i.dummy.writeLog.entries.map((e) => ({ ...e })) }])); },

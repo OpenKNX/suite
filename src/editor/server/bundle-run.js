@@ -11,7 +11,7 @@ import { gatewayOptionsFromEnv } from './gateway-env.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(here, 'public');
-const version = typeof OPENKNX_VERSION === 'string' ? OPENKNX_VERSION : undefined;
+const version = typeof OPENKNX_VERSION === 'string' && OPENKNX_VERSION ? OPENKNX_VERSION : undefined;
 
 export async function runBundle({ gateway = false } = {}) {
   const port = process.env.PORT || withoutDataArg(process.argv.slice(2))[0] || PORTS.editor;

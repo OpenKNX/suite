@@ -25,6 +25,7 @@ function instance(doc = globalThis.document) {
   return i;
 }
 
+export { N_ } from '../core/i18n.js';
 export const t = (text, params) => instance().t(text, params);
 export const pt = (context, text, params) => instance().pt(context, text, params);
 export const tn = (n, one, many, params) => instance().tn(n, one, many, params);

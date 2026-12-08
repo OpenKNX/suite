@@ -12,8 +12,7 @@ export default {
   'Master eines Schemas von update.knx.org laden (ein vorhandener wird ersetzt)': 'Load the master of a schema from update.knx.org (an existing one is replaced)',
   'knx_master.xml hochladen (das Schema wird aus der Datei erkannt)': 'Upload knx_master.xml (the schema is detected from the file)',
   'Master als Datei speichern': 'Save the master as a file',
-  'Noch kein Master geladen. Er wird bei Bedarf automatisch geladen oder aus einer eingelesenen knxprod übernommen; „Aus Internet laden“ holt ihn von update.knx.org, „Hochladen“ nimmt eine Datei.':
-    'No master loaded yet. It is loaded automatically when needed or adopted from an imported knxprod; "Load from internet" fetches it from update.knx.org, "Upload" takes a file.',
+  'Noch kein Master geladen.': 'No master loaded yet.',
   'Schema {n} (ETS {version})': 'Schema {n} (ETS {version})',
   'Schema {n}': 'Schema {n}',
   '{schema} (ETS {version})': '{schema} (ETS {version})',

@@ -1,4 +1,5 @@
 import { createI18n, uiLangForLang, N_ } from '../../core/i18n.js';
+import { productTitle } from '../../core/version-label.js';
 
 export const TITLES = { editor: { name: 'Editor' }, devices: { text: N_('Gerätemanager') }, virtual: { name: 'Virtual' } };
 
@@ -44,7 +45,7 @@ export function langOfAcceptLanguage(header) {
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-export function startPage({ apps = [], lang = 'de' } = {}) {
+export function startPage({ apps = [], lang = 'de', about = null } = {}) {
   const { t, lang: code } = createI18n(lang);
   const tiles = apps.filter((n) => Object.hasOwn(TITLES, n)).map((n) => `<a class="start-tool" href="${n}/"><img class="start-icon" src="_start/${n}.svg" alt="" aria-hidden="true"><span class="start-name">${esc(TITLES[n].name ?? t(TITLES[n].text))}</span></a>`);
   return `<!doctype html>
@@ -57,7 +58,7 @@ export function startPage({ apps = [], lang = 'de' } = {}) {
 </head>
 <body>
 <div id="ld-splash">
-<div class="ld-logo"><img src="_start/logo-mono.svg" alt="" aria-hidden="true"></div>
+<div class="ld-logo"${about ? ` title="${esc(productTitle(t, 'OpenKNX Suite', about))}"` : ''}><img src="_start/logo-mono.svg" alt="" aria-hidden="true"></div>
 <div class="ld-name"><strong>OpenKNX</strong> Suite</div>
 <nav class="start-tools" aria-label="${esc(t('Werkzeuge'))}">${tiles.join('')}</nav>
 </div>

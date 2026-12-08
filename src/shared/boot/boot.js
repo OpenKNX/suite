@@ -44,6 +44,7 @@ import { N_, uiLangForLang, uiLangOf } from '../core/i18n.js';
 import { createLogin } from '../ui/login.js';
 import { serverBoot } from '../ui/server-boot.js';
 import { linkSuiteHome } from '../ui/suite-home-link.js';
+import { setLogoTooltip } from '../ui/logo-tooltip.js';
 import { isUnreachable, createApiClient, httpTransport } from '../platform/api-client.js';
 import { openExample } from '../platform/url-example.js';
 import { welcomeShouldShow } from '../platform/welcome.js';
@@ -59,6 +60,7 @@ const SPLASH_TEXTS = {
   catalog: N_('Katalog …'),
   projects: N_('Projekte …'),
   retry: N_('Erneut versuchen'),
+  cssFailed: N_('Die Oberfläche konnte nicht vollständig geladen werden.'),
   unreachable: N_('Server nicht erreichbar – der Start ist gescheitert.'),
   failed: N_('Der Start ist gescheitert.'),
   offline: N_('Server nicht erreichbar'),
@@ -171,7 +173,7 @@ async function start(spec, settings, preloaded = null) {
     logoName.replaceChildren(el('span', 'shell-logo-line1', { text: firstWord }), ' ', el('span', 'shell-logo-line2', { text: restWords.join(' ') }));
   } else logoName.textContent = APP_NAME;
   document.title = APP_NAME;
-  serverBoot(ctx).then((sb) => linkSuiteHome({ suite: sb.suite })).catch(() => {});
+  serverBoot(ctx).then((sb) => { linkSuiteHome({ suite: sb.suite }); setLogoTooltip(sb.about, APP_NAME); }).catch(() => {});
 
   ctx.S = newState();
   try { ctx.session = window.sessionStorage ?? null; } catch { ctx.session = null; }
@@ -424,6 +426,7 @@ async function start(spec, settings, preloaded = null) {
       message: (m) => messageBox(m, { title: APP_NAME }),
     }).catch((e) => ctx.setStatus(e?.message ?? String(e), true));
   };
+  if (globalThis.__splash) globalThis.__splash.onBeforeReload = () => config.api.auth?.stash?.();
   ctx.reloadPage ??= () => { try { config.api.auth?.stash?.(); } catch { } location.reload(); };
   if (config.features.serverEvents && typeof config.api.onUnreachable === 'function') {
     ctx.serverOffline = createServerOffline({ probe: () => config.api.probe(), reload: () => ctx.reloadPage(), flush: () => ctx.flushSaves?.() });

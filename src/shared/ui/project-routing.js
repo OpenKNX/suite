@@ -167,6 +167,17 @@ export function createProjectRouting(sh) {
     const stepKind = !!navStep.own;
     if (!id && RO) return redirect(P.open[0] ? `#/prj/${P.open[0].id}` : '#/');
     if (!id) { await showHome(); return; }
+    if (dev && devTab === 'app') {
+      let d0 = P.data.get(id);
+      if (!d0?.project) { try { d0 = await ensureProject(id); } catch { d0 = null; } }
+      if (location.hash !== hash) return;
+      if (d0?.project?.devices?.some((x) => x.id === dev)) {
+        if (ctx.P) { ctx.P.prjTab = 'info'; ctx.P.open = true; ctx.P.section = 'props'; ctx.P.opsShown = false; }
+        P.infoTab = 'application';
+        ctx.renderProps?.();
+      }
+      return redirect(`#/prj/${id}/dev/${dev}`, hash);
+    }
     const pageKey = page ? decodePart(page) : null;
     const keyPart = devKey ? decodePart(devKey) : null;
     const forced = !!dev && !devTab && !page && tunnel === undefined && P.forceParams?.prj === id && P.forceParams.dev === dev;

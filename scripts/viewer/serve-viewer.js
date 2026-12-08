@@ -10,6 +10,7 @@ const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
   '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.json': 'application/json; charset=utf-8' };
 
 const ROOT = repoRoot(import.meta.url);
+process.env.OPENKNX_DEV_BUILD ??= '1';
 const EXAMPLES = path.join(ROOT, 'build', 'viewer-examples');
 const { port, build, watch } = viewerOptions(process.argv.slice(2), process.env);
 

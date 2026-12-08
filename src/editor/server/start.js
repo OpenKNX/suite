@@ -1,5 +1,8 @@
 
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createDevHash } from '../../shared/server/dev-version.js';
 import { createServer } from './app.js';
 import { flushDeferred } from './store/projects/deferred.js';
 import { watchUi } from './dev-reload.js';
@@ -50,7 +53,7 @@ export function startServer({ dataDir, port = PORTS.editor, host, ui, name = 'Op
     browserToken = undefined;
   }
   fs.mkdirSync(dataDir, { recursive: true });
-  const app = createServer({ dataDir, ui, localOnly, token, browserToken, dev, password, trustProxy, ...(behindGateway ? { behindGateway: true, publicPort: publicPort ?? '', gatewaySecret } : {}), calcSpawn, ...(probeWorker && { probeWorker }), log, about: { version, buildTime } });
+  const app = createServer({ dataDir, ui, localOnly, token, browserToken, dev, password, trustProxy, ...(behindGateway ? { behindGateway: true, publicPort: publicPort ?? '', gatewaySecret } : {}), calcSpawn, ...(probeWorker && { probeWorker }), log, about: { version: version || undefined, buildTime, devHash: version ? null : createDevHash({ cwd: path.dirname(fileURLToPath(import.meta.url)), live: dev }) } });
   const { catalog } = app.locals;
 
   return new Promise((resolve, reject) => {

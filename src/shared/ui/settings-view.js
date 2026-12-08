@@ -15,14 +15,18 @@ import { renderThirdPartySection } from './third-party-section.js';
 import { renderSearchFoldersSection } from './search-folders-section.js';
 import { createViewFrame } from './side-nav.js';
 import { uiSelect, labelSelect } from './ui-select.js';
+import { renderLogCard } from './log-card.js';
+import { sectionHead, resetButton, renderLanguageSection } from './settings-card.js';
 import { N_, uiLangForLang, langOfSettings } from '../core/i18n.js';
-import { LANGUAGES, languageOptions } from '../core/ui-language.js';
+import { LANGUAGES } from '../core/ui-language.js';
 import { BACKUP_DEFAULTS, BACKUP_LIMITS, CHECKPOINT_MINUTES, normalizeBackup } from '../core/backup.js';
 import { DIAGNOSTICS_LIMITS, normalizeDiagnostics } from '../core/diagnostics-settings.js';
 import { DEFAULT_IDLE_LOCK_MINUTES, IDLE_LOCK_LIMITS, idleLockMinutesOf } from '../core/idle-lock.js';
 import { effectiveCharset, DEFAULT_CHARSET, CHARSET_IDS, ETS_CHARSET_IDS, isSettingCharset, charsetLabel } from '../core/charset.js';
 import { currentSettings, settingsSource } from '../platform/settings.js';
 import { developerModeOn, developerModeSelectable } from '../platform/developer-mode.js';
+import { descriptionInNameOn } from '../platform/description-in-name.js';
+import { renderDeviceNameSection } from './device-name-section.js';
 import { welcomeOn } from '../platform/welcome.js';
 
 export { LANGUAGES };
@@ -59,30 +63,25 @@ const frames = new WeakMap();
 
 export function renderSettingsView(host, ctx) {
   const s = loadSettings();
-  const save = (patch, msg, sel, stored) => saveSettings(patch, (ok, failText) => {
-    ctx.setStatus(ok ? msg : failText, !ok);
+  const save = (patch, sel, stored) => saveSettings(patch, (ok, failText) => {
+    if (!ok) ctx.setStatus(failText, true);
     if (!ok) sel.value = stored();
+    charsetReset?.update();
   });
   const select = (id, options, value, onChange) => {
     const sel = uiSelect('project-input project-select', { id },
       options.map((o) => ({ value: o.value, label: o.own ? o.label : t(o.label), selected: value === o.value })));
     sel.addEventListener('change', () => onChange(sel.value, sel));
-    return el('div', 'project-select-box settings-field', {}, sel, el('span', 'project-select-chevron mdi mdi-chevron-down'));
+    const box = el('div', 'project-select-box settings-field', {}, sel, el('span', 'project-select-chevron mdi mdi-chevron-down'));
+    box.control = sel;
+    return box;
   };
   const field = (id, label, control, hint, extra = null) => {
     const lab = el('label', 'project-setting-label', { for: id, text: label });
     labelSelect(lab, control.querySelector?.('.ui-sel'));
-    return el('div', 'project-setting', {}, lab, control, hint ? el('p', 'settings-hint', { text: hint }) : null, extra);
+    return el('div', 'project-setting', {}, lab, hint ? el('p', 'settings-hint', { text: hint }) : null, control, extra);
   };
 
-  const reloadBox = el('div', 'settings-reload', { hidden: true });
-  const reload = el('button', 'tool-btn', { type: 'button' }, el('span', 'mdi mdi-reload'), el('span', '', { text: t('Jetzt neu laden') }));
-  reload.addEventListener('click', async () => {
-    let ok = false;
-    try { ok = (await ctx.flushSaves?.()) !== false; } catch { ok = false; }
-    if (ok) location.reload();
-  });
-  reloadBox.append(reload);
   const onLang = (v, sel) => {
     const pending = uiLangFor(v) !== uiLang();
     const patch = { lang: v || null };
@@ -91,56 +90,76 @@ export function renderSettingsView(host, ctx) {
         : t('Gespeichert. Gilt für den Katalog und für Geräte, die ab jetzt geöffnet werden.'))
         : failText, !ok);
       if (ok) {
-        reloadBox.hidden = !pending;
+        langSection.setReloadPending(pending);
         ctx.refreshCatalog?.();
       } else sel.value = langSetting(loadSettings());
+      langSection.reset.update();
     });
   };
-
-  const langSection = el('section', 'settings-section', { 'data-section': 'lang' },
-      sectionHead('translate', t('Sprache')),
-      field('settings-lang', t('Bevorzugte Sprache'),
-        select('settings-lang', languageOptions(langSetting(s)), langSetting(s), onLang),
-        t('Gilt für die Oberfläche und als bevorzugte Sprache der Produktdaten (Katalog, Parameter, Kommunikationsobjekte). Die Oberfläche gibt es auf Deutsch und Englisch, bei anderen Sprachen auf Englisch. Fehlt in einer Produktdatei die gewählte Sprache, wird ihre Grundsprache verwendet.'),
-        reloadBox));
+  const langSection = renderLanguageSection({ sectionHead, id: 'settings-lang', value: () => langSetting(loadSettings()), onChange: onLang,
+    onReload: async () => {
+      let ok = false;
+      try { ok = (await ctx.flushSaves?.()) !== false; } catch { ok = false; }
+      if (ok) location.reload();
+    } });
+  const descSection = renderDeviceNameSection({ sectionHead, checked: descriptionInNameOn(), onChange: (box) => saveSettings({ descriptionInName: box.checked ? true : null }, (ok, failText) => {
+    if (!ok) ctx.setStatus(failText, true);
+    if (!ok) box.checked = descriptionInNameOn();
+    else ctx.onDescriptionInNameChanged?.();
+    descSection.refreshReset();
+  }), onReset: true });
+  const charsetStored = () => (isSettingCharset(loadSettings().charset) ? loadSettings().charset : DEFAULT_CHARSET);
+  const charsetReset = resetButton('charset-default', () => charsetStored() === DEFAULT_CHARSET, () => {
+    charsetBox.control.value = DEFAULT_CHARSET;
+    saveSettings({ charset: null }, (ok, failText) => {
+      if (!ok) ctx.setStatus(failText, true);
+      if (!ok) charsetBox.control.value = charsetStored();
+      charsetReset.update();
+    });
+  });
+  const charsetBox = select('settings-charset', CHARSETS.filter((o) => ETS_CHARSET_IDS.includes(o.value)), isSettingCharset(s.charset) ? s.charset : DEFAULT_CHARSET,
+    (v, sel) => save({ charset: v }, sel, charsetStored));
   const charsetSection = el('section', 'settings-section', { 'data-section': 'charset' },
-      sectionHead('format-letter-case', t('Zeichensatz')),
+      sectionHead('format-letter-case', t('Zeichensatz'), charsetReset),
       field('settings-charset', t('Zeichensatz für die Übertragung'),
-        select('settings-charset', CHARSETS.filter((o) => ETS_CHARSET_IDS.includes(o.value)), isSettingCharset(s.charset) ? s.charset : DEFAULT_CHARSET,
-          (v, sel) => save({ charset: v }, t('Gespeichert.'), sel, () => (isSettingCharset(loadSettings().charset) ? loadSettings().charset : DEFAULT_CHARSET))),
+        charsetBox,
         ctx.config?.features?.projects
-          ? t('Gilt nur für Geräte ohne Projekt und als Vorgabe für neue Projekte. Jedes Projekt hat einen eigenen Zeichensatz (Projekt-Eigenschaften), der Vorrang hat. Bestimmt die Bytes von Text-Parametern im Speicherabbild und später bei der Übertragung. Gibt die Produktdatei einen Zeichensatz vor, gilt dieser. Eingaben erfolgen in UTF-8 und werden umgesetzt.')
+          ? t('Gilt für Geräte ohne Projekt und als Vorgabe für neue Projekte. Vorrang haben der Zeichensatz des Projekts (Projekt-Eigenschaften) und eine Vorgabe der Produktdatei. Bestimmt die Bytes von Text-Parametern; Eingaben in UTF-8 werden umgesetzt.')
           : ctx.config?.features?.singleProject
-            ? t('Gilt für Geräte aus dem Katalog. Ein geöffnetes Projekt hat einen eigenen Zeichensatz, der Vorrang hat. Bestimmt die Bytes von Text-Parametern im Speicherabbild und später bei der Übertragung. Gibt die Produktdatei einen Zeichensatz vor, gilt dieser. Eingaben erfolgen in UTF-8 und werden umgesetzt.')
+            ? t('Gilt für Geräte aus dem Katalog. Vorrang haben der Zeichensatz eines geöffneten Projekts und eine Vorgabe der Produktdatei. Bestimmt die Bytes von Text-Parametern; Eingaben in UTF-8 werden umgesetzt.')
             : t('Bestimmt die Bytes von Text-Parametern im Speicherabbild und später bei der Übertragung. Gibt die Produktdatei einen Zeichensatz vor, gilt dieser. Eingaben erfolgen in UTF-8 und werden umgesetzt.')));
 
   const devBox = el('input', 'form-check', { type: 'checkbox', id: 'settings-developer-mode' });
   devBox.checked = developerModeOn(ctx);
-  devBox.addEventListener('change', () => saveSettings({ developerMode: devBox.checked ? true : null }, (ok, failText) => {
-    ctx.setStatus(ok ? t('Gespeichert.') : failText, !ok);
+  const devReset = resetButton('developer-default', () => !devBox.checked, () => { devBox.checked = false; devBox.dispatchEvent(new Event('change')); });
+  devBox.addEventListener('change', () => { devReset.update(); saveSettings({ developerMode: devBox.checked ? true : null }, (ok, failText) => {
+    if (!ok) ctx.setStatus(failText, true);
     if (!ok) devBox.checked = developerModeOn(ctx);
-  }));
+    devReset.update();
+  }); });
   const developerSection = el('section', 'settings-section', { 'data-section': 'developer' },
-    sectionHead('code-braces', t('Entwicklermodus')),
+    sectionHead('code-braces', t('Entwicklermodus'), devReset),
     el('div', 'project-setting', {},
-      el('label', 'settings-check', { for: 'settings-developer-mode' }, devBox, el('span', '', { text: t('Entwicklermodus') })),
-      el('p', 'settings-hint', { text: t('Blendet Werkzeuge für Entwickler ein: den Reiter „Speicher“ eines Geräts mit Export und Import des Speicherabbilds.') })));
+      el('p', 'settings-hint', { text: t('Der Entwicklermodus schaltet einige Funktionen frei, die vor allem für Entwickler von Geräten wichtig sind. Dazu gehört der Reiter „Speicher“, der zeigt, was beim Programmieren ins Gerät geschrieben wird.') }),
+      el('label', 'settings-check', { for: 'settings-developer-mode' }, devBox, el('span', '', { text: t('Entwicklermodus einschalten') }))));
 
   const welcomeBox = el('input', 'form-check', { type: 'checkbox', id: 'settings-show-welcome' });
   welcomeBox.checked = welcomeOn(ctx.config);
-  welcomeBox.addEventListener('change', () => saveSettings({ showWelcome: welcomeBox.checked ? null : false }, (ok, failText) => {
-    ctx.setStatus(ok ? t('Gespeichert.') : failText, !ok);
+  const welcomeReset = resetButton('welcome-default', () => welcomeBox.checked, () => { welcomeBox.checked = true; welcomeBox.dispatchEvent(new Event('change')); });
+  welcomeBox.addEventListener('change', () => { welcomeReset.update(); saveSettings({ showWelcome: welcomeBox.checked ? null : false }, (ok, failText) => {
+    if (!ok) ctx.setStatus(failText, true);
     if (!ok) welcomeBox.checked = welcomeOn(ctx.config);
-  }));
+    welcomeReset.update();
+  }); });
   const welcomeSection = el('section', 'settings-section', { 'data-section': 'welcome' },
-    sectionHead('information-outline', t('Willkommenshinweis')),
+    sectionHead('information-outline', t('Willkommenshinweis'), welcomeReset),
     el('div', 'project-setting', {},
-      el('label', 'settings-check', { for: 'settings-show-welcome' }, welcomeBox, el('span', '', { text: t('Willkommenshinweis beim Start anzeigen') })),
-      el('p', 'settings-hint', { text: t('Zeigt beim Start des Editors den Hinweis „Willkommen beim OpenKNX Editor“.') })));
+      el('p', 'settings-hint', { text: t('Zeigt beim Start des Editors den Hinweis „Willkommen beim OpenKNX Editor“.') }),
+      el('label', 'settings-check', { for: 'settings-show-welcome' }, welcomeBox, el('span', '', { text: t('Willkommenshinweis beim Start anzeigen') }))));
 
   const areas = [
     { id: 'general', icon: 'cog-outline', title: t('Allgemein'),
-      build: () => [langSection, charsetSection, ...(developerModeSelectable(ctx) ? [developerSection] : []), ...(ctx.config?.features?.welcome ? [welcomeSection] : []), ...(ctx.config?.features?.projects ? [renderIdleLockSection(ctx)] : []), ...(ctx.config?.features?.projects && ctx.config.api?.modelCache ? [renderModelCacheSection(ctx, { sectionHead })] : []), ...(ctx.config?.features?.projects && ctx.config?.api?.master ? [masterCard()] : []), ...((ctx.config?.features?.projects || ctx.config?.features?.about) && ctx.config.api?.about ? [renderAbout(ctx, { sectionHead })] : [])] },
+      build: () => [langSection, charsetSection, descSection, ...(developerModeSelectable(ctx) ? [developerSection] : []), ...(ctx.config?.features?.welcome ? [welcomeSection] : []), ...((ctx.config?.features?.projects || ctx.config?.features?.about) && ctx.config.api?.about ? [renderAbout(ctx, { sectionHead })] : []), ...(ctx.config?.features?.projects ? [renderIdleLockSection(ctx)] : []), ...(ctx.config?.features?.projects && ctx.config.api?.modelCache ? [renderModelCacheSection(ctx, { sectionHead })] : []), ...(ctx.config?.features?.projects && ctx.config?.api?.master ? [masterCard()] : [])] },
     ctx.config?.features?.diagnostics && ctx.config.api?.diagnostics?.connections
       ? { id: 'connections', icon: 'ethernet-cable', title: t('Verbindungen'), build: () => [renderConnectionsSection(ctx, { sectionHead }), ...(ctx.config.api?.keyring ? [renderKeyringSection(ctx, { sectionHead })] : []), ...(ctx.config.api?.apduMax ? [renderApduMaxSection(ctx, { sectionHead })] : []), renderProgrammingSection(ctx, { sectionHead })] } : null,
     ctx.config?.features?.projects && ctx.config.api?.searchFolders
@@ -181,14 +200,7 @@ export function renderSettingsView(host, ctx) {
   show(ctx.settingsArea);
 }
 
-function sectionHead(icon, title, action = null) {
-  return el('header', 'settings-section-head', {},
-    el('span', `settings-section-icon mdi mdi-${icon}`, { 'aria-hidden': 'true' }),
-    el('h3', 'settings-section-title', { text: title }),
-    action);
-}
-
-function wireNumberField(ctx, spin, { min, max, stored, patchOf }) {
+function wireNumberField(ctx, spin, { min, max, stored, patchOf, onChange }) {
   const input = spin.input;
   let pending = null;
   let seq = 0;
@@ -205,8 +217,9 @@ function wireNumberField(ctx, spin, { min, max, stored, patchOf }) {
     saveSettings(patchOf(n), (ok, failText) => {
       if (mine !== seq) return;
       pending = null;
-      ctx.setStatus(ok ? t('Gespeichert.') : failText, !ok);
+      if (!ok) ctx.setStatus(failText, true);
       input.value = String(stored());
+      onChange?.();
     });
   };
   input.addEventListener('change', commit);
@@ -216,19 +229,20 @@ function wireNumberField(ctx, spin, { min, max, stored, patchOf }) {
 function renderBackupSections(ctx) {
   const stored = () => normalizeBackup(loadSettings().backup);
   const intervalText = (n) => (n === 0 ? t('Aus') : n % 60 === 0 && n >= 60 ? tn(n / 60, '1 Stunde', '{n} Stunden') : tn(n, '1 Minute', '{n} Minuten'));
-  const save = (patch, msg, restore) => saveSettings(patch, (ok, failText) => {
-    ctx.setStatus(ok ? msg : failText, !ok);
+  const save = (patch, restore) => saveSettings(patch, (ok, failText) => {
+    if (!ok) ctx.setStatus(failText, true);
     if (!ok) restore();
+    resetCheckpoints.update(); resetBackups.update();
   });
   const field = (id, label, control, hint) => {
     const lab = el('label', 'project-setting-label', { for: id, text: label });
     labelSelect(lab, control.querySelector?.('.ui-sel'));
-    return el('div', 'project-setting', {}, lab, control, hint ? el('p', 'settings-hint', { text: hint }) : null);
+    return el('div', 'project-setting', {}, lab, hint ? el('p', 'settings-hint', { text: hint }) : null, control);
   };
 
   const sel = uiSelect('project-input project-select', { id: 'settings-backup-checkpoint' },
     CHECKPOINT_MINUTES.map((n) => ({ value: String(n), label: intervalText(n), selected: stored().checkpoint === n })));
-  sel.addEventListener('change', () => save({ backup: { checkpoint: Number(sel.value) } }, t('Gespeichert.'), () => { sel.value = String(stored().checkpoint); }));
+  sel.addEventListener('change', () => save({ backup: { checkpoint: Number(sel.value) } }, () => { sel.value = String(stored().checkpoint); }));
   const intervalBox = el('div', 'project-select-box settings-field', {}, sel, el('span', 'project-select-chevron mdi mdi-chevron-down'));
 
   const numbers = {};
@@ -236,20 +250,20 @@ function renderBackupSections(ctx) {
     const [min, max] = BACKUP_LIMITS[key];
     const spin = numberSpinner({ id: `settings-backup-${key}`, min, max, value: String(stored()[key]), boxClass: 'settings-number-input', attrs: NO_AUTOFILL });
     numbers[key] = spin.input;
-    wireNumberField(ctx, spin, { min, max, stored: () => stored()[key], patchOf: (n) => ({ backup: { [key]: n } }) });
+    wireNumberField(ctx, spin, { min, max, stored: () => stored()[key], patchOf: (n) => ({ backup: { [key]: n } }), onChange: () => resetBackups.update() });
     return field(`settings-backup-${key}`, label, el('div', 'settings-number', {}, spin.element, el('span', 'settings-unit', { text: unit })));
   };
 
-  const resetBtn = (action, patch, apply) => {
-    const btn = el('button', 'tool-btn', { type: 'button', 'data-action': action }, el('span', 'mdi mdi-restore'), el('span', '', { text: t('Auf Standardwerte zurücksetzen') }));
-    btn.addEventListener('click', () => saveSettings({ backup: patch }, (ok, failText) => {
-      ctx.setStatus(ok ? t('Standardwerte der Sicherung gelten wieder.') : failText, !ok);
+  const resetBtn = (action, keys, patch, apply, plural = false) => {
+    const btn = resetButton(action, () => keys.every((k) => stored()[k] === BACKUP_DEFAULTS[k]), () => saveSettings({ backup: patch }, (ok, failText) => {
+      if (!ok) ctx.setStatus(failText, true);
       if (ok) apply();
-    }));
+      btn.update();
+    }), { plural });
     return btn;
   };
-  const resetCheckpoints = resetBtn('backup-defaults', { checkpoint: BACKUP_DEFAULTS.checkpoint }, () => { sel.value = String(stored().checkpoint); });
-  const resetBackups = resetBtn('backup-days-defaults', { keepDays: BACKUP_DEFAULTS.keepDays, keepWeeks: BACKUP_DEFAULTS.keepWeeks }, () => { for (const [k, input] of Object.entries(numbers)) input.value = String(stored()[k]); });
+  const resetCheckpoints = resetBtn('backup-defaults', ['checkpoint'], { checkpoint: BACKUP_DEFAULTS.checkpoint }, () => { sel.value = String(stored().checkpoint); });
+  const resetBackups = resetBtn('backup-days-defaults', ['keepDays', 'keepWeeks'], { keepDays: BACKUP_DEFAULTS.keepDays, keepWeeks: BACKUP_DEFAULTS.keepWeeks }, () => { for (const [k, input] of Object.entries(numbers)) input.value = String(stored()[k]); }, true);
 
   const checkpoints = el('section', 'settings-section settings-backup', { 'data-section': 'backup-checkpoints' },
     sectionHead('history', t('Checkpoints'), resetCheckpoints),
@@ -257,9 +271,10 @@ function renderBackupSections(ctx) {
       t('Bei Änderungen entsteht höchstens in diesem Abstand ein Checkpoint, solange das Projekt geöffnet ist. Unabhängig davon entsteht immer ein Checkpoint vor kritischen Änderungen (Löschen, Applikationswechsel, Wechsel der Gruppenadressansicht, Import in den Projektkatalog, Passwort, Zurücksetzen). Checkpoints speichern nur die geänderten Dateien und bleiben 24 Stunden.')));
   const backups = el('section', 'settings-section settings-backup', { 'data-section': 'backup' },
     sectionHead('content-save-outline', t('Sicherungen'), resetBackups),
-    number('keepDays', t('Tägliche Sicherung: je Tag eine für'), t('Tage')),
-    number('keepWeeks', t('Danach je Woche eine für'), t('Wochen')),
-    el('p', 'settings-hint', { text: t('Einmal täglich entsteht eine Sicherung des ganzen Projekts, wenn es sich seit der jüngsten Sicherung geändert hat. Ältere automatische Sicherungen werden entfernt, die jüngste bleibt immer. 0 schaltet die jeweilige Regel ab. Manuelle Sicherungen werden nie automatisch gelöscht.') }));
+    el('p', 'settings-hint', { text: t('Einmal täglich entsteht eine Sicherung des ganzen Projekts, wenn es sich seit der jüngsten Sicherung geändert hat. Ältere automatische Sicherungen werden entfernt, die jüngste bleibt immer. 0 schaltet die jeweilige Regel ab. Manuelle Sicherungen werden nie automatisch gelöscht.') }),
+    el('div', 'settings-field-row', {},
+      number('keepDays', t('Tägliche Sicherung: je Tag eine für'), t('Tage')),
+      number('keepWeeks', t('Danach je Woche eine für'), t('Wochen'))));
   return [checkpoints, backups];
 }
 
@@ -267,13 +282,18 @@ function renderIdleLockSection(ctx) {
   const [min, max] = IDLE_LOCK_LIMITS;
   const stored = () => idleLockMinutesOf(loadSettings());
   const spin = numberSpinner({ id: 'settings-idle-lock', min, max, value: String(stored()), boxClass: 'settings-number-input', attrs: NO_AUTOFILL });
-  wireNumberField(ctx, spin, { min, max, stored, patchOf: (n) => ({ idleLockMinutes: n === DEFAULT_IDLE_LOCK_MINUTES ? null : n }) });
+  wireNumberField(ctx, spin, { min, max, stored, patchOf: (n) => ({ idleLockMinutes: n === DEFAULT_IDLE_LOCK_MINUTES ? null : n }), onChange: () => reset.update() });
+  const reset = resetButton('idle-lock-default', () => stored() === DEFAULT_IDLE_LOCK_MINUTES, () => saveSettings({ idleLockMinutes: null }, (ok, failText) => {
+    if (!ok) ctx.setStatus(failText, true);
+    spin.input.value = String(stored());
+    reset.update();
+  }));
   return el('section', 'settings-section settings-idle-lock', { 'data-section': 'idle-lock' },
-    sectionHead('lock-outline', t('Verschlüsselte Projekte')),
+    sectionHead('lock-outline', t('Verschlüsselte Projekte'), reset),
     el('div', 'project-setting', {},
-      el('label', 'project-setting-label', { for: 'settings-idle-lock', text: t('Bei Inaktivität sperren nach (Minuten)') }),
-      el('div', 'settings-number', {}, spin.element),
-      el('p', 'settings-hint', { text: t('Ein geöffnetes verschlüsseltes Projekt wird gesperrt, wenn so viele Minuten lang nichts bedient wurde; zum Weiterarbeiten fragt der Editor wieder nach dem Passwort. Standard 15 Minuten, 0 = nie sperren. Unverschlüsselte Projekte werden nie gesperrt; solange ein Programmier- oder Online-Auftrag läuft, wird auch kein verschlüsseltes gesperrt.') })));
+      el('label', 'project-setting-label', { for: 'settings-idle-lock', text: t('Bei Inaktivität sperren nach') }),
+      el('p', 'settings-hint', { text: t('Ein geöffnetes verschlüsseltes Projekt wird nach so vielen Minuten ohne Bedienung gesperrt; danach fragt der Editor wieder nach dem Passwort. 0 = nie sperren. Während eines Programmier- oder Online-Auftrags wird nicht gesperrt.') }),
+      el('div', 'settings-number', {}, spin.element, el('span', 'settings-unit', { text: t('Minuten') }))));
 }
 
 function renderDiagnosticsSection(ctx) {
@@ -281,20 +301,20 @@ function renderDiagnosticsSection(ctx) {
   const [min, max] = DIAGNOSTICS_LIMITS.maxTelegrams;
   const spin = numberSpinner({ id: 'settings-diag-maxTelegrams', min, max, value: String(stored().maxTelegrams), boxClass: 'settings-number-input', attrs: NO_AUTOFILL });
   const input = spin.input;
-  wireNumberField(ctx, spin, { min, max, stored: () => stored().maxTelegrams, patchOf: (n) => ({ diagnostics: { maxTelegrams: n } }) });
+  wireNumberField(ctx, spin, { min, max, stored: () => stored().maxTelegrams, patchOf: (n) => ({ diagnostics: { maxTelegrams: n } }), onChange: () => reset.update() });
 
-  const reset = el('button', 'tool-btn', { type: 'button', 'data-action': 'diagnostics-defaults' }, el('span', 'mdi mdi-restore'), el('span', '', { text: t('Auf Standardwert zurücksetzen') }));
-  reset.addEventListener('click', () => saveSettings({ diagnostics: null }, (ok, failText) => {
-    ctx.setStatus(ok ? t('Standardwert der Diagnose gilt wieder.') : failText, !ok);
+  const reset = resetButton('diagnostics-defaults', () => stored().maxTelegrams === normalizeDiagnostics(null).maxTelegrams, () => saveSettings({ diagnostics: null }, (ok, failText) => {
+    if (!ok) ctx.setStatus(failText, true);
     if (ok) input.value = String(stored().maxTelegrams);
+    reset.update();
   }));
 
   return el('section', 'settings-section settings-diagnostics', { 'data-section': 'diagnostics' },
     sectionHead('stethoscope', t('Telegrammpuffer'), reset),
     el('div', 'project-setting', {},
       el('label', 'project-setting-label', { for: 'settings-diag-maxTelegrams', text: t('Höchstzahl Telegramme je Monitor') }),
-      el('div', 'settings-number', {}, spin.element),
-      el('p', 'settings-hint', { text: t('Gruppen- und Busmonitor halten ihre Telegramme in einem Ringpuffer: ist er voll, fallen die ältesten heraus. Die Zahl gilt für jeden Monitor, im Server und in der Anzeige, und wirkt sofort; beim Verkleinern bleiben die neuesten. 100.000 Telegramme belegen im Server rund 5 MiB, in der Anzeige (Browser) rund 25 MiB, im Busmonitor rund 45 MiB.') })));
+      el('p', 'settings-hint', { text: t('Gruppen- und Busmonitor halten ihre Telegramme in einem Ringpuffer; ist er voll, fallen die ältesten heraus. Gilt je Monitor und sofort. 100.000 Telegramme belegen rund 5 MiB im Server und 25 MiB im Browser (Busmonitor 45 MiB).') }),
+      el('div', 'settings-number', {}, spin.element, el('span', 'settings-unit', { text: t('Telegramme') }))));
 }
 
 function renderProgrammingSection(ctx, { sectionHead }) {
@@ -304,46 +324,34 @@ function renderProgrammingSection(ctx, { sectionHead }) {
   box.addEventListener('change', () => {
     const on = box.checked;
     saveSettings({ tablesAllDevices: on ? true : null }, (ok, failText) => {
-      if (ctx.setStatus) ctx.setStatus(ok ? (on ? t('Adress- und Assoziationstabelle werden bei allen Geräten optimiert geschrieben.') : t('Adress- und Assoziationstabelle werden nur bei OpenKNX-Geräten optimiert geschrieben.')) : failText, !ok);
+      if (ctx.setStatus) ctx.setStatus(ok ? (on ? t('Optimierte OpenKNX-Programmierung gilt für alle Geräte.') : t('Optimierte OpenKNX-Programmierung gilt nur für OpenKNX-Geräte.')) : failText, !ok);
       if (!ok) box.checked = stored();
     });
   });
   return el('section', 'settings-section settings-programming', { 'data-section': 'programming' },
     sectionHead('chip', t('Programmierung')),
     el('div', 'project-setting is-check', {},
-      el('label', 'project-check-row', { for: 'settings-tables-all-devices' }, box, el('span', '', { text: t('Adress- und Assoziationstabelle bei allen Geräten optimiert schreiben') })),
-      el('p', 'settings-hint', { text: t('Beim Teilladen lässt der Editor die Adress- und Assoziationstabelle aus, wenn sie unverändert ist, oder schreibt nur die Änderungen – sofern die Ladeprozedur des Geräts es erlaubt, sonst ganz. Ohne das Häkchen gilt das nur für OpenKNX-Geräte. Nicht jedes Gerät ist dafür geprüft; die Bedingungen der Ladeprozedur gelten weiter.') })));
+      el('p', 'settings-hint', { text: t('Die optimierte OpenKNX-Programmierung lässt beim Teilladen die Adress- und Assoziationstabelle aus oder schreibt nur die Änderungen, überbrückt kleine Lücken und schaltet je Objekt nach geschätzter Dauer auf das ganze Schreiben um – sofern die Ladeprozedur des Geräts es erlaubt. Ohne das Häkchen gilt das nur für OpenKNX-Geräte. Nicht jedes Gerät ist dafür geprüft; die Bedingungen der Ladeprozedur gelten weiter.') }),
+      el('label', 'project-check-row', { for: 'settings-tables-all-devices' }, box, el('span', '', { text: t('Optimierte OpenKNX-Programmierung für alle Geräte anwenden') }))));
 }
 
 function renderTelegramLogSection(ctx) {
   const api = () => ctx.config.api.diagnostics.telegramLog;
   const stored = () => loadSettings().telegramLog === true;
-  const box = el('input', 'project-check', { id: 'settings-diag-telegramLog', type: 'checkbox', ...NO_AUTOFILL });
-  box.checked = stored();
-  const fileBtn = el('button', 'btn', { type: 'button', 'data-action': 'telegram-log-download', disabled: true },
-    el('span', 'mdi mdi-download'), el('span', '', { text: t('Herunterladen …') }));
-
-  async function load() {
-    try { fileBtn.disabled = !(await api().status())?.exists; } catch { fileBtn.disabled = true; }
-  }
-
-  box.addEventListener('change', () => {
-    const on = box.checked;
-    saveSettings({ telegramLog: on }, (ok, failText) => {
-      ctx.setStatus(ok ? (on ? t('Die Telegramme der Werkzeug-Verbindung werden in telegram.log geschrieben.') : t('Das Telegramm-Protokoll ist ausgeschaltet.')) : failText, !ok);
-      if (!ok) box.checked = stored();
-      else load();
-    });
-  });
-  fileBtn.addEventListener('click', () => { openTelegramLogDialog(document.body, { api: api(), setStatus: ctx.setStatus }); });
-  load();
-
-  return el('section', 'settings-section settings-telegram-log', { 'data-section': 'telegram-log' },
-    sectionHead('text-box-search-outline', t('Telegramm-Protokoll')),
-    el('div', 'project-setting is-check', {},
-      el('label', 'project-check-row', { for: 'settings-diag-telegramLog' }, box, el('span', '', { text: t('Telegramme in telegram.log schreiben') })),
-      el('p', 'settings-hint', { text: t('Für die Fehlersuche: schreibt jedes Telegramm, das der Editor beim Programmieren, Lesen und beim Linien-Scan sendet und empfängt, mit Beginn und Ende jeder Aktion in telegram.log. Gruppen- und Busmonitor schreiben nicht hinein. Der Schalter wirkt sofort.') })),
-    el('div', 'project-setting', {}, el('div', '', {}, fileBtn)));
+  return renderLogCard({ sectionHead, section: 'telegram-log', cls: 'settings-telegram-log', id: 'settings-diag-telegramLog', action: 'telegram-log-download',
+    title: t('Telegramm-Protokoll'),
+    hint: t('Für die Fehlersuche: schreibt jedes Telegramm, das der Editor beim Programmieren, Lesen und beim Linien-Scan sendet und empfängt, mit Beginn und Ende jeder Aktion in telegram.log. Gruppen- und Busmonitor schreiben nicht hinein. Der Schalter wirkt sofort.'),
+    checkLabel: t('Telegramme in telegram.log schreiben'), checked: stored(),
+    loadStatus: async () => ({ exists: !!(await api().status())?.exists }),
+    onToggle: (box, card) => {
+      const on = box.checked;
+      saveSettings({ telegramLog: on }, (ok, failText) => {
+        ctx.setStatus(ok ? (on ? t('Die Telegramme der Werkzeug-Verbindung werden in telegram.log geschrieben.') : t('Das Telegramm-Protokoll ist ausgeschaltet.')) : failText, !ok);
+        if (!ok) box.checked = stored();
+        else card.refresh();
+      });
+    },
+    onDownload: () => { openTelegramLogDialog(document.body, { api: api(), setStatus: ctx.setStatus }); } });
 }
 
 export function fmtStorage(bytes) {

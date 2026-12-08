@@ -71,6 +71,7 @@ export function createProjectMenu(sh) {
   const treeMarkedIds = (...a) => sh.treeMarkedIds(...a);
   const unlinkAll = (...a) => sh.unlinkAll(...a);
   const withPaste = (...a) => sh.withPaste(...a);
+  const devicePasteItems = (...a) => sh.devicePasteItems(...a);
 
   const MENU_KEYS = { rename: 'rename', remove: 'delete', open: 'open' };
   const keyed = (items) => items.map((it) => (it.action && MENU_KEYS[it.action] && !it.shortcut ? { ...it, shortcut: MENU_KEYS[it.action] } : it));
@@ -83,7 +84,7 @@ export function createProjectMenu(sh) {
     const off = devs.length ? '' : t('Kein Gerät in der Auswahl');
     const lead = (node && devs.find((v) => node.key === `dev:${v.id}`)) || devs[0];
     const remove = { action: removeAction, icon: 'close', label: one ? t('Löschen') : t('Geräte löschen'), ...(off && { disabled: true, title: off }) };
-    const items = [...(one ? [openItem()] : []), ...programMenu(d, devs, lead), ...(one ? [duplicateItem()] : []), ...clipItems('device', off),
+    const items = [...(one ? [openItem()] : []), ...programMenu(d, devs, lead), ...(one && !RO ? [duplicateItem()] : []), ...clipItems('device', off), ...(one && node ? devicePasteItems(d, node) : []),
       ...(one ? [...infoItem(d, one.id), ...filterItem(d, one.id), renameItem()] : []), remove,
       ...(one && node.trade ? [{ action: 'untrade', icon: 'tools', label: t('Aus Gewerk entfernen') }] : [])];
     return keys ? items : noShortcut(items);
@@ -147,8 +148,7 @@ export function createProjectMenu(sh) {
     return keyed(menuBase(d, n));
   }
   function menuBase(d, n, own = false) {
-    const duplicate = duplicateItem();
-    if (RO) return n.key.startsWith('dev:') ? [openItem(), duplicate, ...filterItem(d, n.key.slice(4))] : gaExportOnly(d, n);
+    if (RO) return n.key.startsWith('dev:') ? [openItem(), ...filterItem(d, n.key.slice(4))] : gaExportOnly(d, n);
     if (!own) {
       const ft = folderTargets(d, n);
       if (ft) { const tm = targetMenu(d, ft, n); const rest = menuBase(d, n, true); return [...tm, ...(tm.length && rest.length ? [{ separator: true }] : []), ...rest]; }
@@ -268,7 +268,7 @@ export function createProjectMenu(sh) {
     const specs = devs.map((dv) => ({ id: dv.id, label: deviceLabel(dv), address: dv.address ?? '', name: deviceName(dv), offer: serialOffer({ id: dv.id, serial: dv.serialNumber }, all), adr: !!dv.loaded?.address, mask: maskNumber(entryOf(root, dv)?.apps?.find((a) => a.id === dv.appId)?.mask) }));
     let oldIas;
     if (action === 'prog-overwrite') {
-      const bad = (v) => { const ia = parseAddress(v); return ia === null || ia === 0 || ia === 0xffff; };
+      const bad = (v) => { const ia = parseAddress(v); return ia === null || ia === 0; };
       const got = await askForm({
         title: t('Überschreibe physikalische Adresse'), okLabel: t('OK'),
         fields: specs.map((sp) => ({ key: sp.id, label: t('Alte physikalische Adresse von {name}', { name: sp.label }), value: '', required: true, placeholder: '1.1.20' })),
@@ -428,14 +428,14 @@ export function createProjectMenu(sh) {
     if (action === 'filtertable' && n.key.startsWith('dev:')) { openFilterTable(d, n.key.slice(4)); return; }
     if ((action === 'devinfo' || action === 'devinfo-groups') && n.key.startsWith('dev:')) { openDeviceInfo(d, n.key.slice(4), action === 'devinfo-groups'); return; }
     if (isProgramAction(action) && n.key.startsWith('dev:')) { await runProgram(d, n.key.slice(4), action, o); return; }
-    if (action === 'duplicate' && n.key.startsWith('dev:')) { await duplicateDevice(d, n.key.slice(4)); return; }
+    if (action === 'duplicate' && !RO && n.key.startsWith('dev:')) { await duplicateDevice(d, n.key.slice(4)); return; }
     if (RO || frozen) { if (action === 'open' && n.key.startsWith('dev:')) nav(d, { kind: 'dev', dev: n.key.slice(4) }); return; }
     if (action === 'ga-rename-many' && d.panel === 'groups' && G.selOf(n.key)?.kind === 'ga') { await renameGasHere(d, markedGaIds(d, G.selOf(n.key).ga)); return; }
     if (isProgramAction(action) && d.panel === 'groups' && G.selOf(n.key)?.kind === 'ga') { await runProgram(d, null, action, o, gaTargetDevs(d, markedGaIds(d, G.selOf(n.key).ga), n)); return; }
     { const ft = folderTargets(d, n); if (ft && (await onFolderTargets(d, ft, action, o))) return; }
     if (n.key === 'search' || isFolderKey(n.key)) { await SF.onMenu(d, n, action, d.panel); return; }
     if ((action === 'copy-device' || action === 'cut-device') && n.key.startsWith('dev:')) { copyDevices(d, markedDeviceIds(d, n.key.slice(4)), action === 'cut-device'); return; }
-    if (action === 'paste-clip' || action === 'paste-clip-links') { await pasteClip(d, n.key, action === 'paste-clip-links'); return; }
+    if (action === 'paste-clip' || action === 'paste-clip-links') { await pasteClip(d, n.key, action === 'paste-clip-links', n.trade); return; }
     const co = /^(copy|cut)-(space|func|trade|ga)$/.exec(action);
     if (co) {
       const cp = copyableOf(d, n.key);

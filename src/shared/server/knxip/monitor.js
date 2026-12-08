@@ -1,5 +1,5 @@
 import { DiscoveryBusy, DiscoveryAborted, withConnections, overlayResult } from './discovery.js';
-import { pickConnection, pickCloud, pickOwn, foundSerial, isTunnel, hasRouting, routingInterfaces, connectionAvailable, isRouterTunnel, CONNECTION_AUTO } from '../../core/knxip.js';
+import { pickConnection, rankConnections, pickCloud, pickOwn, foundSerial, isTunnel, hasRouting, routingInterfaces, connectionAvailable, isRouterTunnel, CONNECTION_AUTO } from '../../core/knxip.js';
 import { CLOUD_UNKNOWN } from '../../core/cloud-connect.js';
 import { validId } from './connections.js';
 
@@ -114,14 +114,15 @@ export function createMonitor({ discovery, connections, pauseMs = BACKGROUND_PAU
 
   const start = () => { if (!stopped) return; stopped = false; schedule(0); };
   const stop = () => { stopped = true; clearTimeout(timer); timer = null; };
-  function automaticFor(mode, result, id = mode) {
+  function automaticOpts(mode, result, id = mode) {
     let av = [];
     try { av = result ? [...new Set(avoidKeys(result, id, mode) ?? [])] : []; } catch { av = []; }
     let fx = null;
     try { fx = result ? fixedKey(result) ?? null : null; } catch { fx = null; }
     const exclude = mode === 'busmon' ? (result?.devices ?? []).filter((d) => d.control).map((d) => `tunnel:${d.control.ip}:${d.control.port}`).filter((k) => isRouterTunnel(result, k)) : [];
-    return pickConnection(result, { avoid: av, fixed: fx, exclude });
+    return { avoid: av, fixed: fx, exclude };
   }
+  const automaticFor = (mode, result, id = mode) => pickConnection(result, automaticOpts(mode, result, id));
   const automaticKey = (id) => {
     const snap = connections?.snapshot?.() ?? (connections ? { connections: connections.list() } : null);
     return automaticFor(modeOf(id), view && snap ? withConnections(view, snap.connections) : view, id);
@@ -176,7 +177,11 @@ export function createMonitor({ discovery, connections, pauseMs = BACKGROUND_PAU
     };
     const ofLocal = (id, mode) => {
       const k = own[id];
-      if (!k) { const a = autoOf(id, mode); return { chosen: null, active: a.key, auto: false, ...(a.held && { unreachable: true }) }; }
+      if (!k) {
+        const a = autoOf(id, mode);
+        const rank = () => { const o = automaticOpts(mode, result, id); return !a.key || (o.fixed && a.key === o.fixed) ? null : [...new Set([a.key, ...rankConnections(result, o)])]; };
+        return Object.defineProperty({ chosen: null, active: a.key, auto: false, ...(a.held && { unreachable: true }) }, 'rank', { value: rank });
+      }
       const h = k === chosen ? g : (seen.has(k) || bound.has(k) || connectionAvailable(result, k)) ? hold(k) : 'gone';
       return h === 'ok' ? { chosen: k, active: k, auto: false } : h === 'held' ? { chosen: k, active: k, auto: false, unreachable: true }
         : { chosen: k, active: autoOf(id, mode).key, auto: true };

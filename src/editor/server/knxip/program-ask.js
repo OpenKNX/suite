@@ -21,3 +21,9 @@ export function askView(ask, now = () => Date.now()) {
   const { deadline, ...rest } = ask;
   return { ...structuredClone(rest), remainingMs: Number.isFinite(deadline) ? Math.max(0, Math.min(ask.timeoutMs, deadline - now())) : 0 };
 }
+
+export function answerPending(meta, yes) {
+  if (!meta?.pending) return false;
+  meta.pending.answer(yes === true);
+  return true;
+}

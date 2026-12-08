@@ -45,15 +45,34 @@ export function createLanguageStore({ file, bak, io, now = () => new Date().toIS
     return '';
   }
 
+  const baseDoc = (f) => (f.state === 'broken' ? (() => { const b = readDoc(io, bak); return b.state === 'ok' ? b.doc : {}; })() : f.doc);
+
   function set(lang) {
     if (!isLanguage(lang)) throw new LanguageError(400, N_('Ungültige Sprache.'));
     const f = readDoc(io, file);
     if (f.state === 'io') throw new LanguageError(409, N_('Die Spracheinstellung (language.json) ist gerade nicht lesbar – es wurde nichts geändert. Bitte später erneut versuchen.'));
-    const rest = Object.fromEntries(Object.entries(f.doc).filter(([k]) => k !== 'lang' && k !== 'savedAt'));
+    const rest = Object.fromEntries(Object.entries(baseDoc(f)).filter(([k]) => k !== 'lang' && k !== 'savedAt'));
     if (f.state === 'ok') { try { io.copy(file, bak); } catch { } }
     io.write(file, JSON.stringify({ lang, ...rest, savedAt: now() }, null, 2));
     return lang;
   }
 
-  return { get, set };
+  function getDescription() {
+    const f = readDoc(io, file);
+    if (f.state === 'ok') return f.doc.descriptionInName === true;
+    if (f.state === 'broken') { const b = readDoc(io, bak); if (b.state === 'ok') return b.doc.descriptionInName === true; }
+    return false;
+  }
+
+  function setDescription(on) {
+    if (typeof on !== 'boolean') throw new LanguageError(400, N_('Ungültiger Wert.'));
+    const f = readDoc(io, file);
+    if (f.state === 'io') throw new LanguageError(409, N_('Die Spracheinstellung (language.json) ist gerade nicht lesbar – es wurde nichts geändert. Bitte später erneut versuchen.'));
+    const rest = Object.fromEntries(Object.entries(baseDoc(f)).filter(([k]) => k !== 'descriptionInName' && k !== 'savedAt'));
+    if (f.state === 'ok') { try { io.copy(file, bak); } catch { } }
+    io.write(file, JSON.stringify({ ...rest, descriptionInName: on, savedAt: now() }, null, 2));
+    return on;
+  }
+
+  return { get, set, getDescription, setDescription };
 }

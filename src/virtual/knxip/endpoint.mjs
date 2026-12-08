@@ -3,6 +3,7 @@ import net from 'node:net';
 import os from 'node:os';
 import { KNXIP_PORT, FAMILY, buildFrame, buildHpai, parseFrame, parseHpai, SERVICE, DIB, KNXIP_MULTICAST, iaText, TUNNEL_SERVICE as S, TUNNEL_LAYER, MGMT_SERVICE, CEMI_MC, OBJECT_TYPE, PID, parseLData, buildGroupCemi, CEMI } from '../bridge/editor-core.mjs';
 import { parseGa } from '../bus/addresses.mjs';
+import { rawFrame } from '../bus/tp1-frame.mjs';
 import { rfFromClient, rfToClient } from '../bus/rf-frame.mjs';
 import { serviceFamilies, secureFamilies, SECURITY_FAMILY_VERSION } from './families.mjs';
 import { createFrameReader, hpaiTcpRouteBack, TCP_MAX_FRAME } from './tcp-framing.mjs';
@@ -35,18 +36,7 @@ export function lanAddress(networkInterfaces = os.networkInterfaces) {
   return '127.0.0.1';
 }
 
-export function rawFrame(ind) {
-  const o = 2 + ind[1];
-  const c1 = ind[o];
-  const c2 = ind[o + 1];
-  const len = ind[o + 6];
-  const tpdu = ind.subarray(o + 7, o + 8 + len);
-  const tail = ind.subarray(o + 2, o + 6);
-  const raw = c1 & 0x80
-    ? [0x90 | (c1 & 0x2c), ...tail, (c2 & 0xf0) | len, ...tpdu]
-    : [0x10 | (c1 & 0x2c), c2, ...tail, len, ...tpdu];
-  return Uint8Array.from([...raw, (~raw.reduce((x, y) => x ^ y, 0)) & 0xff]);
-}
+export { rawFrame };
 const busmonCemi = (ind, seq, ts) => Uint8Array.from([0x2b, 0x07, 0x03, 0x01, seq & 0x07, 0x04, 0x02, ...be16(ts), ...rawFrame(ind)]);
 
 export async function startEndpoint(options, topo, spec) {
@@ -178,13 +168,14 @@ export async function startEndpoint(options, topo, spec) {
   const slotAllowed = (session) => { const cfg = secureNow(); if (!cfg || !tunnellingSecured()) return () => true; if (!session) return () => false; if (session.user === 1) return () => true; const idx = cfg.tunnelAddressIndices(session.user); return (s) => idx.has(s.index + 1); };
   const slotInfo = () => {
     const ias = tunnelNow();
+    const own = ifaceNow();
     const taken = new Set();
     for (const c of channels) {
       if (c.kind !== 'tunnel') continue;
       const i = c.slot !== null && ias[c.slot] === c.ia && !taken.has(c.slot) ? c.slot : ias.findIndex((x, j) => x === c.ia && !taken.has(j));
       if (i >= 0) taken.add(i);
     }
-    return ias.map((ia, i) => ({ ia, index: i, free: !taken.has(i), usable: taken.has(i) || !ias.some((x, j) => j !== i && x === ia && taken.has(j)) }));
+    return ias.map((ia, i) => ({ ia, index: i, free: !taken.has(i), usable: taken.has(i) || (ia !== own && !ias.some((x, j) => j !== i && x === ia && taken.has(j))) }));
   };
   const tunnellingV2 = () => families().some(([id, v]) => id === FAMILY.TUNNELLING && v >= 2);
   const tunnellingDib = (session = null) => { if (faults.noTunnellingDib) return null; const allowed = slotAllowed(session); return dib(DIB.TUNNELLING_INFO, [...be16(maxApdu), ...slotInfo().flatMap((s) => [...be16(s.ia), 0xff, 0xf8 | (s.usable ? 4 : 0) | (allowed(s) ? 2 : 0) | (s.free ? 1 : 0)])]); };
@@ -560,7 +551,7 @@ export async function startEndpoint(options, topo, spec) {
 
   function handleConfig(ch, c) {
     if (c[0] === LOCAL_TL.CONNECTED_REQ || c[0] === LOCAL_TL.INDIVIDUAL_REQ) { handleLocalTl(ch, c); return; }
-    if (c[0] === PROP_WRITE.REQ && spec.rf) { handlePropWrite(ch, c); return; }
+    if (c[0] === PROP_WRITE.REQ && (spec.rf || ipAddressProp(c))) { handlePropWrite(ch, c); return; }
     if (c[0] === PROP_WRITE.RESET_REQ && spec.rf) { rfFilterSel = 0; spec.rf.filterChanged?.(0); return; }
     if (c[0] !== CEMI_MC.PROP_READ_REQ || c.length < 7) return;
     const objectType = (c[1] << 8) | c[2];
@@ -571,7 +562,7 @@ export async function startEndpoint(options, topo, spec) {
     const value = propertyValue(objectType, instance, pid);
     const head = [CEMI_MC.PROP_READ_CON, c[1], c[2], instance, pid];
     const error = (code) => sendToClient(ch, Uint8Array.from([...head, c[5] & 0x0f, c[6], code]));
-    const arr = spec.rf && instance === 1 ? rfArray(objectType, pid) : null;
+    const arr = instance === 1 ? rfArray(objectType, pid) : null;
     if (arr) {
       const list = arr.get();
       if (count === 0 || start + count - 1 > list.length || (start === 0 && count > 1)) error(0x09);
@@ -587,6 +578,7 @@ export async function startEndpoint(options, topo, spec) {
     if (objectType === OBJECT_TYPE.CEMI_SERVER && pid === PID.MAX_INTERFACE_APDU_LENGTH && mgmt.pid68 !== false) return be16(maxApdu);
     if (objectType === OBJECT_TYPE.DEVICE && pid === PID.MAX_APDU_LENGTH && mgmt.pid56 !== false) return be16(maxApdu);
     if (objectType === OBJECT_TYPE.DEVICE && pid === 11) return [...serial];
+    if (objectType === IP_OBJECT && pid === PID_KNX_IA) return ipIaProperty().read();
     return spec.rf ? rfProperty(objectType, pid)?.read() ?? null : null;
   }
 
@@ -615,9 +607,14 @@ export async function startEndpoint(options, topo, spec) {
     return null;
   }
   function rfArray(objectType, pid) {
-    if (objectType !== 11 || pid !== 53) return null;
-    return { size: 2, get: () => (tunnelNow() ?? []).map(be16), set: spec.rf.setTunnelIas ? (list) => spec.rf.setTunnelIas(list) : undefined };
+    if (objectType !== IP_OBJECT || pid !== 53) return null;
+    const set = spec.setTunnelIas ?? spec.rf?.setTunnelIas;
+    return { size: 2, get: () => (tunnelNow() ?? []).map(be16), set: set ? (list) => set(list) : undefined };
   }
+  const IP_OBJECT = 11;
+  const PID_KNX_IA = 52;
+  const ipIaProperty = () => { const set = spec.setIfaceIa ?? spec.rf?.setIa; return { size: 2, read: () => be16(ifaceNow() ?? 0), write: set ? ([h, l]) => set((h << 8) | l) : undefined }; };
+  const ipAddressProp = (c) => c.length >= 7 && ((c[1] << 8) | c[2]) === IP_OBJECT && (c[4] === PID_KNX_IA || c[4] === 53);
   function handlePropWrite(ch, c) {
     if (c.length < 7) return;
     const objectType = (c[1] << 8) | c[2];
@@ -629,7 +626,7 @@ export async function startEndpoint(options, topo, spec) {
     const head = [PROP_WRITE.CON, c[1], c[2], instance, pid];
     const error = (code) => sendToClient(ch, Uint8Array.from([...head, c[5] & 0x0f, c[6], code]));
     const arr = instance === 1 ? rfArray(objectType, pid) : null;
-    const p = arr ?? (instance === 1 ? rfProperty(objectType, pid) : null);
+    const p = arr ?? (instance !== 1 ? null : objectType === IP_OBJECT && pid === PID_KNX_IA ? ipIaProperty() : spec.rf ? rfProperty(objectType, pid) : null);
     if (!p) { error(0x07); return; }
     if (arr) {
       const list = arr.get();

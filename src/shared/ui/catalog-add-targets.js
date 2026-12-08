@@ -2,6 +2,7 @@ import { lineLabel, segmentLabel, segmentsOf, findLine, deviceLine, deviceSegmen
 import { walk, canHoldDevices, spaceLabel, findSpace } from '../core/buildings.js';
 import { t as tDefault } from './i18n.js';
 import { N_, NP_ } from '../core/i18n.js';
+import { mediumMismatch } from '../core/device-medium.js';
 import { NATURAL_BASE } from './collator.js';
 
 export const ADD_VIEWS = ['topology', 'buildings', 'trades'];
@@ -10,6 +11,8 @@ const SEP = ' › ';
 const NO_LINE = N_('Keiner Linie zugewiesen');
 const NO_ROOM = N_('Keinem Raum zugewiesen');
 const NEW_TRADE = N_('Neues Gewerk');
+const MEDIUM_MISMATCH = N_("Das Gerät '{name}' ist nicht kompatibel zu dem Medientyp der Linie.");
+const WORLD_COUPLER = N_('Ein Weltenkoppler kann nur benutzt werden, wenn der Medientyp des Backbones TP ist.');
 
 const VIEW_LABELS = { topology: N_('Topologie'), buildings: NP_('Ansicht', 'Gebäude'), trades: N_('Gewerke') };
 export const viewLabel = (view, tr = tDefault) => (VIEW_LABELS[view] ? tr(VIEW_LABELS[view]) : view);
@@ -19,19 +22,32 @@ export function clampAddCount(v) {
   return Number.isInteger(n) ? Math.min(ADD_MAX, Math.max(1, n)) : 1;
 }
 
-export function addTargets(project, view, tr = tDefault) {
-  if (view === 'topology') return topologyTargets(project, tr);
+export function addTargets(project, view, tr = tDefault, products = []) {
+  if (view === 'topology') return topologyTargets(project, tr, products);
   if (view === 'buildings') return buildingTargets(project, tr);
   if (view === 'trades') return tradeTargets(project, tr);
   return [];
 }
 
-function topologyTargets(project, tr) {
+function mediumLock(topo, target, products, tr) {
+  const reasons = new Set();
+  for (const p of products) {
+    const bad = mediumMismatch({ topology: topo, line: target.line, segment: target.segment ?? null, productMedia: p.medium ?? null, coupler: !!p.coupler, ipCapable: !!p.ipEnabled });
+    if (bad) reasons.add(bad.kind === 'worldCoupler' ? tr(WORLD_COUPLER) : tr(MEDIUM_MISMATCH, { name: p.name ?? '' }));
+  }
+  return reasons.size ? [...reasons].join('\n') : null;
+}
+
+function topologyTargets(project, tr, products) {
   const topo = project?.topology ?? { areas: [] };
   const out = [];
+  const push = (value, label, target) => {
+    const title = mediumLock(topo, target, products, tr);
+    out.push({ value, label, target, ...(title && { disabled: true, title }) });
+  };
   const lineEntry = (line) => {
-    out.push({ value: `line:${line}`, label: lineLabel(topo, line, tr), target: { line } });
-    for (const sg of segmentsOf(findLine(topo, line))) out.push({ value: `seg:${line}/${sg.number}`, label: segmentLabel(line, sg, tr), target: { line, segment: sg.number } });
+    push(`line:${line}`, lineLabel(topo, line, tr), { line });
+    for (const sg of segmentsOf(findLine(topo, line))) push(`seg:${line}/${sg.number}`, segmentLabel(line, sg, tr), { line, segment: sg.number });
   };
   const areas = [...(topo.areas ?? [])].sort((a, b) => a.address - b.address);
   lineEntry('0.0');
@@ -90,7 +106,8 @@ export function targetOfSel(project, sel) {
   return null;
 }
 
-export function pickTarget(list, value) {
+export function pickTarget(all, value) {
+  const list = all.filter((x) => !x.disabled);
   const hit = list.find((x) => x.value === value) ?? list.find((x) => x.value !== 'none' && x.value !== 'noroom') ?? list[0];
   return hit ? { value: hit.value, target: hit.target } : null;
 }
@@ -105,10 +122,10 @@ export function parseAddState(raw) {
   } catch { return { view: null, targets: {} }; }
 }
 
-export function initialChoice(project, { sel = null, saved = { view: null, targets: {} } } = {}) {
+export function initialChoice(project, { sel = null, saved = { view: null, targets: {} }, products = [] } = {}) {
   const fromSel = targetOfSel(project, sel);
-  if (fromSel && addTargets(project, fromSel.view).some((x) => x.value === fromSel.value)) return fromSel;
+  if (fromSel && addTargets(project, fromSel.view, tDefault, products).some((x) => x.value === fromSel.value && !x.disabled)) return fromSel;
   const view = saved.view ?? 'topology';
-  const list = addTargets(project, view);
+  const list = addTargets(project, view, tDefault, products);
   return { view, value: pickTarget(list, saved.targets?.[view])?.value ?? null };
 }

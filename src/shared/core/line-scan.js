@@ -184,7 +184,7 @@ export async function scanLine({ line, link, details = true, application = true,
   }
 
   async function probeAddress(ia) {
-    const conn = createTlConnection({ ia, own, queue, now, signal: sig, timing: T });
+    const conn = createTlConnection({ ia, own, queue, now, signal: sig, timing: T, probeAfterDisconnect: true });
     const pr = { ia, conn, connectAt: null, ackAt: null, heard: false, mask: null, active: true };
     probes.set(ia, pr);
     st.set(ia, 'probe');
@@ -411,7 +411,7 @@ export async function scanLine({ line, link, details = true, application = true,
     const ia = dev.ia;
     let answered = false;
     const probe = probing.has(ia);
-    const conn = adopt ?? createTlConnection({ ia, own, queue, now, signal: sig, timing: { ...T, replyMs } });
+    const conn = adopt ?? createTlConnection({ ia, own, queue, now, signal: sig, timing: { ...T, replyMs }, probeAfterDisconnect: true });
     res.conOk = false;
     const stale = adopt ? null : probes.get(ia)?.conn;
     if (stale?.opened && !stale.closed) await stale.close();

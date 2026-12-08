@@ -200,4 +200,7 @@ export default {
   '{n} Gruppenadressen umbenannt': '{n} group addresses renamed',
   '{n} von {total} Gruppenadressen konnte nicht umbenannt werden ({error}).': '{n} of {total} group addresses could not be renamed ({error}).',
   '{n} von {total} Gruppenadressen konnten nicht umbenannt werden ({error}).': '{n} of {total} group addresses could not be renamed ({error}).',
+  'Sendend': 'Sending',
+  'Sonst mit keinem Kommunikationsobjekt verbunden': 'Not linked to any other group object',
+  'Verbundene Kommunikationsobjekte nicht lesbar': 'Linked group objects cannot be read',
 };

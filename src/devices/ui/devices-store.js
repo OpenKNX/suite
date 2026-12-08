@@ -4,7 +4,7 @@ import { HOLD_MS } from './devices-found.js';
 export const RELEASE_MS = 500;
 export function createDevicesStore(api, { setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now, releaseMs = RELEASE_MS } = {}) {
   const state = { loaded: false, error: null, connection: 'connecting', discovered: new Map(), status: { running: false, interfaces: [], errors: [] }, managed: new Map(), storage: { source: 'new', locked: false, notice: null },
-    drives: new Map(), driveSeen: new Map(), driveStatus: null, serialPorts: new Map(), serialStatus: null, serialInfo: new Map(), flash: new Map(), chipInfo: new Map(), webChip: new Map(), consoles: new Map(), files: new Map(), reachability: new Map(), filesSupport: new Map(), knxActive: null, knxKeyMissing: false,
+    drives: new Map(), driveSeen: new Map(), driveStatus: null, serialPorts: new Map(), serialStatus: null, serialInfo: new Map(), flash: new Map(), chipInfo: new Map(), webChip: new Map(), consoles: new Map(), files: new Map(), fwAck: new Map(), reachability: new Map(), filesSupport: new Map(), knxActive: null, knxKeyMissing: false,
     project: { loaded: false, available: false, reason: null, projects: [], selected: null, remembered: null, rememberedEncrypted: false }, projectDevices: [],
     catalog: null, catalogModel: null, catalogError: null, imports: [], favorites: [], usb: new Map(), usbAvailable: false, localUsb: null, webSerial: false, sameHost: false, askLocked: false, espLocal: false };
   const listeners = new Set();
@@ -39,6 +39,7 @@ export function createDevicesStore(api, { setTimer = setTimeout, clearTimer = cl
     state.flash = new Map((data.flash ?? []).map((e) => [e.id, e]));
     state.consoles = new Map((data.consoles ?? []).map((c) => [c.id, c]));
     state.files = new Map((data.files ?? []).map((e) => [e.target, e]));
+    if (!state.loaded) for (const e of state.files.values()) if (e.op === 'fwupdate' && e.running !== true && e.run != null) state.fwAck.set(e.target, e.run);
     state.reachability = new Map((data.reachability ?? []).map((e) => [`${e.kind}:${e.target}`, e]));
     if (state.catalog) state.catalog = { ...state.catalog, revision: -1 };
     state.loaded = true;
@@ -163,6 +164,7 @@ export function createDevicesStore(api, { setTimer = setTimeout, clearTimer = cl
       onFiles: (ev) => { applyFiles(ev); },
       onPing: (ev) => { applyPing(ev); },
       onProject: (sel) => { applyProject(sel); },
+      onProjects: () => { followProjects(); },
       onHello: (h) => { emit({ kind: 'hello', event: h }); },
       onReload: () => { emit({ kind: 'reload' }); },
       onView: (ev) => { emit({ kind: 'view', event: ev }); },
@@ -186,6 +188,7 @@ export function createDevicesStore(api, { setTimer = setTimeout, clearTimer = cl
   function stop() { closeEvents(); for (const id of timers) clearTimer(id); timers.clear(); }
 
   let localFlashing = 0;
+  const ackFirmware = (address, run) => { if (state.fwAck.get(address) === run) return; state.fwAck.set(address, run); emit({ kind: 'fwack', address }); };
   const setFlashing = (flag) => { localFlashing = Math.max(0, localFlashing + (flag ? 1 : -1)); };
   let localWork = 0;
   const setWorking = (flag) => { localWork = Math.max(0, localWork + (flag ? 1 : -1)); };
@@ -251,13 +254,35 @@ export function createDevicesStore(api, { setTimer = setTimeout, clearTimer = cl
   }
 
   async function loadProjects() {
+    cancelFollow();
     const r = await api.projects();
     state.project = { ...state.project, loaded: true, available: Boolean(r.available), reason: r.reason ?? null, projects: r.projects ?? [], remembered: r.remembered ?? null, rememberedEncrypted: Boolean(r.rememberedEncrypted) };
     applyProject(r.selected ?? null);
     return r;
   }
+  const FOLLOW_RETRY_MS = 2000;
+  const FOLLOW_RETRIES = 3;
+  let followTimer = null;
+  let followSeq = 0;
+  const cancelFollow = () => { followSeq += 1; if (followTimer !== null) { clearTimer(followTimer); timers.delete(followTimer); followTimer = null; } };
+  async function followProjects(retries = 0) {
+    if (followTimer !== null) { clearTimer(followTimer); timers.delete(followTimer); followTimer = null; }
+    const seq = ++followSeq;
+    let r = null;
+    try { r = await api.projects(); } catch { r = null; }
+    if (seq !== followSeq) return;
+    const sel = r?.selected ?? null;
+    const listed = sel ? (r.projects ?? []).find((x) => x.id === sel.id) : null;
+    const transient = !r || (!r.available && state.project.available) || Boolean(sel && (sel.error || !listed || listed.openknx === false));
+    if (transient && retries < FOLLOW_RETRIES) { followTimer = later(() => { followTimer = null; followProjects(retries + 1); }, FOLLOW_RETRY_MS); return; }
+    if (!r) return;
+    state.project = { ...state.project, loaded: true, available: Boolean(r.available), reason: r.reason ?? null, projects: r.projects ?? [], remembered: r.remembered ?? null, rememberedEncrypted: Boolean(r.rememberedEncrypted) };
+    applyProject(sel);
+  }
   async function selectProject(id, password) {
+    cancelFollow();
     const r = await api.selectProject(id, password);
+    cancelFollow();
     applyProject(r.selected ?? null);
     return r.selected ?? null;
   }
@@ -324,7 +349,7 @@ export function createDevicesStore(api, { setTimer = setTimeout, clearTimer = cl
   const removeCall = async (id) => { const old = state.managed.get(id); await api.removeDevice(id); return old ?? { id }; };
 
   return {
-    state, setKnxEffective, ping, loadProjects, selectProject, setFlashing, flashActive, transferActive, setWorking,
+    state, setKnxEffective, ackFirmware, ping, loadProjects, followProjects, selectProject, setFlashing, flashActive, transferActive, setWorking,
     local: { roots: () => api.localRoots(), list: (p, hidden) => api.localList(p, hidden), mkdir: (p) => api.localMkdir(p), rename: (a, b) => api.localRename(a, b), remove: (p) => api.localDelete(p), info: (p, prefix) => api.localInfo(p, prefix) },
     files: {
       version: async (t) => {
@@ -340,9 +365,9 @@ export function createDevicesStore(api, { setTimer = setTimeout, clearTimer = cl
       },
       list: (t, p) => api.filesList(t, p), exists: (t, p) => api.filesExists(t, p), info: (t, p) => api.filesInfo(t, p),
       remove: (t, p) => api.filesDelete(t, p), mkdir: (t, p) => api.filesMkdir(t, p), rmdir: (t, p) => api.filesRmdir(t, p), rmtree: (t, p) => api.filesRmtree(t, p), rename: (t, a, b) => api.filesRename(t, a, b),
-      format: (t) => api.filesFormat(t), cancel: (t) => api.filesCancel(t), uploadLocal: (t, p, l, o) => api.filesUploadLocal(t, p, l, o), downloadLocal: (t, p, l, o) => api.filesDownloadLocal(t, p, l, o), uploadFile: (t, p, f, o) => api.filesUploadFile(t, p, f, o),fwupdate: (f, o) => api.filesFwupdate(f, o),
+      format: (t) => api.filesFormat(t), cancel: (t) => api.filesCancel(t), uploadLocal: (t, p, l, o) => api.filesUploadLocal(t, p, l, o), downloadLocal: (t, p, l, o) => api.filesDownloadLocal(t, p, l, o), uploadFile: (t, p, f, o) => api.filesUploadFile(t, p, f, o),fwupdate: (f, o) => api.filesFwupdate(f, o), firmware: (t, o) => api.filesFirmware(t, o), retryNow: (t) => api.filesRetryNow(t),
     },
-    on: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, start, stop, askSerial, consolePaths, consoleOpen: (path) => api.consoleOpen(path), consoleKeys: (id, data) => api.consoleKeys(id, data), consoleClose: (id, reason) => api.consoleClose(id, reason), loadCatalog, refreshCatalog, loadImports, importZip, removeImport, loadFavorites, setFavorites, toggleFavorite, flashInspect: (file, o) => api.flashInspect(file, o), flashRp: (file, o) => api.flashRp(file, o), flashOta: (file, o) => api.flashOta(file, o), flashCancel: (id) => api.flashCancel(id), flashEspUsb: (file, o) => api.flashEspUsb(file, o), flashEspInfo: (o) => api.flashEspInfo(o), reportEspInfo: (info, path) => api.reportEspInfo(info, path), catalogAsset: (o) => api.catalogAsset(o), catalogAssetState: (url) => api.catalogAssetState(url), catalogAssetStates: () => api.catalogAssetStates(), catalogAssetRemove: (url) => api.catalogAssetRemove(url), knxprodSign: () => api.catalogKnxprodSign(), knxprodExport: (o) => api.catalogKnxprod(o), zipExport: (o) => api.catalogZip(o), catalogAssetFile: (o) => api.catalogAssetFile(o), portOfUsb: (id) => usbWatch?.portOf?.(id) ?? null, setEspLocal, setLocalUsb, setWebSerial, setSameHost, setAskLocked, attachUsb, detachUsb, requestUsb, askUsb, releasedUsb, noteWebChip, hasServerPort,
+    on: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, start, stop, askSerial, consolePaths, consoleOpen: (path) => api.consoleOpen(path), consoleKeys: (id, data) => api.consoleKeys(id, data), consoleClose: (id, reason) => api.consoleClose(id, reason), loadCatalog, refreshCatalog, loadImports, importZip, removeImport, loadFavorites, setFavorites, toggleFavorite, flashInspect: (file, o) => api.flashInspect(file, o), flashRp: (file, o) => api.flashRp(file, o), flashOta: (file, o) => api.flashOta(file, o), flashCancel: (id) => api.flashCancel(id), flashLog: api.flashLog, reportEspWeb: (body) => api.flashEspReport(body), flashEspUsb: (file, o) => api.flashEspUsb(file, o), flashEspInfo: (o) => api.flashEspInfo(o), reportEspInfo: (info, path) => api.reportEspInfo(info, path), catalogAsset: (o) => api.catalogAsset(o), catalogAssetState: (url) => api.catalogAssetState(url), catalogAssetStates: (o) => api.catalogAssetStates(o), catalogAssetRemove: (url) => api.catalogAssetRemove(url), knxprodSign: () => api.catalogKnxprodSign(), knxprodExport: (o) => api.catalogKnxprod(o), zipExport: (o) => api.catalogZip(o), catalogAssetFile: (o) => api.catalogAssetFile(o), portOfUsb: (id) => usbWatch?.portOf?.(id) ?? null, setEspLocal, setLocalUsb, setWebSerial, setSameHost, setAskLocked, attachUsb, detachUsb, requestUsb, askUsb, releasedUsb, noteWebChip, hasServerPort,
     create: act('added', (fields) => api.createDevice(fields)),
     adopt: act('added', (serial, extra) => api.adopt(serial, extra)),
     reloadManaged,

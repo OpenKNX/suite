@@ -31,14 +31,19 @@ export function targetFromSearch(st, key, known, project = null) {
   }
   const m = /^tunnel:([\d.]+):(\d+)$/.exec(key);
   if (!m) return null;
-  const dev = (result.devices ?? []).find((d) => d.control?.ip === m[1] && d.control?.port === Number(m[2]));
-  if (!dev && known.has(key)) return known.get(key);
+  const entry = (result.devices ?? []).find((d) => d.control?.ip === m[1] && d.control?.port === Number(m[2]));
+  const dev = entry?.unreachable ? undefined : entry;
+  if (!dev && known.has(key)) {
+    const last = known.get(key);
+    const c = entry?.connection;
+    return c ? { ...last, manual: true, nat: !!c.nat, protocol: c.protocol ?? null } : last;
+  }
   const local = (dev?.found ?? []).find((a) => /^\d+\.\d+\.\d+\.\d+$/.test(a)) ?? null;
   const ifaceIa = typeof dev?.individualAddress === 'string' ? parseAddress(dev.individualAddress) : null;
   const router = isRouterTunnel(result, key);
   const secured = (dev?.secured ?? []).some((f) => f.id === FAMILY.TUNNELLING && f.version > 0);
   const securedMgmt = (dev?.secured ?? []).some((f) => f.id === FAMILY.DEVICE_MGMT && f.version > 0);
-  const out = { key, kind: 'tunnel', manual: !!dev?.connection, name: dev?.connection?.name || dev?.name || m[1], ip: m[1], port: Number(m[2]), nat: !!dev?.connection?.nat, protocol: dev?.connection?.protocol ?? null, local, router, secured, securedMgmt, serial: dev?.serial ?? null, mac: dev?.mac ?? null,
+  const out = { key, kind: 'tunnel', manual: !!entry?.connection, name: entry?.connection?.name || dev?.name || m[1], ip: m[1], port: Number(m[2]), nat: !!entry?.connection?.nat, protocol: entry?.connection?.protocol ?? null, local, router, secured, securedMgmt, serial: dev?.serial ?? null, mac: dev?.mac ?? null,
     hostIa: ifaceIa !== null ? iaText(ifaceIa) : null,
     apdu: Number.isInteger(dev?.tunnelling?.maxApdu) ? dev.tunnelling.maxApdu : null, deviceIa: ifaceIa,
     medium: mediumOfDevice(dev),

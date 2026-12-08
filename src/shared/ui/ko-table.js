@@ -5,17 +5,20 @@ import { deviceSearchText } from './device-search-state.js';
 import { allObjs, hasCoTreeFlag, countComs } from '../core/model.js';
 import { highlightOn } from './highlight-layer.js';
 import { comKey } from '../core/group-addresses.js';
+import { mapComKey, mapGaKey } from '../core/link-map-ops.js';
 import { effectiveCom, comRef, changedComFields, comName, comFunctionText } from '../core/com-settings.js';
 import { columnState, createColumnTable } from './column-table.js';
 import { createContextMenu } from './context-menu.js';
 import { setRefDrag } from './object-ref-drag.js';
-import { COM_DRAG_TYPE, GA_DRAG_TYPE, isGaDrag, isComDrag, isAssocDrag, gaDragIds } from './topology-tree.js';
+import { COM_DRAG_TYPE, GA_DRAG_TYPE, MULTI_DRAG_TYPE, isGaDrag, isComDrag, isAssocDrag, isMultiDrag, gaDragIds } from './topology-tree.js';
 import { linkText } from './link-drag.js';
 import { linkSizeReason } from './link-next.js';
 import { comLabel } from '../core/link-rules.js';
 import { objectSizeBits } from '../core/dpt.js';
 import { $, el, onDoubleClick } from './dom.js';
 import { t } from './i18n.js';
+import { gaTipContent } from './ga-tip.js';
+import { setTip, refreshTip } from './tooltip.js';
 import { isDeleteKey, isSelectAll, inField, mod } from './keys.js';
 import { createRowNav, navTarget, syncTabStops } from './table-keys.js';
 import { appTitle } from '../device/state.js';
@@ -27,6 +30,8 @@ import { bindLinkItemClick, linkOpenItems, runLinkOpen } from './link-item-click
 import { revealRow } from './reveal-row.js';
 import { createTableSelection } from './table-select.js';
 import { foldMenuItems, FOLD_TOGGLE, FOLD_EXPAND_ALL, FOLD_COLLAPSE_OTHERS } from './fold-menu.js';
+
+const GA_TIP_DELAY = 0;
 
 const KO_SEARCH_COLUMNS = { nr: 'nr', name: 'name', fn: 'funktion', desc: 'beschreibung', linked: 'verbunden', ga: 'ga', size: 'laenge', dpt: 'dpt', prio: 'prio' };
 export const KO_COLUMNS = [
@@ -67,7 +72,7 @@ export function linkedGas(pl, key) {
 export function linkMenu(linked, ko, { linkOff = '' } = {}) {
   const items = [
     { action: 'link', icon: 'link-variant', label: t('Verbinden mit…'), disabled: !!linkOff, title: linkOff || undefined },
-    { action: 'unlink', icon: 'link-variant-off', label: t('Trennen'), shortcut: 'delete', disabled: !linked },
+    { action: 'unlink', icon: 'link-variant-off', label: t('Alle trennen'), shortcut: 'delete', disabled: !linked },
   ];
   if (!ko) return items;
   return [...items, { separator: true },
@@ -119,13 +124,15 @@ export function createKoTable(ctx) {
     if (menuSlot === slot) { menu.close(); menuSlot = null; }
   }
 
-  function wireLinks(tr, o, { pl, label, slot, dragged, menuComs, info, select, marked, dptEdit }) {
+  function wireLinks(tr, o, { pl, label, slot, dragged, menuComs, info, select, marked, dptEdit, mapSources, mapTargets, gasFit }) {
     tr.draggable = true;
     tr.addEventListener('dragstart', (e) => {
       const coms = dragged();
       const own = info(o);
-      pl.drag.start(e, { type: COM_DRAG_TYPE, data: JSON.stringify({ prj: pl.prj, dev: pl.dev, com: own.com, number: own.number, coms }),
+      const map = coms.length >= 2 && pl.mapDrop ? mapSources() : [];
+      pl.drag.start(e, { type: COM_DRAG_TYPE, data: JSON.stringify({ prj: pl.prj, dev: pl.dev, com: own.com, number: own.number, coms, ...(map.length >= 2 && { map }) }),
         icon: 'swap-horizontal', iconCls: 'is-com' });
+      if (map.length >= 2) e.dataTransfer.setData(MULTI_DRAG_TYPE, JSON.stringify({ title: pl.devTitle ?? '', head: pl.devHead }));
     });
     tr.addEventListener('dragover', (e) => {
       if (!isGaDrag(e.dataTransfer) && !(isComDrag(e.dataTransfer) && !isAssocDrag(e.dataTransfer))) return;
@@ -139,10 +146,17 @@ export function createKoTable(ctx) {
         if (isAssocDrag(e.dataTransfer)) return;
         if (e.ctrlKey || e.shiftKey || e.metaKey || e.altKey) return;
         e.preventDefault();
+        if (isMultiDrag(e.dataTransfer) && pl.mapDrop) { pl.mapDrop({ dt: e.dataTransfer, ...mapTargets() }); return; }
         pl.dropCom?.(e.dataTransfer, info(o));
         return;
       }
       if (!isGaDrag(e.dataTransfer) || e.ctrlKey || e.shiftKey || e.metaKey) return;
+      if (!e.altKey && isMultiDrag(e.dataTransfer) && pl.mapDrop) {
+        const tg = mapTargets(true);
+        if (tg) { e.preventDefault(); pl.mapDrop({ dt: e.dataTransfer, ...tg }); return; }
+        const ids = gaDragIds(e.dataTransfer);
+        if (ids.length >= 2 && !gasFit(ids)) { e.preventDefault(); pl.mapDrop({ dt: e.dataTransfer, ...mapTargets() }); return; }
+      }
       const coms = e.altKey ? marked() : [info(o)];
       if (!coms.length) return;
       e.preventDefault();
@@ -157,10 +171,8 @@ export function createKoTable(ctx) {
       const linked = coms.reduce((n, c) => n + c.gas, 0);
       const own = info(o);
       const ko = pl.koClip ? { copyOff: own.gas ? '' : t('Kommunikationsobjekt {nr} hat keine Gruppenadressen.', { nr: own.number }), pasteOff: pl.koClip() } : undefined;
-      const lk = e.target.closest?.('.ko-link-item')?.linkOpen;
       const dptCell = dptEdit && e.target.closest?.('td.c-dpt');
-      menu.open([...(dptCell ? [{ action: 'edit-dpt', icon: 'pencil', label: t('Datentyp bearbeiten'), gesture: 'dblclick' }, { separator: true }] : []), ...(lk ? linkOpenItems(t('Öffnen')) : []), ...linkMenu(linked, ko, { linkOff: linkSizeReason(coms) })], e.clientX, e.clientY, (action) => {
-        if (lk && runLinkOpen(action, lk)) return;
+      menu.open([...(dptCell ? [{ action: 'edit-dpt', icon: 'pencil', label: t('Datentyp bearbeiten'), gesture: 'dblclick' }, { separator: true }] : []), ...linkMenu(linked, ko, { linkOff: linkSizeReason(coms) })], e.clientX, e.clientY, (action) => {
         if (action === 'edit-dpt') dptEdit();
         else if (action === 'link') pl.openLinkDialog(coms);
         else if (action === 'unlink') pl.unlinkAll(coms.filter((c) => c.gas));
@@ -170,10 +182,11 @@ export function createKoTable(ctx) {
     });
   }
 
-  function readonlyOpenMenu(sp, open, label, slot) {
+  function readonlyOpenMenu(sp, open, label, slot, pre) {
     sp.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      pre?.(e);
       menuSlot = slot;
       menu.open(linkOpenItems(label).filter((x) => !x.separator), e.clientX, e.clientY, (action) => { runLinkOpen(action, open); }, { target: e.target });
     });
@@ -278,12 +291,12 @@ export function createKoTable(ctx) {
         ts.set({ ids: list, active: hl, anchor: hl ? (list.includes(vs.comAnchor) ? vs.comAnchor : hl) : null });
       } finally { pulling = false; }
     };
-    const keepSelect = (id, context) => {
+    const keepSelect = (id, context, only = false) => {
       pull();
       handled = false;
       const was = ts.has(id);
-      if (was || context) ts.contextSelect(id); else ts.click(id);
-      if (!handled && (was || context)) reselect(true);
+      if (only) ts.click(id); else if (was || context) ts.contextSelect(id); else ts.click(id);
+      if ((only || !handled) && (was || context)) reselect(true);
     };
     const reselect = (props = false) => {
       if (vs.dptEdit) { rerender(); return; }
@@ -304,6 +317,20 @@ export function createKoTable(ctx) {
       }
     };
     const infoOf = (x) => ({ com: keyOf(x), number: x.number, label: comLabel({ number: x.number, text: nameOf(x), fn: fnOf(x) }), name: nameOf(x), fn: fnOf(x), bits: objectSizeBits(x.size), gas: gasOf(x).length });
+    const mapItem = ({ o, group }) => ({
+      key: mapComKey(pl.dev, keyOf(o)), kind: 'com', number: o.number, texts: [nameOf(o), fnOf(o)], context: [group, pl.devName].filter(Boolean),
+      dpt: o.dpt || '', bits: objectSizeBits(o.size), flags: { ...o.flags }, linked: gasOf(o).map((g) => g.text), linkedKeys: gasOf(o).map((g) => mapGaKey(g.id)), app: st.appId,
+      ref: { kind: 'com', dev: pl.dev, com: keyOf(o) },
+    });
+    const shownRows = () => {
+      let group = '';
+      const out = [];
+      for (const it of tables.get(slot)?.displayItems() ?? items) {
+        if (it.group) { group = it.group.title; continue; }
+        out.push({ o: it, group });
+      }
+      return out;
+    };
     const nav = createRowNav(art, 'tr[data-ref]');
     if (pl) {
       art.addEventListener('keydown', (e) => {
@@ -323,6 +350,22 @@ export function createKoTable(ctx) {
       art.addEventListener('focusin', () => syncTabStops(art, 'tr[data-ref]'));
       art.addEventListener('pointerdown', () => nav.cancel(), { capture: true });
       art.addEventListener('focusout', (e) => { if (!art.contains(e.relatedTarget)) nav.cancel(); });
+    }
+    if (pl && !pl.readonly && pl.mapDrop) {
+      const free = (e) => !e.target.closest?.('tr[data-ref]');
+      art.addEventListener('dragover', (e) => {
+        const dt = e.dataTransfer;
+        const ok = isMultiDrag(dt) && (isGaDrag(dt) || (isComDrag(dt) && !isAssocDrag(dt))) && free(e) && pl.drag.accept(e, linkText(pl.devTitle || t('Kommunikationsobjekte')));
+        art.classList.toggle('is-link-target', !!ok);
+      }, true);
+      art.addEventListener('dragleave', (e) => { if (!art.contains(e.relatedTarget)) art.classList.remove('is-link-target'); }, true);
+      art.addEventListener('drop', (e) => {
+        art.classList.remove('is-link-target');
+        const dt = e.dataTransfer;
+        if (!free(e) || !isMultiDrag(dt) || !(isGaDrag(dt) || (isComDrag(dt) && !isAssocDrag(dt))) || e.ctrlKey || e.shiftKey || e.metaKey || e.altKey) return;
+        e.preventDefault();
+        pl.mapDrop({ dt, targets: shownRows().map(mapItem), targetTitle: pl.devHead ?? pl.devTitle, offsetStart: null });
+      }, true);
     }
     if (pl && !pl.readonly && pl.copyKo) {
       art.addEventListener('keydown', (e) => {
@@ -393,7 +436,7 @@ export function createKoTable(ctx) {
         if (o.group) return { group: o.group };
         const f = o.flags;
         const tr = el('tr', sel.has(o.id) ? 'selected' : '', { 'data-ref': o.id, 'data-name': o.name });
-        const select = (e) => keepSelect(o.id, e?.type === 'contextmenu');
+        const select = (e, opt) => keepSelect(o.id, e?.type === 'contextmenu', !!opt?.only);
         if (pl && !pl.readonly && pl.dptItems) onDoubleClick(tr, (e) => { if (e.target.closest?.('td.c-dpt')) vs.dptEdit = o.id; });
         let dpt = el('span', '', { text: pl?.dptText ? pl.dptText(o.dpt) : dptLabel(o.dpt), title: o.dpt || false });
         if (pl && !pl.readonly && pl.dptItems) {
@@ -406,7 +449,14 @@ export function createKoTable(ctx) {
           const chosen = () => { const ids = selectedComs(vs); return ids.includes(o.id) ? ids.map((id) => byId.get(id)).filter(Boolean) : [o]; };
           const menuComs = () => chosen().map(info);
           const marked = () => selectedComs(vs).map((id) => byId.get(id)).filter(Boolean).map(info);
-          wireLinks(tr, o, { pl, label: comLabel({ number: o.number, text: nameOf(o), fn: fnOf(o) }), slot, dragged: menuComs, menuComs, info, select, marked,
+          const mapSources = () => { const on = new Set(chosen().map((x) => x.id)); return shownRows().filter((r) => on.has(r.o.id)).map(mapItem); };
+          const mapTargets = (only = false) => {
+            const rows = shownRows();
+            const ids = selectedComs(vs);
+            if (ids.length >= 2 && ids.includes(o.id)) return { targets: rows.filter((r) => ids.includes(r.o.id)).map(mapItem), targetTitle: pl.devHead ?? pl.devTitle, offsetStart: null };
+            return only ? null : { targets: rows.map(mapItem), targetTitle: pl.devHead ?? pl.devTitle, offsetStart: o.number };
+          };
+          wireLinks(tr, o, { pl, label: comLabel({ number: o.number, text: nameOf(o), fn: fnOf(o) }), slot, dragged: menuComs, menuComs, info, select, marked, mapSources, mapTargets, gasFit: (ids) => pl.gasFit(ids, mapItem({ o, group: '' })),
             dptEdit: pl.dptItems ? () => { vs.dptEdit = o.id; rerender(); } : null });
         }
         if (pl?.dragRef) {
@@ -418,15 +468,40 @@ export function createKoTable(ctx) {
         }
         const live = !!pl && !pl.readonly;
         const refDrag = (e, x) => { const ref = pl.dragRef?.(x); if (ref) setRefDrag(e.dataTransfer, ref); };
+        const gaMenu = (sp, x, g, i, openGa, sub) => {
+          sp.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            select(e, { only: true });
+            menuSlot = slot;
+            const own = infoOf(x);
+            const cur = sp.isConnected ? sp : host.querySelector(`tr[data-ref="${CSS.escape(x.id)}"] ${sub}`) ?? sp;
+            cur.classList.add('is-menu');
+            menu.open([
+              { header: true, icon: 'view-grid-outline', iconCls: 'is-ga', label: `${g.text} ${g.name ?? ''}`.trim() },
+              { separator: true },
+              ...linkOpenItems(t('Öffnen')),
+              { action: 'send', icon: 'send-outline', label: t('Sendend setzen'), disabled: i === 0 },
+              { action: 'unlink', icon: 'link-variant-off', label: t('Trennen') },
+              { action: 'copy-ga', icon: 'content-copy', label: t('Kopieren') },
+            ], e.clientX, e.clientY, (action) => {
+              if (runLinkOpen(action, openGa)) return;
+              if (action === 'send') pl.sendGa(own, g.id);
+              else if (action === 'unlink') pl.unlinkGa(own, g.id);
+              else if (action === 'copy-ga') pl.copyGa(own, g.id);
+            }, { target: e.target, onClose: () => cur.classList.remove('is-menu') });
+            if (!menu.element) cur.classList.remove('is-menu');
+          });
+        };
         const linkedCell = (x, list) => {
           const name = singleLine(firstLinkedName(list));
           if (!name) return '';
-          const sp = el('span', `ko-link-item ${live ? 'is-live' : 'is-open'}`, { text: name });
+          const sp = el('span', `ko-link-item is-ga-obj ${live ? 'is-live' : 'is-open'}`, { text: name });
           const openFirst = (opt) => (opt ? pl.openGa?.(list[0].id, opt) : pl.openGa?.(list[0].id));
-          bindLinkItemClick(sp, openFirst, () => select({}, { keep: true }));
-          if (!live) readonlyOpenMenu(sp, openFirst, t('Öffnen'), slot);
+          bindLinkItemClick(sp, openFirst, () => select({}, { only: true }));
+          if (!live) readonlyOpenMenu(sp, openFirst, t('Öffnen'), slot, (e) => select(e, { only: true }));
           if (live) {
-            sp.linkOpen = openFirst;
+            gaMenu(sp, x, list[0], 0, openFirst, '.c-linked .ko-link-item');
             sp.draggable = true;
             sp.addEventListener('dragstart', (e) => {
               e.stopPropagation();
@@ -438,15 +513,24 @@ export function createKoTable(ctx) {
           }
           return sp;
         };
+        const gaTip = (sp, x, g) => {
+          if (!pl?.gaAssocs) return;
+          const redraw = () => refreshTip(sp);
+          const own = keyOf(x);
+          sp.addEventListener('pointerenter', () => pl.gaAssocs(g.id, { onLoad: redraw, retry: true }));
+          setTip(sp, () => gaTipContent({ text: g.text, name: g.name, dpt: pl.gaDpt?.(g.id), res: pl.gaAssocs(g.id, { onLoad: redraw }),
+            skip: (r) => r.dev === pl.dev && r.com === own }), { delay: GA_TIP_DELAY, at: 'element' });
+        };
         const gaCell = (x, list) => {
           if (!list.length) return '';
           const wrap = el('span', 'ko-ga-list');
           list.forEach((g, i) => {
             if (i) wrap.append(', ');
-            const sp = el('span', `ko-link-item ${live ? 'is-live' : 'is-open'}`, { text: g.text, 'data-ga': g.id });
+            const sp = el('span', `ko-link-item is-ga-obj ${live ? 'is-live' : 'is-open'}`, { text: g.text, 'data-ga': g.id });
             const openGa = (opt) => (opt ? pl.openGa?.(g.id, opt) : pl.openGa?.(g.id));
-            bindLinkItemClick(sp, openGa, () => select({}, { keep: true }));
-            if (!live) readonlyOpenMenu(sp, openGa, t('Öffnen'), slot);
+            bindLinkItemClick(sp, openGa, () => select({}, { only: true }));
+            gaTip(sp, x, g);
+            if (!live) readonlyOpenMenu(sp, openGa, t('Öffnen'), slot, (e) => select(e, { only: true }));
             if (live) {
               sp.draggable = true;
               sp.addEventListener('dragstart', (e) => {
@@ -454,24 +538,7 @@ export function createKoTable(ctx) {
                 pl.drag.start(e, { type: GA_DRAG_TYPE, data: JSON.stringify([g.id]), icon: 'view-grid-outline', iconCls: 'is-ga' });
                 refDrag(e, x);
               });
-              sp.addEventListener('contextmenu', (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                select(e, { keep: true });
-                menuSlot = slot;
-                const own = infoOf(x);
-                menu.open([
-                  ...linkOpenItems(t('Öffnen')),
-                  { action: 'send', icon: 'send-outline', label: t('Sendend setzen'), disabled: i === 0 },
-                  { action: 'unlink', icon: 'link-variant-off', label: t('Trennen') },
-                  { action: 'copy-ga', icon: 'content-copy', label: t('Kopieren') },
-                ], e.clientX, e.clientY, (action) => {
-                  if (runLinkOpen(action, openGa)) return;
-                  if (action === 'send') pl.sendGa(own, g.id);
-                  else if (action === 'unlink') pl.unlinkGa(own, g.id);
-                  else if (action === 'copy-ga') pl.copyGa(own, g.id);
-                }, { target: e.target });
-              });
+              gaMenu(sp, x, g, i, openGa, `.c-ga .ko-link-item[data-ga="${g.id}"]`);
             }
             wrap.append(sp);
           });
@@ -484,7 +551,7 @@ export function createKoTable(ctx) {
           cells: {
             nr: o.number, secure: secureOf(o) ? assocSecureCell() : '',
             name: nameOf(o), fn: fnOf(o), desc: o.desc, size: o.size,
-            c: f.c ? t('K') : '', r: f.r ? t('L') : '', w: f.w ? t('S') : '', t: f.t ? t('Ü') : '', u: f.u ? t('A') : '', i: f.i ? t('I') : '',
+            c: f.c ? t('K') : '-', r: f.r ? t('L') : '-', w: f.w ? t('S') : '-', t: f.t ? t('Ü') : '-', u: f.u ? t('A') : '-', i: f.i ? t('I') : '-',
             dpt, prio: prioText(o),
             linked: linkedCell(o, gas), ga: gaCell(o, gas), links: pl ? String(gas.length) : '',
           },

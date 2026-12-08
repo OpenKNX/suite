@@ -38,8 +38,8 @@
 .diag-input::placeholder { color: var(--color-text-muted); }
 .diag-input:focus, .diag-input:focus-visible { outline: none; border-color: var(--color-accent); }
 .diag-input.is-invalid:focus, .diag-input.is-invalid:focus-visible { border-color: var(--color-error-border); }
-.diag-project-tools, .diag-split-tools { flex: none; display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; }
-.diag-project-tools[hidden], .diag-split-tools[hidden] { display: none; }
+.diag-split-tools { flex: none; display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; }
+.diag-split-tools[hidden] { display: none; }
 .diag-project { max-width: 240px; gap: 6px; }
 .diag-project-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .diag-project-chevron { color: var(--color-split-chevron); }

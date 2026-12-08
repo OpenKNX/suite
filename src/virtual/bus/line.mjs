@@ -34,6 +34,9 @@ export function createDummyLine({ devices = [], ia = OWN, confirms = true, ackAl
   };
   const tools = new Map();
   const sent = [];
+  const externals = [];
+  const toExternals = (cemi, except = null) => { for (const e of [...externals]) { if (e === except) continue; try { e.deliver(cemi); } catch { } } };
+  const externalUp = () => externals.some((e) => e.online && e.attached);
   const cellOf = (st) => { const c = val(st?.rf?.cell); return c === null || c === undefined ? null : Array.isArray(c) ? c : [c]; };
   const inRange = (a, b) => { const ca = cellOf(a); const cb = cellOf(b); return !ca || !cb || ca.some((x) => cb.includes(x)); };
   const ram = (map, st, make) => { const r = st?.restarts ?? 0; let e = map.get(st); if (!e || e.r !== r) { e = { r, v: make() }; map.set(st, e); } return e.v; };
@@ -124,6 +127,7 @@ export function createDummyLine({ devices = [], ia = OWN, confirms = true, ackAl
     for (const t of tools.values()) if ((f.group || f.dst === t.ia) && toolSees(t, domain, false) && rfSees(t, cemi) && hears(t)) t.deliver(cemi);
     for (const d of [...list]) if (d.gateway && (!rf || hears(d.root ?? d))) safeReceive(d, cemi, { emitted: true, domain });
     toPeers(cemi, f, { origin, hears, domain });
+    toExternals(cemi, origin);
     retransmit(cemi, f, { tx: origin, origin, cls: 'device' });
   };
   const notify = (cemi, meta = {}) => { for (const fn of [...observers]) { try { fn(cemi, meta); } catch { } } };
@@ -165,7 +169,7 @@ export function createDummyLine({ devices = [], ia = OWN, confirms = true, ackAl
           if (!onBus) return;
         } else onBus = tpCtrl(stamp(onBus, null));
         log.add('bus', onBus);
-        let accepted = f.group || rfServer;
+        let accepted = f.group || rfServer || externalUp();
         buffer = [];
         let out;
         let toolDom;
@@ -186,6 +190,7 @@ export function createDummyLine({ devices = [], ia = OWN, confirms = true, ackAl
         if (confirms) setImmediate(() => tool.deliver(con));
         else { const echo = Uint8Array.from(con); echo[0] = 0x29; setImmediate(() => tool.deliver(echo)); }
         if (observers.size) { const ind = Uint8Array.from(onBus); ind[0] = 0x29; setImmediate(() => notify(ind, rf ? { domain: toolDom, hears, tx: tool } : { domain: toolDom })); }
+        if (externals.length) { const ind = Uint8Array.from(onBus); ind[0] = 0x29; setImmediate(() => toExternals(ind)); }
         for (const [c, who] of out) setImmediate(() => dispatch(c, who));
         if (rf) { const bus = onBus; setImmediate(() => retransmit(bus, parseLData(bus), { tx: tool, origin: tool, cls: 'tool' })); }
       },
@@ -219,6 +224,7 @@ export function createDummyLine({ devices = [], ia = OWN, confirms = true, ackAl
       ind[0] = 0x29;
       const hears = hearing(b, f, by, by);
       notify(ind, { by, domain: dom, system: system === true, ...(rf ? { hears, tx: by } : {}) });
+      if (only === null) toExternals(ind);
       if (only === null) for (const t of tools.values()) if (t.ia !== f.src && (f.group || f.dst === t.ia) && toolSees(t, dom, system === true) && rfSees(t, b) && hears(t)) t.deliver(ind);
       for (const d of f.group ? [...list] : list.filter((x) => x.ia === f.dst || x.gateway)) if ((d.root ?? d) !== by && (only === null || (d.root ?? d) === only) && reaches(d, b, f, hears) && sameDomain(d)) safeReceive(d, b, system === undefined ? { domain: dom } : { domain: dom, system });
       if (rf && only === null) retransmit(b, f, { tx: by, origin: by, cls: 'inject' });
@@ -238,6 +244,21 @@ export function createDummyLine({ devices = [], ia = OWN, confirms = true, ackAl
       }
       return false;
     },
+    attachExternal(ext) {
+      if (rf) throw new Error('Externes Gerät: nur an einer TP-Linie (VIR-63)');
+      if (externals.includes(ext)) return ext;
+      externals.push(ext);
+      ext.attach((cemi) => link.fromExternal(ext, cemi));
+      return ext;
+    },
+    detachExternal(ext) {
+      const i = externals.indexOf(ext);
+      if (i >= 0) { externals.splice(i, 1); ext.attach(null); }
+    },
+    fromExternal(ext, cemi) {
+      if (burst) { burst.held.push(() => link.fromExternal(ext, cemi)); return; }
+      port.emit(cemi, ext);
+    },
     observe(fn) { observers.add(fn); return () => observers.delete(fn); },
     byIa: (x) => unique().filter((d) => d.ia === x),
     progModeDevices: () => unique().filter((d) => d.snapshot().progMode),
@@ -250,6 +271,7 @@ export function createDummyLine({ devices = [], ia = OWN, confirms = true, ackAl
     tool(toolIa, { domain, rf: rfOpt } = {}) { const t = tools.get(toolIa) ?? makeTool(toolIa); if (typeof domain === 'function') t.domainFn = domain; if (rfOpt) t.rf = rfOpt; return t; },
     stop() { for (const d of list) d.stop(); clock.stop(); },
   });
+  Object.defineProperty(link, 'externals', { get: () => [...externals], enumerable: true });
   Object.defineProperty(link, 'devices', { get: () => unique(), enumerable: true });
   for (const d of Array.isArray(devices) ? devices : Object.values(devices)) link.add(d);
   return link;

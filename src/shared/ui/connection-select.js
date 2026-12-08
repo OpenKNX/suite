@@ -65,13 +65,18 @@ export function createLivePoll(fetch, delay) {
 }
 export const plainKey = (k) => String(k).replace(/^(tunnel|routing|cloud):/, '');
 
+export function withDeviceNames(options, deviceNames, ownKey = null) {
+  return options.map((o) => (o.own && o.key !== ownKey && deviceNames.has(o.key) && !options.some((x) => !x.own && x.key === o.key) ? { ...o, name: deviceNames.get(o.key) } : o));
+}
+
 export function createConnectionSelect(host, { api, pollMs = 3000, livePollMs = LIVE_POLL_MS, onManage = null, onError = null, separator = true } = {}) {
   let alive = true;
   let epoch = 0;
   const blank = () => ({ active: null, chosen: null, auto: false, automatic: false, unreachable: false, bound: null, options: [], ownPick: false, link: 'idle', busmonitorKey: null });
   let state = { active: null, chosen: null, auto: false, automatic: false, unreachable: false, bound: null, options: [], ownPick: false, link: 'idle', busmonitorKey: null };
   const names = new Map();
-  const nameOf = (key) => state.options.find((o) => o.key === key)?.name ?? names.get(key) ?? plainKey(key);
+  const deviceNames = new Map();
+  const nameOf = (key) => withDeviceNames(state.options, deviceNames, state.ownPick ? state.chosen : null).find((o) => o.key === key)?.name ?? names.get(key) ?? plainKey(key);
   const menu = createToolMenu();
   const icon = el('span', 'mdi conn-ic', { 'aria-hidden': 'true' });
   const label = el('span', 'ui-sel-text');
@@ -81,7 +86,7 @@ export function createConnectionSelect(host, { api, pollMs = 3000, livePollMs = 
   host.hidden = false;
 
   function entries() {
-    const list = state.options.map((o) => (state.auto && !o.own && o.key === state.active ? { ...o, label: t('{name} – automatisch', { name: o.label }) } : o));
+    const list = withDeviceNames(state.options, deviceNames, state.ownPick ? state.chosen : null).map((o) => (state.auto && !o.own && o.key === state.active ? { ...o, label: t('{name} – automatisch', { name: o.label }) } : o));
     const a = state.chosen;
     if (a && !state.options.some((o) => o.key === a)) {
       const text = t('{name} (nicht verfügbar)', { name: names.get(a) ?? plainKey(a) });
@@ -160,7 +165,7 @@ export function createConnectionSelect(host, { api, pollMs = 3000, livePollMs = 
 
   function show(s) {
     const options = connectionOptions(s?.result, { multicast: s?.multicast, cloud: s?.cloud });
-    for (const o of options) if (!o.own || !names.has(o.key)) names.set(o.key, o.name);
+    for (const o of options) { if (!o.own || !names.has(o.key)) names.set(o.key, o.name); if (!o.own) deviceNames.set(o.key, o.name); }
     state = { ...state, active: s?.active ?? null, chosen: s?.chosen ?? null, auto: !!s?.auto, automatic: !!s?.automatic, unreachable: !!s?.unreachable, bound: s?.tools?.bound ?? null, options, link: s?.link ?? 'idle', busmonitorKey: s?.busmonitorKey ?? null };
     if (alive) { apply(); liveMenu(); }
   }
@@ -220,7 +225,7 @@ export function createConnectionSelect(host, { api, pollMs = 3000, livePollMs = 
   return {
     button, menu, refresh,
     show,
-    reset() { epoch++; state = blank(); names.clear(); shownItems = ''; if (menu.isOpen(button)) menu.close(); if (alive) apply(); },
+    reset() { epoch++; state = blank(); names.clear(); deviceNames.clear(); shownItems = ''; if (menu.isOpen(button)) menu.close(); if (alive) apply(); },
     destroy() {
       if (!alive) return;
       alive = false;

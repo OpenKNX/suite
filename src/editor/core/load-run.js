@@ -374,7 +374,12 @@ const elementSizeOf = (propDesc, key, s, write, types = null) => planPdt(propDes
 export const FILL_RUN_MAX = 31;
 export const minFillRun = (apdu = 15) => Math.min(FILL_RUN_MAX, Math.max(1, apdu - 7));
 
-export function maskedRuns(data, { offset = 0, active = null, range = null, apdu = 15, kept = null } = {}) {
+export function maskedRuns(data, opts = {}) {
+  return maskedWrite(data, opts).runs;
+}
+
+export function maskedWrite(data, { offset = 0, active = null, range = null, apdu = 15, kept = null, bridge = false } = {}) {
+  if (bridge && range) return bridgedWrite(data, { offset, active, range, apdu, kept });
   const n = data.length;
   const drop = new Uint8Array(n);
   let any = false;
@@ -406,7 +411,48 @@ export function maskedRuns(data, { offset = 0, active = null, range = null, apdu
       a = b;
     }
   }
-  return any ? runsOfSkip(drop) : null;
+  return { runs: any ? runsOfSkip(drop) : null, fillAt: null };
+}
+
+function bridgedWrite(data, { offset, active, range, apdu, kept }) {
+  const n = data.length;
+  const hi = Math.max(0, Math.min(n, range.to - offset));
+  const fill = range.fill ?? 0;
+  const minRun = minFillRun(apdu);
+  const kind = new Uint8Array(hi);
+  for (let i = 0; i < hi; i++) {
+    const on = !active || active[offset + i];
+    if (kept?.[i]) kind[i] = on ? 1 : 2;
+    else kind[i] = on && data[i] !== fill ? 1 : 0;
+  }
+  const drop = new Uint8Array(n);
+  let fillAt = null;
+  for (let a = 0; a < hi;) {
+    if (kind[a] === 1) { a++; continue; }
+    let b = a;
+    let sep = false;
+    while (b < hi && kind[b] !== 1) { if (kind[b] === 2) sep = true; b++; }
+    if (a === 0 || b === hi || sep || b - a >= minRun) drop.fill(1, a, b);
+    else for (let i = a; i < b; i++) if (data[i] !== fill) { fillAt ??= new Uint8Array(n); fillAt[i] = 1; }
+    a = b;
+  }
+  if (active) for (let i = hi; i < n; i++) if (!active[offset + i]) drop[i] = 1;
+  return { runs: drop.some((x) => x) ? runsOfSkip(drop) : null, fillAt };
+}
+
+function withFill(data, fillAt, fill) {
+  if (!fillAt) return data;
+  const out = Uint8Array.from(data);
+  for (let i = 0; i < out.length; i++) if (fillAt[i]) out[i] = fill;
+  return out;
+}
+
+export function runsCost(runs, length, chunk) {
+  const size = Math.max(1, chunk);
+  let telegrams = 0;
+  let bytes = 0;
+  for (const [a, b] of runs ?? [[0, length]]) { if (b > a) { telegrams += Math.ceil((b - a) / size); bytes += b - a; } }
+  return { telegrams, bytes };
 }
 
 function fillRangeBefore(steps, index) {
@@ -441,23 +487,36 @@ function keptBefore(entries, e) {
   return kept;
 }
 
-function applyMaskedRuns(plan, apdu, memoryApdu = apdu) {
+const entryBytes = (e) => runBytes(e.runs, e.data.length) + (e.planAdj ?? 0);
+function planBytes(c, e, target) {
+  const d = target - entryBytes(e);
+  if (!d) return;
+  c.plan.plannedBytes += d;
+  e.planAdj = (e.planAdj ?? 0) + d;
+  if (c.work) c.work = null;
+}
+
+function applyMaskedRuns(plan, apdu, memoryApdu = apdu, bridge = false) {
   for (const e of plan.entries) {
+    if (e.executedBytes !== undefined) continue;
     if (e.filterCleared && !e.skip) {
       const before = runBytes(e.runs, e.data.length);
       e.runs = filterRuns(e.data, true, Math.min(FILL_RUN_MAX, Math.max(1, memoryApdu - 7)));
       plan.plannedBytes += runBytes(e.runs, e.data.length) - before;
       continue;
     }
-    if (!e.masked || e.skip) continue;
+    const m = e.masked ?? (bridge ? e.bridgeOnly : null);
+    if (!m || e.skip) continue;
     const before = runBytes(e.runs, e.data.length);
-    e.runs = maskedRuns(e.data, { ...e.masked, apdu, kept: keptBefore(plan.entries, e) });
-    e.paramRuns = e.masked.range ? maskedRuns(e.data, { ...e.masked, range: null, apdu }) : e.runs;
+    const w = maskedWrite(e.data, { ...m, apdu, kept: keptBefore(plan.entries, e), bridge });
+    e.runs = w.runs;
+    if (w.fillAt) e.writeData = withFill(e.data, w.fillAt, m.range?.fill ?? 0); else delete e.writeData;
+    e.paramRuns = m.range ? maskedRuns(e.data, { ...m, range: null, apdu }) : e.runs;
     plan.plannedBytes += runBytes(e.runs, e.data.length) - before;
   }
 }
 
-export function planProcedure(steps, { image = null, tables = null, values = {}, secure = false, secureConnection = false, part = null, apdu = null, staticImage = true, identity = null, propertyTypes = null } = {}) {
+export function planProcedure(steps, { image = null, tables = null, values = {}, secure = false, secureConnection = false, part = null, apdu = null, staticImage = true, identity = null, propertyTypes = null, bridgeGaps = false } = {}) {
   if (!Array.isArray(steps)) fail('badStep', { reason: 'steps' });
   if (secure === true) fail('secureUnsupported', { reason: 'device' });
   const segments = Array.isArray(image) ? image : image?.segments ?? [];
@@ -642,6 +701,9 @@ export function planProcedure(steps, { image = null, tables = null, values = {},
             const active = seg.activeOctets && seg.staticOctets && staticImage ? Uint8Array.from(seg.activeOctets, (x, i) => (x || seg.staticOctets[i] ? 1 : 0)) : seg.activeOctets ?? null;
             const range = fillRangeBefore(steps, index);
             if (active || range) e.masked = { offset: local, active, range };
+          } else {
+            const range = fillRangeBefore(steps, index);
+            if (range) e.bridgeOnly = { offset: local, active: null, range };
           }
         }
         plannedBytes += runBytes(e.runs, e.data.length);
@@ -727,7 +789,7 @@ export function planProcedure(steps, { image = null, tables = null, values = {},
   for (const e of entries) if (e.auto && autoSegmentWrite) plannedBytes += runBytes(e.runs, e.auto.length);
   const plan = { entries, plannedBytes, autoSegmentWrite, issues, propDesc, propSegs };
   checkIdentity(plan, { id: identity?.id ?? bytesOf(values.applicationId, 5), memory: identity?.memory === true && !part, id2: values.applicationId2 !== undefined ? bytesOf(values.applicationId2, 5) : null, isPei: isPeiPlace });
-  if (apdu !== null) applyMaskedRuns(plan, apdu);
+  if (apdu !== null) applyMaskedRuns(plan, apdu, apdu, bridgeGaps === true);
   return plan;
 }
 
@@ -796,7 +858,7 @@ function wrapError(err) {
 
 const CAUSE = { compareMismatch: 'CompareMismatch', resourceNotFound: 'ResourceNotFound' };
 
-const WORK_STEP = 16;
+const RESTART_WORK_MS = 3000;
 const WORK_MIN = 0.01;
 
 export function readDiffOf(c) {
@@ -806,25 +868,39 @@ export function readDiffOf(c) {
 
 function dataUnits(c, e) {
   let n = 0;
-  if ((e.op === 'WriteMem' || e.op === 'WriteRelMem') && e.data) n = runBytes(e.runs, e.data.length);
+  if (e.op === 'WriteRelMem' && e.data) n = Math.max(0, entryBytes(e));
+  else if (e.op === 'WriteMem' && e.data) n = runBytes(e.runs, e.data.length);
   else if (e.op === 'AbsSegment' && e.auto && c.plan.autoSegmentWrite) n = runBytes(e.runs, e.auto.length);
   if (n === 0) return 0;
   const diff = readDiffOf(c) && e.step.AddressSpace !== 'LcFilter' && e.step.placeholder?.table !== 'filter';
   return diff ? 2 * n : n;
+}
+function dataMs(c, e, units) {
+  if (!units) return 0;
+  const octets = e.op === 'WriteRelMem' ? Math.max(0, entryBytes(e)) : e.op === 'WriteMem' ? runBytes(e.runs, e.data.length) : runBytes(e.runs, e.auto.length);
+  let chunk = 12;
+  try { chunk = writeChunkOf(c); } catch { }
+  const runs = e.op === 'WriteRelMem' && e.planAdj ? [[0, octets]] : e.runs;
+  const k = runsCost(runs, octets, chunk);
+  return k.telegrams * WRITE_TELEGRAM_MS + units * WRITE_OCTET_MS;
 }
 
 function workOf(c) {
   if (c.work) return c.work;
   let total = 0;
   const data = [];
+  const unit = [];
   const weight = [];
   for (const e of c.plan.entries) {
-    const d = e.skip ? 0 : dataUnits(c, e);
+    const u = e.skip ? 0 : dataUnits(c, e);
+    const d = e.skip ? 0 : dataMs(c, e, u);
+    unit[e.index] = u;
     data[e.index] = d;
-    weight[e.index] = e.skip ? 0 : WORK_STEP + d;
+    const own = e.op === 'Delay' ? Math.max(WRITE_TELEGRAM_MS, e.step.MilliSeconds ?? 0) : e.op === 'Restart' ? RESTART_WORK_MS : WRITE_TELEGRAM_MS;
+    weight[e.index] = e.skip ? 0 : own + d;
     total += weight[e.index];
   }
-  c.work = { data, weight, total };
+  c.work = { data, unit, weight, total };
   return c.work;
 }
 
@@ -832,7 +908,8 @@ function workState(c) {
   const k = workOf(c);
   if (k.total <= 0) return { done: 0, total: 0 };
   const cur = c.current;
-  const inside = cur && !cur.skip ? Math.min(c.inner, k.data[cur.index] ?? 0) : 0;
+  const u = k.unit[cur?.index] ?? 0;
+  const inside = cur && !cur.skip && u > 0 ? (Math.min(c.inner, u) / u) * (k.data[cur.index] ?? 0) : 0;
   let done = Math.min(k.total, c.workBase + inside);
   done = Math.max(done, Math.ceil(k.total * WORK_MIN), Math.ceil(c.workRatio * k.total - 1e-9));
   done = Math.min(done, k.total);
@@ -859,7 +936,7 @@ function reportProcedure(c, emit, phase) {
 }
 
 export async function runProcedure(steps, session, options = {}) {
-  const { image = null, tables = null, values = {}, secure = false, signal = null, progress = () => {}, expect = {}, wayApdu = null, differential = true, verifyMode = 'auto', authorize = 'auto', beforeConnect = null, m112ControlLength = null, lsmVia = 'auto', sleep = defaultSleep, part = null, readDiff = false, loadedImage = null, prefer = null, toFull = null, tablePolicy = null } = options;
+  const { image = null, tables = null, values = {}, secure = false, signal = null, progress = () => {}, expect = {}, wayApdu = null, differential = true, verifyMode = 'auto', authorize = 'auto', beforeConnect = null, m112ControlLength = null, lsmVia = 'auto', sleep = defaultSleep, part = null, readDiff = false, loadedImage = null, prefer = null, toFull = null, tablePolicy = null, standardCheck = false } = options;
   const T = { ...RUN_TIMING, ...(options.timing ?? {}) };
   const propertyTypes = expect.propertyTypes ?? null;
   const sec = expect.secure ? options.secureRun ?? null : null;
@@ -872,12 +949,12 @@ export async function runProcedure(steps, session, options = {}) {
   const expectMask = maskNumber(expect.mask);
   const wait = (ms) => sleep(Math.max(0, Math.round(ms * T.factor)), c.signal);
   const c = {
-    session, T, wait, signal, plan, tables, beforeConnect: typeof beforeConnect === 'function' ? beforeConnect : null, assocFormat: null, assocAsked: false, values, m112ControlLength, lsmVia, verifyAuto: verifyMode !== false, memExt: expect.memoryExt === true, part, readDiff: readDiff === true, loadedImage, prefer, toFull: part && !prefer && typeof toFull === 'function' ? toFull : null, tableSkip: new Set(tablePolicy?.skipUnchanged ?? []), tableDelta: [...(tablePolicy?.delta ?? [])], toFullDone: false, fullRewritten: new Set(), planArgs, preferState: null, work: null, workBase: 0, workRatio: 0, inner: 0, family: null, mask: null, way: null,
+    session, T, wait, signal, plan, tables, beforeConnect: typeof beforeConnect === 'function' ? beforeConnect : null, assocFormat: null, assocAsked: false, values, m112ControlLength, lsmVia, verifyAuto: verifyMode !== false, memExt: expect.memoryExt === true, part, readDiff: readDiff === true, loadedImage, prefer, toFull: part && !prefer && typeof toFull === 'function' ? toFull : null, standardCheck: standardCheck === true, tableSkip: new Set(tablePolicy?.skipUnchanged ?? []), bridgeGaps: tablePolicy?.bridgeGaps === true, tableDelta: [...(tablePolicy?.delta ?? [])], toFullDone: false, fullRewritten: new Set(), planArgs, preferState: null, work: null, workBase: 0, workRatio: 0, inner: 0, family: null, mask: null, way: null,
     vars: { EnableSegmentWrite: plan.autoSegmentWrite },
     located: new Map(), objCache: newObjectCache(), preLocated: false, extDesc: new Map(), pdtCache: new Map(), propTypes: propertyTypes, propExt: expect.propertyExt === true, errorMap: [], diffObjects: new Set(), saved: new Map(), mcbBefore: new Map(), mcbPre: new Map(), mcbStamp: new Map(), koBase: new Map(), koRewritten: new Set(), koObjects: koDiffObjects(planned, tablePolicy?.delta), stampObjects: stampDiffObjects(planned, !!prefer), baseSame: new Map(), fillObjects: new Set(), written: new Map(), touched: new Set(), preStamp: new Map(), allocMode: new Map(), unchanged: new Set(), unchangedRewritten: new Set(),
     sec, apduRetryPossible: options.apduRetryPossible !== false, deviceApdu: options.deviceApdu ?? null, apduDevice: null, apduAssumed: null, images: [], ignored: [], issues: [...plan.issues], bytes: 0, wrote: false, unloaded: false, lsmSeen: new Map(), completedLsm: new Set(), restarted: false, executed: 0, skipped: 0, current: null,
   };
-  const emit = (e) => { try { progress({ ...e, count: plan.entries.length, bytes: { done: c.bytes, total: plan.plannedBytes }, work: workState(c) }); } catch { } };
+  const emit = (e) => { try { progress({ ...e, count: plan.entries.length, bytes: { done: c.bytes, total: Math.max(plan.plannedBytes, c.bytes), planned: plan.plannedBytes, known: c.bytesKnown === true || e.kind === 'bytes' }, work: workState(c) }); } catch { } };
   c.handlerOpts = { expect, expectMask, wayApdu, differential, verifyMode, authorize, m112ControlLength, emit };
   reportProcedure(c, emit, 'plan');
   try {
@@ -891,7 +968,10 @@ export async function runProcedure(steps, session, options = {}) {
 
   const result = (extra = {}) => ({
     ...(c.restartPending ? { restartPending: c.restartPending } : {}),
+    ...(c.noStamp ? { upToDate: true } : {}),
+    ...(c.alreadyCurrent ? { alreadyCurrent: true } : {}),
     ...(c.toFullDone ? { partialToFull: true } : {}),
+    ...(c.objFull?.size ? { objectToFull: [...c.objFull] } : {}),
     ok: !extra.aborted, aborted: false, unloaded: c.unloaded, wrote: c.wrote, steps: c.executed, skipped: c.skipped, bytes: c.bytes, mask: c.mask, family: c.family, restarted: c.restarted, linkLost: c.linkLost === true, downloadCounter: c.downloadCounter ?? null, serial: c.serial ?? null, assocFormat: c.assocFormat,
     apdu: { way: normalizeApdu(wayApdu), device: c.apduDevice ?? null, used: session.maxApdu?.() ?? null },
     connected: session.conn.opened && !session.isClosed(), images: c.images, ignored: c.ignored, issues: c.issues, ...extra,
@@ -1122,6 +1202,10 @@ function familyChecks(c, mask, expect) {
   }
   return expect;
 }
+export function maskAccepted(found, expected, compatible = []) {
+  return expected === null || expected === undefined || found === expected || (compatible ?? []).includes(found);
+}
+
 export function stepsUnsupported(steps, mask, expect = {}) {
   const m = maskNumber(mask);
   try {
@@ -1710,11 +1794,11 @@ async function loadImagePropAll(c, e) {
     if (w) {
       try {
         c.issues.push({ code: 'loadCheck', index: e.index, object, mcb: mcb.map((x) => `${x.size.toString(16).toUpperCase()}:${x.crc.toString(16).toUpperCase().padStart(4, '0')}`).join(','),
-          data: w.data.length, alloc: c.allocSize?.get(object) ?? null, check: w.offset === 0 && !wider && !c.partialOnly?.has(object) ? 'yes' : 'no',
-          reason: w.offset !== 0 ? 'offset' : wider ? 'mcbWider' : c.partialOnly?.has(object) ? 'partialOnly' : null });
+          data: w.data.length, alloc: c.allocSize?.get(object) ?? null, check: w.offset === 0 && !wider && !c.partialOnly?.has(object) && !c.fillUnknown?.has(object) ? 'yes' : 'no',
+          reason: w.offset !== 0 ? 'offset' : wider ? 'mcbWider' : c.partialOnly?.has(object) ? 'partialOnly' : c.fillUnknown?.has(object) ? 'fillUnknown' : null });
       } catch { }
     }
-    if (w && w.offset === 0 && !wider && !c.partialOnly?.has(object)) {
+    if (w && w.offset === 0 && !wider && !c.partialOnly?.has(object) && !c.fillUnknown?.has(object)) {
       rec1.crcExpected = crc16Mcb(w.data);
       rec1.crcOk = mcb.length === 1 && mcb[0].size === w.data.length && mcb[0].crc === rec1.crcExpected;
       if (!rec1.crcOk && mcb.length > 1) rec1.crcOk = true;
@@ -1729,10 +1813,10 @@ async function loadImagePropAll(c, e) {
         await rewriteKoTable(c, object);
         return loadImagePropAll(c, e);
       }
-      const exactFull = c.toFullDone && mcb.length === 1 && mcb[0].size === w.data.length && (mcb[0].ctl & 1) === 0;
+      const exactFull = (c.toFullDone || c.objFull?.has(object) === true) && mcb.length === 1 && mcb[0].size === w.data.length && (mcb[0].ctl & 1) === 0;
       if (!rec1.crcOk && exactFull && !c.fullRewritten.has(object)) {
         c.fullRewritten.add(object);
-        c.issues.push({ code: 'partialToFullRewrite', index: e.index, object, expected: rec1.crcExpected, found: mcb[0].crc });
+        c.issues.push({ code: c.toFullDone ? 'partialToFullRewrite' : 'objectToFullRewrite', index: e.index, object, expected: rec1.crcExpected, found: mcb[0].crc });
         await rewriteObject(c, object, { whole: true });
         return loadImagePropAll(c, e);
       }
@@ -1859,7 +1943,7 @@ async function afterConnect(c, o) {
   c.wayApdu = o.wayApdu;
   const found = c.sec ? await secureConnect(c, { fail, negotiate: (mask) => negotiateApdu(c, mask), apduUnknown: (need) => apduUnknownError(c, need) }) : await session.deviceDescriptor();
   if (found === null || found === undefined) fail('noReply', { what: 'deviceDescriptor' });
-  if (o.expectMask !== null && found !== o.expectMask && !(o.expect.maskCompatible ?? []).includes(found)) fail('maskMismatch', { expected: hex(o.expectMask), found: hex(found) });
+  if (o.expectMask !== null && !maskAccepted(found, o.expectMask, o.expect.maskCompatible)) fail('maskMismatch', { expected: hex(o.expectMask), found: hex(found) });
   if (c.family === null || c.mask !== found) familyChecks(c, found, o.expect);
   const props = !NO_PROPERTIES.has(found);
   c.wayApdu = o.wayApdu;
@@ -1991,9 +2075,19 @@ const HANDLERS = {
       session.resetConflict?.();
       await afterConnect(c, o);
     }
-    applyMaskedRuns(c.plan, session.maxApdu?.() ?? 15, (session.limits?.().write.mem ?? 12) + 3);
+    applyMaskedRuns(c.plan, session.maxApdu?.() ?? 15, (session.limits?.().write.mem ?? 12) + 3, c.bridgeGaps);
     preferApply(c);
     c.work = null;
+    if (!c.waysPlanned && !c.wrote && !c.unloaded) {
+      c.waysPlanned = true;
+      if (c.part && c.current === e && standardNoStamp(c)) { } else if (c.part) {
+        objectsToFull(c, o);
+        const ways = planLoadWays(c, o);
+        if (c.current === e) await alreadyCurrent(c, e, o, ways);
+        if (c.current === e) standardSettle(c, ways);
+      }
+    }
+    c.bytesKnown = true;
   },
   async Disconnect(c) {
     if (c.restartPending) { await c.session.conn.close().catch(() => {}); return; }
@@ -2088,115 +2182,7 @@ const HANDLERS = {
     if (sp === 'LcFilter' && !viaMemExt) await openFilter(c);
     await writeData(c, e, e.step.Address, e.data, { verify: verifyOf(c, e.step), space: sp === 'User' ? 'user' : sp === 'LcSlave' ? 'router' : sp === 'LcFilter' && !viaMemExt ? 'filter' : null, emit: o.emit, noDiff: viaMemExt });
   },
-  async WriteRelMem(c, e, o) {
-    const s = e.step;
-    const object = indexOf(c, e);
-    if (!e.data.length) return;
-    const base = await readBase(c, object);
-    if (base === 0) fail('baseAddressMissing', { object });
-    const offset = s.Offset ?? 0;
-    const before = c.mcbBefore.get(object);
-    const filled = c.fillObjects.has(String(object)) || c.fillObjects.has(objectKey(s));
-    if (e.whole === true) {
-      noteLoadWay(c, e, object, 'full', { reason: 'rewrite', alloc: c.allocSize?.get(object) ?? null });
-      c.unloaded = true;
-      await writeData(c, e, base + offset, e.data, { verify: verifyOf(c, s), space: null, emit: o.emit });
-      c.written.set(object, { offset, data: e.data });
-      return;
-    }
-    if (e.preDiff === true) {
-      c.unloaded = true;
-      await writeData(c, e, base + offset, e.data, { verify: verifyOf(c, s), space: null, emit: o.emit, noDiff: true });
-      c.written.set(object, { offset, data: e.data });
-      c.issues.push({ code: 'loadedImageDiff', index: e.index, object, size: e.data.length, written: runBytes(e.runs, e.data.length) });
-      noteLoadWay(c, e, object, 'prefer', { written: runBytes(e.runs, e.data.length) });
-      if (objectKnownWhole(c, e, filled)) c.diffObjects.add(object);
-      return;
-    }
-    if (unchangedObject(c, e, o, object, base, filled, offset)) {
-      c.written.set(object, { offset, data: e.data });
-      c.unchanged.add(object);
-      c.skipped++;
-      c.issues.push({ code: 'objectUnchanged', index: e.index, object, size: e.data.length });
-      noteLoadWay(c, e, object, 'skip', { reason: 'unchanged' });
-      return;
-    }
-    const why1 = {};
-    const may = mayDifferential(o, c, s, object);
-    let known = !filled && c.part && offset === 0 && before && before.state === LSM.loaded && may ? knownDiff(c, object, before, e, why1) : null;
-    let koTable = false;
-    let stampDiff = false;
-    if (!known && !filled && c.part && offset === 0 && o.differential === true && s.dataFrom === 'image' && s.placeholder === undefined && c.stampObjects.has(object)) {
-      why1.stamp = true;
-      const stamp = c.mcbStamp.get(object);
-      const was = c.koBase.get(object);
-      if (!stamp) why1.reason = 'noMcb';
-      else if (!Number.isInteger(was) || was === 0 || was !== base) {
-        why1.reason = Number.isInteger(was) && was !== 0 ? 'baseMoved' : 'noBase';
-        c.issues.push({ code: 'stampMoved', object, before: Number.isInteger(was) ? was : null, after: base });
-      } else if (!stamp.entries.length || stamp.entries.some((x) => (x.ctl & 1) !== 0)) why1.reason = 'crcNotValid';
-      else {
-        known = knownDiff(c, object, stamp, e, why1);
-        stampDiff = !!known;
-      }
-      if (!known) c.issues.push({ code: 'stampFull', object, reason: why1.reason ?? 'stampMismatch' });
-    }
-    if (!known && !filled && c.part && offset === 0 && s.placeholder?.kind === 'tableData' && c.koObjects.has(object) && c.mcbStamp.has(object) && !c.koRewritten.has(object) && (object === 3 || (c.allocMode.get(object) === 0 && mcbFollows(c, e, object)))) {
-      const was = c.koBase.get(object);
-      why1.stamp = true;
-      if (!Number.isInteger(was) || was === 0 || was !== base) { why1.reason = Number.isInteger(was) && was !== 0 ? 'baseMoved' : 'noBase'; c.issues.push({ code: 'openknxKoMoved', object, before: Number.isInteger(was) ? was : null, after: base }); }
-      else {
-        const why = {};
-        known = knownDiff(c, object, c.mcbStamp.get(object), e, why);
-        if (known && !koStampOk(c, object, c.mcbStamp.get(object), e.data.length)) { known = null; why.reason = 'crcNotVerifiable'; }
-        koTable = !!known;
-        if (known) c.issues.push({ code: 'openknxKoDiff', object });
-        else { why1.reason = why.reason ?? 'stampMismatch'; c.issues.push({ code: 'openknxKoFull', object, reason: why1.reason }); }
-      }
-    } else if (!known && !filled && c.part && offset === 0 && s.placeholder?.kind === 'tableData' && (object === 1 || object === 2) && c.koObjects.has(object) && c.mcbStamp.has(object) && !c.koRewritten.has(object)) {
-      why1.stamp = true; why1.reason = mcbFollows(c, e, object) ? 'noAllocKeep' : 'noMcbAfter';
-      c.issues.push({ code: 'openknxKoFull', object, reason: why1.reason });
-    } else if (!known && !filled && c.part && offset === 0 && s.placeholder?.kind === 'tableData' && c.koObjects.has(object) && !c.mcbStamp.has(object) && !c.koRewritten.has(object)) {
-      why1.stamp = true; why1.reason = 'noMcb';
-      c.issues.push({ code: 'openknxKoFull', object, reason: 'noMcb' });
-    }
-    if (known) {
-      c.unloaded = true;
-      const d = await writeKnownDiff(c, e, base, known.spans, o);
-      c.written.set(object, { offset, data: e.data });
-      c.issues.push({ code: 'loadedImageDiff', index: e.index, object, size: e.data.length, written: d });
-      noteLoadWay(c, e, object, 'diff', { spans: known.spans.length, written: d, exact: known.exact ? 'yes' : 'no', table: koTable ? 'yes' : null, ...(stampDiff ? { stamp: 'yes' } : {}) });
-      const size = c.allocSize?.get(object) ?? e.data.length;
-      const ref = stampDiff ? c.mcbStamp.get(object) : before;
-      if (known.exact && (koTable || (size === e.data.length && ref.entries.length === 1 && ref.entries[0].size === e.data.length))) c.diffObjects.add(object);
-      if (!known.exact) (c.partialOnly ??= new Set()).add(object); else c.partialOnly?.delete(object);
-      return;
-    }
-    if (!filled && mayDifferential(o, c, s, object) && before && before.state === LSM.loaded && before.entries.length === 1 && offset === 0
-      && before.entries[0].size === e.data.length && before.entries[0].crc === crc16Mcb(e.data)) {
-      c.written.set(object, { offset, data: e.data });
-      c.skipped++;
-      c.issues.push({ code: 'differential', index: e.index, object, size: e.data.length });
-      noteLoadWay(c, e, object, 'skip', { reason: 'crcEqual' });
-      return;
-    }
-    const partLike = c.part || c.preferSwapped === true;
-    const spans = !filled && partLike && offset === 0 && s.dataFrom === 'image' && s.placeholder === undefined ? paramSpansOf(c, object, e) : null;
-    const reason = !c.part && partLike ? [...c.issues].reverse().find((i) => i.code === 'preferPartialSkipped')?.reason ?? 'prefer' : partFullReason(c, filled, offset, before, may, o, s, why1);
-    if (spans) {
-      c.unloaded = true;
-      const d = await writeKnownDiff(c, e, base, spans, o);
-      c.written.set(object, { offset, data: e.data });
-      c.issues.push({ code: 'loadedImageParams', index: e.index, object, size: e.data.length, written: d });
-      noteLoadWay(c, e, object, 'params', { reason, spans: spans.length, written: d });
-      (c.partialOnly ??= new Set()).add(object);
-      return;
-    }
-    noteLoadWay(c, e, object, 'full', { reason, alloc: c.allocSize?.get(object) ?? null, ko: s.placeholder?.kind === 'tableData' && (s.placeholder.table === 'groupObject' || c.koObjects.has(object)) ? 'yes' : null });
-    c.unloaded = true;
-    await writeData(c, e, base + offset, e.data, { verify: verifyOf(c, s), space: null, emit: o.emit });
-    c.written.set(object, { offset, data: e.data });
-  },
+  WriteRelMem: writeRelMemCounted,
   async ReadWriteProp(c, e, o) {
     const s = e.step;
     const { session } = c;
@@ -2314,7 +2300,8 @@ const HANDLERS = {
       const cur = await read();
       const saved = c.saved.get(`${objectKey(s)}:${s.PropId}`);
       const same = !!saved && sameBytes(cur, saved);
-      if (s.PropId === PID.base && saved && !same) fail('basePointerChanged', { object, before: hexOf(saved), after: hexOf(cur) });
+      if (s.PropId === PID.base && saved && !same && c.objFull?.has(object) === true) noteNow(c, null, { code: 'basePointerMovedFull', object, before: hexOf(saved), after: hexOf(cur) });
+      else if (s.PropId === PID.base && saved && !same) fail('basePointerChanged', { object, before: hexOf(saved), after: hexOf(cur) });
       if (s.PropId === PID.base) c.baseSame.set(object, same);
       return;
     }
@@ -2425,6 +2412,94 @@ const HANDLERS = {
   async ClearCachedObjectTypes(c) { c.located.clear(); c.extDesc.clear(); c.objCache.types.clear(); c.objCache.ioList = null; },
   async Merge() { },
 };
+
+async function writeRelMemCounted(c, e, o) {
+  const start = c.bytes;
+  const prev = e.executedBytes ?? 0;
+  await writeRelMemWay(c, e, o);
+  e.executedBytes = prev + (c.bytes - start);
+  planBytes(c, e, e.executedBytes);
+}
+async function writeRelMemWay(c, e, o) {
+  const s = e.step;
+  const object = indexOf(c, e);
+  if (!e.data.length) return;
+  const base = await readBase(c, object);
+  if (base === 0) fail('baseAddressMissing', { object });
+  const offset = s.Offset ?? 0;
+  const before = c.mcbBefore.get(object);
+  const prevBytes = e.executedBytes ?? 0;
+  const filled = c.fillObjects.has(String(object)) || c.fillObjects.has(objectKey(s));
+  if (e.whole === true) {
+    c.fillUnknown?.delete(object);
+    planBytes(c, e, prevBytes + e.data.length);
+    noteLoadWay(c, e, object, 'full', { reason: 'rewrite', alloc: c.allocSize?.get(object) ?? null });
+    c.unloaded = true;
+    await writeData(c, e, base + offset, e.data, { verify: verifyOf(c, s), space: null, emit: o.emit });
+    c.written.set(object, { offset, data: e.data });
+    return;
+  }
+  if (e.preDiff === true) {
+    c.unloaded = true;
+    planBytes(c, e, prevBytes + runBytes(e.runs, e.data.length));
+    await writeData(c, e, base + offset, e.data, { verify: verifyOf(c, s), space: null, emit: o.emit, noDiff: true });
+    c.written.set(object, { offset, data: e.data });
+    c.issues.push({ code: 'loadedImageDiff', index: e.index, object, size: e.data.length, written: runBytes(e.runs, e.data.length) });
+    noteLoadWay(c, e, object, 'prefer', { written: runBytes(e.runs, e.data.length) });
+    if (objectKnownWhole(c, e, filled)) c.diffObjects.add(object);
+    return;
+  }
+  const w = chooseWay(c, e, o, { object, base, filled, offset, before, allocMode: c.allocMode.get(object) });
+  for (const n of w.notes) c.issues.push(n);
+  if (w.way === 'skip' && w.reason === 'unchanged') {
+    planBytes(c, e, prevBytes);
+    c.written.set(object, { offset, data: e.data });
+    c.unchanged.add(object);
+    c.skipped++;
+    c.issues.push({ code: 'objectUnchanged', index: e.index, object, size: e.data.length });
+    noteLoadWay(c, e, object, 'skip', { reason: 'unchanged' });
+    return;
+  }
+  if (w.way === 'diff') {
+    const { known, koTable, stampDiff } = w;
+    c.unloaded = true;
+    planBytes(c, e, prevBytes + runBytes(known.spans, e.data.length));
+    const d = await writeKnownDiff(c, e, base, known.spans, o);
+    c.written.set(object, { offset, data: e.data });
+    c.issues.push({ code: 'loadedImageDiff', index: e.index, object, size: e.data.length, written: d });
+    noteLoadWay(c, e, object, 'diff', { spans: known.spans.length, written: d, exact: known.exact ? 'yes' : 'no', table: koTable ? 'yes' : null, ...(stampDiff ? { stamp: 'yes' } : {}) });
+    const size = c.allocSize?.get(object) ?? e.data.length;
+    const ref = stampDiff ? c.mcbStamp.get(object) : before;
+    if (known.exact && (koTable || (size === e.data.length && ref.entries.length === 1 && ref.entries[0].size === e.data.length))) c.diffObjects.add(object);
+    if (!known.exact) (c.partialOnly ??= new Set()).add(object); else c.partialOnly?.delete(object);
+    return;
+  }
+  if (w.way === 'skip') {
+    planBytes(c, e, prevBytes);
+    c.written.set(object, { offset, data: e.data });
+    c.skipped++;
+    c.issues.push({ code: 'differential', index: e.index, object, size: e.data.length });
+    noteLoadWay(c, e, object, 'skip', { reason: 'crcEqual' });
+    return;
+  }
+  if (w.way === 'params') {
+    c.unloaded = true;
+    planBytes(c, e, prevBytes + runBytes(w.spans, e.data.length));
+    const d = await writeKnownDiff(c, e, base, w.spans, o);
+    c.written.set(object, { offset, data: e.data });
+    c.issues.push({ code: 'loadedImageParams', index: e.index, object, size: e.data.length, written: d });
+    noteLoadWay(c, e, object, 'params', { reason: w.reason, spans: w.spans.length, written: d });
+    (c.partialOnly ??= new Set()).add(object);
+    return;
+  }
+  const swapped = c.objFull?.has(object) ? c.objFullEst?.get(object) : null;
+  noteLoadWay(c, e, object, 'full', { reason: w.reason, ...(swapped?.estWay ? { fromWay: swapped.estWay } : {}), ...(swapped?.estReason ? { fromReason: swapped.estReason } : {}), alloc: c.allocSize?.get(object) ?? null, ko: s.placeholder?.kind === 'tableData' && (s.placeholder.table === 'groupObject' || c.koObjects.has(object)) ? 'yes' : null });
+  c.unloaded = true;
+  planBytes(c, e, prevBytes + runBytes(e.runs, e.data.length));
+  await writeData(c, e, base + offset, e.writeData ?? e.data, { verify: verifyOf(c, s), space: null, emit: o.emit });
+  if (e.objectFull === true && e.whole !== true && !e.deviceData) (c.fillUnknown ??= new Set()).add(object); else c.fillUnknown?.delete(object);
+  c.written.set(object, { offset, data: e.deviceData ?? e.data });
+}
 
 async function ioListIndexOf(session, cache, type, occurrence) {
   if (!cache.ioList) {
@@ -2618,14 +2693,320 @@ async function partialImageStamp(c) {
     } catch (err) { if (c.session.isClosed() || !(err instanceof ProgModeError && err.code === 'noReply')) throw err; }
   }
 }
-function unchangedObject(c, e, o, object, base, filled, offset) {
+function chooseWay(c, e, o, at) {
+  const s = e.step;
+  const { object, base, filled, offset, before, allocMode } = at;
+  const notes = [];
+  if (unchangedObject(c, e, o, object, base, filled, offset, allocMode)) return { way: 'skip', reason: 'unchanged', notes };
+  const why1 = {};
+  const may = at.baseSame === true ? o.differential === true && s.dataFrom === 'image' && s.placeholder === undefined : mayDifferential(o, c, s, object);
+  let known = !filled && c.part && offset === 0 && before && before.state === LSM.loaded && may ? knownDiff(c, object, before, e, why1) : null;
+  let koTable = false;
+  let stampDiff = false;
+  if (!known && !filled && c.part && offset === 0 && o.differential === true && s.dataFrom === 'image' && s.placeholder === undefined && c.stampObjects.has(object)) {
+    why1.stamp = true;
+    const stamp = c.mcbStamp.get(object);
+    const was = c.koBase.get(object);
+    if (!stamp) why1.reason = 'noMcb';
+    else if (!Number.isInteger(was) || was === 0 || was !== base) {
+      why1.reason = Number.isInteger(was) && was !== 0 ? 'baseMoved' : 'noBase';
+      notes.push({ code: 'stampMoved', object, before: Number.isInteger(was) ? was : null, after: base });
+    } else if (!stamp.entries.length || stamp.entries.some((x) => (x.ctl & 1) !== 0)) why1.reason = 'crcNotValid';
+    else {
+      known = knownDiff(c, object, stamp, e, why1);
+      stampDiff = !!known;
+    }
+    if (!known) notes.push({ code: 'stampFull', object, reason: why1.reason ?? 'stampMismatch' });
+  }
+  if (!known && !filled && c.part && offset === 0 && s.placeholder?.kind === 'tableData' && c.koObjects.has(object) && c.mcbStamp.has(object) && !c.koRewritten.has(object) && (object === 3 || (allocMode === 0 && mcbFollows(c, e, object)))) {
+    const was = c.koBase.get(object);
+    why1.stamp = true;
+    if (!Number.isInteger(was) || was === 0 || was !== base) { why1.reason = Number.isInteger(was) && was !== 0 ? 'baseMoved' : 'noBase'; notes.push({ code: 'openknxKoMoved', object, before: Number.isInteger(was) ? was : null, after: base }); }
+    else {
+      const why = {};
+      const stamp = c.mcbStamp.get(object);
+      const anySize = object === 1 || object === 2;
+      const oldSize = anySize && stamp?.entries?.length === 1 && stamp.entries[0].size !== e.data.length ? stamp.entries[0].size : null;
+      known = knownDiff(c, object, stamp, e, why, { oldSize });
+      if (known && !koStampOk(c, object, stamp, e.data.length, { anySize })) { known = null; why.reason = 'crcNotVerifiable'; }
+      koTable = !!known;
+      if (known) notes.push({ code: 'openknxKoDiff', object });
+      else { why1.reason = why.reason ?? 'stampMismatch'; notes.push({ code: 'openknxKoFull', object, reason: why1.reason }); }
+    }
+  } else if (!known && !filled && c.part && offset === 0 && s.placeholder?.kind === 'tableData' && (object === 1 || object === 2) && c.koObjects.has(object) && c.mcbStamp.has(object) && !c.koRewritten.has(object)) {
+    why1.stamp = true; why1.reason = mcbFollows(c, e, object) ? 'noAllocKeep' : 'noMcbAfter';
+    notes.push({ code: 'openknxKoFull', object, reason: why1.reason });
+  } else if (!known && !filled && c.part && offset === 0 && s.placeholder?.kind === 'tableData' && c.koObjects.has(object) && !c.mcbStamp.has(object) && !c.koRewritten.has(object)) {
+    why1.stamp = true; why1.reason = 'noMcb';
+    notes.push({ code: 'openknxKoFull', object, reason: 'noMcb' });
+  }
+  if (known) return { way: 'diff', known, koTable, stampDiff, notes };
+  if (!filled && may && before && before.state === LSM.loaded && before.entries.length === 1 && offset === 0
+    && before.entries[0].size === e.data.length && before.entries[0].crc === crc16Mcb(e.data)) return { way: 'skip', reason: 'crcEqual', notes };
+  const partLike = c.part || c.preferSwapped === true;
+  const spans = !filled && partLike && offset === 0 && s.dataFrom === 'image' && s.placeholder === undefined ? paramSpansOf(c, object, e) : null;
+  const reason = !c.part && partLike ? [...c.issues].reverse().find((i) => i.code === 'preferPartialSkipped')?.reason ?? 'prefer' : partFullReason(c, filled, offset, before, may, o, s, why1);
+  if (spans) return { way: 'params', reason, spans, notes };
+  return { way: 'full', reason, notes };
+}
+
+function noteNow(c, o, issue) {
+  c.issues.push(issue);
+  o?.emit?.({ kind: 'issue', issue });
+}
+function plannedAlloc(c, e, object) {
+  let found = null;
+  for (const x of c.plan.entries) {
+    if (x === e) break;
+    if (x.skip || x.op !== 'RelSegment' || x.search || x.lsmExt || x.locate) continue;
+    let k;
+    try { k = indexOf(c, x); } catch { continue; }
+    if (k === object) found = { mode: x.step.Mode ?? 0, size: x.size ?? null };
+  }
+  return found;
+}
+const readsBaseInProcedure = (c, object) => c.plan.entries.some((x) => !x.skip && (x.op === 'LoadImageProp' || x.op === 'CompareProp') && x.step.PropId === PID.base && !x.locate && !x.search
+  && (x.step.object?.index ?? x.step.target?.lsm ?? x.step.ObjIdx) === object);
+function baseShapeOk(c, e, object) {
+  const obj = (x) => x.step.object?.index ?? x.step.target?.lsm ?? x.step.ObjIdx;
+  const lsm = (x) => { try { return x.search || x.locate || x.lsmExt ? null : indexOf(c, x); } catch { return null; } };
+  let read = false;
+  let alloc = false;
+  for (const x of c.plan.entries) {
+    if (x === e) break;
+    if (x.skip) continue;
+    if (x.op === 'LoadImageProp' && x.step.PropId === PID.base && obj(x) === object && !x.locate && !x.search) { if (!alloc) read = true; continue; }
+    if (!read && ['Unload', 'Load', 'RelSegment', 'LoadCompleted', 'WriteRelMem'].includes(x.op) && lsm(x) === object) return false;
+    if (x.op === 'RelSegment' && lsm(x) === object) alloc = true;
+    if (alloc && x.op === 'CompareProp' && x.step.PropId === PID.base && x.step.placeholder?.kind === 'savedValue' && obj(x) === object) return read;
+  }
+  return false;
+}
+function plannedWayOf(c, e, o, assume = false) {
+  const object = indexOf(c, e);
+  const offset = e.step.Offset ?? 0;
+  const alloc = plannedAlloc(c, e, object);
+  const filled = alloc?.mode === 1 || c.fillObjects.has(String(object)) || c.fillObjects.has(objectKey(e.step));
+  const base = Number.isInteger(c.koBase.get(object)) ? c.koBase.get(object) : null;
+  let w;
+  let fields;
+  if (e.whole === true) { w = { way: 'full', reason: 'rewrite' }; fields = { reason: 'rewrite' }; }
+  else if (e.preDiff === true) { w = { way: 'prefer' }; fields = { written: runBytes(e.runs, e.data.length) }; }
+  else {
+    let assumed = null;
+    if (assume && readsBaseInProcedure(c, object) && !c.mcbBefore.has(object) && baseShapeOk(c, e, object)) {
+      const n = partialMcbCount(c, object);
+      const pre = c.mcbPre.get(object);
+      if (n > 0 && pre && pre.start === 1 && pre.entries.length >= n) assumed = { entries: pre.entries.slice(0, n), state: LSM.loaded };
+    }
+    w = chooseWay(c, e, o, { object, base, filled, offset, before: assumed ?? c.mcbBefore.get(object), allocMode: alloc ? alloc.mode : undefined, baseSame: assumed ? true : undefined });
+    if (!assumed && (w.way === 'params' || w.way === 'full') && w.reason === 'noMcbBefore' && readsBaseInProcedure(c, object)) w = { way: 'open', reason: 'procedure' };
+    fields = { ...(w.reason ? { reason: w.reason } : {}) };
+    if (w.way === 'diff') Object.assign(fields, { spans: w.known.spans.length, written: runBytes(w.known.spans, e.data.length), exact: w.known.exact ? 'yes' : 'no', table: w.koTable ? 'yes' : null, ...(w.stampDiff ? { stamp: 'yes' } : {}) });
+    if (w.way === 'params') Object.assign(fields, { spans: w.spans.length, written: runBytes(w.spans, e.data.length) });
+  }
+  return { object, alloc, filled, w, fields };
+}
+function planLoadWays(c, o) {
+  const out = [];
+  for (const e of c.plan.entries) {
+    if (e.skip || e.op !== 'WriteRelMem' || !e.data?.length) continue;
+    try {
+      if (e.search || e.locate) {
+        const w = { e, object: null, way: 'open', reason: 'search' };
+        out.push(w);
+        noteNow(c, o, { code: 'loadWayPlan', index: e.index, object: objectKey(e.step), way: 'open', reason: 'search', size: e.data.length });
+        continue;
+      }
+      const { object, alloc, w, fields } = plannedWayOf(c, e, o);
+      const est = c.objFullEst?.get(object);
+      if (est) Object.assign(fields, est);
+      out.push({ e, object, way: w.way, reason: w.reason ?? null, size: e.data.length, allocSize: alloc?.size ?? null });
+      if (!e.whole && !e.preDiff) {
+        let wb = w;
+        if (w.way === 'open' && w.reason === 'procedure') { try { wb = plannedWayOf(c, e, o, true).w; } catch { wb = w; } }
+        if (wb.way === 'skip') planBytes(c, e, 0);
+        else if (wb.way === 'diff') planBytes(c, e, runBytes(wb.known.spans, e.data.length));
+        else if (wb.way === 'params') planBytes(c, e, runBytes(wb.spans, e.data.length));
+      }
+      noteNow(c, o, loadWayIssue(c, e, object, w.way, { ...fields, alloc: alloc?.size ?? null }, true));
+    } catch { out.push({ e, object: null, way: 'open', reason: 'unknown' }); }
+  }
+  return out;
+}
+
+export const WRITE_TELEGRAM_MS = 118;
+export const WRITE_OCTET_MS = 1.5;
+export const writeCostMs = ({ telegrams, bytes }) => telegrams * WRITE_TELEGRAM_MS + bytes * WRITE_OCTET_MS;
+const OBJECT_FULL_OPS = new Set(['Unload', 'Load', 'RelSegment', 'WriteRelMem', 'LoadCompleted']);
+function writeChunkOf(c) {
+  const w = c.session.limits?.().write;
+  if (!w) return Math.max(1, Math.min(250, usableApdu(c) - 5));
+  return Math.max(1, c.memExt === true ? w.memx : w.mem);
+}
+export function deviceDataAfterFill(entries, e) {
+  const r = e.masked?.range;
+  if (!r || (e.step.Offset ?? 0) !== 0 || r.to < e.data.length || keptBefore(entries, e)) return null;
+  const sent = e.writeData ?? e.data;
+  const out = new Uint8Array(e.data.length).fill(r.fill ?? 0);
+  for (const [a, b] of e.runs ?? [[0, e.data.length]]) out.set(sent.subarray(a, b), a);
+  return out;
+}
+function objectsToFull(c, o) {
+  if (!c.part || !c.bridgeGaps || !c.toFull || c.toFullDone || c.prefer || c.preferSwapped || c.wrote || c.unloaded || c.family !== 'systemB') return;
+  if (readDiffOf(c)) return;
+  const chunk = writeChunkOf(c);
+  const fixed = (x) => { if (x.search || x.locate || x.lsmExt) return null; try { const k = indexOf(c, x); return Number.isInteger(k) ? k : null; } catch { return null; } };
+  const isTable = (s) => s.placeholder?.kind === 'tableData' && s.placeholder.table !== 'filter';
+  const swappable = (s) => s.dataFrom === 'image' && (s.placeholder === undefined || isTable(s));
+  const parts = new Map();
+  for (const e of c.plan.entries) {
+    if (e.skip || e.op !== 'WriteRelMem' || !e.data?.length) continue;
+    const s = e.step;
+    const object = fixed(e);
+    if (object === null) continue;
+    let p = parts.get(object);
+    if (!p) parts.set(object, p = { ok: true, telegrams: 0, bytes: 0, writes: false, way: null });
+    if (!swappable(s) || e.whole === true || e.preDiff === true) { p.ok = false; continue; }
+    let r;
+    try { r = plannedWayOf(c, e, o, true); } catch { p.ok = false; continue; }
+    const { w, alloc } = r;
+    if (!alloc || alloc.mode !== 0 || r.filled || w.way === 'open') { p.ok = false; continue; }
+    if (w.way === 'skip') continue;
+    const runs = w.way === 'diff' ? w.known.spans : w.way === 'params' ? w.spans : e.runs;
+    const k = runsCost(runs, e.data.length, chunk);
+    p.telegrams += k.telegrams;
+    p.bytes += k.bytes;
+    p.writes = true;
+    p.way ??= w.way;
+    if (p.reason === undefined && (w.way === 'full' || w.way === 'params')) p.reason = w.reason ?? null;
+  }
+  const candidates = [...parts].filter(([, p]) => p.ok && p.writes);
+  if (!candidates.length) return;
+  let alt;
+  try {
+    const full = c.toFull();
+    if (!full?.steps?.length) throw new Error('noSteps');
+    alt = planProcedure(c.sec ? withRealSecureSteps(full.steps, c.sec, fail) : full.steps, { ...c.planArgs, image: full.image ?? null, tables: full.tables ?? null, values: full.values ?? {}, part: full.part ?? null });
+    familyChecks({ ...c, plan: alt }, c.mask, c.handlerOpts.expect);
+    const af = c.assocFormat !== null && c.assocFormat !== undefined ? c.tables?.associationFormats?.[c.assocFormat] : null;
+    if (af) {
+      for (const x of alt.entries) {
+        const ph = x.step.placeholder;
+        if (x.skip || ph?.table !== 'association') continue;
+        if (x.op === 'RelSegment' && ph.kind === 'tableSize') x.size = af.size;
+        else if (x.op === 'WriteRelMem' && ph.kind === 'tableData') x.data = af.bytes.subarray(x.step.Offset ?? 0);
+      }
+    }
+    applyMaskedRuns(alt, c.session.maxApdu?.() ?? 15, (c.session.limits?.().write.mem ?? 12) + 3, true);
+  } catch (err) {
+    c.issues.push({ code: 'objectToFullUnavailable', reason: err?.code ?? 'plan' });
+    return;
+  }
+  const sameSource = (a, b) => {
+    if (!swappable(b.step)) return false;
+    if (!isTable(a.step) && !isTable(b.step)) return true;
+    return isTable(a.step) && isTable(b.step) && a.step.placeholder.table === b.step.placeholder.table && sameBytes(a.data, b.data);
+  };
+  c.objFullEst = new Map();
+  const swaps = [];
+  for (const [object, p] of candidates) {
+    const estPartMs = Math.round(writeCostMs(p));
+    const mine = (list) => list.filter((x) => !x.skip && OBJECT_FULL_OPS.has(x.op) && fixed(x) === object);
+    const now = mine(c.plan.entries);
+    const next = mine(alt.entries);
+    const allocs = next.filter((x) => x.op === 'RelSegment');
+    let why = null;
+    if (allocs.length !== 1 || (allocs[0].step.Mode ?? 0) !== 1) why = 'noAllocMode1';
+    else if (now.length !== next.length || now.some((x, i) => x.op !== next[i].op || (x.op === 'WriteRelMem' && ((x.step.Offset ?? 0) !== (next[i].step.Offset ?? 0) || !next[i].data?.length || !sameSource(x, next[i]))))) why = 'shape';
+    if (why) { c.objFullEst.set(object, { estPartMs, estWay: p.way, ...(p.reason ? { estReason: p.reason } : {}), objFull: why }); continue; }
+    const f = { telegrams: 0, bytes: 0 };
+    for (const x of next) if (x.op === 'WriteRelMem') { const k = runsCost(x.runs, x.data.length, chunk); f.telegrams += k.telegrams; f.bytes += k.bytes; }
+    const estFullMs = Math.round(writeCostMs(f));
+    const chosen = estFullMs < estPartMs ? 'full' : 'part';
+    c.objFullEst.set(object, { estPartMs, estWay: p.way, ...(p.reason ? { estReason: p.reason } : {}), estFullMs, chosen });
+    if (chosen === 'full') swaps.push({ object, now, next, p, f, estPartMs, estFullMs });
+  }
+  if (!swaps.length) return;
+  const changed = [];
+  for (const { object, now, next, p, f, estPartMs, estFullMs } of swaps) {
+    for (const x of next) {
+      if (x.op !== 'WriteRelMem') continue;
+      const d = deviceDataAfterFill(alt.entries, x);
+      if (d) x.deviceData = d;
+    }
+    now.forEach((old, i) => {
+      const x = next[i];
+      const at = c.plan.entries.indexOf(old);
+      if (old.op === 'WriteRelMem' || x.op === 'WriteRelMem') c.plan.plannedBytes += runBytes(x.runs, x.data?.length ?? 0) - runBytes(old.runs, old.data?.length ?? 0);
+      x.index = old.index;
+      x.objectFull = true;
+      c.plan.entries[at] = x;
+      changed.push(x);
+    });
+    (c.objFull ??= new Set()).add(object);
+    noteNow(c, o, { code: 'objectToFull', object, estPartMs, estFullMs, partTelegrams: p.telegrams, partBytes: p.bytes, fullTelegrams: f.telegrams, fullBytes: f.bytes });
+  }
+  c.work = null;
+  o.emit?.({ kind: 'procedure', phase: 'objectFull', steps: procedureSteps(changed) });
+}
+
+const READ_ONLY_OPS = new Set(['LoadImageProp', 'LoadImageRelMem', 'LoadImageMem', 'CompareProp', 'CompareRelMem', 'CompareMem', 'ReadFunctionProp']);
+const ALTER_OPS = new Set(['Unload', 'Load', 'LoadCompleted', 'RelSegment', 'WriteRelMem', 'WriteProp', 'Restart', 'Delay']);
+async function alreadyCurrent(c, e, o, ways) {
+  if (!c.part || c.prefer || c.preferSwapped || c.toFullDone || c.wrote || c.unloaded || c.family !== 'systemB' || o.differential !== true) return;
+  const at = c.plan.entries.indexOf(e);
+  if (at < 0) return;
+  const rest = c.plan.entries.slice(at + 1).filter((x) => !x.skip);
+  const mine = new Set(rest);
+  const writes = ways.filter((w) => mine.has(w.e));
+  if (!writes.length || writes.some((w) => w.way !== 'skip' || w.reason !== 'unchanged' || !Number.isInteger(w.object) || !Number.isInteger(w.allocSize) || w.allocSize !== w.size)) return;
+  const fixed = (x) => { try { const k = indexOf(c, x); return Number.isInteger(k) ? k : null; } catch { return null; } };
+  const lsms = new Set();
+  const props = [];
+  for (const x of rest) {
+    if (NO_BUS_OPS.has(x.op) || READ_ONLY_OPS.has(x.op) || x.op === 'Restart' || x.op === 'WriteRelMem') continue;
+    if (['Unload', 'Load', 'LoadCompleted', 'RelSegment'].includes(x.op) && !x.search && !x.lsmExt && !x.locate) {
+      if (x.op === 'RelSegment' && (x.step.Mode ?? 0) !== 0) return;
+      const k = fixed(x);
+      if (k === null) return;
+      lsms.add(k);
+      continue;
+    }
+    if (x.op === 'WriteProp' && !x.secureStep && !x.locate && !x.search && !x.ext && x.data?.length && !x.writeMask && x.step.placeholder?.kind !== 'savedValue' && fixed(x) !== null) { props.push(x); continue; }
+    return;
+  }
+  try {
+    for (const k of lsms) {
+      const st = await c.session.readProp(PID.lsm, k);
+      if (!st?.length || st[0] !== LSM.loaded) return;
+    }
+    for (const x of props) {
+      const s = x.step;
+      const count = x.count ?? s.Count ?? 1;
+      const start = s.StartElement ?? 1;
+      const object = indexOf(c, x);
+      const got = count === 1 && start === 1 ? await c.session.readProp(s.PropId, object) : (await c.session.readPropRange(s.PropId, object, start, count))?.data;
+      if (!got?.length || !sameBytes(Uint8Array.from(got), x.data)) return;
+    }
+  } catch (err) {
+    if (c.session.isClosed() || !(err instanceof ProgModeError && err.code === 'noReply')) throw err;
+    return;
+  }
+  for (const x of rest) if (ALTER_OPS.has(x.op)) x.skip = 'alreadyCurrent';
+  c.alreadyCurrent = true;
+  c.work = null;
+  noteNow(c, o, { code: 'alreadyCurrent', objects: writes.map((w) => w.object).join(','), lsm: [...lsms].join(',') || null, props: props.length });
+}
+
+function unchangedObject(c, e, o, object, base, filled, offset, allocMode = c.allocMode.get(object)) {
   if (!c.part || filled || offset !== 0 || o.differential !== true || !e.data?.length || c.unchangedRewritten.has(object)) return false;
   if ((object === 1 || object === 2) && !c.tableSkip.has(object)) return false;
   if (!mcbFollows(c, e, object)) return false;
   const pre = c.preStamp.get(object);
   const one = pre?.entries?.length === 1 ? pre.entries[0] : null;
   if (!one || (one.ctl & 1) !== 0 || one.size !== e.data.length) return false;
-  if (c.allocMode.get(object) !== 0) return false;
+  if (allocMode !== 0) return false;
   if (e.step.placeholder?.kind === 'tableData') {
     const was = c.koBase.get(object);
     if (!Number.isInteger(was) || was === 0 || was !== base) return false;
@@ -2643,9 +3024,9 @@ async function readBaseBefore(c, object) {
 async function switchPartialToFull(c) {
   if (c.toFullChecked) return;
   c.toFullChecked = true;
-  if (!c.part || !c.toFull || c.toFullDone || c.prefer || !c.loadedImage || c.wrote || c.unloaded) return;
+  if (!c.part || !c.toFull || c.toFullDone || c.prefer || (!c.loadedImage && !c.standardCheck) || c.wrote || c.unloaded) return;
   let hit = null;
-  for (const [object, stamp] of c.mcbStamp) {
+  for (const [object, stamp] of c.standardCheck ? [] : c.mcbStamp) {
     if (object === 1 || object === 2) continue;
     if (!stamp.entries?.length || stamp.entries.some((x) => (x.ctl & 1) !== 0)) continue;
     const w = c.plan.entries.find((x) => !x.skip && x.op === 'WriteRelMem' && (x.step.Offset ?? 0) === 0 && x.data && (x.step.object?.index ?? x.step.ObjIdx) === object);
@@ -2653,6 +3034,7 @@ async function switchPartialToFull(c) {
     knownDiff(c, object, stamp, w ?? { data: new Uint8Array(0) }, why);
     if (why.reason === 'stampMismatch') { hit = object; break; }
   }
+  if (hit === null && c.standardCheck) hit = standardMismatch(c);
   if (hit === null) return;
   let alt;
   let args;
@@ -2692,6 +3074,41 @@ async function switchPartialToFull(c) {
     await chooseAssocFormat(c);
   }
 }
+function standardMismatch(c) {
+  for (const [object, stamp] of c.preStamp) {
+    if (object < 4 || !stamp.entries?.length || stamp.entries.some((x) => (x.ctl & 1) !== 0)) continue;
+    const w = c.plan.entries.find((x) => !x.skip && x.op === 'WriteRelMem' && (x.step.Offset ?? 0) === 0 && x.data && (x.step.object?.index ?? x.step.ObjIdx) === object);
+    if (!w) continue;
+    const one = stamp.entries.length === 1 ? stamp.entries[0] : null;
+    if (one && one.size === w.data.length && one.crc === crc16Mcb(w.data)) continue;
+    const sums = c.loadedImage?.checkSums?.find((x) => x.obj === object)?.entries ?? null;
+    if (!sums?.length || stamp.entries.length !== sums.length || !stamp.entries.every((x, i) => x.crc === sums[i]?.crc)) return object;
+  }
+  return null;
+}
+function standardNoStamp(c) {
+  if (!c.standardCheck || !c.part || c.wrote || c.unloaded || c.toFullDone) return false;
+  if ([...c.preStamp.values()].some((x) => x.entries?.length)) return false;
+  for (const x of c.plan.entries) if (!x.skip && !NO_BUS_OPS.has(x.op) && x.op !== 'Connect') x.skip = 'noStamp';
+  c.noStamp = true;
+  c.work = null;
+  return true;
+}
+function standardSettle(c, ways) {
+  if (!c.standardCheck || !c.part || c.alreadyCurrent || c.noStamp || c.wrote || c.unloaded || c.toFullDone) return false;
+  const stamped = (object) => {
+    const st = c.preStamp.get(object);
+    return !!st?.entries?.length && !st.entries.some((x) => (x.ctl & 1) !== 0);
+  };
+  for (const w of ways) {
+    if (w.way === 'skip' && w.reason === 'unchanged') continue;
+    if (Number.isInteger(w.object) && stamped(w.object)) return false;
+  }
+  for (const x of c.plan.entries) if (!x.skip && !NO_BUS_OPS.has(x.op) && x.op !== 'Connect') x.skip = 'noStamp';
+  c.noStamp = true;
+  c.work = null;
+  return true;
+}
 const PRE_STALE_OPS = new Set(['Unload', 'Load', 'LoadCompleted', 'AbsSegment', 'RelSegment', 'TaskSegment', 'MaxLength', 'TaskPtr', 'WriteMem', 'WriteRelMem', 'WriteProp', 'ReadWriteProp', 'InvokeFunctionProp', 'MasterReset', 'Restart']);
 export function dropStalePre(c, e) {
   const s = e.step;
@@ -2714,7 +3131,7 @@ async function preferStamp(c) {
   }
   st.mcb = mcb;
 }
-function runsAgainstBlock(entry, block) {
+function runsAgainstBlock(entry, block, { bridge = false, minGap = FILL_RUN_MAX } = {}) {
   const data = entry.data;
   const active = entry.masked?.active ?? null;
   const offset = entry.masked?.offset ?? 0;
@@ -2722,16 +3139,24 @@ function runsAgainstBlock(entry, block) {
   if (Number.isInteger(block.offset)) start = block.offset - offset;
   else if (active && block.data.length !== data.length) { const k = Array.from(active).findIndex((x, i) => i >= offset && x); start = k < 0 ? 0 : k - offset; }
   const base = (entry.paramRuns !== undefined ? entry.paramRuns : entry.runs) ?? [[0, data.length]];
+  const same = (i) => { const j = i - start; return j >= 0 && j < block.data.length && block.mask[j] === 0xff && block.data[j] === data[i]; };
   const out = [];
   for (const [from, to] of base) {
     let at = -1;
     for (let i = from; i <= to; i++) {
-      const j = i - start;
-      const known = i < to && j >= 0 && j < block.data.length && block.mask[j] === 0xff && block.data[j] === data[i];
+      const known = i < to && same(i);
       if (i < to && !known) { if (at < 0) at = i; } else if (at >= 0) { out.push([at, i]); at = -1; }
     }
   }
-  return out;
+  if (!bridge) return out;
+  const merged = [];
+  for (const r of out) {
+    const last = merged.at(-1);
+    let gapSame = !!last && r[0] - last[1] < minGap;
+    for (let i = last ? last[1] : 0; gapSame && i < r[0]; i++) if (!same(i)) gapSame = false;
+    if (gapSame) last[1] = r[1]; else merged.push([...r]);
+  }
+  return merged;
 }
 function groupMatchesStand(c, obj, group, blocks) {
   if (!c.planArgs || group.some((e) => !e.data) || !blocks.length || blocks.some((b) => !Number.isInteger(b.offset))) return false;
@@ -2784,10 +3209,11 @@ export function preferApply(c) {
     const block = li.blocks.find((b) => b.obj === obj);
     if (!st.mcb.has(obj) || !block || (e.step.Offset ?? 0) !== 0) continue;
     const before = runBytes(e.runs, e.data.length);
-    const runs = runsAgainstBlock(e, block);
+    const runs = runsAgainstBlock(e, block, { bridge: c.bridgeGaps === true, minGap: minFillRun(c.session?.maxApdu?.() ?? 15) });
     if (!runs.length) { prune.add(obj); continue; }
     if (fillMode.has(obj)) { c.issues.push({ code: 'preferPartialFill', object: obj }); continue; }
     e.runs = runs;
+    delete e.writeData;
     e.preDiff = true;
     c.plan.plannedBytes += runBytes(runs, e.data.length) - before;
   }
@@ -2815,7 +3241,7 @@ export function preferApply(c) {
   for (const e of c.plan.entries) {
     if (e.skip || !prune.has(keyOf(e.step))) continue;
     if (e.op === 'LoadImageProp' && e.step.PropId === PID.mcb) continue;
-    if (e.op === 'WriteRelMem') c.plan.plannedBytes -= runBytes(e.runs, e.data.length);
+    if (e.op === 'WriteRelMem') { c.plan.plannedBytes -= entryBytes(e); e.planAdj = -runBytes(e.runs, e.data.length); }
     e.skip = 'identical';
   }
   if (prune.size) c.issues.push({ code: 'preferPartialObjects', objects: [...prune] });
@@ -2831,7 +3257,7 @@ function objectKnownWhole(c, e, filled) {
   return s.placeholder?.kind === 'tableData';
 }
 
-export function knownDiff(c, object, before, e, why = null) {
+export function knownDiff(c, object, before, e, why = null, { oldSize = null } = {}) {
   const data = e.data;
   const blocks = (c.loadedImage?.blocks ?? []).filter((b) => b && b.obj === object && b.space !== 'mem' && b.data?.length > 0);
   if (!blocks.length) { if (why) why.reason = c.loadedImage ? 'noObject' : 'noStand'; return null; }
@@ -2840,7 +3266,7 @@ export function knownDiff(c, object, before, e, why = null) {
     const at0 = b.offset ?? 0;
     for (let j = 0; j < b.data.length; j++) {
       const i = at0 + j;
-      if (i >= 0 && i < data.length && (b.mask ? b.mask[j] === 0xff : b.complete !== false)) val[i] = b.data[j];
+      if (i >= 0 && i < data.length && (oldSize === null || i < oldSize) && (b.mask ? b.mask[j] === 0xff : b.complete !== false)) val[i] = b.data[j];
     }
   }
   const whole = val.every((x) => x >= 0);
@@ -2852,13 +3278,15 @@ export function knownDiff(c, object, before, e, why = null) {
   if (sums?.length) {
     if (entries.length !== sums.length || !entries.every((x, i) => x.crc === sums[i]?.crc)) return bad('stampMismatch');
     if (whole && one && one.size === data.length && one.crc !== crcOfKnown()) return bad('stampMismatch');
-  } else if (!whole || !one || one.size !== data.length || one.crc !== crcOfKnown()) return bad('noObject');
+  } else if (oldSize !== null) return bad('crcNotVerifiable');
+  else if (!whole || !one || one.size !== data.length || one.crc !== crcOfKnown()) return bad('noObject');
   const segments = Array.isArray(c.planArgs?.image) ? c.planArgs.image : c.planArgs?.image?.segments ?? [];
   const seg = segments.find((x) => x.kind === 'RelativeSegment' && x.lsm === object && x.bytes && (x.offset ?? 0) === 0);
   const param = seg?.paramOctets && seg.paramOctets.length >= data.length ? seg.paramOctets : null;
   const same = (i) => val[i] === data[i];
-  const chunk = Math.max(1, c.session.limits().write.memx > c.session.limits().write.mem ? c.session.limits().write.memx : c.session.limits().write.mem);
   const minGap = minFillRun(c.session.maxApdu?.() ?? 15);
+  if (c.bridgeGaps === true) return diffResult(data, bridgedDiffSpans(e.runs ?? [[0, data.length]], { same, known: (i) => val[i] >= 0, param, minGap }), same);
+  const chunk = Math.max(1, c.session.limits().write.memx > c.session.limits().write.mem ? c.session.limits().write.memx : c.session.limits().write.mem);
   const spans = [];
   for (const [from, to] of e.runs ?? [[0, data.length]]) {
     for (let at = Math.floor(from / chunk) * chunk; at < to; at += chunk) {
@@ -2877,20 +3305,42 @@ export function knownDiff(c, object, before, e, why = null) {
       if (first >= 0) spans.push([first, last + 1]);
     }
   }
+  return diffResult(data, spans, same);
+}
+function diffResult(data, spans, same) {
   const written = new Uint8Array(data.length);
   for (const [a, b] of spans) written.fill(1, a, b);
   const exact = data.every((x, i) => written[i] === 1 || same(i));
   return { spans, exact };
 }
+
+function bridgedDiffSpans(runs, { same, known, param, minGap }) {
+  const spans = [];
+  for (const [from, to] of runs) {
+    let first = -1;
+    let last = -1;
+    for (let i = from; i < to; i++) {
+      if (same(i)) continue;
+      if (!param || param[i] || known(i)) {
+        if (first >= 0 && i - last - 1 >= minGap) { spans.push([first, last + 1]); first = -1; }
+        if (first < 0) first = i;
+        last = i;
+      } else if (first >= 0) { spans.push([first, last + 1]); first = -1; }
+    }
+    if (first >= 0) spans.push([first, last + 1]);
+  }
+  return spans;
+}
 function noteLoadWay(c, e, object, way, fields = {}) {
-  try {
-    const list = (x) => (Array.isArray(x) && x.length ? x.map((y) => `${Number.isFinite(y.size) ? y.size.toString(16).toUpperCase() : '-'}:${Number(y.crc).toString(16).toUpperCase().padStart(4, '0')}`).join(',') : null);
-    const before = c.mcbBefore.get(object) ?? (c.stampObjects?.has(object) ? c.mcbStamp.get(object) : undefined);
-    const sums = c.loadedImage?.checkSums?.find((x) => x.obj === object)?.entries;
-    const extra = { ...fields };
-    if (way === 'full' || way === 'diff' || way === 'params') { extra.expected = list(sums); extra.found = list(before?.entries); extra.lsm = before?.state ?? null; }
-    c.issues.push({ code: 'loadWay', index: e.index, object, way, size: e.data.length, alloc: c.allocSize?.get(object) ?? null, ...extra });
-  } catch { }
+  try { c.issues.push(loadWayIssue(c, e, object, way, fields)); } catch { }
+}
+function loadWayIssue(c, e, object, way, fields = {}, plan = false) {
+  const list = (x) => (Array.isArray(x) && x.length ? x.map((y) => `${Number.isFinite(y.size) ? y.size.toString(16).toUpperCase() : '-'}:${Number(y.crc).toString(16).toUpperCase().padStart(4, '0')}`).join(',') : null);
+  const before = c.mcbBefore.get(object) ?? (c.stampObjects?.has(object) || plan ? c.mcbStamp.get(object) : undefined) ?? (plan ? c.preStamp.get(object) : undefined);
+  const sums = c.loadedImage?.checkSums?.find((x) => x.obj === object)?.entries;
+  const extra = { ...fields };
+  if (way === 'full' || way === 'diff' || way === 'params' || (plan && way === 'skip')) { extra.expected = list(sums); extra.found = list(before?.entries); extra.lsm = before?.state ?? null; }
+  return { code: plan ? 'loadWayPlan' : 'loadWay', index: e.index, object, way, size: e.data.length, alloc: plan ? fields.alloc ?? null : c.allocSize?.get(object) ?? null, ...extra };
 }
 function partFullReason(c, filled, offset, before, may, o, s, why1) {
   if (!c.part) return 'notPartial';
@@ -2941,13 +3391,25 @@ async function rewriteObject(c, object, { whole = false } = {}) {
     if (from >= 0 && to > from) list = all.slice(from, to + 1).filter((x) => !x.skip && mine(x) && !(x.op === 'LoadImageProp' && x.step.PropId === PID.mcb));
   }
   for (const x of list) {
-    const e = whole && x.op === 'WriteRelMem' ? { ...x, runs: null, masked: undefined, whole: true } : x;
+    const e = whole && x.op === 'WriteRelMem' ? { ...x, runs: null, masked: undefined, writeData: undefined, whole: true } : x;
     if (e !== x) c.plan.plannedBytes += runBytes(null, x.data?.length ?? 0) - runBytes(x.runs, x.data?.length ?? 0);
-    try { await HANDLERS[x.op](c, e, c.handlerOpts); } catch (raw) {
+    const counts = x.op === 'WriteRelMem';
+    const weightBefore = counts ? workOf(c).weight[x.index] ?? 0 : 0;
+    const bytesBefore = c.bytes;
+    const settle = () => {
+      if (!counts) return;
+      if (e !== x) { x.executedBytes = e.executedBytes; x.planAdj = (e.executedBytes ?? 0) - runBytes(x.runs, x.data?.length ?? 0); }
+      c.workBase += (workOf(c).weight[x.index] ?? 0) - weightBefore;
+    };
+    try {
+      await HANDLERS[x.op](c, e, c.handlerOpts);
+      settle();
+    } catch (raw) {
+      if (counts) { e.executedBytes = (e.executedBytes ?? 0) + (c.bytes - bytesBefore); planBytes(c, e, e.executedBytes); }
       const err = withApduUnknown(c, wrapError(raw));
       if (err?.name === 'AbortError') throw err;
       const handled = handleStepError(c, x, err, errorMapBefore(c.plan.entries, x));
-      if (handled === true) continue;
+      if (handled === true) { settle(); continue; }
       handled.judgedAt = { index: x.index, op: x.op };
       throw handled;
     }
@@ -2987,9 +3449,11 @@ export function stampDiffObjects(steps, prefer = false) {
   return out;
 }
 
-function koStampOk(c, object, stamp, length) {
+function koStampOk(c, object, stamp, length, { anySize = false } = {}) {
   const entries = stamp?.entries ?? [];
-  if (entries.length !== 1 || entries[0].size !== length || (entries[0].ctl & 1) !== 0) return false;
+  if (entries.length !== 1 || (!anySize && entries[0].size !== length) || (entries[0].ctl & 1) !== 0) return false;
+  length = anySize ? entries[0].size : length;
+  if (!(length > 0 && length <= 0x10000)) return false;
   const val = new Int16Array(length).fill(-1);
   for (const b of (c.loadedImage?.blocks ?? [])) {
     if (!b || b.obj !== object || b.space === 'mem' || !b.data?.length) continue;
