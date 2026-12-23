@@ -25,7 +25,7 @@ export function mdiSubsetCss(mdiCss, icons = START_ICONS) {
 }
 
 export function themeScript(splashJs) {
-  const part = /\/\/ theme:begin\r?\n([\s\S]*?)\/\/ theme:end/.exec(splashJs)?.[1];
+  const part = /\/\*! theme:begin \*\/\r?\n([\s\S]*?)\/\*! theme:end \*\//.exec(splashJs)?.[1];
   if (!part) throw new Error('splash.js: Abschnitt theme fehlt (Startseite der Suite)');
   return esbuild.transformSync(part, { loader: 'js', minify: true, legalComments: 'none', target: 'es2022' }).code;
 }

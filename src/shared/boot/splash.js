@@ -1,4 +1,5 @@
 
+/*! theme:begin */
 (function () {
   var KEY = 'openknx.theme', html = document.documentElement, unsaved = null;
   var media = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
@@ -23,6 +24,7 @@
   window.addEventListener('storage', function (e) { if (e.key === KEY || e.key === null) { unsaved = null; changed(); } });
   window.addEventListener('pageshow', changed);
 })();
+/*! theme:end */
 
 (function () {
   var EN = {
