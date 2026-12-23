@@ -1052,4 +1052,6 @@ export default {
   'Ungültige Angabe „oldIas“.': 'Invalid value for "oldIas".',
   'Ungültige Angabe „state“.': 'Invalid value for "state".',
   'Ungültige Angabe „entry“.': 'Invalid value for "entry".',
+  'Unbekanntes Exportformat.': 'Unknown export format.',
+  'Der Export braucht mehr Arbeitsspeicher, als dafür vorgesehen ist ({mb} MB).': 'The export needs more memory than intended ({mb} MB).',
 };
