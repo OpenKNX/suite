@@ -3,7 +3,7 @@ import { t } from '../../shared/ui/i18n.js';
 import { uiLangForLang } from '../../shared/ui/ui-language.js';
 import { descriptionMode } from './description-mode.js';
 import { renderDeviceNameSection } from '../../shared/ui/device-name-section.js';
-import { sectionHead, resetButton, renderLanguageSection } from '../../shared/ui/settings-card.js';
+import { sectionHead, resetButton, renderLanguageSection, renderThemeSection } from '../../shared/ui/settings-card.js';
 import { errorText } from './labels.js';
 import { createViewFrame } from '../../shared/ui/side-nav.js';
 import { renderKeyringSection } from '../../shared/ui/keyring-section.js';
@@ -77,7 +77,7 @@ export function createSettingsPage({ host, api, setStatus = () => {} }) {
   const content = el('div', 'settings-sections');
 
   const areas = () => [
-    { id: 'general', icon: 'cog-outline', title: t('Allgemein'), build: () => [languageCard(api, { setStatus }), ...(api.about ? [renderAboutSection(ctx, { sectionHead })] : []), deviceNameCard(api, { sectionHead, setStatus }), exportCard({ setStatus })] },
+    { id: 'general', icon: 'cog-outline', title: t('Allgemein'), build: () => [languageCard(api, { setStatus }), ...(api.about ? [renderAboutSection(ctx, { sectionHead })] : []), renderThemeSection({ sectionHead, id: 'devices-settings-theme' }), deviceNameCard(api, { sectionHead, setStatus }), exportCard({ setStatus })] },
     { id: 'connections', icon: 'ethernet-cable', title: t('Verbindungen'), build: () => [renderConnectionsSection(ctx, { sectionHead }), renderKeyringSection(ctx, { sectionHead }), renderApduMaxSection(ctx, { sectionHead })] },
     ...(api.flashLog ? [{ id: 'diagnostics', icon: 'stethoscope', title: t('Diagnose'), build: () => [renderFlashLogSection({ api, setStatus }, { sectionHead })] }] : []),
   ];

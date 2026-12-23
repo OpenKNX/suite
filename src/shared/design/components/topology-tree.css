@@ -53,7 +53,7 @@
 .topology-menu { position: fixed; z-index: 200; min-width: 180px; padding: 2px 0; background: var(--color-surface-chrome); border: 1px solid var(--color-border-tab); box-shadow: 1px 1px 2px var(--color-shadow-menu); color: var(--color-text-menu); user-select: none; }
 .topology-menu-item { display: flex; align-items: center; gap: 8px; height: var(--size-col-menu-item-h); padding: 0 22px 0 6px; cursor: default; white-space: nowrap; }
 .topology-menu-item:hover, .topology-menu-item.is-active { background: var(--color-surface-hover); }
-.topology-menu-item.is-pressed { background: var(--color-accent); color: var(--color-text-inverse); }
+.topology-menu-item.is-pressed { background: var(--color-accent); color: var(--color-text-on-accent); }
 .topology-menu-item.is-disabled { color: var(--color-text-disabled); }
 .topology-menu-item.is-disabled:hover { background: transparent; }
 .topology-menu-icon { width: var(--size-icon); font-size: var(--size-icon); text-align: center; }

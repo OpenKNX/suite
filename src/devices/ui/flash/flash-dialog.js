@@ -24,7 +24,7 @@ const WAY_TITLE = { 'rp-drive': () => t('USB'), 'rp-usb': () => t('USB'), 'esp-u
 export function createFlashDialog({ host = document.body, store, deviceName = '', ways: waysIn = [], firmware = null, presetFirmware = null, reportedChips = [], runningVersion = null, place = '', flashEsp = flashEspViaWebSerial, deviceId = null, deviceSn = null, ip = null, beforeFlash = async () => {}, chromium = isChromium(), editor = null, project = null, exportKnxprod = null, setStatus = null, navigate = (url) => globalThis.location.assign(url), job = null, tile = null } = {}) {
   let ways = [...waysIn].sort(byRank);
   const hasCatalog = typeof store.catalogAsset === 'function';
-  const S = { phase: 'choose', step: 1, file: null, analysis: null, inspecting: false, inspectError: '', way: ways[0] ?? null, confirmed: false, password: '', progress: null, result: null, mode: null, cancelable: false, source: hasCatalog ? 'catalog' : 'file', knxIssues: [] };
+  const S = { phase: 'choose', step: 1, file: null, analysis: null, inspecting: false, inspectError: '', way: ways[0] ?? null, confirmed: false, addressConfirmed: false, password: '', progress: null, result: null, mode: null, cancelable: false, source: hasCatalog ? 'catalog' : 'file', knxIssues: [] };
   let resolve;
   const result = new Promise((r) => { resolve = r; });
   let closed = false;
@@ -75,7 +75,7 @@ export function createFlashDialog({ host = document.body, store, deviceName = ''
     || Boolean(S.analysis && (!verdict()?.ok || verdict().warn));
   const canStart = () => {
     const v = verdict();
-    return S.phase === 'choose' && (S.step === 2 || !needStep2()) && Boolean(v?.ok) && !noWay() && !S.inspecting && !source.importing() && (!v.warn || S.confirmed) && S.knxIssues.every((i) => i.checked);
+    return S.phase === 'choose' && (S.step === 2 || !needStep2()) && Boolean(v?.ok) && !noWay() && !S.inspecting && !source.importing() && (!v.warn || S.confirmed) && (!S.way.unseen || S.addressConfirmed) && S.knxIssues.every((i) => i.checked);
   };
 
   let flashingMarked = false;
@@ -99,7 +99,7 @@ export function createFlashDialog({ host = document.body, store, deviceName = ''
   }
 
   let inspectAbort = null;
-  function resetFile() { inspectAbort?.abort(); inspectAbort = null; S.file = null; S.analysis = null; S.inspecting = false; S.inspectError = ''; S.upload = null; S.confirmed = false; S.knxIssues = []; S.variantNote = ''; S.forceStep2 = false; }
+  function resetFile() { inspectAbort?.abort(); inspectAbort = null; S.file = null; S.analysis = null; S.inspecting = false; S.inspectError = ''; S.upload = null; S.confirmed = false; S.addressConfirmed = false; S.knxIssues = []; S.variantNote = ''; S.forceStep2 = false; }
 
   function setSource(mode) {
     if (S.phase !== 'choose' || S.source === mode || !['catalog', 'import', 'file'].includes(mode) || !hasCatalog) return;
@@ -115,6 +115,7 @@ export function createFlashDialog({ host = document.body, store, deviceName = ''
     if (!w || S.phase !== 'choose') return;
     S.way = w;
     S.confirmed = false;
+    S.addressConfirmed = false;
     S.knxIssues = [];
     draw();
     if (fromCat()) source.refilter();
@@ -132,6 +133,7 @@ export function createFlashDialog({ host = document.body, store, deviceName = ''
   }
 
   function setConfirmed(flag) { S.confirmed = flag === true; drawButtons(); }
+  function setAddressConfirmed(flag) { S.addressConfirmed = flag === true; drawButtons(); }
   function setPassword(text) { S.password = String(text ?? ''); }
 
   async function chooseFile(file) {
@@ -141,6 +143,7 @@ export function createFlashDialog({ host = document.body, store, deviceName = ''
     S.analysis = null;
     S.inspectError = '';
     S.confirmed = false;
+    S.addressConfirmed = false;
     S.knxIssues = [];
     S.inspecting = true;
     S.upload = file.catalog ? null : { done: 0, total: Number(file.size) || 0 };
@@ -198,7 +201,7 @@ export function createFlashDialog({ host = document.body, store, deviceName = ''
     S.progress = { phase: plan.mode === 'esp' ? 'reset' : plan.mode === 'knx' ? 'connect' : 'check' };
     S.cancelable = plan.mode !== 'rp';
     draw();
-    const confirm = [...new Set([v.warn && S.confirmed ? 'mismatch' : null, source?.variantManual?.() ? 'variant' : null, ...S.knxIssues.filter((i) => i.checked && i.confirm).map((i) => i.confirm)])].filter(Boolean).join(',') || undefined;
+    const confirm = [...new Set([S.way.unseen && S.addressConfirmed ? 'address' : null, v.warn && S.confirmed ? 'mismatch' : null, source?.variantManual?.() ? 'variant' : null, ...S.knxIssues.filter((i) => i.checked && i.confirm).map((i) => i.confirm)])].filter(Boolean).join(',') || undefined;
     const rpChip = plan.mode === 'rp' || (plan.mode === 'ota' && plan.chip !== 'esp');
     try {
       if (plan.mode === 'esp' && !S.way.local) await beforeFlash(S.way);
@@ -206,6 +209,12 @@ export function createFlashDialog({ host = document.body, store, deviceName = ''
       else if (plan.mode === 'knx') await runKnx();
       else await runServer(plan, confirm, rpChip);
     } catch (e) {
+      if (!closed && e?.code === 'addressUnchecked' && S.way.managedId) {
+        S.way.unseen = true;
+        S.addressConfirmed = false;
+        markFlashing(false); S.phase = 'choose'; S.step = 2; S.progress = null; S.cancelable = false; draw();
+        return;
+      }
       const q = plan.mode === 'knx' || closed ? null : serverQuestion(e);
       if (q?.code === 'variantMismatch') {
         source.clearVariant();
@@ -276,7 +285,7 @@ export function createFlashDialog({ host = document.body, store, deviceName = ''
       ? store.flashEspUsb(fileArg(), { path: S.way.path, name, ident: S.way.ident?.text, confirm, ...catOpt(), ...aim(), ...own })
       : plan.mode === 'rp'
       ? store.flashRp(fileArg(), { ...(S.way.id === 'rp-usb' ? { path: S.way.path, ident: S.way.ident?.text } : { drive: S.way.mount, ident: S.way.ident }), name, confirm, ...catOpt(), ...aim(), ...own })
-      : store.flashOta(fileArg(), { id: S.way.deviceId, name, deviceChip: source.deviceChip() ?? undefined, host: S.way.host, confirm, password: S.password, ...catOpt(), ...aim(), ...own }));
+      : store.flashOta(fileArg(), { ...(S.way.managedId ? { managed: S.way.managedId } : { id: S.way.deviceId }), name, deviceChip: source.deviceChip() ?? undefined, host: S.way.host, confirm, password: S.password, ...catOpt(), ...aim(), ...own }));
     attachServer({ id: r?.id ?? null, run: r?.run ?? null, mode: plan.mode, rpChip });
   }
 
@@ -421,7 +430,7 @@ export function createFlashDialog({ host = document.body, store, deviceName = ''
     if (!w) return;
     ways = [...ways.filter((x) => x.id !== 'rp-usb'), w].sort(byRank);
     S.forceStep2 = true;
-    Object.assign(S, { phase: 'choose', step: 2, way: w, result: null, progress: null, mode: null, cancelable: false, confirmed: false, knxIssues: [], logId: null });
+    Object.assign(S, { phase: 'choose', step: 2, way: w, result: null, progress: null, mode: null, cancelable: false, confirmed: false, addressConfirmed: false, knxIssues: [], logId: null });
     draw();
     if (fromCat()) source.refilter(); else if (S.file) chooseFile(S.file);
   }
@@ -555,6 +564,7 @@ export function createFlashDialog({ host = document.body, store, deviceName = ''
     if (v?.reject) parts.push(el('p', 'flash-reject', { role: 'alert', 'data-role': 'reject', text: v.reject.text }));
     if (v?.warn) parts.push(el('div', 'form-note is-warning', { role: 'alert', 'data-role': 'warn' }, el('p', '', { text: v.warn.text }), checkRow(S.confirmed, setConfirmed, t('Trotzdem aufspielen'))));
     for (const issue of S.knxIssues) parts.push(el('div', 'form-note is-warning', { role: 'alert', 'data-role': 'knx-issue', 'data-code': issue.code }, ...issue.lines.map((text) => el('p', '', { text })), checkRow(issue.checked, (on) => { issue.checked = on; drawButtons(); }, t('Trotzdem aufspielen'))));
+    if (S.way?.unseen) parts.push(el('div', 'form-note is-warning', { role: 'alert', 'data-role': 'address' }, el('p', '', { text: t('Das Gerät wird im Netzwerk nicht erkannt. Ob unter {ip} das richtige Gerät antwortet, lässt sich nicht prüfen.', { ip: S.way.host }) }), checkRow(S.addressConfirmed, setAddressConfirmed, t('Trotzdem aufspielen'))));
     if (S.way?.id === 'esp-usb' && S.way.local) {
       parts.push(infoP(t('Das Programm spricht den Anschluss „{port}“ selbst an – ohne Auswahlfenster und ohne Erlaubnis des Browsers.', { port: S.way.path }), 'pick'));
     } else if (S.way?.id === 'esp-usb' && S.way.granted) {
@@ -750,8 +760,8 @@ export function createFlashDialog({ host = document.body, store, deviceName = ''
 
   return {
     result, element: dlg, chooseFile, next, back, retry, selectWay, selectEntry: (k) => source.selectEntry(k), selectVersion: (k) => source.selectVersion(k), selectVariant: (v) => source.selectVariant(v), loadAsset: () => source.loadAsset(),
-    setPassword, setConfirmed, start, cancel,
+    setPassword, setConfirmed, setAddressConfirmed, start, cancel,
     setSource, importZip: (f) => source.importZip(f),
-    snapshot: () => ({ source: S.source, step: S.step, importing: source.importing(), noWay: noWay(), needStep2: needStep2(), catalog: { imported: cat.imported, app: cat.app?.key ?? null, release: cat.release?.tag ?? null, asset: cat.asset?.url ?? null, state: cat.state, file: cat.file, variant: cat.variant, files: cat.files, info: cat.info, error: cat.error || cat.loadError }, ways: waysShown().map((w) => w.id), phase: S.phase, way: S.way?.id ?? null, analysis: S.analysis, verdict: verdict(), confirmed: S.confirmed, canStart: canStart(), canNext: canNext(), knxIssues: S.knxIssues.map((i) => ({ code: i.code, checked: i.checked })), progress: S.progress, result: S.result }),
+    snapshot: () => ({ source: S.source, step: S.step, importing: source.importing(), noWay: noWay(), needStep2: needStep2(), catalog: { imported: cat.imported, app: cat.app?.key ?? null, release: cat.release?.tag ?? null, asset: cat.asset?.url ?? null, state: cat.state, file: cat.file, variant: cat.variant, files: cat.files, info: cat.info, error: cat.error || cat.loadError }, ways: waysShown().map((w) => w.id), phase: S.phase, way: S.way?.id ?? null, analysis: S.analysis, verdict: verdict(), confirmed: S.confirmed, addressConfirmed: S.addressConfirmed, canStart: canStart(), canNext: canNext(), knxIssues: S.knxIssues.map((i) => ({ code: i.code, checked: i.checked })), progress: S.progress, result: S.result }),
   };
 }

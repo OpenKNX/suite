@@ -42,9 +42,9 @@
 .is-fit-search { position: relative; }
 .search-box.is-fit-compact.is-expanded:not(.is-fit-measure) {
   position: absolute; z-index: 5; left: var(--size-bar-inset); right: var(--size-bar-inset); top: var(--size-bar-inset); margin: 0 !important; width: auto !important; max-width: none !important; min-width: 0 !important;
-  cursor: text; border-color: var(--color-accent); background: var(--color-surface);
+  cursor: text; border-color: var(--color-accent); background: var(--color-field-bg);
 }
-.search-box.is-fit-compact.is-expanded:not(.is-fit-measure):hover { background: var(--color-surface); border-color: var(--color-accent); }
+.search-box.is-fit-compact.is-expanded:not(.is-fit-measure):hover { background: var(--color-field-bg); border-color: var(--color-accent); }
 .search-box.is-fit-compact.is-expanded:not(.is-fit-measure) .search-field { padding-left: 9px; }
 .search-box.is-fit-compact.is-expanded:not(.is-fit-measure).is-active .search-field { background: var(--color-search-head) !important; }
 .search-box.is-fit-compact.is-expanded:not(.is-fit-measure) .search-field input { position: static; flex: 1; width: auto; height: 100%; margin-left: 11px; opacity: 1; }

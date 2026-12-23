@@ -7,11 +7,11 @@ import { DEVICE_ICON } from '../../shared/ui/device-icon.js';
 
 const IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
 
-export function askDeviceFields(device = null, { suggest = null } = {}) {
+export function askDeviceFields(device = null, { suggest = null, suggestName = null } = {}) {
   return createFormDialog(document.body, {
     title: device ? t('Gerät bearbeiten') : pt('Titel', 'Gerät anlegen'), icon: DEVICE_ICON,
     fields: [
-      { key: 'name', label: t('Name'), value: device?.name ?? '', placeholder: t('Freiwillig – sonst gilt der Name aus der ETS bzw. vom Gerät') },
+      { key: 'name', label: t('Name'), value: device?.name ?? '', placeholder: (device && !device.name && suggestName) || t('Freiwillig – sonst gilt der Name aus der ETS bzw. vom Gerät') },
       { key: 'serial', label: t('OpenKNX-SN'), value: device?.serial ?? '', serial: true },
       { key: 'pa', label: t('Physikalische Adresse'), value: device?.pa ?? '', placeholder: suggest ?? '1.1.20' },
       { key: 'ip', label: t('IP-Adresse'), value: device?.ip ?? '', placeholder: '192.168.1.20' },

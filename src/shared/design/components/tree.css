@@ -1,4 +1,4 @@
-.sidebar { width: calc(var(--size-tree-w) + var(--size-tree-border)); flex: none; display: flex; flex-direction: column; background: var(--color-surface-panel); border-right: var(--size-tree-border) solid var(--color-line); min-height: 0; }
+.sidebar { width: calc(var(--size-tree-w) + var(--size-tree-border)); flex: none; display: flex; flex-direction: column; background: var(--color-surface-panel); border-right: var(--size-tree-border) solid var(--color-splitter-tree); min-height: 0; }
 .tree { flex: 1; overflow-y: auto; overflow-x: hidden; margin-right: -3px; }
 
 .tree-list { list-style: none; margin: 0; padding: 0; }

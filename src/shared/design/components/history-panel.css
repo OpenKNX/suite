@@ -24,7 +24,7 @@
 .h-row.is-redo .h-time { color: var(--color-text-disabled); }
 .h-row.is-pending { cursor: default; }
 .hist-box:focus-visible .h-row.is-focus { outline: 1px solid var(--color-accent); outline-offset: -2px; }
-.hist-base { flex: none; border-top: 1px solid var(--color-border); background: var(--color-surface-chrome); }
+.hist-base { flex: none; border-top: 1px solid var(--color-splitter-edge); background: var(--color-surface-chrome); }
 .hist-base .h-row { border-bottom: 0; }
 .hist-base .h-row .mdi { color: var(--color-icon-device); }
 .hist-base .h-row.is-current .mdi { color: var(--color-icon-active); }
@@ -32,4 +32,4 @@
 .hist-panel > .table-state:not([hidden]) { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; background: var(--color-surface-raised); }
 .hist-panel > .table-state:not([hidden]) > .hist-empty { flex: 1 1 auto; }
 .hist-panel > .table-state:not([hidden]) > .devinfo-loading { margin: auto; }
-.hist-hint { flex: none; padding: 6px 10px; border-bottom: 1px solid var(--color-border); background: var(--color-surface-chrome); color: var(--color-text-muted); font-size: var(--font-size-tab); }
+.hist-hint { flex: none; padding: 6px 10px; border-bottom: 1px solid var(--color-splitter-edge); background: var(--color-surface-chrome); color: var(--color-text-muted); font-size: var(--font-size-tab); }

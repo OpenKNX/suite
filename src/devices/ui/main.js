@@ -4,6 +4,7 @@ import { el } from '../../shared/ui/dom.js';
 import { installOverlayScrollbars } from '../../shared/ui/overlay-scrollbar.js';
 import { createDragCursor } from '../../shared/ui/drag-cursor.js';
 import { createTooltips } from '../../shared/ui/tooltip.js';
+import { createVendorImages } from '../../shared/ui/vendor-images.js';
 import { linkSuiteHome } from '../../shared/ui/suite-home-link.js';
 import { setLogoTooltip } from '../../shared/ui/logo-tooltip.js';
 import { createCrumbBar } from './crumb-bar.js';
@@ -47,6 +48,7 @@ for (const logo of document.querySelectorAll('.shell-logo-line2')) logo.textCont
 
 installOverlayScrollbars();
 createTooltips();
+createVendorImages();
 createDragCursor(window, { files: false, nativeFields: true });
 const api = createApi();
 api.auth.restore();

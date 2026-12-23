@@ -1,11 +1,12 @@
 
-import { app, BrowserWindow, Menu, dialog, shell, screen, ipcMain, session } from 'electron';
+import { app, BrowserWindow, Menu, dialog, shell, screen, ipcMain, session, nativeTheme } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { main as startVirtual } from '../bin/openknx-virtual.mjs';
 import { createLog, loadWindowState, saveWindowState, initialWindow, isAppUrl, isExternalUrl, claimSingleInstance, redirectElectronPaths, MIN_SIZE, needsNoSandbox, APPARMOR_USERNS_FILE } from '../../shared/desktop-kit/runtime.mjs';
 import { createViewStore, attachViewStore } from '../../shared/desktop-kit/view-store.mjs';
+import { themeChoice, windowBackground } from '../../shared/desktop-kit/theme.mjs';
 import { attachZoom, loadZoom } from '../../shared/desktop-kit/zoom.mjs';
 import { attachVersionTitle } from '../../shared/desktop-kit/window-title.mjs';
 import { showWindowSafely } from '../../shared/desktop-kit/show-window.mjs';
@@ -76,7 +77,7 @@ function run() {
     win = new BrowserWindow({
       ...(start.x !== undefined ? { x: start.x, y: start.y } : {}),
       width: start.width, height: start.height, minWidth: MIN_SIZE.width, minHeight: MIN_SIZE.height,
-      title: APP_NAME, backgroundColor: '#ffffff', show: false, autoHideMenuBar: true, webPreferences: mainPreferences,
+      title: APP_NAME, backgroundColor: windowBackground(themeChoice(view.entries()), nativeTheme.shouldUseDarkColors), show: false, autoHideMenuBar: true, webPreferences: mainPreferences,
       ...windowIconOption(app.getAppPath()),
     });
     attachVersionTitle(win, typeof OPENKNX_VERSION === 'string' && OPENKNX_VERSION ? OPENKNX_VERSION : null, { title: APP_NAME });

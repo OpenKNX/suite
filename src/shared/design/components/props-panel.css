@@ -1,7 +1,7 @@
-.props { position: relative; z-index: 50; width: var(--size-props-w); flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--color-surface-chrome); border-left: 1px solid var(--color-border); color: var(--color-text); }
+.props { position: relative; z-index: 50; width: var(--size-props-w); flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--color-surface-chrome); border-left: 1px solid var(--color-splitter-edge); color: var(--color-text); }
 .props-head { flex: none; display: flex; align-items: center; gap: 8px; height: var(--size-props-head-h); padding: 0 10px 0 12px; }
-.props-rail { position: relative; z-index: 50; flex: none; display: flex; flex-direction: column; width: var(--size-props-rail-w); box-sizing: border-box; background: var(--color-surface-chrome); border-left: 1px solid var(--color-border); }
-.props-rail-row, .props-rail-item { flex: none; border-bottom: 1px solid var(--color-border); }
+.props-rail { position: relative; z-index: 50; flex: none; display: flex; flex-direction: column; width: var(--size-props-rail-w); box-sizing: border-box; background: var(--color-surface-chrome); border-left: 1px solid var(--color-splitter-edge); }
+.props-rail-row, .props-rail-item { flex: none; border-bottom: 1px solid var(--color-splitter-edge); }
 .props-rail-row { box-sizing: content-box; height: var(--size-props-rail-row); }
 .props-rail .props-collapse { display: block; width: 24px; height: 24px; margin: 8px 0 0 7px; }
 .props-rail-item { display: flex; align-items: flex-start; box-sizing: border-box; width: 100%; height: var(--size-props-rail-row); padding: 11px 0 0 11px; border-top: 0; border-left: 0; border-right: 0; background: transparent; color: var(--color-text-tab); cursor: pointer; }

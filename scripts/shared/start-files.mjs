@@ -24,10 +24,16 @@ export function mdiSubsetCss(mdiCss, icons = START_ICONS) {
   return `${head}${rules.join('')}${spin}${frames}.mdi.mdi-spin::before{animation-delay:var(--spin-phase,0s)}`;
 }
 
+export function themeScript(splashJs) {
+  const part = /\/\/ theme:begin\r?\n([\s\S]*?)\/\/ theme:end/.exec(splashJs)?.[1];
+  if (!part) throw new Error('splash.js: Abschnitt theme fehlt (Startseite der Suite)');
+  return esbuild.transformSync(part, { loader: 'js', minify: true, legalComments: 'none', target: 'es2022' }).code;
+}
+
 function dialogCss(at) {
   const read = (rel) => fs.readFileSync(at(rel), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   const d = LAYOUT.shared.design;
-  return [read(`${d}/tokens.css`), read(`${d}/components/dialog.css`), read(`${d}/components/dialog-frame.css`), read(`${d}/components/update-action.css`), read(`${d}/components/update-dialog.css`),
+  return [read(`${d}/tokens.css`), read(`${d}/tokens-dark.css`), read(`${d}/components/dialog.css`), read(`${d}/components/dialog-frame.css`), read(`${d}/components/update-action.css`), read(`${d}/components/update-dialog.css`),
     'dialog.dlg { font-family: var(--font-family); }',
     mdiSubsetCss(fs.readFileSync(at(`${LAYOUT.shared.assets}/vendor/mdi/css/materialdesignicons.min.css`), 'utf8'))].join('\n');
 }
@@ -60,6 +66,7 @@ export async function writeStartFiles(root, dir) {
     'editor.svg': glyphSvg('editor', START_ICON).replace(/<!--[\s\S]*?-->\s*/g, ''),
     'devices.svg': glyphSvg('devices', START_ICON).replace(/<!--[\s\S]*?-->\s*/g, ''),
     'virtual.svg': glyphSvg('virtual', START_ICON).replace(/<!--[\s\S]*?-->\s*/g, ''),
+    'theme.js': themeScript(fs.readFileSync(at(`${LAYOUT.shared.boot}/splash.js`), 'utf8')),
     'start.js': await startScript(root),
     'mdi.woff2': fs.readFileSync(at(`${LAYOUT.shared.assets}/vendor/mdi/fonts/materialdesignicons-webfont.woff2`)),
   };

@@ -17,7 +17,7 @@ export function adoptOldView({ store, file, log = () => {} }) {
   }
 }
 
-export function attachViewStore({ ipcMain, store, isTrusted, log = () => {} }) {
+export function attachViewStore({ ipcMain, store, isTrusted, log = () => {}, channels = VIEW_CHANNELS }) {
   const onLoad = (event) => { event.returnValue = isTrusted(event) ? store.entries() : null; };
   const onSave = (event, snapshot) => {
     if (!isTrusted(event)) return;
@@ -25,7 +25,7 @@ export function attachViewStore({ ipcMain, store, isTrusted, log = () => {} }) {
     if (!clean) { log('Ansicht der Oberfläche abgelehnt (Form oder Größe)'); return; }
     store.replaceEntries(clean);
   };
-  ipcMain.on(VIEW_CHANNELS.load, onLoad);
-  ipcMain.on(VIEW_CHANNELS.save, onSave);
-  return { detach() { ipcMain.removeListener(VIEW_CHANNELS.load, onLoad); ipcMain.removeListener(VIEW_CHANNELS.save, onSave); } };
+  ipcMain.on(channels.load, onLoad);
+  ipcMain.on(channels.save, onSave);
+  return { detach() { ipcMain.removeListener(channels.load, onLoad); ipcMain.removeListener(channels.save, onSave); } };
 }

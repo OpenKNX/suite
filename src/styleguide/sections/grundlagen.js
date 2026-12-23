@@ -24,12 +24,12 @@ export const SECTIONS_GRUNDLAGEN = [
     } },
 
   { name: 'base', bereich: 'grundlagen', doku: 'grundlagen/schrift-grundstile.md', title: 'Grundlage', css: 'src/shared/design/components/base.css', api: '–',
-    intro: 'Box-Modell, Schrift und Textfarbe der Seite, Fensterrahmen 1 px OpenKNX-Grün, [hidden] verbirgt immer, Emoji einfarbig.',
+    intro: 'Box-Modell, Schrift und Textfarbe der Seite, Fensterrahmen 1 px (hell OpenKNX-Grün, dunkel grau), [hidden] verbirgt immer, Emoji einfarbig.',
     build(body) {
       body.append(row(
         sample('Grundschrift 12/16 px, --color-text', frame('sg-pad', '', el('div', '', { text: 'Parameter der Applikation – Grundschrift Segoe UI 12 px' }))),
         sample('Emoji einfarbig (font-variant-emoji: text)', frame('sg-pad', '', el('div', '', { text: 'Kanal C ⛔ suspendiert · ⚠ Hinweis · ✔ fertig' }))),
-        sample('Fensterrahmen (body)', frame('sg-pad sg-window', '', el('div', '', { text: '1 px --color-openknx-green' }))),
+        sample('Fensterrahmen (body)', frame('sg-pad sg-window', '', el('div', '', { text: '1 px --color-window-frame' }))),
       ));
     } },
 

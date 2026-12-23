@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { wslPath, shQuote, nodeVersionOk, wslBuildScript, runLinuxBuilder as kitRunLinuxBuilder, macSteps as kitMacSteps, prereqProblems, assertPrereqs, buildMacViaLinux as kitBuildMacViaLinux } from '../../src/shared/desktop-kit/cross.mjs';
+import { bundlePreload, PRELOAD_NAME } from '../../src/shared/desktop-kit/preload-build.mjs';
 import { desktopChildEntry } from '../../src/editor/server/calc-vm.js';
 import { buildDate, buildStamp, buildOutDir as kitBuildOutDir, builderArgs } from '../../src/shared/desktop-kit/stamp.mjs';
 import { assertWorkDir as kitAssertWorkDir, prepareWorkDir as kitPrepareWorkDir, prepareOutDir } from '../../src/shared/desktop-kit/workdir.mjs';
@@ -89,6 +90,7 @@ export async function buildDesktopApp({ stage = STAGE, payload = PAYLOAD, icon =
   fs.rmSync(path.join(stage, PROBE_WORKER_NAME), { force: true });
   const main = await bundleMain(version, buildTime);
   fs.writeFileSync(path.join(stage, 'main.mjs'), main.js);
+  fs.writeFileSync(path.join(stage, PRELOAD_NAME), await bundlePreload({ entry: path.join(root, 'src/shared/desktop-kit/theme-preload.mjs') }));
   fs.writeFileSync(path.join(stage, 'THIRD-PARTY-LICENSES.txt'), Buffer.concat([Buffer.from(main.legal), Buffer.from(`\n${nodeHidLicenses()}\n`)]));
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   fs.writeFileSync(path.join(stage, 'package.json'), `${JSON.stringify(appPackage(pkg, stamp ? stamp.semver : pkg.version), null, 2)}\n`);
@@ -120,7 +122,7 @@ export function publishMacZip(stamp, work = DESKTOP_WORK, base = DESKTOP_OUT) {
   return kitPublishMacZip(stamp, work, base);
 }
 
-const STAGE_ALLOWED = [/^package\.json$/, /^main\.mjs$/, /^icon\.png$/,/^THIRD-PARTY-LICENSES\.txt$/, /^public\/index\.html$/, /^public\/assets\/[\w.-]+-[0-9a-f]{8}\.[a-z0-9]+$/i];
+const STAGE_ALLOWED = [/^package\.json$/, /^preload\.cjs$/, /^main\.mjs$/, /^icon\.png$/,/^THIRD-PARTY-LICENSES\.txt$/, /^public\/index\.html$/, /^public\/assets\/[\w.-]+-[0-9a-f]{8}\.[a-z0-9]+$/i];
 const STAGE_DATA = [/(^|\/)(catalog|settings)\.json$/i, /(^|\/)(products|state|data)(\/|$)/i, /\.(knxprod|knxproj|okxmem)$/i, /\.vd\d?$/i, /\.bak\.json$/i];
 export const MIN_MEAN_LINE = 200;
 const TEXT_EXT = /\.(m?js|cjs|css|html|txt|json|svg)$/i;
@@ -146,7 +148,7 @@ export function checkStage(dir, { root: repo = root, home = os.homedir() } = {})
     const rel = path.relative(dir, file).split(path.sep).join('/');
     const bad = (why) => problems.push(`${rel}: ${why}`);
     if (STAGE_DATA.some((r) => r.test(rel))) bad('Daten-/Projektdatei darf nicht in die App');
-    else if (!STAGE_ALLOWED.some((r) => r.test(rel))) bad('Datei außerhalb der erlaubten Liste (package.json, main.mjs, icon.png, THIRD-PARTY-LICENSES.txt, public/index.html, public/assets/<name>-<hash>.<ext>)');
+    else if (!STAGE_ALLOWED.some((r) => r.test(rel))) bad('Datei außerhalb der erlaubten Liste (package.json, main.mjs, preload.cjs, icon.png, THIRD-PARTY-LICENSES.txt, public/index.html, public/assets/<name>-<hash>.<ext>)');
     if (/\.map$/i.test(rel)) bad('Source Map');
     if (!TEXT_EXT.test(rel)) continue;
     const text = fs.readFileSync(file, 'utf8');

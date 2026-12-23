@@ -11,7 +11,7 @@
 .help-body a { color: var(--color-accent); }
 .help-pre { white-space: pre-wrap; font: inherit; }
 
-.help-pane { height: var(--size-help-h); max-height: calc(100% - 80px); flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--color-surface-panel); border-top: var(--size-pane-border) solid var(--color-border); }
+.help-pane { height: var(--size-help-h); max-height: calc(100% - 80px); flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--color-surface-panel); border-top: var(--size-pane-border) solid var(--color-splitter-edge); }
 .help-pane-head { display: none; flex: none; align-items: center; gap: 8px; height: 31px; padding: 0 6px 0 10px; background: var(--color-surface-panel); border-bottom: 1px solid var(--color-line); }
 .help-pane-head > .mdi { font-size: var(--size-icon); color: var(--color-accent); }
 .help-pane-title { flex: 1; font-weight: var(--font-weight-semibold); }

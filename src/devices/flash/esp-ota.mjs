@@ -7,6 +7,7 @@ import { uf2ToBin, gzipBin, isGzip } from './uf2-bin.mjs';
 export const OTA_COMMAND_FLASH = 0;
 export const OTA_COMMAND_AUTH = 200;
 export const OTA_DEFAULT_PORT = 3232;
+export const OTA_DEFAULT_PORT_RP = 2040;
 export const OTA_DEFAULTS = Object.freeze({
   inviteTries: 10, inviteTimeoutMs: 10000, authTimeoutMs: 10000, acceptTimeoutMs: 10000,
   chunkTimeoutMs: 10000, resultTimeoutMs: 60000, resultTries: 5, chunkSize: 1024,
@@ -47,6 +48,24 @@ export function createDefaultTcpServer() {
     },
     close: () => { try { server.close(); } catch { } },
   };
+}
+
+export function localAddressFor(host, port, { createSocket = () => dgram.createSocket('udp4') } = {}) {
+  return new Promise((resolve, reject) => {
+    const socket = createSocket();
+    const fail = (e) => { try { socket.close(); } catch { } reject(e); };
+    socket.once('error', fail);
+    try {
+      socket.connect(port, host, (error) => {
+        if (error) return fail(error);
+        let address;
+        try { address = socket.address().address; } catch (e) { return fail(e); }
+        if (!address || address === '0.0.0.0') return fail(new Error('no local address'));
+        try { socket.close(); } catch { }
+        return resolve(address);
+      });
+    } catch (e) { fail(e); }
+  });
 }
 
 const sameAddress = (a, b) => {

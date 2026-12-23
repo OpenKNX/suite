@@ -20,7 +20,7 @@
 .mem-byte.is-used { color: var(--color-text); background: var(--color-openknx-bus-50); }
 .mem-byte.is-partial { color: var(--color-text); background: var(--color-memory-partial); }
 .mem-byte.is-changed { color: var(--color-text); background: var(--color-warning-bg); box-shadow: inset 0 -2px 0 var(--color-warning-border); }
-.mem-byte.is-conflict { color: var(--color-text-inverse); background: var(--color-error-border); }
+.mem-byte.is-conflict { color: var(--color-text-on-accent); background: var(--color-error-border); }
 .mem-byte.is-sel { background: var(--color-selection); color: var(--color-text); }
 .mem-byte.is-cursor { outline: 1px solid var(--color-accent); outline-offset: -1px; }
 .mem-byte:hover { outline: 1px solid var(--color-accent); outline-offset: -1px; }
@@ -76,7 +76,7 @@
 .mem-check-upper { flex: 1 1 0; min-height: 80px; display: flex; flex-direction: column; margin-bottom: 12px; }
 .mem-check-detail { flex: 0 0 auto; height: 55%; min-height: 0; box-sizing: border-box; display: flex; flex-direction: column; padding-top: 12px; }
 .mem-check-dialog .mem-check-split > .splitter.splitter--top { margin: -2px 0 -3px; }
-.mem-check-dialog .mem-check-split > .splitter.splitter--top::before { top: 2px; height: 1px; background: var(--color-line); }
+.mem-check-dialog .mem-check-split > .splitter.splitter--top::before { top: 2px; height: 1px; background: var(--color-splitter-tree); }
 .mem-check-heading { flex: none; display: flex; align-items: baseline; gap: 12px; min-width: 0; margin: 0 0 6px; font-size: var(--font-size-m); font-weight: var(--font-weight-semibold); line-height: var(--line-height); white-space: nowrap; }
 .mem-check-hname { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .mem-check-hmeta { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--font-size); font-weight: var(--font-weight-normal); color: var(--color-text-muted); }

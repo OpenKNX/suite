@@ -23,6 +23,9 @@ import { UPDATE_ICON, updateTitle, nodeTitle } from './devices-found.js';
 import { askChoice, notify } from './dialog-kit.js';
 import { createStorageNotice } from './storage-notice.js';
 import { wayStates, pingChoice, pingTargets, pingKeys } from './reachability.js';
+import { connectionReason } from './files/files-model.js';
+import { openBusScanDialog } from './bus-scan-dialog.js';
+import { createBusScanNotice } from './bus-scan-notice.js';
 import { flashJobFor } from './flash/flash-model.js';
 
 const UPDATE_ICON_FILLED = UPDATE_ICON.replace(/-outline$/, '');
@@ -55,6 +58,11 @@ export function createDevicesView({ host, store, contextHost = null, contextSep 
   const busy = createBusyKeys();
   const actions = createDeviceActions({ store, onError, onNote, onBeforeFlash, editor, alive: () => alive, onOpenFiles: (node) => { onOpenFiles(node); }, hooks: { busy, redraw: () => { if (alive) drawTiles(); } } });
 
+  const busNotice = createBusScanNotice({ store, onNote, onError });
+  let busDialog = null;
+  const scanKey = () => { const s = store.state.busScan; return JSON.stringify([s?.running === true, (s?.devices ?? []).map((d) => [d.address, d.serial, d.firmware, d.version])]); };
+  let drawnScan = scanKey();
+
   const storageNotice = createStorageNotice({ store, onError });
   const hints = el('div', 'devices-hints');
   const tiles = el('div', 'devices-groups');
@@ -80,6 +88,7 @@ export function createDevicesView({ host, store, contextHost = null, contextSep 
   };
   const buttons = {
     create: button('create', MANUAL_ADD_ICON, t('Manuelles Gerät anlegen'), t('Ein Gerät von Hand anlegen; es steht danach in der manuellen Liste')),
+    busScan: button('busScan', 'radar', t('Bus-Scan'), t('Alle Physikalischen Adressen einer Linie abfragen und OpenKNX-Geräte suchen')),
     pingKnx: button('pingKnx', 'access-point-network', t('Alle PAs pingen'), t('Alle Geräte des Reiters über ihre Physikalische Adresse (KNX) anpingen')),
     pingIp: button('pingIp', 'ip-network-outline', t('Alle IPs pingen'), t('Alle Geräte des Reiters über ihre IP-Adresse anpingen')),
     usb: button('usb', 'usb-port', t('Remote-USB verbinden'), t('Im Browser eine lokale USB-Schnittstelle über Web Serial freigeben')),
@@ -87,7 +96,7 @@ export function createDevicesView({ host, store, contextHost = null, contextSep 
   const usbSep = el('span', 'tool-sep');
   const nodeNow = () => (selected ? tree.byKey.get(selected) ?? null : null);
   buttons.create.dataset.fitPrio = '2';
-  filter.setLead([buttons.usb, buttons.create, usbSep, buttons.pingKnx, buttons.pingIp]);
+  filter.setLead([buttons.usb, buttons.create, usbSep, buttons.busScan, buttons.pingKnx, buttons.pingIp]);
   toolsHost?.replaceChildren(filter.viewButton);
 
   function openConsole(node) {
@@ -100,6 +109,7 @@ export function createDevicesView({ host, store, contextHost = null, contextSep 
   async function run(action, node) {
     if (!alive) return;
     if (action === 'console') { if (node) openConsole(node); return; }
+    if (action === 'busScan') { await busScan(); return; }
     if (action === 'pingKnx') { await pingAll('knx'); return; }
     if (action === 'pingIp') { await pingAll('ip'); return; }
     if (action === 'ping-knx' || action === 'ping-ip') { if (node) await pingWay(node, action === 'ping-knx' ? 'knx' : 'ip'); return; }
@@ -108,6 +118,14 @@ export function createDevicesView({ host, store, contextHost = null, contextSep 
     if (action === 'create' && r) { await reiter.setActive('manual'); if (alive) select(managedKey(r.id)); }
     else if (action === 'adopt' && r) select(managedKey(r.id));
     else if (action === 'remove' && r) select(null);
+  }
+
+  async function busScan() {
+    if (busDialog) return;
+    busDialog = openBusScanDialog({ store, onError });
+    const r = await busDialog.result;
+    busDialog = null;
+    if (r === 'started' && alive) await reiter.setActive(FOUND);
   }
 
   const runOf = (way) => store.state.pingRuns.get(way)?.running ? store.state.pingRuns.get(way) : null;
@@ -335,8 +353,9 @@ export function createDevicesView({ host, store, contextHost = null, contextSep 
       const all = pingTargets(pageNodes(), store.state, way);
       const run = runOf(way);
       const mine = Boolean(run);
-      b.disabled = mine || !all.requests.length;
-      b.title = mine ? (way === 'knx' ? t('Alle PAs pingen ({done}/{total})', { done: run.done, total: run.total }) : t('Alle IPs pingen ({done}/{total})', { done: run.done, total: run.total })) : all.hint ?? text;
+      const scanning = way === 'knx' && !mine && store.state.busScan?.running === true;
+      b.disabled = mine || scanning || !all.requests.length;
+      b.title = mine ? (way === 'knx' ? t('Alle PAs pingen ({done}/{total})', { done: run.done, total: run.total }) : t('Alle IPs pingen ({done}/{total})', { done: run.done, total: run.total })) : scanning ? t('Es läuft gerade ein Bus-Scan') : all.hint ?? text;
       const icon = b.querySelector('.mdi');
       const cls = `mdi mdi-${mine ? 'loading mdi-spin' : way === 'knx' ? 'access-point-network' : 'ip-network-outline'}`;
       if (icon.className !== cls) icon.className = cls;
@@ -344,10 +363,26 @@ export function createDevicesView({ host, store, contextHost = null, contextSep 
       const shown = mine ? b.title : way === 'knx' ? t('Alle PAs pingen') : t('Alle IPs pingen');
       if (label.textContent !== shown) label.textContent = shown;
     }
+    drawBusScanTool();
     const name = node ? nodeTitle(node) : '';
     if (contextHost) contextHost.textContent = name;
     if (contextSep) contextSep.hidden = !name;
     props.syncTools();
+  }
+
+  function drawBusScanTool() {
+    const b = buttons.busScan;
+    const scan = store.state.busScan;
+    const scanning = scan?.running === true;
+    const reason = connectionReason(store.state);
+    const shown = scanning ? t('Bus-Scan {line} ({done}/{total})', { line: scan.line, done: scan.done, total: scan.total }) : t('Bus-Scan');
+    b.disabled = !scanning && Boolean(reason);
+    b.title = scanning ? shown : reason ?? t('Alle Physikalischen Adressen einer Linie abfragen und OpenKNX-Geräte suchen');
+    const icon = b.querySelector('.mdi');
+    const cls = `mdi mdi-${scanning ? 'loading mdi-spin' : 'radar'}`;
+    if (icon.className !== cls) icon.className = cls;
+    const label = b.querySelector('.tool-btn-text');
+    if (label.textContent !== shown) label.textContent = shown;
   }
 
   const idsOf = (node) => (node?.found ? node.found.sources.map((s) => node.found[s].id) : []);
@@ -361,6 +396,7 @@ export function createDevicesView({ host, store, contextHost = null, contextSep 
 
   function redraw() {
     filter.setMode(reiter.mode());
+    drawnScan = scanKey();
     tree = build(reiter.mode());
     for (const k of [...fwSeen.keys()]) if (k.startsWith('job:')) fwSeen.delete(k);
     if (selected && !inList(selected)) selected = followed();
@@ -409,7 +445,8 @@ export function createDevicesView({ host, store, contextHost = null, contextSep 
       if (markEl) { markEl.title = fwTitle(job); markEl.setAttribute('aria-label', fwTitle(job)); const pct = markEl.querySelector('.devices-fw-percent'); if (pct) pct.textContent = fwPercent(job); }
       return;
     }
-    if (ev.kind === 'knx' || ev.kind === 'filesSupport') drawTools();
+    if (ev.kind === 'busscan') { if (scanKey() !== drawnScan) redraw(); else drawTools(); }
+    else if (ev.kind === 'knx' || ev.kind === 'filesSupport') drawTools();
     else if (ev.kind === 'pingrun') { drawTools(); drawTiles(); }
     else if (ev.kind !== 'connection' && ev.kind !== 'flash' && ev.kind !== 'files' && ev.kind !== 'assetload' && ev.kind !== 'hello' && ev.kind !== 'reload' && !(ev.kind === 'console' && ev.event.type !== 'status')) redraw();
   });
@@ -429,7 +466,7 @@ export function createDevicesView({ host, store, contextHost = null, contextSep 
     nodeForTab: (tabKey) => nodeForTab(tree, tabKey), nodeByKey: (key) => tree.byKey.get(key) ?? null,
     refresh: () => { if (alive) { drawTiles(); drawTools(); } },
     destroy() {
-      alive = false; clearTimeout(localNetworkTimer); off(); offDesc(); storageNotice.destroy(); actions.destroy(); menuNow?.close(); ctxMenu.destroy(); ac.abort(); splitter.destroy(); props.destroy(); reiter.destroy(); filter.destroy(); table.destroy(); element.remove();
+      alive = false; clearTimeout(localNetworkTimer); off(); offDesc(); busNotice.destroy(); busDialog?.destroy(); storageNotice.destroy(); actions.destroy(); menuNow?.close(); ctxMenu.destroy(); ac.abort(); splitter.destroy(); props.destroy(); reiter.destroy(); filter.destroy(); table.destroy(); element.remove();
       toolsHost?.replaceChildren();
       if (contextHost) contextHost.textContent = '';
       if (contextSep) contextSep.hidden = true;

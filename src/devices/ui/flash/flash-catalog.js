@@ -1,6 +1,8 @@
 import { collatorFor } from '../../../shared/ui/collator.js';
+import { t, N_ } from '../../../shared/ui/i18n.js';
 import { buildCatalog, safeUrl } from '../../../shared/core/openknx-catalog-model.js';
-import { pickVariant, variantOf } from '../../catalog/model/variant.mjs';
+import { pickVariant, variantOf, variantLabel } from '../../catalog/model/variant.mjs';
+import { chipsFit } from './flash-model.js';
 
 export function catalogOf(state) {
   if (!state || (!state.applications && !state.releases)) return null;
@@ -39,6 +41,50 @@ export function fileChoices(files = [], way = null, deviceId = null, deviceChip 
   const pool = list.filter((f) => f.fits && (variant.variant === null ? variant.state === 'single' : f.variant === variant.variant));
   const best = [...pool].sort((a, b) => rank(a) - rank(b))[0];
   return { list, preferred: best?.name ?? null, variant };
+}
+
+const KIND_WAYS = { uf2: ['net', 'usb', 'knx'], bin: ['net'], gz: ['net'], factory: ['usb'] };
+const wayType = (way) => (way.id === 'ota' ? 'net' : way.id === 'knx' ? 'knx' : 'usb');
+const needOf = (files) => ['net', 'usb', 'knx'].filter((type) => files.some((f) => KIND_WAYS[f.kind]?.includes(type)));
+const NEED_REASON = {
+  usb: N_('Nur über USB. Das Gerät ist dort aktuell nicht erreichbar.'),
+  net: N_('Nur über Netzwerk. Das Gerät ist dort aktuell nicht erreichbar.'),
+  'net+usb': N_('Nur über Netzwerk oder USB. Das Gerät ist dort aktuell nicht erreichbar.'),
+  'net+usb+knx': N_('Nur über Netzwerk, USB oder KNX. Das Gerät ist dort aktuell nicht erreichbar.'),
+};
+const NEED_NOTE = {
+  usb: N_('Ausgegraute Firmwares gehen nur über USB. Das Gerät ist dort aktuell nicht erreichbar.'),
+  net: N_('Ausgegraute Firmwares gehen nur über Netzwerk. Das Gerät ist dort aktuell nicht erreichbar.'),
+  'net+usb': N_('Ausgegraute Firmwares gehen nur über Netzwerk oder USB. Das Gerät ist dort aktuell nicht erreichbar.'),
+  'net+usb+knx': N_('Ausgegraute Firmwares gehen nur über Netzwerk, USB oder KNX. Das Gerät ist dort aktuell nicht erreichbar.'),
+};
+function variantChip(files) {
+  let seen = new Set(files.map((f) => archChip(f.arch)).filter(Boolean));
+  if (!seen.size) seen = new Set(files.map((f) => ({ uf2: 'rp', factory: 'esp' })[f.kind]).filter(Boolean));
+  return seen.size ? combine(seen) : null;
+}
+
+export function variantChoices(files = [], ways = [], { deviceId = null, deviceChip = null } = {}) {
+  const all = new Map();
+  for (const f of files) { const v = variantOf(f); if (!all.has(v)) all.set(v, []); all.get(v).push(f); }
+  const open = new Set();
+  for (const w of ways) for (const x of fileChoices(files, w, deviceId, deviceChip).list) open.add(x.variant);
+  const label = (v) => variantLabel(all.get(v)[0]) || v;
+  const choice = (variant, cause = null, need = null, reason = null) => ({ variant, label: label(variant), selectable: !cause, cause, need, reason });
+  const locked = [...all.keys()].filter((v) => !open.has(v)).map((v) => {
+    const chip = variantChip(all.get(v));
+    if (chip && deviceChip && !chipsFit(chip, deviceChip)) return choice(v, 'chip', null, t('Die Datei ist für einen {fileChip}. Das Gerät ist ein {deviceChip}.', { fileChip: chipName(chip), deviceChip: chipName(deviceChip) }));
+    const need = needOf(all.get(v));
+    if (!need.length || ways.some((w) => need.includes(wayType(w)))) return choice(v, 'file', null, t('Im Paket liegt dafür keine Datei, die zu den erreichbaren Wegen passt.'));
+    return choice(v, 'way', need.join('+'), t(NEED_REASON[need.join('+')]));
+  }).sort((a, b) => NUMERIC.compare(a.label, b.label));
+  return [...[...open].map((v) => choice(v)), ...locked];
+}
+
+export function wayNote(choices = []) {
+  const types = new Set(choices.filter((c) => c.cause === 'way').flatMap((c) => c.need.split('+')));
+  const key = ['net', 'usb', 'knx'].filter((type) => types.has(type)).join('+');
+  return key ? t(NEED_NOTE[key]) : null;
 }
 
 export function deviceChipOf(ways = [], { reported = [], firmwareChip = null } = {}) {

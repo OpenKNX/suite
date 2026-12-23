@@ -20,6 +20,23 @@ const CSS = `body { margin: 0; }
 .login-submit:hover { background: #3a8337; }
 .login-submit:focus-visible { outline: 2px solid #006ab1; outline-offset: 2px; }
 .login-error { margin: 8px 0 0; color: #c75150; line-height: 16px; }
+/* dunkel: ohne Skript, daher nach dem Betriebssystem (nicht nach der Wahl in den Einstellungen); Werte aus tokens-dark.css wie der Anmeldebildschirm der Werkzeuge */
+@media (prefers-color-scheme: dark) {
+  :root { color-scheme: dark; }
+  .login { background: #2a5a29; }
+  .login-logo { background: #3f7d3c; box-shadow: 0 2px 8px rgba(0,0,0,.5); }
+  .login-logo svg { filter: brightness(0) invert(1); }
+  .login-card { background: #313537; color: #e2e5e6; box-shadow: 0 2px 8px rgba(0,0,0,.6); }
+  .login-sub { color: #c0c5c7; }
+  .login-label { color: #e4e7e8; }
+  .login-input { border-color: #70787b; background: #2a2e30; color: #e2e5e6; }
+  .login-input:focus { border-color: #79c0f0; box-shadow: inset 0 0 0 1px #79c0f0; }
+  .login-input[aria-invalid="true"] { border-color: #f79d9b; box-shadow: inset 0 0 0 1px #f79d9b; }
+  .login-submit { background: #62b45c; color: #0e1a22; }
+  .login-submit:hover { background: #7cc576; }
+  .login-submit:focus-visible { outline-color: #79c0f0; }
+  .login-error { color: #f79d9b; }
+}
 `;
 
 export const LOGIN_CSP = `default-src 'none'; style-src 'sha256-${crypto.createHash('sha256').update(CSS).digest('base64')}'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;

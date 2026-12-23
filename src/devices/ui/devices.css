@@ -46,7 +46,7 @@
 .flash-sum-list { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
 .flash-sum-list dt { color: var(--color-text-muted); }
 .flash-sum-list dd { margin: 0; }
-.flash-offer { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--color-border); }
+.flash-offer { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--color-splitter-edge); }
 .flash-next-list { display: flex; flex-direction: column; gap: 8px; }
 .flash-next { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--color-ctrl-border); background: var(--color-surface); color: var(--color-text); font: inherit; text-align: left; cursor: pointer; }
 .flash-next:hover { border-color: var(--color-accent); background: var(--color-surface-hover); }
@@ -105,7 +105,7 @@ body[data-tab]:not([data-tab="catalog"]) #catalog-tools { display: none; }
 .catalog-version { font-weight: var(--font-weight-semibold); color: var(--color-text-strong); }
 .catalog-pre { margin-left: 6px; padding: 0 6px; background: var(--color-highlight); color: var(--color-text); }
 .catalog-appid { font-family: var(--font-family-mono); }
-.catalog-progress { flex: none; padding: 4px 12px; border-bottom: 1px solid var(--color-border); background: var(--color-surface-panel); }
+.catalog-progress { flex: none; padding: 4px 12px; border-bottom: 1px solid var(--color-splitter-edge); background: var(--color-surface-panel); }
 .catalog-progress .import-bar { max-width: 360px; }
 .catalog-progress.is-waiting .import-bar-fill { opacity: 0.5; }
 .catalog-progress-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -251,7 +251,7 @@ button.devices-state.is-running { color: var(--color-accent); }
 .catalog-props .catalog-links a { text-decoration: none; }
 .catalog-props .details-list { grid-template-columns: minmax(96px, max-content) 1fr; }
 .catalog-props .catalog-props-text { margin: 4px 0 0; white-space: pre-wrap; }
-.catalog-props .catalog-device-image img { display: block; box-sizing: border-box; max-width: 100%; max-height: 100%; border: 1px solid var(--color-line); object-fit: contain; }
+.catalog-props .catalog-device-image img { display: block; background-color: var(--color-image-plate); box-sizing: border-box; max-width: 100%; max-height: 100%; border: 1px solid var(--color-line); object-fit: contain; }
 
 .device-tabs.devices-list-tabs button[role=tab] { flex: none; }
 .device-tabs.devices-list-tabs button[role=tab][data-tab^="project:"] { max-width: var(--size-shell-tab-w); }

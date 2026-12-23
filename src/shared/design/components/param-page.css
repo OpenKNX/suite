@@ -29,5 +29,9 @@
 .param--picture.param--cell .param-value { width: 100%; }
 .param--picture .param-label { display: none; }
 .picture { display: block; max-width: 100%; height: auto; }
+.ui-icon-img, .picture { background-color: var(--color-image-plate); box-shadow: 0 0 0 2px var(--color-image-plate); }
+[data-theme="dark"] [data-tone]:not([data-tone="plate"]) { background-color: transparent; box-shadow: none; }
+[data-theme="dark"] [data-tone="wait"] { opacity: 0; }
+[data-theme="dark"] :is([data-tone="plate"], [data-tone="opaque"][data-tone-light]) { filter: var(--filter-image-light); }
 .picture--right { margin-left: auto; }
 .picture--center { margin: 0 auto; }

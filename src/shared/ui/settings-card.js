@@ -1,5 +1,5 @@
 import { el } from './dom.js';
-import { t } from './i18n.js';
+import { t, pt } from './i18n.js';
 import { uiSelect, labelSelect } from './ui-select.js';
 import { languageOptions } from '../core/ui-language.js';
 
@@ -43,5 +43,36 @@ export function renderLanguageSection({ sectionHead: head = sectionHead, id = 's
   section.select = sel;
   section.reset = reset;
   section.setReloadPending = (on) => { reloadBox.hidden = !on; };
+  return section;
+}
+
+const NO_THEME = { get: () => 'auto', set: () => {} };
+
+export function renderThemeSection({ sectionHead: head = sectionHead, id = 'settings-theme' } = {}) {
+  const theme = window.__theme ?? NO_THEME;
+  const title = pt('Einstellungen', 'Darstellung');
+  const sel = uiSelect('project-input project-select', { id },
+    [['auto', t('Automatisch')], ['light', t('Hell')], ['dark', t('Dunkel')]].map(([value, label]) => ({ value, label, selected: theme.get() === value })), { search: false });
+  const reset = resetButton('theme-default', () => theme.get() === 'auto', () => theme.set('auto'));
+  sel.addEventListener('change', () => { theme.set(sel.value); reset.update(); });
+  const lab = el('label', 'project-setting-label', { for: id, text: title });
+  labelSelect(lab, sel);
+  const section = el('section', 'settings-section', { 'data-section': 'theme' },
+    head('theme-light-dark', title, reset),
+    el('div', 'project-setting', {}, lab,
+      el('p', 'settings-hint', { text: t('Wird in diesem Browser gemerkt und gilt für alle Werkzeuge. „Automatisch“ folgt der Einstellung des Betriebssystems.') }),
+      el('div', 'project-select-box settings-field', {}, sel, el('span', 'project-select-chevron mdi mdi-chevron-down'))));
+  let shown = false;
+  const sync = () => {
+    if (!section.isConnected) { if (shown) window.removeEventListener('openknx:theme', sync); return; }
+    shown = true;
+    const value = theme.get();
+    sel.value = value;
+    if (sel.isOpen()) sel.setOptions(sel.options.map((o) => ({ ...o, selected: o.value === value })));
+    reset.update();
+  };
+  window.addEventListener('openknx:theme', sync);
+  section.select = sel;
+  section.reset = reset;
   return section;
 }

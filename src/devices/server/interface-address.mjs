@@ -45,6 +45,11 @@ export function createInterfaceAddress({ knx, files, secureAccess = null, keyrin
     const b = body && typeof body === 'object' ? body : {};
     const tg = target(b.key);
     const force = b.force === true;
+    const release = files?.holdAddressChange?.();
+    try { return await change(tg, b, force); } finally { release?.(); }
+  }
+
+  async function change(tg, b, force) {
     if (tg.kind === 'routing') return writeRouting(tg, b);
     if (files?.usesKey?.(tg.key)) throw err(409, 'inUse', N_('Die Schnittstelle wird gerade vom Gerätemanager benutzt (Dateitransfer oder Anpingen) – bitte zuerst beenden.'));
     await files?.closeIdle?.(tg.key);

@@ -10,11 +10,13 @@ export const START_FILES = Object.freeze({
   'editor.svg': 'image/svg+xml',
   'devices.svg': 'image/svg+xml',
   'virtual.svg': 'image/svg+xml',
+  'theme.js': 'text/javascript; charset=utf-8',
   'start.js': 'text/javascript; charset=utf-8',
   'mdi.woff2': 'font/woff2',
 });
 
-const SPLASH_RULES = ['#ld-splash', '#ld-splash .ld-logo', '#ld-splash .ld-logo img', '#ld-splash .ld-name'];
+const SPLASH_RULES = ['#ld-splash', '#ld-splash .ld-logo', '#ld-splash .ld-logo img', '#ld-splash .ld-name',
+  '[data-theme="dark"] #ld-splash', '[data-theme="dark"] #ld-splash .ld-logo', '[data-theme="dark"] #ld-splash .ld-logo img'];
 export const START_ICON = 48;
 const START_RULES = `body { margin: 0; }
 #ld-splash .start-tools { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; max-width: 90vw; }
@@ -34,6 +36,9 @@ const START_RULES = `body { margin: 0; }
 #ld-splash .start-foot .update-action.is-update { font-weight: 600; }
 #ld-splash .start-foot .update-action.is-update .mdi, #ld-splash .start-foot .update-action.is-error .mdi { color: #fff; }
 #ld-splash .start-foot .update-action:focus-visible { outline-color: #fff; }
+[data-theme="dark"] #ld-splash .start-tool .start-icon { background: #3f7d3c; box-shadow: 2px 3px 4px rgba(0,0,0,.5); }
+[data-theme="dark"] #ld-splash .start-tool:hover .start-icon { box-shadow: none; }
+[data-theme="dark"] #ld-splash .start-foot { background: #1f4520; }
 `;
 
 export function startCss(splashCss) {
@@ -71,6 +76,7 @@ export function startPage({ apps = [], lang = 'de', about = null, update = null 
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OpenKNX Suite</title>
+<script src="_start/theme.js"></script>
 <link rel="stylesheet" href="_start/start.css">
 </head>
 <body>

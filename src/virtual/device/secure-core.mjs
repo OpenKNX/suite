@@ -1,4 +1,4 @@
-import { createSecurityObject, SECURITY_PROPS, SECURITY_OBJECT_TYPE } from './secure/security-object.mjs';
+import { createSecurityObject, SECURITY_OBJECT_TYPE } from './secure/security-object.mjs';
 import { createSecureAl } from './secure/al.mjs';
 import { isSecureTpdu, parseScf } from '../bridge/server-secure.mjs';
 import { sendGroupValue, acceptGroupValue } from './secure/group.mjs';
@@ -80,7 +80,7 @@ export function createSecureCore({ spec: raw, dev, serial, fdsk = null, getIa, t
   function addObjects(objects) {
     objectsRef = objects;
     objectIndex = objects.length;
-    objects[objectIndex] = { index: objectIndex, type: SECURITY_OBJECT_TYPE, props: new Map(SECURITY_PROPS.map((d) => [d.pid, secProp(d)])) };
+    objects[objectIndex] = { index: objectIndex, type: SECURITY_OBJECT_TYPE, props: new Map(sec.props.map((d) => [d.pid, secProp(d)])) };
     if (ipSecure) { const o = objects.find((x) => x?.type === 11); if (o) for (const pid of IP_SECURE_PIDS) o.props.set(pid, ipProp(pid)); }
     proxy?.addProps(objects);
     const goTable = objects.find((x) => x?.type === 9);

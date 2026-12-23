@@ -1,3 +1,29 @@
+
+(function () {
+  var KEY = 'openknx.theme', html = document.documentElement, unsaved = null;
+  var media = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  function get() {
+    var v = unsaved;
+    if (v === null) try { v = localStorage.getItem(KEY); } catch { }
+    return v === 'dark' || v === 'light' ? v : 'auto';
+  }
+  function apply() {
+    var v = get(), dark = v === 'dark' || (v === 'auto' && !!media && media.matches);
+    if (dark === (html.getAttribute('data-theme') === 'dark')) return;
+    if (dark) html.setAttribute('data-theme', 'dark'); else html.removeAttribute('data-theme');
+  }
+  function changed() { apply(); window.dispatchEvent(new Event('openknx:theme')); }
+  function set(v) {
+    try { localStorage.setItem(KEY, v); unsaved = null; } catch { unsaved = v; }
+    changed();
+  }
+  window.__theme = { get: get, set: set };
+  apply();
+  if (media && media.addEventListener) media.addEventListener('change', apply);
+  window.addEventListener('storage', function (e) { if (e.key === KEY || e.key === null) { unsaved = null; changed(); } });
+  window.addEventListener('pageshow', changed);
+})();
+
 (function () {
   var EN = {
     'Oberfläche wird geladen …': 'Loading interface …',

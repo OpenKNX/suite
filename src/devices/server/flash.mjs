@@ -1,13 +1,14 @@
 import { N_ } from '../../shared/core/i18n.js';
 import { ManagedError } from '../store/managed-store.mjs';
 import { flashRp as defaultFlashRp } from '../flash/rp-flash.mjs';
-import { uploadOta as defaultUploadOta, OTA_DEFAULT_PORT } from '../flash/esp-ota.mjs';
+import { uploadOta as defaultUploadOta, localAddressFor as defaultLocalAddressFor, OTA_DEFAULT_PORT, OTA_DEFAULT_PORT_RP } from '../flash/esp-ota.mjs';
 import { uf2ToBin, gzipBinAsync } from '../flash/uf2-bin.mjs';
 import { flashEspLocal as defaultFlashEspLocal, readEspInfoLocal as defaultReadEspInfoLocal, canFlashLocally } from '../flash/esp-flash-node.mjs';
 import { inspectFirmware } from '../flash/inspect.mjs';
 import { otaAppSlice } from '../flash/esp-image.mjs';
 import { parseUf2, checkUf2ForDevice, formatFirmwareNumber } from '../flash/uf2.mjs';
 import { sanitizeChipInfo } from '../core/chip-info.mjs';
+import { normalizeKnxSerial } from '../core/identity.mjs';
 import { waitRestart, targetOfKnx, RESTART_TIMEOUT_MS, RESTART_POLL_MS } from './restart-wait.mjs';
 import { sha256Of } from './flash-log.mjs';
 import { windowOf } from './window.mjs';
@@ -23,6 +24,8 @@ const identityOf = (d) => `${d.vendorId}:${d.productId}:${d.usbSerial ?? ''}`;
 
 const chipsFit = (file, target) => file === null || target === null || (file === 'esp' ? target === 'esp' : target !== 'esp' && (file === 'rp' || target === 'rp' || file === target));
 
+const storedChipOf = (entry) => { const c = String(entry?.chipInfo?.chip || entry?.chip || '').toLowerCase(); return c.startsWith('esp32') ? 'esp' : c === 'rp2040' || c === 'rp2350' ? 'rp' : null; };
+
 export function crossSite(req) {
   if (req.headers['sec-fetch-site'] === 'cross-site') return true;
   const origin = req.headers.origin;
@@ -33,9 +36,9 @@ export function crossSite(req) {
 
 const cleanName = (v) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, '').split(/[\\/]/).pop().slice(0, 120);
 
-export function createFlash({ closeConsole = async () => {}, catalogFile = null, deviceIdOfPort = () => null, deviceIdOfSerial = () => null, discovery, drives = null, serialList = null, send = () => {}, network = false, access = null, helpers, firmwareOfPort = () => null, chipOfSerial = () => null, onDone = () => {}, onChipInfo = () => null, flashLog = null, usbProbe = null, usbDone = null, versionOfPort = () => null, hasConsole = () => false, askBusy = () => false, deps = {} } = {}) {
+export function createFlash({ closeConsole = async () => {}, catalogFile = null, deviceIdOfPort = () => null, deviceIdOfSerial = () => null, discovery, managed = null, drives = null, serialList = null, send = () => {}, network = false, access = null, helpers, firmwareOfPort = () => null, chipOfSerial = () => null, onDone = () => {}, onChipInfo = () => null, flashLog = null, usbProbe = null, usbDone = null, versionOfPort = () => null, hasConsole = () => false, askBusy = () => false, deps = {} } = {}) {
   const {
-    flashRp = defaultFlashRp, uploadOta = defaultUploadOta, inspect = inspectFirmware, maxBytes = MAX_FIRMWARE,
+    flashRp = defaultFlashRp, uploadOta = defaultUploadOta, localAddressFor = defaultLocalAddressFor, inspect = inspectFirmware, maxBytes = MAX_FIRMWARE,
     flashEspLocal = defaultFlashEspLocal, readEspInfoLocal = defaultReadEspInfoLocal, espLocalAvailable: espLocalPlatform = () => canFlashLocally(),
     restartTimeoutMs = RESTART_TIMEOUT_MS, restartPollMs = RESTART_POLL_MS, restartSettleMs = 3000, restartAskMs = 5000, restartSilentMs = 30000, ackKeepMs = ACK_KEEP_MS, now = () => Date.now(), timers = { setTimeout, clearTimeout },
   } = deps;
@@ -319,23 +322,69 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
     return json(res, 202, { id: job.id, run: job.run });
   }
 
-  async function otaRoute(req, res, q) {
-    const id = q.get('id') ?? '';
-    const device = discovery.list().find((d) => d.id === id);
-    if (!device) throw new ManagedError(404, 'unknownDevice', N_('Dieses Gerät wird im Netzwerk gerade nicht erkannt'));
-    const given = q.get('deviceChip');
-    if (given && !OTA_CHIPS.has(given)) throw new ManagedError(400, 'badRequest', N_('Ungültiger Chip'));
-    const known = chipOfSerial(device.serial);
-    const target = known === 'rp' ? (RP_CHIPS.has(given) ? given : 'rp') : known ?? given ?? null;
-    if (q.get('host') && q.get('host') !== device.addresses?.[0]) throw new ManagedError(409, 'deviceChanged', N_('Das Gerät hat inzwischen eine andere Adresse'));
-    if (!device.otaPort) throw new ManagedError(409, 'noOta', N_('Das Gerät meldet keinen OTA-Port'));
+  function checkShownHost(q, host) {
+    if (q.get('host') && q.get('host') !== host) throw new ManagedError(409, 'deviceChanged', N_('Das Gerät hat inzwischen eine andere Adresse'));
+  }
+
+  function mdnsTarget(device, q) {
     const host = device.addresses?.[0];
+    checkShownHost(q, host);
+    if (!device.otaPort) throw new ManagedError(409, 'noOta', N_('Das Gerät meldet keinen OTA-Port'));
     if (!host) throw new ManagedError(409, 'noAddress', N_('Das Gerät meldet keine IPv4-Adresse'));
     const hostAddress = discovery.status().interfaces?.find((i) => i.name === device.interface)?.address;
     if (!hostAddress) throw new ManagedError(409, 'noInterface', N_('Die Netzwerkkarte, auf der das Gerät erkannt wurde, ist nicht mehr beigetreten'));
+    return {
+      key: device.id, host, port: device.otaPort, hostAddress, serial: device.serial, firmware: device.firmware ?? null, version: device.version ?? null,
+      name: device.hostname || device.instance || null, seen: device,
+    };
+  }
+
+  async function managedTarget(entry, q) {
+    const serial = normalizeKnxSerial(entry.serial);
+    const list = discovery.list();
+    let device = serial ? list.find((d) => normalizeKnxSerial(d.serial) === serial) : undefined;
+    if (!device) {
+      if (!entry.ip) throw new ManagedError(409, 'noAddress', N_('Für dieses Gerät ist keine IP-Adresse eingetragen'));
+      const there = list.filter((d) => d.addresses?.includes(entry.ip));
+      if (serial && there.some((d) => normalizeKnxSerial(d.serial))) throw new ManagedError(409, 'deviceChanged', N_('Unter {ip} meldet sich inzwischen ein anderes Gerät'), { ip: entry.ip });
+      [device] = there;
+    }
+    const stored = { storedChip: storedChipOf(entry), serial: entry.serial ?? device?.serial ?? null };
+    if (device) return { ...mdnsTarget(device, q), ...stored };
+    checkShownHost(q, entry.ip);
+    if (!confirmed(q.get('confirm'), 'address')) throw new ManagedError(409, 'addressUnchecked', N_('Das Gerät wird im Netzwerk nicht erkannt. Ob unter {ip} das richtige Gerät antwortet, lässt sich nicht prüfen.'), { ip: entry.ip });
+    let hostAddress;
+    try { hostAddress = await localAddressFor(entry.ip, OTA_DEFAULT_PORT); } catch { hostAddress = null; }
+    if (!hostAddress) throw new ManagedError(409, 'noRoute', N_('Zu {ip} führt von diesem Rechner kein Netzwerkweg'), { ip: entry.ip });
+    return { ...stored, key: `managed:${entry.id}`, host: entry.ip, port: null, hostAddress, firmware: entry.firmware ?? null, version: entry.version ?? null, name: entry.name || entry.hostname || entry.reported || null, seen: null };
+  }
+
+  function otaTargetOf(q) {
+    const id = q.get('id');
+    const managedId = q.get('managed');
+    if (Boolean(id) === Boolean(managedId)) throw new ManagedError(400, 'badRequest', N_('Es wird genau ein erkanntes oder ein gepflegtes Gerät erwartet'));
+    if (id) {
+      const device = discovery.list().find((d) => d.id === id);
+      if (!device) throw new ManagedError(404, 'unknownDevice', N_('Dieses Gerät wird im Netzwerk gerade nicht erkannt'));
+      return mdnsTarget(device, q);
+    }
+    const entry = managed?.get(managedId);
+    if (!entry) throw new ManagedError(404, 'unknownDevice', N_('Dieses gepflegte Gerät gibt es nicht'));
+    return managedTarget(entry, q);
+  }
+
+  async function otaRoute(req, res, q) {
+    const given = q.get('deviceChip');
+    if (given && !OTA_CHIPS.has(given)) throw new ManagedError(400, 'badRequest', N_('Ungültiger Chip'));
+    const dest = await otaTargetOf(q);
+    const { host, hostAddress } = dest;
+    const known = chipOfSerial(dest.serial) ?? dest.storedChip ?? null;
+    const target = known === 'rp' ? (RP_CHIPS.has(given) ? given : 'rp') : known ?? given ?? null;
     let password = '';
     try { password = decodeURIComponent(String(req.headers['x-flash-password'] ?? '')); } catch { password = String(req.headers['x-flash-password'] ?? ''); }
-    const job = reserve(id, 'ota', false, infoOf(req, q, 'ota'));
+    if ([...jobs.values()].some((j) => j.mode === 'ota' && j.running && j.host === host)) throw new ManagedError(409, 'busy', N_('Auf dieses Gerät wird gerade Firmware aufgespielt'));
+    const job = reserve(dest.key, 'ota', false, infoOf(req, q, 'ota'));
+    job.host = host;
     try {
       const { file, variantInfo } = await getFile(req, q);
       const name = nameOf(q);
@@ -344,11 +393,12 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
       const fileChip = fi.kind === 'esp-app' || fi.kind === 'esp-complete' ? 'esp' : fi.kind === 'uf2' ? fi.chip : fi.kind === 'bin' || fi.kind === 'gzip' ? 'rp' : null;
       if (!chipsFit(fileChip, target)) throw new ManagedError(409, 'chipMismatch', N_('Die Datei ({file}) passt nicht zum Chip des Geräts ({device})'), { file: fileChip.toUpperCase(), device: target.toUpperCase() });
       if (!target && !fileChip) throw new ManagedError(409, 'unknownFile', N_('Diese Datei ist keine Firmware, die Devices kennt (erwartet: .uf2, .bin oder .bin.gz).'));
-      if (fi.kind === 'uf2') checkMismatch(file, device.firmware, q.get('confirm'));
-      checkVariant(variantInfo, deviceIdOfSerial(device.serial), q.get('confirm'));
-      job.meta = { ...fileMeta(q, file), device: q.get('deviceName') || device.hostname || device.instance || null, sn: q.get('deviceSn') || device.serial || null, target: `${host}:${device.otaPort ?? OTA_DEFAULT_PORT}`, deviceFirmware: device.firmware ?? null, deviceVersion: device.version ?? null, chip: target ?? fileChip };
+      if (fi.kind === 'uf2') checkMismatch(file, dest.firmware, q.get('confirm'));
+      checkVariant(variantInfo, deviceIdOfSerial(dest.serial), q.get('confirm'));
       const chip = target && target !== 'rp' ? target : fileChip;
       const rpChip = chip === 'esp' ? '' : RP_CHIPS.has(chip) ? chip : fi.chip ?? 'rp2040';
+      const port = dest.port ?? (rpChip ? OTA_DEFAULT_PORT_RP : OTA_DEFAULT_PORT);
+      job.meta = { ...fileMeta(q, file), device: q.get('deviceName') || dest.name, sn: q.get('deviceSn') || dest.serial || null, target: `${host}:${port}`, deviceFirmware: dest.firmware, deviceVersion: dest.version, chip: target ?? fileChip };
       job.ac = new AbortController();
       start(job, async () => {
         let firmware = fi.kind === 'esp-complete' ? otaAppSlice(file, fi.otaApp) : file;
@@ -356,12 +406,12 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
         if (rpChip && fi.kind === 'uf2') { const b = uf2ToBin(file); if (b.ok) { firmware = await gzipBinAsync(b.bin); sendName = 'firmware.bin.gz'; } }
         else if (rpChip && fi.kind === 'bin') { firmware = await gzipBinAsync(file); sendName = 'firmware.bin.gz'; }
         const r = await uploadOta({
-          host, port: device.otaPort ?? OTA_DEFAULT_PORT, firmware, name: sendName, chip: rpChip, password, hostAddress, signal: job.ac.signal,
+          host, port, firmware, name: sendName, chip: rpChip, password, hostAddress, signal: job.ac.signal,
           onProgress: (p) => emit(job, { phase: p.phase, done: p.sent ?? null, total: p.total ?? null }),
         });
         if (r.status === 'ok') { try { discovery.query?.(); } catch { } }
         return { ok: r.status === 'ok', error: r.status === 'ok' ? null : r.status, message: r.message, hint: r.hint, bytes: r.sent ?? null };
-      }, { verify: otaVerify(device, targetOf(q, fi.knx)) });
+      }, { verify: dest.seen ? otaVerify(dest.seen, targetOf(q, fi.knx)) : null });
     } catch (e) { release(job); throw e; }
     return json(res, 202, { id: job.id, run: job.run });
   }

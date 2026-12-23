@@ -23,6 +23,7 @@ import { t } from '../../shared/ui/i18n.js';
 import { createColumnTable } from '../../shared/ui/column-table.js';
 import { markdown } from '../../shared/core/markdown.js';
 import { GRID_BLOCK, TABLE_BLOCK, COVER, createDemoCtx } from '../demo.js';
+import { vendorSample } from './herstellerbilder.js';
 import { html, force, sample, frame, row, pageOf, node, describePage, multiDemo, toolBtn, deviceTabs, searchBox, KO_DEMO_COLUMNS, koDemoRow, updateDemoState, updateDemoStatus } from './helfer.js';
 
 const navTitle = (parts) => { const t = el('div', 'device-title nav-text'); setNavTokens(t, navTokens(parts)); return t; };
@@ -64,7 +65,8 @@ export const SECTIONS_ANSICHTEN = [
       body.append(row(
         sample('Seite „Kanal A › Einstellungen“: Überschrift, Auswahl, Radio, Zahl mit Einheit, Einzug 1/2, Trennlinie, Beschriftung mit Symbol, Inline-Block (Text wie in der ETS nicht als Überschrift)', frame('', 'width:555px', main)),
         sample('Seite „Allgemein“: Text, Zahl, schreibgeschützter Wert, Info; darunter Bild (TypePicture)', frame('', 'width:555px', el('section', 'content sg-auto', {},
-          pageOf(ctx, [...node(ctx, 'PG_ALLG').children, { t: 'p', ref: 'C_PIC' }]))))));
+          pageOf(ctx, [...node(ctx, 'PG_ALLG').children, { t: 'p', ref: 'C_PIC' }]))))),
+        vendorSample());
     } },
 
   { name: 'controls', bereich: 'ansichten', doku: 'ansichten/steuerelemente.md', title: 'Steuerelemente', css: 'src/shared/design/components/controls.css', api: 'param-page.js: controlFor(p, t, ref, id, val, ro, set), readOnlyEl',

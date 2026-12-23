@@ -107,4 +107,4 @@
 .ops-badges { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; }
 .ops-badges .tab-badge { margin-left: 0; font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold); }
 .ops-head-ico { font-size: var(--size-icon); }
-.tab-badge.is-run { background: var(--color-accent); color: var(--color-text-inverse); }
+.tab-badge.is-run { background: var(--color-accent); color: var(--color-text-on-accent); }

@@ -7,6 +7,11 @@ export default {
   'Reiter nach links blättern': 'Scroll tabs left',
   'Reiter nach rechts blättern': 'Scroll tabs right',
 
+  [ctxKey('Einstellungen', 'Darstellung')]: 'Appearance',
+  'Hell': 'Light',
+  'Dunkel': 'Dark',
+  'Wird in diesem Browser gemerkt und gilt für alle Werkzeuge. „Automatisch“ folgt der Einstellung des Betriebssystems.': 'Remembered in this browser and applies to all tools. "Automatic" follows the operating system setting.',
+
   [ctxKey('Einstellungen', 'Speicher')]: 'Storage',
   [ctxKey('Einstellungen', 'Aktualisieren')]: 'Refresh',
   'Katalog im Browser': 'Catalog in the Browser',

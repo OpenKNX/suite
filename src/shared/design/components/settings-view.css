@@ -34,6 +34,7 @@
 .about-logo { position: absolute; top: 20px; right: 20px; display: block; line-height: 0; cursor: pointer; }
 .about-logo:focus-visible { outline: 1px solid var(--color-accent); outline-offset: 2px; }
 .about-logo img { display: block; width: 84px; height: 50px; }
+[data-theme="dark"] .about-logo img { content: url("../../assets/openknx-logo-on-dark.svg"); }
 .about-foot { display: flex; align-items: center; gap: 8px; min-width: 0; padding-top: 10px; border-top: 1px solid var(--color-line); white-space: nowrap; }
 .about-version { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--font-size-m); line-height: 20px; font-weight: var(--font-weight-normal); color: var(--color-text-strong); }
 .about-tag { flex: none; display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border: 1px solid var(--color-warning-border); border-radius: 9px; font-size: var(--font-size-check); line-height: 16px; color: var(--color-warning-border); }
@@ -91,6 +92,7 @@
 .settings-section .about-copy:hover:not(:disabled) { color: var(--color-accent); background: var(--color-surface-hover); border-color: var(--color-border-hover); }
 .settings-section .about-copy:disabled { border-color: transparent; background: transparent; }
 .settings-section[data-section="lang"] .project-setting > .project-setting-label,
+.settings-section[data-section="theme"] .project-setting > .project-setting-label,
 .settings-section[data-section="network"] .project-setting > .project-setting-label,
 .settings-section[data-section="charset"] .project-setting > .project-setting-label,
 .settings-section[data-section="backup-checkpoints"] .project-setting > .project-setting-label,
@@ -98,6 +100,7 @@
 .settings-section[data-section="diagnostics"] .project-setting > .project-setting-label,
 .settings-section[data-section="third-party-product-search"] .project-setting > .project-setting-label { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .settings-section[data-section="lang"] .project-setting > .project-setting-label + .settings-hint,
+.settings-section[data-section="theme"] .project-setting > .project-setting-label + .settings-hint,
 .settings-section[data-section="network"] .project-setting > .project-setting-label + .settings-hint,
 .settings-section[data-section="charset"] .project-setting > .project-setting-label + .settings-hint,
 .settings-section[data-section="backup-checkpoints"] .project-setting > .project-setting-label + .settings-hint,
@@ -114,6 +117,7 @@ button.about-link { margin: 0; padding: 0; border: 0; background: transparent; f
 .settings-field-row > .project-setting { flex: 0 1 auto; }
 .settings-section[data-section="backup-checkpoints"] .settings-field,
 .settings-section[data-section="lang"] .settings-field,
+.settings-section[data-section="theme"] .settings-field,
 .settings-section[data-section="network"] .settings-field,
 .settings-section[data-section="charset"] .settings-field { max-width: none; }
 .settings-master-table .col-table td.lead .mdi.is-folder { color: var(--color-icon-folder); }

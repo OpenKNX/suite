@@ -33,7 +33,7 @@
 .color-popup-rgb { display: flex; gap: 6px; }
 .color-popup-hex, .color-popup-num {
   box-sizing: border-box; min-width: 0; height: 24px; margin: 0; padding: 0 4px; border: 1px solid var(--color-border); border-radius: var(--radius-calendar);
-  background: var(--color-surface); color: var(--color-text); font: inherit; outline: none;
+  background: var(--color-field-bg); color: var(--color-text); font: inherit; outline: none;
 }
 .color-popup-hex { flex: 1; text-transform: uppercase; }
 .color-popup-num { width: var(--size-color-input-w); text-align: center; }
@@ -49,9 +49,9 @@
 .color-popup-swatch.is-selected::after {
   content: ""; position: absolute; box-sizing: border-box; width: var(--size-color-check-w); height: var(--size-color-check-h);
   left: round(down, calc(50% - var(--size-color-check-w) / 2), 1px); top: calc((var(--size-color-swatch-h) - var(--size-color-check-h)) / 2 - 1px);
-  border: solid var(--color-surface); border-width: 0 2px 2px 0; transform: rotate(45deg);
+  border: solid var(--color-mark-light); border-width: 0 2px 2px 0; transform: rotate(45deg);
 }
-.color-popup-swatch.is-selected.is-light::after { border-color: var(--color-text); }
+.color-popup-swatch.is-selected.is-light::after { border-color: var(--color-mark-dark); }
 .color-popup-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
 .color-popup-foot .color-popup-hex { flex: none; width: calc(var(--size-color-input-w) * 2); }
 .color-popup-more { color: var(--color-accent); }

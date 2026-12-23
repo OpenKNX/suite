@@ -33,14 +33,16 @@ export const chipsFit = (file, target) => file === null || target === null || (f
 
 export function flashWays(node, state = {}, env = {}) {
   const found = node?.found ?? node?.live ?? null;
-  if (!found || state.askLocked) return [];
+  const managed = node?.managed ?? null;
+  if ((!found && !managed) || state.askLocked) return [];
   const ways = [];
-  const drive = found.drive;
+  const drive = found?.drive;
   const port = portOf(node);
   const usb = usbOf(node);
   if (drive?.kind === 'bootloader' && drive.mount) ways.push({ id: 'rp-drive', mount: drive.mount, chip: drive.chip ?? null, ident: driveIdent(drive) });
   if (port?.chip === 'rp2040' && port.kind !== 'bootloader' && port.path) ways.push({ id: 'rp-usb', path: port.path, ident: identOf(port) });
-  if (found.mdns?.otaPort && found.mdns.addresses?.length) ways.push({ id: 'ota', deviceId: found.mdns.id, host: found.mdns.addresses[0], chipKnown: knownChip(found) });
+  if (found?.mdns?.otaPort && found.mdns.addresses?.length) ways.push({ id: 'ota', deviceId: found.mdns.id, host: found.mdns.addresses[0], chipKnown: knownChip(found) });
+  else if (!found?.mdns && managed?.ip) ways.push({ id: 'ota', managedId: managed.id, host: managed.ip, unseen: true, chipKnown: found ? knownChip(found) : null });
   if (port?.chip === 'esp32' && port.path && state.espLocal) ways.push({ id: 'esp-usb', local: true, path: port.path, comName: port.path, portName: null, usbId: null, ident: identOf(port) });
   else if (env.webSerial && (state.localUsb === false || (state.webSerial && usb?.chip === 'esp32' && !port?.path))) {
     if (usb?.chip === 'esp32') ways.push({ id: 'esp-usb', granted: true, usbId: usb.id, portName: null, comName: null, ident: Number.isInteger(usb.usb?.vendorId) ? { text: '', vendorId: usb.usb.vendorId, productId: usb.usb.productId } : null });
@@ -49,7 +51,7 @@ export function flashWays(node, state = {}, env = {}) {
     else if (usb?.chip === 'esp32') ways.push({ id: 'esp-usb', portName: null, comName: null, usbId: usb.id, ident: Number.isInteger(usb.usb?.vendorId) ? { text: '', vendorId: usb.usb.vendorId, productId: usb.usb.productId } : null });
   }
   const knx = knxWay(node, state);
-  const esp32 = knownChip(found) === 'esp' || found.port?.chip === 'esp32' || found.usb?.chip === 'esp32';
+  const esp32 = reportedChipsOf(node).includes('esp') || (found ? knownChip(found) === 'esp' : false);
   if (knx?.address && !esp32) ways.push({ id: 'knx', address: knx.address });
   return ways;
 }

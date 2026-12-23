@@ -3,7 +3,8 @@ import { asksForTunnelAccess, busyMessage } from '../../shared/core/bus-status-t
 import { OCCUPANCY_MAX_MS } from '../../shared/server/knxip/tunnel-occupancy.js';
 import { ManagedError } from '../store/managed-store.mjs';
 import { crossSite } from './flash.mjs';
-import { parseAddress } from '../../shared/core/line-scan.js';
+import { parseAddress, parseLine } from '../../shared/core/line-scan.js';
+import { scanBusLine } from '../filetransfer/bus-scan.mjs';
 import { iaText, connectionAvailable } from '../../shared/core/knxip.js';
 import { connectionTargetOf, TunnelError } from '../filetransfer/tunnel-link.mjs';
 import { isMulticastAddress } from '../../shared/core/backbone-security.js';
@@ -65,11 +66,11 @@ export function asManaged(e) {
 }
 const errorOf = (m) => ({ code: m.code, text: m.text, params: m.params, ...(m.status === 422 && { device: true }) });
 
-export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpers, network = false, access = null, catalogFile = null, local = null, secureAccess = null, flashLog = null, routingKey = null, routingOpen = null, reserved = null, multicast = null, projectDeviceAt = null, log = () => {}, deps = {} } = {}) {
+export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpers, network = false, access = null, catalogFile = null, local = null, secureAccess = null, flashLog = null, routingKey = null, routingOpen = null, reserved = null, multicast = null, projectDeviceAt = null, log = () => {}, onFirmware = null, deps = {} } = {}) {
   const {
     openTunnel = (target, { signal = null } = {}) => openLink({ target, secureAccess, routingKey, routingOpen, reserved, ...link, signal }), createTransport = createFileTransport, createClient = createFileTransferClient,
     apduProbe = (endpoint) => (endpoint?.secured ? null : readInterfaceApdu(endpoint)), idleMs = 5000, progressMs = 200, now = () => Date.now(), timers = { setTimeout, clearTimeout },
-    discoverWay = discoverWayPath, wayTiming = {}, wayMaxMs = 120000, wayKeepMs = 1000, link = {}, maxBytes = MAX_UPLOAD, clientTiming = {}, sessionTiming = {}, retryWaitsMs = RETRY_WAITS_MS, retryLongMs = RETRY_LONG_MS, stallMs = STALL_MS, restartTimeoutMs = RESTART_TIMEOUT_MS, restartPollMs = RESTART_POLL_MS, restartSettleMs = 0, restartAskMs = 5000, restartSilentMs = 30000, ackKeepMs = ACK_KEEP_MS, shortTimeoutMs = SHORT_TIMEOUT_MS, defaultPingMs = DEFAULT_PING_MS, hubOpenMs = HUB_OPEN_MS, closeMs = CLOSE_MS, infoReserveMs = INFO_RESERVE_MS, ping: pingDep = pingAddress, pingTiming = {}, pingSlots = PING_SLOTS,
+    discoverWay = discoverWayPath, wayTiming = {}, wayMaxMs = 120000, wayKeepMs = 1000, link = {}, maxBytes = MAX_UPLOAD, clientTiming = {}, sessionTiming = {}, retryWaitsMs = RETRY_WAITS_MS, retryLongMs = RETRY_LONG_MS, stallMs = STALL_MS, restartTimeoutMs = RESTART_TIMEOUT_MS, restartPollMs = RESTART_POLL_MS, restartSettleMs = 0, restartAskMs = 5000, restartSilentMs = 30000, ackKeepMs = ACK_KEEP_MS, shortTimeoutMs = SHORT_TIMEOUT_MS, defaultPingMs = DEFAULT_PING_MS, hubOpenMs = HUB_OPEN_MS, closeMs = CLOSE_MS, infoReserveMs = INFO_RESERVE_MS, ping: pingDep = pingAddress, pingTiming = {}, pingSlots = PING_SLOTS, scanBus = scanBusLine, scanTiming = {},
   } = deps;
   const { json, readJson } = helpers;
   const infoTimeoutMs = deps.infoTimeoutMs ?? (clientTiming.infoReplyMs ?? FILE_TIMING.infoReplyMs) * ((sessionTiming.appRetries ?? FILE_SESSION_TIMING.appRetries) + 1) + infoReserveMs;
@@ -88,6 +89,8 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
   const pingWaiting = [];
   let pingActive = 0;
   let pinging = 0;
+  let scanRun = null;
+  let addressChanges = 0;
   let busyUntil = 0;
 
   const tapFrame = (dir, cemi) => {
@@ -279,12 +282,14 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
     sess.timer = timers.setTimeout(async () => {
       const h = sess.hub;
       await closeSession(sess);
-      if (h && hub === h && h.sessions.size === 0 && pinging === 0) await closeHub();
+      if (h && hub === h && h.sessions.size === 0 && pinging === 0 && !scanRun) await closeHub();
     }, idleMs);
     sess.timer.unref?.();
   }
 
   function ping(ia) {
+    const blocked = blockedBy();
+    if (blocked) return Promise.reject(blocked);
     const run = async () => {
       if (closed) throw new ManagedError(503, 'closing', N_('Der Server wird beendet'));
       let job;
@@ -303,10 +308,7 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
       } finally {
         pinging -= 1;
         end(job);
-        if (pinging === 0) {
-          pingTimer = timers.setTimeout(() => { if (pinging === 0 && hub && hub.sessions.size === 0 && jobs.size === 0) closeHub().catch(() => {}); }, idleMs);
-          pingTimer.unref?.();
-        }
+        if (pinging === 0) armIdleClose();
       }
     };
     const running = pingRuns.get(ia);
@@ -318,6 +320,69 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
     const forget = () => { if (pingRuns.get(ia) === p) pingRuns.delete(ia); };
     p.then(forget, forget);
     return p;
+  }
+
+  function armIdleClose() {
+    timers.clearTimeout(pingTimer);
+    pingTimer = timers.setTimeout(() => { if (pinging === 0 && !scanRun && hub && hub.sessions.size === 0 && jobs.size === 0) closeHub().catch(() => {}); }, idleMs);
+    pingTimer.unref?.();
+  }
+
+  const scanBusy = () => new ManagedError(409, 'busy', N_('Es läuft gerade ein Bus-Scan'));
+  const blockedBy = () => (scanRun ? scanBusy() : addressChanges > 0 ? new ManagedError(409, 'busy', N_('Die Adresse der Schnittstelle wird gerade geändert')) : null);
+  const assertNotBlocked = () => { const e = blockedBy(); if (e) throw e; };
+  function holdAddressChange() {
+    if (scanRun) throw scanBusy();
+    addressChanges += 1;
+    let held = true;
+    return () => { if (held) { held = false; addressChanges -= 1; } };
+  }
+  const lineTarget = (line) => { const ln = parseLine(line); return ln ? (ln.id << 8) | 1 : null; };
+  function scanBlocker(line) {
+    if (closed) return new ManagedError(503, 'closing', N_('Der Server wird beendet'));
+    const ia = lineTarget(line);
+    if (ia === null) return new ManagedError(400, 'badLine', N_('Ungültige Linie'));
+    const blocked = blockedBy();
+    if (blocked) return blocked;
+    if (jobs.size > 0 || pinging > 0 || pingWaiting.length > 0 || pingRuns.size > 0) return new ManagedError(409, 'busy', N_('Die KNX-Verbindung ist gerade belegt (Dateivorgang, Anpingen oder Firmware-Update)'));
+    if (!knx?.monitor || !connectionTargetOf(knx.monitor.state(), { ia })) return asManaged(new TunnelError('none'));
+    return null;
+  }
+  function scan(line, { signal = null, progress = () => {} } = {}) {
+    const blocked = scanBlocker(line);
+    if (blocked) return Promise.reject(blocked);
+    const ac = new AbortController();
+    const onAbort = () => ac.abort();
+    if (signal?.aborted) ac.abort(); else signal?.addEventListener('abort', onAbort, { once: true });
+    const own = { ac, promise: null };
+    scanRun = own;
+    timers.clearTimeout(pingTimer);
+    own.promise = (async () => {
+      let lost = false;
+      let off = null;
+      try {
+        const opening = getHub(lineTarget(line), { signal: ac.signal, forPing: true });
+        opening.then(() => { if (scanRun !== own) armIdleClose(); }, () => {});
+        await untilOrAbort(opening, ac.signal);
+        const h = await opening;
+        for (const s of [...h.sessions.values()]) await closeSession(s);
+        off = h.link.listen(() => {}, () => { lost = true; ac.abort(); });
+        const result = await scanBus({ line, link: h.link, signal: ac.signal, progress, timing: scanTiming });
+        if (lost) throw new TunnelError('closed');
+        return result;
+      } catch (e) {
+        if (lost) throw asManaged(new TunnelError('closed'));
+        if (e?.name !== 'AbortError') await closeHub();
+        throw asManaged(e);
+      } finally {
+        off?.();
+        signal?.removeEventListener('abort', onAbort);
+        scanRun = null;
+        wakeHubWaiters();
+        armIdleClose();
+      }
+    })();
+    return own.promise;
   }
 
   function pingDefaultOn(h, signal) {
@@ -360,6 +425,7 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
   };
 
   function begin(ia, op, { quiet = false, owner = null } = {}) {
+    assertNotBlocked();
     if (jobs.has(ia)) throw new ManagedError(409, 'busy', N_('Auf dieses Gerät läuft gerade ein Dateivorgang'));
     runs += 1;
     busyUntil = now() + 1200;
@@ -881,10 +947,11 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
         sameWay(current);
         await current.client.fwUpdate(FIRMWARE_PATH, { signal: job.ac.signal });
         const verify = await verifyRestart(job, ia, current, { prev: device ? { version: firmwareVersionText(device), firmware: firmwareNumberText(device) } : {}, target, sn });
+        if (verify?.firmware && verify.version && !verify.defaultIa) { try { onFirmware?.(ia, { firmware: verify.firmware, version: verify.version }); } catch { } }
         finishOk(job, { bytes: r.bytes, path: FIRMWARE_PATH, crcOk: true, restarting: true, verify });
       } catch (e) { finishError(job, e); } finally {
         await closeSession(current ?? hub?.sessions.get(ia));
-        if (hub && hub.sessions.size === 0 && pinging === 0) await closeHub();
+        if (hub && hub.sessions.size === 0 && pinging === 0 && !scanRun) await closeHub();
       }
     })();
     return json(res, 202, { id: job.id, run: job.run, target: iaText(ia), bytes: prep.payload.length, issues, device, knx: prep.knx });
@@ -905,7 +972,7 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
     return true;
   }
 
-  const busyNow = () => jobs.size > 0 || pinging > 0 || pingWaiting.length > 0 || Boolean(hubOpening) || now() < busyUntil;
+  const busyNow = () => Boolean(scanRun) || jobs.size > 0 || pinging > 0 || pingWaiting.length > 0 || Boolean(hubOpening) || now() < busyUntil;
   const usesKey = (key) => busyNow() && ((hub !== null && hub.key === key) || (Boolean(hubOpening) && hubOpeningKey === key));
   async function closeIdle(key) {
     if (usesKey(key)) return false;
@@ -934,16 +1001,21 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
   return {
     route,
     ping,
+    scan,
+    scanBlocker,
+    assertNotBlocked,
+    holdAddressChange,
     usesKey,
     closeIdle,
     checkAddresses,
-    linkState: () => (jobs.size > 0 || pinging > 0 || pingWaiting.length > 0 || hubOpening || now() < busyUntil ? 'busy' : hub ? 'open' : 'idle'),
+    linkState: () => (scanRun || jobs.size > 0 || pinging > 0 || pingWaiting.length > 0 || hubOpening || now() < busyUntil ? 'busy' : hub ? 'open' : 'idle'),
     snapshot: () => [...[...jobs.values()].filter((j) => !j.quiet).map((j) => j.event), ...last.values()].filter((e, i, a) => a.findIndex((x) => x.target === e.target) === i),
     async close() {
       closed = true;
       wakeHubWaiters();
       for (const j of jobs.values()) j.ac.abort();
       for (const target of [...ackTimers.keys()]) clearAck(target);
+      if (scanRun) { scanRun.ac.abort(); await within(scanRun.promise, closeMs); }
       await closeHub();
     },
   };

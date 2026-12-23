@@ -2,12 +2,12 @@ import { el } from '../../../shared/ui/dom.js';
 import { uiSelect, labelSelect } from '../../../shared/ui/ui-select.js';
 import { t } from '../../../shared/ui/i18n.js';
 import { errorText as apiErrorText } from '../labels.js';
-import { bestVariantsOf, variantOf, variantLabel, normalizeVariant } from '../../catalog/model/variant.mjs';
+import { bestVariantsOf, normalizeVariant } from '../../catalog/model/variant.mjs';
 import { zipParts } from '../../catalog/model/zip-name.mjs';
 import { parseVersion, compareVersion, normalizeAppId } from '../../../shared/core/openknx-catalog-model.js';
 import { appIcon, repoKey, favKey, impApp, importKey, importVersion, groupApps } from '../catalog-groups.js';
 import { sizeText } from './flash-model.js';
-import { catalogOf, defaultApp, zipAssets, fileChoices, deviceChipOf, firmwareChipOf, chipName, zipFits, appFits, versionText } from './flash-catalog.js';
+import { catalogOf, defaultApp, zipAssets, fileChoices, variantChoices, wayNote, deviceChipOf, firmwareChipOf, chipName, zipFits, appFits, versionText } from './flash-catalog.js';
 
 export function createFlashSource({ store, firmware = null, runningFirmware = null, reportedChips = [], deviceId = null, getWays, getWay, setWay, onChange, onPick, onReset, onMode = () => {} }) {
   const cat = { model: null, mode: 'catalog', entry: '', imported: false, impKey: '', app: null, appKnown: false, runningPre: false, release: null, asset: null, state: 'idle' , serverWait: null , progress: null, files: [], file: '', info: null, error: '', loadError: '', variant: '', importing: null, importError: '' };
@@ -79,32 +79,22 @@ export function createFlashSource({ store, firmware = null, runningFirmware = nu
     if (cat.asset && e.event.url === cat.asset.url && cat.state === 'loading' && e.event.phase !== 'done') { cat.progress = e.event; paintLoad(); }
   }) ?? (() => {});
 
-  const variantList = () => {
-    const set = new Set();
-    const chip = deviceChip();
-    for (const w of getWays()) for (const x of fileChoices(cat.files, w, deviceId, chip).list) set.add(x.variant);
-    return [...set];
-  };
+  const choicesOf = (chip = deviceChip()) => variantChoices(cat.files, getWays(), { deviceId, deviceChip: chip });
+  const variantList = (choices = choicesOf()) => choices.filter((c) => c.selectable).map((c) => c.variant);
   const fileFor = (way, variant, chip = deviceChip()) => fileChoices(cat.files, way, deviceId, chip).list.find((x) => x.variant === variant) ?? null;
   const shownWays = () => { if (!(cat.state === 'ready' && cat.variant)) return getWays(); const chip = deviceChip(); return getWays().filter((w) => fileFor(w, cat.variant, chip)); };
-  const bestOf = (vs) => { const b = bestVariantsOf(cat.files.filter((f) => vs.includes(variantOf(f))), deviceId); return b.length === 1 ? b[0] : null; };
-  const knownVariants = () => {
-    const set = new Set();
-    const chip = deviceChip();
-    for (const w of getWays()) for (const v of fileChoices(cat.files, w, deviceId, chip).variant.variants ?? []) set.add(v);
-    return [...set];
-  };
+  const bestOf = () => { const b = bestVariantsOf(cat.files, deviceId); return b.length === 1 ? b[0] : null; };
+  function autoVariant(choices) {
+    const vs = variantList(choices);
+    const best = bestOf();
+    if (best) return vs.includes(best) ? best : '';
+    return vs.length === 1 && choices.every((c) => c.selectable || c.cause === 'chip') ? vs[0] : '';
+  }
 
   async function settle() {
     const before = cat.variant;
-    const vs = variantList();
-    if (!(cat.manual === true && vs.includes(cat.variant))) {
-      const known = knownVariants();
-      let auto = null;
-      if (known.length <= 1) auto = vs.length === 1 ? vs[0] : null;
-      else { const b = bestOf(known); auto = b && vs.includes(b) ? b : null; }
-      cat.variant = auto ?? '';
-    }
+    const choices = choicesOf();
+    if (!(cat.manual === true && variantList(choices).includes(cat.variant))) cat.variant = autoVariant(choices);
     if (cat.variant !== before) cat.manual = false;
     const shown = shownWays();
     if (cat.variant && shown.length && !shown.includes(getWay())) setWay(shown[0]);
@@ -324,7 +314,7 @@ export function createFlashSource({ store, firmware = null, runningFirmware = nu
   }
   const selectVersion = (key) => pickEntry(releaseEntries(cat.app).find((e) => e.key === key) ?? null);
   function clearVariant() { cat.variant = ''; cat.manual = false; cat.file = ''; onReset(); onChange(); }
-  const selectVariant = (name) => { cat.variant = name; cat.manual = Boolean(name); return settle(); };
+  const selectVariant = (name) => { if (name && !variantList().includes(name)) return Promise.resolve(); cat.variant = name; cat.manual = Boolean(name); return settle(); };
   const refilter = () => (cat.state === 'ready' ? pickFile() : Promise.resolve());
   const variantManual = () => cat.state === 'ready' && cat.manual === true && Boolean(cat.variant);
 
@@ -395,9 +385,12 @@ export function createFlashSource({ store, firmware = null, runningFirmware = nu
       retry.addEventListener('click', loadAsset);
       out.push(el('p', 'flash-reject', { role: 'alert', 'data-role': 'cat-error', text: cat.loadError }), el('div', 'flash-file', {}, retry));
     } else if (cat.state === 'ready') {
-      const vs = variantList();
-      if (!vs.length) { out.push(el('p', 'flash-reject', { role: 'alert', 'data-role': 'cat-nofit', text: cat.files.length ? t('Im Paket liegt keine Datei, die zum gewählten Weg passt.') : t('Im Paket liegen keine Firmware-Dateien (.uf2, .bin).') })); return; }
-      out.push(select(t('Firmware (Gerät)'), cat.variant, [{ value: '', text: t('– bitte wählen –') }, ...vs.map((v) => ({ value: v, text: variantLabel(cat.files.find((f) => variantOf(f) === v)) || v }))], selectVariant, { 'data-role': 'cat-file' }));
+      const choices = choicesOf();
+      if (!choices.length) { out.push(el('p', 'flash-reject', { role: 'alert', 'data-role': 'cat-nofit', text: t('Im Paket liegen keine Firmware-Dateien (.uf2, .bin).') })); return; }
+      const options = choices.map((c) => ({ value: c.variant, text: c.label, ...(c.selectable ? {} : { disabled: true, title: c.reason }) }));
+      out.push(select(t('Firmware (Gerät)'), cat.variant, [{ value: '', text: t('– bitte wählen –') }, ...options], selectVariant, { 'data-role': 'cat-file' }));
+      const note = wayNote(choices);
+      if (note) out.push(el('p', 'flash-info', { 'data-role': 'cat-file-note', text: note }));
     }
   }
 

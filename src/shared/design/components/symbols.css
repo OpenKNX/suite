@@ -29,7 +29,7 @@
 .sym-tile[aria-disabled="true"] .sym-tile-bar { color: var(--color-text-disabled); }
 .sym-tile[aria-disabled="true"] .sym-tile-name { opacity: .45; }
 .sym-tile[aria-disabled="true"] .sym-tile-pic { background: transparent; }
-.sym-tile[aria-disabled="true"] .pixel-image-canvas { opacity: .45; mix-blend-mode: multiply; }
+.sym-tile[aria-disabled="true"] .pixel-image-canvas { opacity: .45; mix-blend-mode: var(--blend-tile-disabled); }
 .sym-tile[aria-disabled="true"]:hover { border-color: var(--color-border); }
 .sym-tile[aria-disabled="true"]:hover .sym-tile-bar { background: var(--color-tile-head); }
 .sym-tile[data-state=differs] .sym-tile-dot { background: var(--color-accent); }

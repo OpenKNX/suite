@@ -2,6 +2,7 @@
 export { t, tn, pt, N_, locale, uiLang, setUiLang } from '../../../shared/ui/i18n.js';
 export { LANGUAGES, languageOptions, uiLangForLang } from '../../../shared/ui/ui-language.js';
 export { appStateKey, appStateText, appStateDetail, APPSTATE_ORDER, APPSTATE_TEXT, loadText, runText } from '../../../shared/ui/app-state.js';
+export { createVendorImages } from '../../../shared/ui/vendor-images.js';
 export { createCrumbPath } from '../../../shared/ui/crumb-path.js';
 export { el, onDoubleClick } from '../../../shared/ui/dom.js';
 export { DEVICE_ICON, DEVICE_ICON_PROPS } from '../../../shared/ui/device-icon.js';
@@ -21,7 +22,7 @@ export { createStatusNotify } from '../../../shared/ui/status-notify.js';
 export { createMasterSection } from '../../../shared/ui/master-section.js';
 export { renderAboutSection } from '../../../shared/ui/about-section.js';
 export { createUpdateClient } from '../../../shared/ui/update-client.js';
-export { sectionHead, resetButton, renderLanguageSection } from '../../../shared/ui/settings-card.js';
+export { sectionHead, resetButton, renderLanguageSection, renderThemeSection } from '../../../shared/ui/settings-card.js';
 export { uiSelect, labelSelect } from '../../../shared/ui/ui-select.js';
 export { createSplitter } from '../../../shared/ui/splitter.js';
 export { createTabFit } from '../../../shared/ui/tab-fit.js';

@@ -1,5 +1,5 @@
 
-import { app, BrowserWindow, Menu, dialog, shell, screen, ipcMain, session, utilityProcess } from 'electron';
+import { app, BrowserWindow, Menu, dialog, shell, screen, ipcMain, session, utilityProcess, nativeTheme } from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { main as startDevices } from '../bin/openknx-devices.mjs';
@@ -8,6 +8,7 @@ import { adoptOldView } from '../../shared/desktop-kit/view-store.mjs';
 import { attachZoom, loadZoom } from '../../shared/desktop-kit/zoom.mjs';
 import { attachVersionTitle } from '../../shared/desktop-kit/window-title.mjs';
 import { showWindowSafely } from '../../shared/desktop-kit/show-window.mjs';
+import { attachTheme } from '../../shared/desktop-kit/theme.mjs';
 import { windowIconOption } from '../../shared/desktop-kit/window-icon.mjs';
 import { ensureLinuxDesktopEntry } from '../../shared/desktop-kit/linux-desktop-entry.mjs';
 import { attachPermissionPolicy } from '../../shared/desktop-kit/permissions.mjs';
@@ -54,6 +55,7 @@ function run() {
   const webPreferences = { contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false };
   const mainPreferences = { ...webPreferences, preload: path.join(path.dirname(fileURLToPath(import.meta.url)), 'preload.cjs') };
   let origin = null;
+  let theme = null;
   app.on('web-contents-created', (e, contents) => {
     contents.setWindowOpenHandler(({ url }) => {
       if (isAppUrl(url, origin)) return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, webPreferences } };
@@ -72,7 +74,7 @@ function run() {
     win = new BrowserWindow({
       ...(start.x !== undefined ? { x: start.x, y: start.y } : {}),
       width: start.width, height: start.height, minWidth: MIN_SIZE.width, minHeight: MIN_SIZE.height,
-      title: appTitle(lang()), backgroundColor: '#ffffff', show: false, autoHideMenuBar: true, webPreferences: mainPreferences,
+      title: appTitle(lang()), backgroundColor: theme.background(nativeTheme.shouldUseDarkColors), show: false, autoHideMenuBar: true, webPreferences: mainPreferences,
       ...windowIconOption(app.getAppPath()),
     });
     attachVersionTitle(win, typeof OPENKNX_VERSION === 'string' && OPENKNX_VERSION ? OPENKNX_VERSION : null, { title: appTitle(lang()) });
@@ -114,6 +116,7 @@ function run() {
     }
     origin = new URL(handle.url).origin;
     log(`Oberfläche auf ${origin} (zufälliger Port, nur 127.0.0.1)`);
+    theme = attachTheme({ ipcMain, dir: path.dirname(paths.window), log, isTrusted: (e) => !!win && e.sender === win.webContents && isAppUrl(e.senderFrame?.url ?? '', origin) });
     const ses = session.defaultSession;
     attachPassword(ses, origin, password);
     const trusted = (e) => !!win && e.sender === win.webContents && isAppUrl(e.senderFrame?.url ?? '', origin);

@@ -31,6 +31,8 @@
 .tool-menu-item.is-active { background: var(--color-surface-hover); }
 .tool-menu-check { width: var(--size-icon); font-size: var(--size-icon); line-height: var(--size-icon); text-align: center; }
 .tool-menu-split .tool-menu-item.is-selected { font-weight: var(--font-weight-semibold); }
+.tool-menu.tool-menu-panels { border-left: 0; border-right: 0; }
+.tool-menu-panels .tool-menu-item { gap: var(--size-panel-pick-gap); padding-left: calc(var(--size-panel-pick-pad) + var(--size-bar-inset)); }
 .tool-menu-panels .tool-menu-item:hover, .tool-menu-panels .tool-menu-item.is-active { background: var(--color-menu-open); color: var(--color-menu-open-text); }
 .tool-menu-panels .tool-menu-item.is-selected { font-weight: var(--font-weight-semibold); }
 .tool-menu-sep { height: 1px; margin: 3px 0; background: var(--color-border-tab); }

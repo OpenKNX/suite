@@ -42,6 +42,7 @@
   --color-surface-chrome: #f5f5f5;
   --color-surface-panel: #f5f6f7;
   --color-surface-panel-head: #f2f2f2;
+  --color-field-bg: #ffffff;
   --color-surface-raised: #fbfbfb;
   --color-surface-hover: #e5f1fb;
   --color-surface-pressed: #cce4f7;
@@ -65,8 +66,11 @@
   --color-line: #dadbdc;
   --color-border: #cccccc;
   --color-splitter-mid: #e8e8e8;
+  --color-splitter-edge: #cccccc;
+  --color-splitter-tree: #dadbdc;
   --color-border-tab: #dddddd;
   --color-col-head-line: #dddedf;
+  --color-row-line: #f2f2f2;
   --color-col-separator: #e4e4e5;
   --color-hr: #a0a0a0;
   --color-toggle: #797979;
@@ -676,4 +680,14 @@
   --tip-note-gap: 6px;
   --tip-dot: 8px;
   --tip-arrow: 8px;
+  --color-shell-bg: #449841;
+  --color-window-frame: #449841;
+  --color-text-on-accent: #ffffff;
+  --color-image-plate: transparent;
+  --color-mark-light: #ffffff;
+  --color-mark-dark: #333333;
+  --image-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='4'%3E%3Cpath d='M0 0h7L3.5 4z' fill='%23333'/%3E%3C/svg%3E");
+  --filter-spin-hover: brightness(0.5);
+  --filter-image-light: none;
+  --blend-tile-disabled: multiply;
 }

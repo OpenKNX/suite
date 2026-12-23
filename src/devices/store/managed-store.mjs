@@ -14,7 +14,7 @@ export const BACKUP_NAME = 'devices.bak.json';
 export const ASIDE_NAME = 'devices.defekt.json';
 export const ASIDE_BAK_NAME = 'devices.bak.defekt.json';
 export const FORMAT = 1;
-export const ORIGINS = Object.freeze(['manual', 'mdns', 'usb', 'webserial']);
+export const ORIGINS = Object.freeze(['manual', 'mdns', 'usb', 'webserial', 'bus']);
 export const SERIAL_PATTERN = /^00FA:[0-9A-F]{8}$/;
 const LIMITS = { name: 120, vendorSerial: 64, note: 4000 };
 const SEEN = ['firmware', 'version', 'address', 'hostname'];
@@ -272,8 +272,8 @@ export function createManagedStore({ dir, fsImpl = fs, rename = null, sleep = sl
     if (taken(serial, null)) throw new ManagedError(409, 'alreadyManaged', N_('Das Gerät ist schon übernommen'));
     const pa = foundPa(found);
     const ip = foundIp(found);
-    return create({ name: found.hostname || found.name || serial, serial, ...(found.vendorSerial ? { vendorSerial: found.vendorSerial } : {}), ...(pa ? { pa } : {}), ...(ip ? { ip } : {}) },
-      { origin: found.origin === 'usb' || found.origin === 'webserial' ? found.origin : 'mdns', seen: found });
+    return create({ name: found.hostname || found.name || (found.origin === 'bus' ? '' : serial), serial, ...(found.vendorSerial ? { vendorSerial: found.vendorSerial } : {}), ...(pa ? { pa } : {}), ...(ip ? { ip } : {}) },
+      { origin: ['usb', 'webserial', 'bus'].includes(found.origin) ? found.origin : 'mdns', seen: found });
   }
 
   function observe(found) {

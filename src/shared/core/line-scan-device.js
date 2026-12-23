@@ -43,7 +43,26 @@ export function createReadCache({ signal, holdMs }) {
   return { appObjects, typeObjects, sharedRun, sharedTypeObject };
 }
 
-export async function readDevice({ dev, conn, ask, cache, emit, options: { details, application, status, apdu, targets, inConnection } }) {
+const propReader = (ia, conn, ask) => async (pid, object = 0) => {
+  if (conn.closed) return { data: null, gone: true };
+  const r = await ask((seq) => linkFrames.propertyRead(ia, seq, object, pid), (f, c) => c.apci === APCI_PROP_RESPONSE && f.apdu[1] === object && f.apdu[2] === pid);
+  if (!r) return { data: null, gone: true };
+  return { data: (r.f.apdu[3] >> 4) > 0 ? r.f.apdu.subarray(5) : null, gone: false };
+};
+
+export async function readDevice(args) {
+  await readFields(args);
+  const { dev, conn, ask, emit, options: { targets, inConnection } } = args;
+  if (targets || !inConnection || dev.mask === null || conn.closed) return;
+  emit();
+  const read = propReader(dev.ia, conn, ask);
+  let failed = null;
+  const prop = async (pid, object) => { try { return await read(pid, object); } catch (e) { failed = e; throw e; } };
+  try { await inConnection({ ia: dev.ia, mask: dev.mask, prop, closed: () => conn.closed }); } catch (e) { if (e?.name === 'AbortError') throw e; }
+  if (failed) throw failed;
+}
+
+async function readFields({ dev, conn, ask, cache, emit, options: { details, application, status, apdu, targets, inConnection } }) {
   const ia = dev.ia;
   const { appObjects, typeObjects, sharedRun, sharedTypeObject } = cache;
   if (apdu && (NO_PROPERTIES.has(dev.mask) || BCU2.has(dev.mask))) { dev.apduDevice = APDU_STD; dev.apduFixed = true; }
@@ -56,12 +75,7 @@ export async function readDevice({ dev, conn, ask, cache, emit, options: { detai
     const n = r ? r.c.apci & 0x3f : 0;
     return n === count && r.f.apdu.length >= 3 + count ? r.f.apdu.subarray(3, 3 + count) : null;
   };
-  const prop = async (pid, object = 0) => {
-    if (conn.closed) return { data: null, gone: true };
-    const r = await ask((seq) => linkFrames.propertyRead(ia, seq, object, pid), (f, c) => c.apci === APCI_PROP_RESPONSE && f.apdu[1] === object && f.apdu[2] === pid);
-    if (!r) return { data: null, gone: true };
-    return { data: (r.f.apdu[3] >> 4) > 0 ? r.f.apdu.subarray(5) : null, gone: false };
-  };
+  const prop = propReader(ia, conn, ask);
   const searchObjectType = async (type) => {
     for (let object = 1; object < MAX_OBJECTS; object++) {
       const r = await prop(PID_OBJECT_TYPE, object);

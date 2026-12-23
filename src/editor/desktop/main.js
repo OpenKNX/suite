@@ -1,5 +1,5 @@
 
-import { app, BrowserWindow, Menu, dialog, shell, screen, session, utilityProcess } from 'electron';
+import { app, BrowserWindow, Menu, dialog, shell, screen, session, utilityProcess, nativeTheme, ipcMain } from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomPassword } from '../server/password-start.js';
@@ -16,6 +16,7 @@ import { attachPermissionPolicy } from '../../shared/desktop-kit/permissions.mjs
 import { attachZoom, loadZoom } from '../../shared/desktop-kit/zoom.mjs';
 import { attachVersionTitle } from '../../shared/desktop-kit/window-title.mjs';
 import { showWindowSafely } from '../../shared/desktop-kit/show-window.mjs';
+import { attachTheme } from '../../shared/desktop-kit/theme.mjs';
 import { windowIconOption } from '../../shared/desktop-kit/window-icon.mjs';
 import { ensureLinuxDesktopEntry } from '../../shared/desktop-kit/linux-desktop-entry.mjs';
 
@@ -57,7 +58,8 @@ function run() {
   const password = randomPassword();
 
   const webPreferences = { contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false, plugins: true };
-  const mainPreferences = webPreferences;
+  const mainPreferences = { ...webPreferences, preload: path.join(path.dirname(fileURLToPath(import.meta.url)), 'preload.cjs') };
+  let theme = null;
 
   function guard(contents) {
     contents.setWindowOpenHandler(({ url }) => {
@@ -78,7 +80,7 @@ function run() {
     win = new BrowserWindow({
       ...(start.x !== undefined ? { x: start.x, y: start.y } : {}),
       width: start.width, height: start.height, minWidth: MIN_SIZE.width, minHeight: MIN_SIZE.height,
-      title: APP_NAME, backgroundColor: '#ffffff', show: false, autoHideMenuBar: true, webPreferences: mainPreferences,
+      title: APP_NAME, backgroundColor: theme.background(nativeTheme.shouldUseDarkColors), show: false, autoHideMenuBar: true, webPreferences: mainPreferences,
       ...windowIconOption(app.getAppPath()),
     });
     attachVersionTitle(win, typeof OPENKNX_VERSION === 'string' && OPENKNX_VERSION ? OPENKNX_VERSION : null, { title: APP_NAME });
@@ -114,6 +116,7 @@ function run() {
     attachPermissionPolicy(session.defaultSession, { isOwnUrl: (u) => isAppUrl(u, origin), log });
     attachPassword(session.defaultSession, origin, password);
     requests = trackRequests(server.server);
+    theme = attachTheme({ ipcMain, dir: path.dirname(paths.window), log, isTrusted: (e) => !!win && e.sender === win.webContents && isAppUrl(e.senderFrame?.url ?? '', origin) });
     createWindow();
     app.on('activate', () => { if (!win && !quitting) createWindow(); });
   });

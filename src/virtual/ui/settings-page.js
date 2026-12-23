@@ -1,4 +1,4 @@
-import { el, t, createViewFrame, uiSelect, labelSelect, ask, createStatusNotify, createMasterSection, renderAboutSection, sectionHead as head, resetButton, renderLanguageSection } from './bridge/editor-ui.mjs';
+import { el, t, createViewFrame, uiSelect, labelSelect, ask, createStatusNotify, createMasterSection, renderAboutSection, sectionHead as head, resetButton, renderLanguageSection, renderThemeSection } from './bridge/editor-ui.mjs';
 import { errorText } from './labels.js';
 import { couplingStatus } from './coupling-status.js';
 
@@ -156,7 +156,7 @@ export function createSettingsView({ host, api, store, langOverride = null, onSe
   }
 
   const areas = () => [
-    { id: 'general', icon: 'cog-outline', title: t('Allgemein'), build: () => [langCard(), aboutCard(), ...(api.master ? [masterCard()] : [])] },
+    { id: 'general', icon: 'cog-outline', title: t('Allgemein'), build: () => [langCard(), aboutCard(), renderThemeSection({ sectionHead: head, id: 'virtual-settings-theme' }), ...(api.master ? [masterCard()] : [])] },
     { id: 'network', icon: 'ethernet', title: t('Netzwerk'), build: () => [networkCard(), routingCard()] },
   ];
 

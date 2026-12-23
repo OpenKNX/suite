@@ -1,5 +1,5 @@
 
-.date-picker, .color-picker, .search-box { border: 1px solid var(--color-border); background: var(--color-surface); }
+.date-picker, .color-picker, .search-box { border: 1px solid var(--color-border); background: var(--color-field-bg); }
 .date-picker, .color-picker {
   position: relative; display: inline-flex; flex: none; align-items: stretch; box-sizing: border-box;
   height: var(--size-field-h); vertical-align: middle;

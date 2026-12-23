@@ -1,5 +1,5 @@
 
-import { app, BrowserWindow, Menu, dialog, shell, screen, ipcMain, session, utilityProcess } from 'electron';
+import { app, BrowserWindow, Menu, dialog, shell, screen, ipcMain, session, utilityProcess, nativeTheme } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,6 +23,7 @@ import {
 } from './launch.mjs';
 import { decideNavigation, windowUrl } from './routing.mjs';
 import { desktopDistribution, channelOf } from '../../shared/server/suite/update-check.js';
+import { attachTheme } from '../../shared/desktop-kit/theme.mjs';
 import { createWindowManager } from './windows.mjs';
 import { createDesktopUpdater } from './updater.mjs';
 import { prepareInstall } from './install-order.mjs';
@@ -75,7 +76,8 @@ function run() {
   process.on('unhandledRejection', (e) => log('Unerwarteter Fehler:', e));
 
   const basePrefs = { contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false };
-  const prefsOf = (name) => ({ ...basePrefs, ...(name === 'editor' ? { plugins: true } : {}), ...(name === 'devices' ? { preload: path.join(here, 'preload.cjs') } : {}) });
+  let theme = null;
+  const prefsOf = (name) => ({ ...basePrefs, ...(name === 'editor' ? { plugins: true } : {}), preload: path.join(here, name === 'devices' ? 'preload.cjs' : 'theme-preload.cjs') });
 
   const manager = createWindowManager({ create: createWindow, log });
 
@@ -117,7 +119,7 @@ function run() {
     const win = new BrowserWindow({
       ...(start.x !== undefined ? { x: start.x, y: start.y } : {}),
       width: start.width, height: start.height, minWidth: MIN_SIZE.width, minHeight: MIN_SIZE.height,
-      title: toolTitle(name, lang()), backgroundColor: '#ffffff', show: false, autoHideMenuBar: true, webPreferences: prefsOf(name),
+      title: toolTitle(name, lang()), backgroundColor: theme.background(nativeTheme.shouldUseDarkColors), show: false, autoHideMenuBar: true, webPreferences: prefsOf(name),
       ...(icon ? { icon } : {}),
     });
     const setTitle = (pageTitle) => win.setTitle(windowTitle(pageTitle, toolTitle(name, lang()), version, portHint));
@@ -155,6 +157,7 @@ function run() {
   }
 
   app.whenReady().then(async () => {
+    theme = attachTheme({ ipcMain, dir: path.dirname(paths.window), log, isTrusted: (e) => !!origin && isAppUrl(e.senderFrame?.url ?? '', origin) });
     ensureLinuxDesktopEntry({ appPath: app.getAppPath(), name: APP_NAME, comment: 'OpenKNX Suite', actions: desktopActions(), log });
     if (process.platform === 'win32') app.setUserTasks(userTasks({ exe, lang: lang(), iconOf: (t) => windowIconFile(resourcesBase, t, 'ico') }));
     if (process.platform === 'darwin') {

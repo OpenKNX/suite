@@ -21,6 +21,7 @@
       "main.mjs",
       "icon.png",
       "preload.cjs",
+      "theme-preload.cjs",
       "THIRD-PARTY-LICENSES.txt"
     ],
     "extraResources": [

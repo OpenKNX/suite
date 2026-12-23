@@ -97,8 +97,8 @@ const lsm = (op) => ({ op, ObjType: SECURITY_OBJECT, origin, target: { objectTyp
 const prop = (PropId, extra) => ({ op: 'WriteProp', ObjType: SECURITY_OBJECT, PropId, Verify: true, ...extra, origin, object: { type: SECURITY_OBJECT, occurrence: 0 }, dataFrom: 'inline' });
 
 export function secureLoadSteps(tables) {
-  const load = [lsm('Load'), prop(54, { StartElement: 0, InlineData: '0000' })];
   const ia = tables.individualAddresses;
+  const load = [lsm('Load'), prop(54, { StartElement: 0, InlineData: '0000', ...(ia.count ? {} : { onError: [{ cause: 'ResourceNotFound', ignore: true }] }) })];
   if (ia.count) load.push(prop(54, { StartElement: 1, Count: ia.count, InlineData: hex(ia.bytes) }));
   if (tables.groupKeys.count) load.push(prop(53, { StartElement: 1, Count: tables.groupKeys.count, InlineData: hex(tables.groupKeys.bytes) }));
   if (tables.goFlags.count) load.push(prop(61, { StartElement: 1, Count: tables.goFlags.count, InlineData: hex(tables.goFlags.bytes) }));

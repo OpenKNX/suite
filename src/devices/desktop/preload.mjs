@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import { FLASH_PORT_CHANNEL, FLASH_PORT_CANCEL_CHANNEL } from './flash-port.mjs';
 import { OPEN_LOCAL_NETWORK_CHANNEL } from './system-settings.mjs';
+import '../../shared/desktop-kit/theme-preload.mjs';
 
 try {
   contextBridge.exposeInMainWorld('openknxFlash', Object.freeze({

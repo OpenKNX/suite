@@ -22,6 +22,14 @@ const CSS = `body { margin: 0; }
 #ld-splash .err-actions a:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
 #ld-splash .err-actions a.err-alt { background: none; color: #fff; box-shadow: inset 0 0 0 1px rgba(255,255,255,.7); }
 #ld-splash .err-actions a.err-alt:hover { background: rgba(255,255,255,.14); color: #fff; }
+/* dunkel: ohne Skript, daher nach dem Betriebssystem (nicht nach der Wahl in den Einstellungen); Werte wie das dunkle Ladebild (splash.css) */
+@media (prefers-color-scheme: dark) {
+  :root { color-scheme: dark; }
+  #ld-splash { --ld-green: #2a5a29; }
+  #ld-splash .ld-logo { background: #3f7d3c; box-shadow: 0 2px 8px rgba(0,0,0,.5); }
+  #ld-splash .ld-logo svg { filter: brightness(0) invert(1); }
+  #ld-splash .err-addr { background: rgba(0,0,0,.3); }
+}
 `;
 export const LOGO = `<svg viewBox="0 0 32 32" fill="none" shape-rendering="crispEdges" aria-hidden="true"><line x1="7" y1="20" x2="7" y2="15" stroke="${GREEN}" stroke-width="2"/><line x1="25" y1="17" x2="25" y2="12" stroke="${GREEN}" stroke-width="2"/><line y1="16" x2="32" y2="16" stroke="${GREEN}" stroke-width="2"/><rect x="2" y="21" width="10" height="10" fill="${GREEN}"/><rect x="20" y="1" width="10" height="10" fill="${GREEN}"/><rect x="22" y="23" width="6" height="6" stroke="${GREEN}" stroke-width="2"/><rect x="4" y="3" width="6" height="6" stroke="${GREEN}" stroke-width="2"/></svg>`;
 

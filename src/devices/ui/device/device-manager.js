@@ -73,7 +73,7 @@ export function createDeviceManager({
     const session = createSession({ kind: target.kind, store, path: target.path ?? null, port: target.usbId ? store.portOfUsb(target.usbId) : null, ident: target.ident ?? null, usbId: target.usbId ?? null, pairedPaths: target.pairedPaths ?? [], pairedWeb: target.pairedWeb === true });
     const view = createConsole({ host, toolsHost, session, label: target.label, ...(setStatus ? { setStatus } : {}) });
     entries.set(key, { kind: 'console', tabKey, view, target });
-    tabs.add({ key, icon: CONSOLE_ICON, ...titleOf('console', node.label, addressChoice(node).address) });
+    tabs.add({ key, icon: CONSOLE_ICON, ...titleOf('console', node.label || node.standardName, addressChoice(node).address) });
     view.connect();
     return bring(key);
   }
@@ -86,7 +86,7 @@ export function createDeviceManager({
     if (!choice.enabled) return null;
     const view = createFiles({ host, toolsHost, store, target: { address: choice.target.address, label: choice.target.label }, ...(setStatus ? { setStatus } : {}), onState: (s) => setTabState(key, s) });
     entries.set(key, { kind: 'files', tabKey, view, target: choice.target });
-    tabs.add({ key, icon: FILES_ICON, ...titleOf('files', node.label, choice.target.address) });
+    tabs.add({ key, icon: FILES_ICON, ...titleOf('files', node.label || node.standardName, choice.target.address) });
     return bring(key);
   }
 
@@ -118,11 +118,11 @@ export function createDeviceManager({
     for (const [key, e] of entries) {
       const node = resolve(e.tabKey);
       if (!node) continue;
-      const { title, tip } = titleOf(e.kind, node.label, e.kind === 'files' ? (filesChoice(node, store.state).target?.address ?? e.target.address) : addressChoice(node).address);
+      const { title, tip } = titleOf(e.kind, node.label || node.standardName, e.kind === 'files' ? (filesChoice(node, store.state).target?.address ?? e.target.address) : addressChoice(node).address);
       tabs.retitle?.(key, title, tip);
     }
   }
-  const off = store.on((ev) => { if (['managed', 'change', 'loaded', 'drive', 'serial', 'usb'].includes(ev.kind)) refresh(); });
+  const off = store.on((ev) => { if (['managed', 'change', 'loaded', 'drive', 'serial', 'usb', 'busscan'].includes(ev.kind)) refresh(); });
 
   return {
     openConsole, openFiles, close, closeForFlash, refresh, has: (key) => entries.has(key), get size() { return entries.size; },

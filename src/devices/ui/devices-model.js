@@ -4,7 +4,7 @@ import { t, pt, uiLang } from '../../shared/ui/i18n.js';
 import { collatorFor } from '../../shared/ui/collator.js';
 import { flashWays, flashHint } from './flash/flash-model.js';
 import { chipOf, chipRows, chipMismatchText, chipReadChoice } from './chip-info-model.js';
-import { MANUAL_ADD_ICON, MANUAL_REMOVE_ICON, updateFor, successorFor, successorRow, successorTitle, updateRow, updateTitle, UPDATE_ICON, mergeFound, enrichPorts, foundLabel, foundOwnName, firmwareOfProject, nodeTitle, noNameText, foundFields, sourcesText, driveRows, portRows, usbRows, USB_ICON, NET_ICON, PROJECT_ICON, serialErrorText, serialKey, deviceKey, deviceLabel, chipName, mergeAddress } from './devices-found.js';
+import { MANUAL_ADD_ICON, MANUAL_REMOVE_ICON, updateFor, successorFor, successorRow, successorTitle, updateRow, updateTitle, UPDATE_ICON, mergeFound, enrichPorts, foundLabel, foundOwnName, firmwareOfProject, nodeTitle, noNameText, foundFields, sourcesText, driveRows, portRows, usbRows, USB_ICON, NET_ICON, PROJECT_ICON, BUS_ICON, busHits, reportedFields, scanOnly, isPresent, serialErrorText, serialKey, deviceKey, deviceLabel, chipName, mergeAddress } from './devices-found.js';
 import { normalizeKnxSerial, reportedName, displayName } from '../core/identity.mjs';
 import { DEVICE_ICON } from '../../shared/ui/device-icon.js';
 import { spaceType } from '../../shared/core/space-types.js';
@@ -86,7 +86,7 @@ export function searchInfo(state, env = {}) {
 }
 
 function iconsOf(found) {
-  return { icon: found.mdns ? NET_ICON : (found.port || found.usb || found.drive) ? USB_ICON : PROJECT_ICON, badges: [] };
+  return { icon: found.mdns ? NET_ICON : (found.port || found.usb || found.drive) ? USB_ICON : found.bus ? BUS_ICON : PROJECT_ICON, badges: [] };
 }
 
 const placesOf = (project) => (Array.isArray(project?.locations) ? project.locations : [])
@@ -101,23 +101,26 @@ const tipOf = (head, rows, project, notes = []) => ({
   ...(notes.filter(Boolean).length ? { note: notes.filter(Boolean).join('\n') } : {}),
 });
 
-const titleOf = (found) => {
-  const lines = [foundLabel(found) || noNameText(), t('Erkannt über: {sources}', { sources: sourcesText(found) })];
+const headOf = (found, standard) => foundLabel(found) || (found.bus && standard) || noNameText();
+const scanAddress = (found, managed = null) => (found.bus ? addressChoice({ kind: 'device', managed, ...(managed ? { live: found } : { found }) }).address : '');
+const titleOf = (found, standard = null) => {
+  const lines = [headOf(found, standard), t('Erkannt über: {sources}', { sources: sourcesText(found) })];
   if (found.mdns?.addresses?.length) lines.push(found.mdns.addresses.join(', '));
   if (found.port) lines.push(found.port.path);
+  if (found.bus) lines.push(t('PA {address}', { address: scanAddress(found) }));
   if (found.project) lines.push(found.project.name ? t('Projekt „{project}“: {name}', { project: found.project.projectName ?? '', name: found.project.name }) : t('Projekt „{project}“', { project: found.project.projectName ?? '' }));
   lines.push(...locationLines(found.project));
   return lines.join('\n');
 };
-const liveRows = (found) => [[t('IP-Adresse'), found.mdns?.addresses?.join(', ') ?? ''], [t('Anschluss'), found.port?.path ?? '']];
-const foundTip = (found) => tipOf(foundLabel(found) || noNameText(), [[t('Erkannt über'), sourcesText(found)], ...liveRows(found)], found.project);
+const liveRows = (found, managed = null) => [[t('IP-Adresse'), found.mdns?.addresses?.join(', ') ?? ''], [t('Anschluss'), found.port?.path ?? ''], [t('Physikalische Adresse'), scanAddress(found, managed) ?? '']];
+const foundTip = (found, standard = null) => tipOf(headOf(found, standard), [[t('Erkannt über'), sourcesText(found)], ...liveRows(found)], found.project);
 
 export function uniqueLabels(found) {
   const out = new Map(found.map((f) => [f, foundLabel(f)]));
   const groups = new Map();
   for (const f of found) groups.set(out.get(f), [...(groups.get(out.get(f)) ?? []), f]);
   for (const [label, list] of groups) {
-    if (list.length < 2) continue;
+    if (!label || list.length < 2) continue;
     [...list].sort((a, b) => NUMERIC.compare(a.id, b.id)).forEach((f, i) => out.set(f, `${label} (${i + 1})`));
   }
   return out;
@@ -131,7 +134,7 @@ const ipOfFound = (f) => firstIp(f?.mdns?.addresses);
 
 const reportedOf = (f) => reportedName(f?.port?.deviceName ?? f?.usb?.deviceName ?? f?.mdns?.instance ?? null);
 
-function matchManaged(managedList, all) {
+function matchManaged(managedList, all, { projectByPa = true } = {}) {
   const claimed = new Set();
   const out = new Map();
   const pick = (hits) => {
@@ -147,7 +150,7 @@ function matchManaged(managedList, all) {
   }
   const only = (value, of) => {
     if (!value) return null;
-    return pick(all.filter((f) => !claimed.has(f) && of(f) === value));
+    return pick(all.filter((f) => !claimed.has(f) && (projectByPa || isReal(f)) && of(f) === value));
   };
   for (const m of managedList) {
     if (out.has(m.id) || normalizeKnxSerial(m.serial)) continue;
@@ -161,8 +164,9 @@ function matchManaged(managedList, all) {
 export function buildTree(state, tab = null, { descriptionInName = false } = {}) {
   const managedList = [...(state.managed ?? new Map()).values()];
   const inProject = projectActive(state);
-  const all = mergeFound({ discovered: state.discovered, drives: state.drives, ports: enrichPorts(state.serialPorts, state.serialInfo), usb: state.usb ?? new Map(), project: state.projectDevices ?? [], sameHost: state.sameHost === true && state.localUsb !== false, driveSeen: state.driveSeen ?? null });
-  const match = matchManaged(managedList, all);
+  const projectByPa = tab !== 'found' && tab !== 'manual';
+  const all = mergeFound({ projectByPa, discovered: state.discovered, drives: state.drives, ports: enrichPorts(state.serialPorts, state.serialInfo), usb: state.usb ?? new Map(), bus: busHits(state.busScan, state.catalogModel), project: state.projectDevices ?? [], sameHost: state.sameHost === true && state.localUsb !== false, driveSeen: state.driveSeen ?? null });
+  const match = matchManaged(managedList, all, { projectByPa });
   const claimed = new Set([...match.values()].filter(Boolean));
   const topFound = all.filter((f) => !claimed.has(f) && !f.project).sort(byLabel(foundLabel));
   const labels = uniqueLabels(topFound);
@@ -185,7 +189,7 @@ export function buildTree(state, tab = null, { descriptionInName = false } = {})
   };
   const originsOf = (f, m) => [...(m ? ['man'] : []), ...(f?.project ? ['prj'] : []), ...(isReal(f) ? ['auto'] : [])];
   const ents = [
-    ...topFound.map((f) => ({ found: f, managed: null, label: labels.get(f), standard: null })),
+    ...topFound.map((f) => ({ found: f, managed: null, label: labels.get(f), standard: f.bus && !labels.get(f) ? standardOf(f, null) : null })),
     ...all.filter((f) => !claimed.has(f) && f.project).map((f) => ({ found: f, managed: null, label: nameOf(f, null), standard: standardOf(f, null) })),
     ...managedList.map((m) => ({ found: match.get(m.id), managed: m, label: nameOf(match.get(m.id), m), standard: standardOf(match.get(m.id), m) })),
   ].map((e) => {
@@ -200,16 +204,18 @@ export function buildTree(state, tab = null, { descriptionInName = false } = {})
   };
   const foundNode = (e) => {
     const f = e.found;
-    return withUpdate({ key: f.key, kind: 'device', label: e.label, ...(e.shownName && { shownName: e.shownName }), standardName: e.standard, ...iconsOf(f), found: f, chip: chipOf(state, { serials: [f.serial], path: f.port?.path, usbId: f.usb?.id ?? null }), ...(f.mdns ? { device: f.mdns } : {}), title: titleOf(f), tip: foundTip(f), kids: [], origins: originsOf(f, null) });
+    return withUpdate({ key: f.key, kind: 'device', label: e.label, ...(e.shownName && { shownName: e.shownName }), standardName: e.standard, ...iconsOf(f), found: f, chip: chipOf(state, { serials: [f.serial], path: f.port?.path, usbId: f.usb?.id ?? null }), ...(f.mdns ? { device: f.mdns } : {}), title: titleOf(f, e.standard), tip: foundTip(f, e.standard), kids: [], origins: originsOf(f, null) });
   };
   const managedNode = (e) => {
     const m = e.managed;
     const live = e.found ?? null;
-    const reachable = isReal(live) ? `\n${t('Gerade erreichbar über: {sources}', { sources: sourcesText({ ...live, sources: live.sources.filter((s) => s !== 'project') }) })}` : '';
+    const sources = isReal(live) ? sourcesText({ ...live, sources: live.sources.filter((s) => s !== 'project') }) : null;
+    const reachable = !sources ? '' : `\n${isPresent(live) ? t('Gerade erreichbar über: {sources}', { sources }) : t('Erkannt über: {sources}', { sources })}`;
+    const head = nodeTitle({ label: e.label, standardName: e.standard });
     return withUpdate({
       key: managedKey(m.id), kind: 'device', label: e.label, ...(e.shownName && { shownName: e.shownName }), standardName: e.standard, icon: DEVICE_ICON, managed: m, live, chip: chipOf(state, { serials: [m.serial, live?.serial], path: live?.port?.path, usbId: live?.usb?.id ?? null, managedChip: m.chipInfo }), badges: [], kids: [], origins: originsOf(live, m),
-      title: `${nodeTitle(e)}\n${originText(m.origin)}${reachable}${e.conflict ? `\n${e.conflict.text}` : ''}${locationLines(live?.project).map((l) => `\n${l}`).join('')}`,
-      tip: tipOf(nodeTitle(e), [[t('Herkunft'), originText(m.origin)], ...(isReal(live) ? [[t('Gerade erreichbar über'), sourcesText({ ...live, sources: live.sources.filter((s) => s !== 'project') })]] : []), ...(live ? liveRows(live) : [])], live?.project, [e.conflict?.text]),
+      title: `${head}\n${originText(m.origin)}${reachable}${e.conflict ? `\n${e.conflict.text}` : ''}${locationLines(live?.project).map((l) => `\n${l}`).join('')}`,
+      tip: tipOf(head, [[t('Herkunft'), originText(m.origin)], ...(sources ? [[isPresent(live) ? t('Gerade erreichbar über') : t('Erkannt über'), sources]] : []), ...(live ? liveRows(live, m) : [])], live?.project, [e.conflict?.text]),
     });
   };
   const status = state.status;
@@ -262,6 +268,7 @@ export function originText(origin) {
   if (origin === 'mdns') return t('Übernommen (Netzwerk, mDNS)');
   if (origin === 'usb') return t('Übernommen (USB)');
   if (origin === 'webserial') return t('Übernommen (Web Serial)');
+  if (origin === 'bus') return t('Übernommen (KNX-Bus)');
   if (origin === 'manual') return t('Von Hand angelegt');
   return t('Unbekannt');
 }
@@ -297,7 +304,9 @@ export function menuFor(node, state = {}, env = {}) {
 
 const yesNo = (v) => (v === true ? t('Ja') : v === false ? t('Nein') : null);
 
-export function deviceRows(d, formatTime = (ms) => new Date(ms).toISOString()) {
+const lastSeenOf = (live) => Math.max(live?.mdns?.lastSeen ?? 0, live?.bus?.at ?? 0) || null;
+
+export function deviceRows(d, formatTime = (ms) => new Date(ms).toISOString(), lastSeen = d.lastSeen) {
   return [
     [t('Name'), d.instance],
     [t('Rechnername'), d.hostname],
@@ -309,19 +318,19 @@ export function deviceRows(d, formatTime = (ms) => new Date(ms).toISOString()) {
     [t('Physikalische Adresse'), paText(d.address)],
     [t('OTA-Port'), d.otaPort === null || d.otaPort === undefined ? null : String(d.otaPort)],
     [t('Von der ETS programmiert'), yesNo(d.configured)],
-    [t('Zuletzt gesehen'), d.lastSeen ? formatTime(d.lastSeen) : null],
+    [t('Zuletzt gesehen'), lastSeen ? formatTime(lastSeen) : null],
   ];
 }
 
 export function foundRows(found, formatTime, catalog = null) {
   const f = foundFields(found);
-  const rows = found.mdns ? deviceRows(found.mdns, formatTime) : [
-    [t('Name'), foundLabel(found)], [t('OpenKNX-SN'), f.serial], [t('Firmware-Nummer'), f.firmware], [t('Firmware-Version'), f.version],
+  const rows = found.mdns ? deviceRows(found.mdns, formatTime, lastSeenOf(found)) : [
+    ...(found.bus && !foundLabel(found) ? [] : [[t('Name'), foundLabel(found)]]), [t('OpenKNX-SN'), f.serial], [t('Firmware-Nummer'), f.firmware], [t('Firmware-Version'), f.version],
     [t('Physikalische Adresse'), paText(f.address ?? f.projectAddress)], [t('Von der ETS programmiert'), yesNo(f.configured)],
   ];
-  rows.splice(1, 0, [t('Herkunft'), found.project ? (found.sources.length > 1 ? t('Projekt „{project}“, zusätzlich gefunden', { project: found.project.projectName ?? '' }) : t('Projekt „{project}“', { project: found.project.projectName ?? '' })) : t('Gefunden (nicht im Projekt)')]);
+  rows.splice(rows[0]?.[0] === t('Name') ? 1 : 0, 0, [t('Herkunft'), found.project ? (found.sources.length > 1 ? t('Projekt „{project}“, zusätzlich gefunden', { project: found.project.projectName ?? '' }) : t('Projekt „{project}“', { project: found.project.projectName ?? '' })) : t('Gefunden (nicht im Projekt)')]);
   rows.push([t('Erkannt über'), sourcesText(found)]);
-  if (found.project) rows.push(...projectRows(found.project, f.address));
+  if (found.project) rows.push(...projectRows(found.project, reportedFields(found).address));
   if (found.port) rows.push(...portRows(found.port));
   if (found.usb) rows.push(...usbRows(found.usb, { identity: !found.port }));
   if (found.drive) rows.push(...driveRows(found.drive));
@@ -345,7 +354,7 @@ export function managedRows(m, live = null, formatTime = (v) => new Date(v).toIS
     [t('OpenKNX-SN'), m.serial],
     [t('Hersteller-Seriennummer'), m.vendorSerial],
     [t('Notiz'), m.note],
-    [t('Gerade erreichbar über'), found?.sources?.some((s) => s !== 'project') ? sourcesText({ ...found, sources: found.sources.filter((s) => s !== 'project') }) : t('Nicht erreichbar')],
+    ...(scanOnly(found) ? [] : [[t('Gerade erreichbar über'), isPresent(found) ? sourcesText({ ...found, sources: found.sources.filter((s) => s !== 'project') }) : t('Nicht erreichbar')]]),
     [t('Rechnername'), now?.hostname ?? m.hostname],
     [t('IPv4-Adresse'), (now?.addresses?.length ? now.addresses : m.addresses)?.length ? (now?.addresses?.length ? now.addresses : m.addresses).join(', ') : null],
     [t('Firmware-Nummer'), now?.firmware ?? m.firmware],
@@ -359,19 +368,20 @@ export function managedRows(m, live = null, formatTime = (v) => new Date(v).toIS
   if (found?.mdns) {
     const d = found.mdns;
     rows.push([t('Netzwerkschnittstelle'), d.interface], [t('OTA-Port'), d.otaPort === null || d.otaPort === undefined ? null : String(d.otaPort)],
-      [t('Von der ETS programmiert'), yesNo(d.configured)], [t('Zuletzt gesehen'), d.lastSeen ? formatTime(d.lastSeen) : null]);
+      [t('Von der ETS programmiert'), yesNo(d.configured)], [t('Zuletzt gesehen'), lastSeenOf(found) ? formatTime(lastSeenOf(found)) : null]);
   }
   if (found?.port) rows.push(...portRows(found.port));
   if (found?.usb) rows.push(...usbRows(found.usb, { identity: !found.port }));
   if (found?.drive) rows.push(...driveRows(found.drive));
-  if (found?.project) rows.push(...projectRows(found.project, now?.address));
+  if (found?.project) rows.push(...projectRows(found.project, reportedFields(found).address));
   rows.push([t('Angelegt'), m.created ? formatTime(m.created) : null], [t('Geändert'), m.modified ? formatTime(m.modified) : null]);
   return rows;
 }
 
 export function tabKeyOf(node) {
   if (!node?.managed && node?.found?.webOwn) return `device:${node.key}`;
-  const sn = serialKey(node?.managed?.serial ?? node?.found?.serial ?? node?.live?.serial);
+  const live = node?.live?.sources?.every((s) => s === 'project') ? null : node?.live;
+  const sn = serialKey(node?.managed?.serial ?? node?.found?.serial ?? live?.serial);
   return `device:${sn ?? node?.key}`;
 }
 
@@ -401,7 +411,7 @@ export function tileInfo(node, state = {}) {
     name: node.shownName ?? nodeTitle(node), ownName: nodeTitle(node),
     ways: ways(node, live),
     boot: boot || live?.mdns?.loader ? t('BOOT: das Gerät steht im Bootloader') : null, art, version: fwVersion, update: node.update ?? null,
-    address: addressChoice(node).address, where: ip ?? live?.port?.path ?? (live?.usb ? t('Web Serial') : null), origins: node.origins ?? [], reachable: m ? Boolean(node.live?.sources?.some((s) => s !== 'project')) : !(live?.sources?.length === 1 && live.sources[0] === 'project'),
+    address: addressChoice(node).address, where: ip ?? live?.port?.path ?? (live?.usb ? t('Web Serial') : null), origins: node.origins ?? [], reachable: m ? isPresent(node.live) : !(live?.sources?.length === 1 && live.sources[0] === 'project') && !scanOnly(live),
   };
 }
 
@@ -465,10 +475,10 @@ export function propsSections(node, formatTime = (v) => new Date(v).toISOString(
   const chipText = chipSrc ? chipName(chipSrc) : m?.chip ? (m.chip === 'esp32' ? 'ESP32' : m.chip === 'rp2040' ? 'RP2040' : String(m.chip).toUpperCase()) : null;
   const app = live?.port?.firmwareName ?? live?.usb?.firmwareName ?? hit?.app?.label ?? hit?.app?.key ?? live?.project?.app ?? null;
   const vendor = node.chip?.info?.mac ?? m?.vendorSerial ?? (live?.port?.usbSerialOf === 'chip' ? live.port.manufacturerSerialCandidate : null) ?? null;
-  const reachable = live?.sources?.some((s) => s !== 'project');
+  const reachable = m ? isPresent(live) : live?.sources?.some((s) => s !== 'project');
   const up = updateRow(updateFor(catalog, firmware, version));
   const succ = successorRow(successorFor(catalog, firmware));
-  const lastSeen = live?.mdns?.lastSeen ?? null;
+  const lastSeen = lastSeenOf(live);
   const old = m ? managedRows(m, node.live ?? null, formatTime, catalog) : foundRows(node.found, formatTime, catalog);
   const take = (labels) => { const set = new Set(labels.map((k) => t(k))); return old.filter(([k]) => set.has(k)); };
   const device = [[t('OpenKNX-SN'), serial], ...take(['Herkunft'])];

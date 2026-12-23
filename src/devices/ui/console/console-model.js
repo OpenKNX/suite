@@ -1,3 +1,4 @@
+import { nodeTitle } from '../devices-found.js';
 import { t } from '../../../shared/ui/i18n.js';
 import { N_ } from '../../../shared/core/i18n.js';
 import { portOf, usbOf } from '../devices-model.js';
@@ -8,7 +9,7 @@ export function consoleChoice(node, state = {}, { portOfUsb = () => null } = {})
   const knx = { enabled: false, hint: t(KNX_HINT) };
   const no = (hint) => ({ usb: { enabled: false, hint: hint ? t(hint) : null, target: null }, knx });
   if (!node || node.kind !== 'device') return no(null);
-  const label = node.label;
+  const label = nodeTitle(node);
   const noPort = N_('Das Gerät hat keinen USB-Anschluss, den Devices öffnen kann');
   const asking = N_('Die Firmware wird gerade abgefragt');
   const p = portOf(node);

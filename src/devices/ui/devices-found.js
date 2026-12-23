@@ -27,7 +27,8 @@ export const MANUAL_REMOVE_ICON = 'bookmark-remove';
 export const MANUAL_ADD_ICON = 'bookmark-plus';
 const isBootPort = (p) => p?.kind === 'bootloader';
 const isBootDrive = (d) => d?.kind === 'bootloader';
-const ORDER = ['mdns', 'port', 'usb', 'drive', 'project'];
+const ORDER = ['mdns', 'port', 'usb', 'drive', 'bus', 'project'];
+export const BUS_ICON = 'access-point-network';
 const PROJECT_ICON = 'home-city-outline';
 export { PROJECT_ICON };
 export const mergeAddress = (a) => { const m = /^(\d{1,2})\.(\d{1,2})\.(\d{1,3})$/.exec(String(a ?? '').trim()); if (!m) return null; const [x, y, z] = m.slice(1).map(Number); if (x > 15 || y > 15 || z > 255 || (x === 0 && y === 0 && z === 0) || (x === 15 && y === 15 && z === 255)) return null; return `${x}.${y}.${z}`; };
@@ -66,9 +67,13 @@ export function pairedPorts(usb = new Map(), ports = new Map(), { sameHost = fal
   return { byUsb, web };
 }
 
+export function busHits(busScan, catalogModel) {
+  return (busScan?.devices ?? []).filter((d) => catalogModel?.appOf(d.firmware)).map((d) => ({ ...d, id: `bus:${d.address}` }));
+}
+
 export const HOLD_MS = 3000;
 
-export function mergeFound({ discovered = new Map(), drives = new Map(), ports = new Map(), usb = new Map(), project = [], sameHost = false, driveSeen = null, now = Date.now() } = {}) {
+export function mergeFound({ discovered = new Map(), drives = new Map(), ports = new Map(), usb = new Map(), bus = [], project = [], projectByPa = true, sameHost = false, driveSeen = null, now = Date.now() } = {}) {
   const out = [];
   const bySerial = new Map();
   const mergeable = (k) => Boolean(k) && k !== REPLACEMENT_SERIAL;
@@ -76,7 +81,7 @@ export function mergeFound({ discovered = new Map(), drives = new Map(), ports =
     const k = serialKey(serial);
     let f = mergeable(k) && !fresh ? bySerial.get(k) : null;
     if (!f) {
-      f = { key: '', id: '', serial: k, mergeable: mergeable(k), mdns: null, drive: null, port: null, usb: null, project: null, sources: [] };
+      f = { key: '', id: '', serial: k, mergeable: mergeable(k), mdns: null, drive: null, port: null, usb: null, bus: null, project: null, sources: [] };
       out.push(f);
       if (mergeable(k) && !bySerial.has(k)) bySerial.set(k, f);
     }
@@ -102,9 +107,23 @@ export function mergeFound({ discovered = new Map(), drives = new Map(), ports =
   if (pair) { const f = slot(null); f.port = pair[0]; f.drive = pair[1]; }
   for (const d of usb.values()) {
     const k = serialKey(d.serial);
-    const f = { key: '', id: '', serial: k, mergeable: false, webOwn: true, mdns: null, drive: null, port: null, usb: paired.byUsb.has(d.id) ? { ...d, pairedPaths: paired.byUsb.get(d.id) } : d, project: null, sources: [] };
+    const f = { key: '', id: '', serial: k, mergeable: false, webOwn: true, mdns: null, drive: null, port: null, usb: paired.byUsb.has(d.id) ? { ...d, pairedPaths: paired.byUsb.get(d.id) } : d, bus: null, project: null, sources: [] };
     out.push(f);
     if (mergeable(k) && !bySerial.has(k)) bySerial.set(k, f);
+  }
+  for (const b of [...bus].sort((a, c) => (c.at ?? 0) - (a.at ?? 0))) {
+    const k = serialKey(b.serial);
+    let f = null;
+    if (mergeable(k)) {
+      const known = bySerial.get(k);
+      if (known && !known.webOwn) f = known;
+      else { f = slot(k, { fresh: true }); bySerial.set(k, f); }
+    } else {
+      const pa = mergeAddress(b.address);
+      const hits = pa ? out.filter((x) => !x.webOwn && !x.bus && mergeAddress(foundFields(x).address) === pa) : [];
+      f = hits.length === 1 ? hits[0] : slot(k);
+    }
+    if (!f.bus) f.bus = b;
   }
   const projectSn = new Map();
   for (const p of project) { const k = normalizeKnxSerial(p.serial); if (k) projectSn.set(k, (projectSn.get(k) ?? 0) + 1); }
@@ -118,7 +137,7 @@ export function mergeFound({ discovered = new Map(), drives = new Map(), ports =
     }
     const bySn = sn ? bySerial.get(sn) : null;
     if (bySn && !bySn.project) { bySn.project = p; continue; }
-    const pa = mergeAddress(p.address);
+    const pa = projectByPa ? mergeAddress(p.address) : null;
     const host = pa ? out.find((f) => !f.project && mergeAddress(foundFields(f).address) === pa && (!sn || !normalizeKnxSerial(f.serial) || normalizeKnxSerial(f.serial) === sn)) : null;
     if (host) host.project = p;
     else { const f = slot(sn, { fresh: Boolean(bySn) }); f.project = p; }
@@ -134,18 +153,22 @@ export function mergeFound({ discovered = new Map(), drives = new Map(), ports =
 const first = (...values) => values.find((v) => v !== null && v !== undefined) ?? null;
 
 export function foundFields(found) {
-  const { mdns, port, usb, drive } = found;
+  const { mdns, port, usb, drive, bus } = found;
   return {
-    serial: first(mdns?.serial, port?.serial, usb?.serial, drive?.serial, found.project?.serial),
+    serial: first(mdns?.serial, port?.serial, usb?.serial, drive?.serial, bus?.serial, found.project?.serial),
     hostname: mdns?.hostname ?? null,
     addresses: mdns?.addresses ?? [],
-    firmware: first(mdns?.firmware, port?.firmwareNumber, usb?.firmwareNumber, drive?.firmwareNumber),
-    version: first(mdns?.version, port?.firmwareVersion, usb?.firmwareVersion, drive?.firmwareVersion),
-    address: first(mdns?.address, port?.individualAddress, usb?.individualAddress, drive?.individualAddress),
+    firmware: first(mdns?.firmware, port?.firmwareNumber, usb?.firmwareNumber, drive?.firmwareNumber, bus?.firmware),
+    version: first(mdns?.version, port?.firmwareVersion, usb?.firmwareVersion, drive?.firmwareVersion, bus?.version),
+    address: first(mdns?.address, port?.individualAddress, usb?.individualAddress, drive?.individualAddress, bus?.address),
     projectAddress: found.project?.address ?? null,
     configured: first(mdns?.configured, port?.configured, usb?.configured, drive?.configured),
   };
 }
+
+export const reportedFields = (found) => foundFields(found.bus ? { ...found, bus: null } : found);
+export const scanOnly = (live) => Boolean(live?.bus) && live.sources.every((s) => s === 'bus' || s === 'project');
+export const isPresent = (live) => Boolean(live?.sources?.some((s) => s !== 'project')) && !scanOnly(live);
 
 export function foundSeen(found) {
   const f = foundFields(found);
@@ -171,10 +194,11 @@ export function foundLabel(found) {
   if (port) return `${port.deviceName || (port.serialDerived ? null : port.serial) || chipName(port)} (${port.path})`;
   if (usb) return usb.deviceName || usb.serial || chipName(usb);
   if (isBootDrive(drive)) return t('{chip} (Bootloader)', { chip: drive.chip ?? 'RP2040' });
+  if (!drive) return '';
   return drive.firmwareName || drive.board || drive.chip || t('OpenKNX-Gerät');
 }
 
-const SOURCE_TEXT = { mdns: () => t('Netzwerk (mDNS)'), port: () => t('USB (Liste des Systems)'), usb: () => t('USB (Web Serial)'), drive: () => t('USB'), project: () => t('Projekt') };
+const SOURCE_TEXT = { mdns: () => t('Netzwerk (mDNS)'), port: () => t('USB (Liste des Systems)'), usb: () => t('USB (Web Serial)'), drive: () => t('USB'), bus: () => t('KNX-Bus'), project: () => t('Projekt') };
 
 export const chipName = (d) => (d.chip === 'esp32' ? 'ESP32' : d.chip === 'rp2040' ? (d.model ?? 'RP2040') : d.label ?? '?');
 export const sourcesText = (found) => found.sources.filter((s) => s !== 'drive' || !(found.port || found.usb)).map((s) => (s === 'port' && isBootPort(found.port) ? t('USB (Bootloader)') : s === 'drive' && isBootDrive(found.drive) ? t('USB (Bootloader)') : SOURCE_TEXT[s]())).join(', ');

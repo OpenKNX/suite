@@ -117,6 +117,7 @@ export async function buildDesktopApp({ stage = STAGE, payload = PAYLOAD, icon =
   fs.writeFileSync(path.join(stage, 'main.mjs'), main.js);
   fs.writeFileSync(path.join(stage, 'THIRD-PARTY-LICENSES.txt'), Buffer.concat([main.legal, Buffer.from(`\n${nodeHidLicenses()}\n`)]));
   fs.writeFileSync(path.join(stage, PRELOAD_NAME), await bundlePreload({ entry: path.join(root, ...LAYOUT.apps.devices.desktop.split('/'), 'preload.mjs') }));
+  fs.writeFileSync(path.join(stage, 'theme-preload.cjs'), await bundlePreload({ entry: path.join(root, 'src/shared/desktop-kit/theme-preload.mjs') }));
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   fs.writeFileSync(path.join(stage, 'package.json'), `${JSON.stringify(appPackage(pkg, stamp ? stamp.semver : pkg.version), null, 2)}\n`);
   if (icon) await renderIcons({ payload });
@@ -172,7 +173,7 @@ export function publishMacZip(stamp, work = DESKTOP_WORK, base = DESKTOP_OUT) {
   return kitPublishMacZip(stamp, work, base);
 }
 
-const STAGE_ALLOWED = [/^package\.json$/, /^main\.mjs$/, /^icon\.png$/, /^preload\.cjs$/, /^THIRD-PARTY-LICENSES\.txt$/];
+const STAGE_ALLOWED = [/^package\.json$/, /^main\.mjs$/, /^icon\.png$/, /^preload\.cjs$/, /^theme-preload\.cjs$/, /^THIRD-PARTY-LICENSES\.txt$/];
 const STAGE_DATA = [/(^|\/)(catalog|settings)\.json$/i, /(^|\/)(products|state|data)(\/|$)/i, /\.(knxprod|knxproj|okxmem)$/i, /\.vd\d?$/i, /\.bak\.json$/i];
 export const MIN_MEAN_LINE = 200;
 const TEXT_EXT = /\.(m?js|cjs|css|html|txt|json|svg)$/i;
@@ -198,7 +199,7 @@ export function checkStage(dir, { root: repo = root, home = os.homedir() } = {})
     const rel = path.relative(dir, file).split(path.sep).join('/');
     const bad = (why) => problems.push(`${rel}: ${why}`);
     if (STAGE_DATA.some((r) => r.test(rel))) bad('Daten-/Projektdatei darf nicht in die App');
-    else if (!STAGE_ALLOWED.some((r) => r.test(rel))) bad('Datei außerhalb der erlaubten Liste (package.json, main.mjs, icon.png, preload.cjs, THIRD-PARTY-LICENSES.txt)');
+    else if (!STAGE_ALLOWED.some((r) => r.test(rel))) bad('Datei außerhalb der erlaubten Liste (package.json, main.mjs, icon.png, preload.cjs, theme-preload.cjs, THIRD-PARTY-LICENSES.txt)');
     if (/\.map$/i.test(rel)) bad('Source Map');
     if (!TEXT_EXT.test(rel)) continue;
     const text = fs.readFileSync(file, 'utf8');

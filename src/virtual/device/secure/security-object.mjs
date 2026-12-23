@@ -18,7 +18,6 @@ export const SECURITY_PROPS = [
   { pid: 60, name: 'PID_ZONE_KEY_TABLE', pdt: 'GENERIC_19', size: 19, policy: ['00C', '00C'], array: 'maxZone' },
   { pid: 61, name: 'PID_GO_SECURITY_FLAGS', pdt: 'GENERIC_01', size: 1, policy: ['00C', '00C'], array: 'maxGo' },
 ];
-const PROP = new Map(SECURITY_PROPS.map((p) => [p.pid, p]));
 const TABLES = { 52: 'p2p', 53: 'group', 54: 'ia', 60: 'zone', 61: 'goFlags' };
 
 export function allowedByPolicy(code, { securityMode = false, client = 'plain', conf = false } = {}) {
@@ -64,11 +63,13 @@ export function createSecurityObject({ serial, fdsk: fdskGiven = null, maxP2p = 
   let fdsk = fdskGiven ? fdskBytes(fdskGiven) : fdskOf(sn);
   if (!Number.isInteger(initialSeq) || initialSeq < 1 || initialSeq > 255) throw new RangeError('Startwert der Sendesequenznummer: 1…255');
   const limits = { maxP2p, maxGroup, maxIa, maxZone, maxGo };
+  const props = SECURITY_PROPS.filter((p) => p.pid !== 54 || maxIa > 0);
+  const PROP = new Map(props.map((p) => [p.pid, p]));
   let st = factoryState(initialSeq);
   const listeners = new Set();
   const changed = () => { for (const fn of listeners) fn(); };
 
-  const sec = { type: SECURITY_OBJECT_TYPE, serial: sn, limits, props: SECURITY_PROPS };
+  const sec = { type: SECURITY_OBJECT_TYPE, serial: sn, limits, props };
   sec.onChange = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
 
   Object.defineProperties(sec, {

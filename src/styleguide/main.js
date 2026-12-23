@@ -1,6 +1,7 @@
 import { el } from '../shared/ui/dom.js';
 import { installOverlayScrollbars } from '../shared/ui/overlay-scrollbar.js';
 import { createTooltips } from '../shared/ui/tooltip.js';
+import { createVendorImages } from '../shared/ui/vendor-images.js';
 import { createDemoCtx } from './demo.js';
 import { createShellTab, renderShellTabs } from '../shared/ui/shell-tab.js';
 import { createTabScroller } from '../shared/ui/tab-scroller.js';
@@ -10,6 +11,7 @@ import { SECTIONS, sectionsOf } from './sections.js';
 import { GRUPPEN, bereichOf, gruppeOf, dokuPfad } from './bereiche.js';
 import { parseRoute, hashOf, gleicheSeite, DPT_SEITE } from './route.js';
 import { buildDptAll } from './dpt-all.js';
+import { refreshTokenValues } from './sections/helfer.js';
 
 function memoryStorage() {
   const m = new Map();
@@ -25,6 +27,27 @@ function memoryStorage() {
 Object.defineProperty(window, 'localStorage', { value: memoryStorage(), configurable: true });
 installOverlayScrollbars();
 createTooltips();
+createVendorImages();
+
+const isDark = () => document.documentElement.dataset.theme === 'dark';
+function setTheme(dark) {
+  if (dark) document.documentElement.dataset.theme = 'dark'; else delete document.documentElement.dataset.theme;
+  const url = new URL(location.href);
+  if (dark) url.searchParams.set('theme', 'dark'); else url.searchParams.delete('theme');
+  if (url.href !== location.href) history.replaceState(history.state, '', url);
+}
+setTheme(new URLSearchParams(location.search).get('theme') === 'dark');
+
+function createThemeSwitch() {
+  const b = el('button', 'sg-theme', { type: 'button', role: 'switch', 'aria-checked': String(isDark()) },
+    el('span', 'mdi mdi-weather-night', { 'aria-hidden': 'true' }), el('span', '', { text: 'Dunkel' }), el('span', 'sg-theme-track', { 'aria-hidden': 'true' }));
+  b.addEventListener('click', () => {
+    setTheme(!isDark());
+    b.setAttribute('aria-checked', String(isDark()));
+    refreshTokenValues();
+  });
+  return b;
+}
 
 const FORCE = [
   [/:hover(?![\w-])/g, '[data-force~="hover"]'],
@@ -73,6 +96,7 @@ function buildMenu() {
   const sc = createTabScroller(document.getElementById('sg-tabs'));
   const [start, ...rest] = GRUPPEN;
   renderShellTabs(sc, rest.slice(0, -1).map((g) => tab(g)), [tab(rest.at(-1))], { fixedLeft: [tab(start, 'is-home')] });
+  document.getElementById('sg-title').append(createThemeSwitch());
   const bar = document.getElementById('sg-bereiche');
   const tools = document.getElementById('sg-knoepfe');
   bar.hidden = !gruppe?.bereiche.length;

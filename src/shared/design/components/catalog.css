@@ -64,3 +64,5 @@
 
 .maker-icon { display: inline-block; flex: none; width: var(--size-icon); height: var(--size-icon); vertical-align: middle; background: center / var(--size-icon) var(--size-icon) no-repeat; }
 .maker-icon-openknx { background-image: url("../../assets/favicon.svg"); }
+[data-theme="dark"] .maker-icon-openknx { background-image: url("../../assets/openknx-symbol-on-dark.svg"); }
+.maker-icon-file { background-color: var(--color-image-plate); box-shadow: 0 0 0 1px var(--color-image-plate); }

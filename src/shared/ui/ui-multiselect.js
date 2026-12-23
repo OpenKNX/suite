@@ -135,7 +135,7 @@ export function createUiMultiSelect(host, props = {}) {
     if (o.color) {
       const lum = luminance(o.color);
       b.style.setProperty('--check-bg', o.color);
-      b.style.setProperty('--check-mark', lum <= DARK_MARK_MAX ? 'var(--color-surface)' : 'var(--color-text)');
+      b.style.setProperty('--check-mark', lum <= DARK_MARK_MAX ? 'var(--color-mark-light)' : 'var(--color-mark-dark)');
       if (lum > EDGE_MIN) b.style.setProperty('--check-edge', 'var(--color-tag-light-edge)');
     }
     return b;

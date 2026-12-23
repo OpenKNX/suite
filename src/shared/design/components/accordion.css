@@ -1,7 +1,7 @@
 .props > .acc-section { flex: none; display: flex; flex-direction: column; min-height: 0; }
 .props > .acc-section[hidden] { display: none; }
 .props > .acc-section[data-open] { flex: 1 1 auto; }
-.acc-section + .acc-section > .acc-head { border-top: 1px solid var(--color-border); }
+.acc-section + .acc-section > .acc-head { border-top: 1px solid var(--color-splitter-edge); }
 .acc-section > .acc-body { display: none; }
 .acc-section[data-open] > .acc-body { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
 .acc-section:not([data-open]) > .acc-head:hover { background: var(--color-surface-hover); }

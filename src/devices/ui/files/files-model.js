@@ -3,7 +3,7 @@ import { collatorFor } from '../../../shared/ui/collator.js';
 import { N_ } from '../../../shared/core/i18n.js';
 import { parseAddress } from '../../../shared/core/line-scan.js';
 import { sizeText } from '../catalog-format.js';
-import { foundFields } from '../devices-found.js';
+import { reportedFields, nodeTitle } from '../devices-found.js';
 import { errorText as apiErrorText } from '../labels.js';
 
 export const UNPROGRAMMED = 0xFFFF;
@@ -15,14 +15,15 @@ const clean = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
 
 export function addressChoice(node) {
   if (!node || node.kind !== 'device') return { address: null, source: null, reported: null, set: null, conflict: false };
-  const reported = clean((node.live ? foundFields(node.live).address : null) ?? (node.found ? foundFields(node.found).address : null));
+  const reported = clean((node.live ? reportedFields(node.live).address : null) ?? (node.found ? reportedFields(node.found).address : null));
   if (node.reportedOnly) return { address: reported, source: reported ? 'reported' : null, reported, set: null, project: null, conflict: false };
   const set = clean(node.managed?.pa);
   const seen = clean(node.managed?.address);
+  const scan = clean(node.live?.bus?.address ?? node.found?.bus?.address);
   const project = clean(node.live?.project?.address ?? node.found?.project?.address);
-  const source = reported ? 'reported' : set ? 'set' : project ? 'project' : seen ? 'seen' : null;
+  const source = reported ? 'reported' : set ? 'set' : scan ? 'scan' : project ? 'project' : seen ? 'seen' : null;
   const same = (a, b) => parseAddress(a) !== null && parseAddress(a) === parseAddress(b);
-  return { address: reported ?? set ?? project ?? seen ?? null, source, reported, set, project, conflict: Boolean(reported && set && !same(reported, set)) };
+  return { address: reported ?? set ?? scan ?? project ?? seen ?? null, source, reported, set, project, conflict: Boolean(reported && set && !same(reported, set)) };
 }
 
 export const addressOf = (node) => addressChoice(node).address;
@@ -79,7 +80,7 @@ export function filesChoice(node, state = {}) {
   const choice = addressChoice(node);
   const address = choice.address;
   const note = [conflictText(choice), supportNote(state?.filesSupport?.get?.(address))].filter(Boolean).join(' · ') || null;
-  return { enabled: true, hint: null, note, target: { key: `files:${address}`, address, label: node.label } };
+  return { enabled: true, hint: null, note, target: { key: `files:${address}`, address, label: nodeTitle(node) } };
 }
 
 export const changeLock = (state = {}) => (state.askLocked ? t(LOCKED_HINT) : null);
@@ -89,7 +90,7 @@ export function knxWay(node, state = {}) {
   const hint = reasonOf(node, state);
   if (hint) return { id: 'knx', hint };
   const address = addressOf(node);
-  return { id: 'knx', address, label: node.label };
+  return { id: 'knx', address, label: nodeTitle(node) };
 }
 
 export const joinPath = (dir, name) => `${dir === ROOT || !dir ? '' : dir.replace(/\/+$/, '')}/${name}`;

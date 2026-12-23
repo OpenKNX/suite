@@ -1,45 +1,31 @@
 ## What's new
 
+**All tools**
+- Dark mode: follows the operating system by default and can be changed in the settings under "Appearance".
+
 **Editor**
-- New export formats for a whole project: OPC export (`.esf`), JSON-LD (`.jsonld`) and Turtle (`.ttl`). "Export" on the project tile now lets you choose the format.
-- KNX Cloud: if a tunnel is in use or its password is wrong, the editor tries the next tunnel in the project. The message names the users whose tunnels are in use.
-- Properties panel and project details: saving no longer interrupts you while you are typing or have a list open.
-- Split view: changing column widths in one pane no longer shifts the columns in the other.
-- Trees: after dropping an item, a node no longer expands by itself.
+- Secure download: no longer aborts on devices without a security IA table if that table would be empty (e.g. MDT SCN-IP100.03).
+- Telegram log: keys and password hashes of KNX IP Secure devices are now redacted. Older logs may contain them in plain text, so please do not share those.
 
 **Device Manager**
-- The catalog only shows applications and devices that have a release (pre-releases count). Favorites and imports always stay visible.
-- New device tiles: the drawn icon shows whether the device has a network or KNX connection. Devices in bootloader mode are marked "BOOT".
-- Devices with the address 15.15.255 can be pinged as long as only one known device has it.
-- "Found" only shows the physical address that the device itself reports.
-- Firmware table: the tooltip of the device ID shows the device name.
-
-**Editor and Device Manager**
-- KNX IP Secure: the program asks the interface which tunnels are free and uses the first one it has credentials for. If that fails, it tries the next one. Messages name the tunnel or user in use and any free tunnels without known credentials.
-
-**All tools**
-- Internet access, e.g. to the online catalog: connection attempts now have more time, which helps on connections with high latency.
-- Tooltips no longer appear twice and also work while a comment field is open.
+- New "Bus Scan": finds the OpenKNX devices of a line over the KNX bus and shows them under "Found".
+- Firmware update over the network also works via an IP address you entered, even if the device is not detected.
+- Firmware update over KNX is also available for devices under "Manual" with only a physical address.
+- The firmware dialog shows all firmware files of a package. Unsuitable ones are grayed out, with the reason.
+- "Found" and "Manual" only show project data if the KNX serial number matches.
 
 ## Neu in dieser Version
 
+**Alle Werkzeuge**
+- Dark Mode: folgt standardmäßig dem Betriebssystem, umstellbar in den Einstellungen unter „Darstellung“.
+
 **Editor**
-- Neue Exportformate für das ganze Projekt: OPC Export (`.esf`), JSON-LD (`.jsonld`) und Turtle (`.ttl`). „Exportieren“ an der Projektkachel bietet jetzt die Wahl des Formats.
-- KNX Cloud: Ist ein Tunnel belegt oder sein Passwort falsch, versucht der Editor den nächsten Tunnel des Projekts. Die Meldung nennt die Benutzer der belegten Tunnel.
-- Eigenschaften und Projektdetails: Das Speichern unterbricht nicht mehr, während du tippst oder eine Liste offen ist.
-- Geteilte Ansicht: Geänderte Spaltenbreiten in einem Bereich verschieben nicht mehr die Spalten im anderen.
-- Bäume: Nach dem Ablegen eines Elements klappt ein Knoten nicht mehr von selbst auf.
+- Sicheres Laden: bricht bei Geräten ohne Security-IA-Tabelle nicht mehr ab, wenn diese Tabelle leer wäre (z. B. MDT SCN-IP100.03).
+- Telegramm-Protokoll: Schlüssel und Passwort-Hashes von KNX-IP-Secure-Geräten werden jetzt geschwärzt. Ältere Protokolle können sie im Klartext enthalten, bitte nicht weitergeben.
 
 **Gerätemanager**
-- Der Katalog zeigt nur noch Applikationen und Geräte, für die es ein Release gibt (Vorabversionen zählen mit). Favoriten und Importe bleiben immer sichtbar.
-- Neue Gerätekacheln: Das gezeichnete Icon zeigt, ob das Gerät einen Netzwerk- oder KNX-Anschluss hat. Geräte im Bootloader tragen das Kennzeichen „BOOT“.
-- Geräte mit der Adresse 15.15.255 lassen sich anpingen, solange nur ein bekanntes Gerät sie hat.
-- „Gefunden“ zeigt nur noch die Physikalische Adresse, die das Gerät selbst meldet.
-- Firmware-Tabelle: Der Tooltip der Geräte-ID nennt den Gerätenamen.
-
-**Editor und Gerätemanager**
-- KNX IP Secure: Das Programm fragt die Schnittstelle, welche Tunnel frei sind, und nimmt den ersten mit bekanntem Zugang. Klappt das nicht, versucht es den nächsten. Meldungen nennen den belegten Tunnel oder Benutzer und freie Tunnel ohne bekannten Zugang.
-
-**Alle Werkzeuge**
-- Zugriffe auf das Internet, z. B. auf den Online-Katalog: Verbindungsversuche haben jetzt mehr Zeit, das hilft bei Verbindungen mit hoher Latenz.
-- Tooltips erscheinen nicht mehr doppelt und funktionieren auch bei offenem Kommentarfeld.
+- Neu „Bus-Scan“: findet die OpenKNX-Geräte einer Linie über den KNX-Bus und zeigt sie unter „Gefunden“.
+- Firmware über das Netzwerk geht auch über eine eingetragene IP-Adresse, selbst wenn das Gerät nicht erkannt wird.
+- Firmware über KNX geht auch bei Geräten unter „Manuell“, von denen nur die Physikalische Adresse bekannt ist.
+- Der Firmware-Dialog zeigt alle Firmwares eines Pakets. Unpassende sind ausgegraut, mit Grund.
+- „Gefunden“ und „Manuell“ zeigen Projektdaten nur noch bei gleicher KNX-Seriennummer.

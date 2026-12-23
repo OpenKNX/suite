@@ -72,7 +72,7 @@ const signErrorOf = (value) => {
   } catch { return null; }
 };
 
-const HANDLERS = { snapshot: 'onSnapshot', change: 'onChange', status: 'onStatus', managed: 'onManaged', drive: 'onDrive', drivestatus: 'onDriveStatus', serial: 'onSerial', serialstatus: 'onSerialStatus', serialinfo: 'onSerialInfo', flash: 'onFlash', chipinfo: 'onChipInfo', assetload: 'onAssetLoad', catalog: 'onCatalog', console: 'onConsole', files: 'onFiles', ping: 'onPing', pingrun: 'onPingRun', project: 'onProject', projects: 'onProjects', view: 'onView', hello: 'onHello', reload: 'onReload' };
+const HANDLERS = { snapshot: 'onSnapshot', change: 'onChange', status: 'onStatus', managed: 'onManaged', drive: 'onDrive', drivestatus: 'onDriveStatus', serial: 'onSerial', serialstatus: 'onSerialStatus', serialinfo: 'onSerialInfo', flash: 'onFlash', chipinfo: 'onChipInfo', assetload: 'onAssetLoad', catalog: 'onCatalog', console: 'onConsole', files: 'onFiles', ping: 'onPing', pingrun: 'onPingRun', busscan: 'onBusScan', project: 'onProject', projects: 'onProjects', view: 'onView', hello: 'onHello', reload: 'onReload' };
 
 export async function readEvents(body, onEvent) {
   const reader = body.getReader();
@@ -96,7 +96,7 @@ export async function readEvents(body, onEvent) {
 
 const BACKGROUND = /(?:^|\/)(?:events|diagnostics\/state|console\/keys)(?:[?#]|$)/;
 
-const READ_POST = /(?:^|\/)(?:ping(?:\/all)?|files\/(?:list|version|exists|info)|serial\/ask|console\/open|local\/(?:roots|list|info)|flash\/esp-info)(?:[?#]|$)/;
+const READ_POST = /(?:^|\/)(?:ping(?:\/all)?|busscan(?:\/cancel)?|files\/(?:list|version|exists|info)|serial\/ask|console\/open|local\/(?:roots|list|info)|flash\/esp-info)(?:[?#]|$)/;
 
 export function createApi({ fetchImpl: rawFetchImpl = (...a) => fetch(...a), auth = createAuth(), retryMs = RETRY_MS, XMLHttpRequest: XHR = globalThis.XMLHttpRequest, identity = pageIdentity() } = {}) {
   const withWindow = (init = {}) => ({ ...init, headers: { ...identity.headers(), ...init.headers } });
@@ -251,7 +251,7 @@ export function createApi({ fetchImpl: rawFetchImpl = (...a) => fetch(...a), aut
     askSerial: (path) => call(`${API}serial/ask`, 'POST', { path }),
     flashInspect: (file, { name, firmware, catalog, onProgress = null, signal = null } = {}) => upload(`${API}flash/inspect?${query({ name, firmware, ...fromCatalog(catalog) })}`, file, {}, onProgress, signal),
     flashRp: (file, { path, drive, name, confirm, ident, catalog, ...rest } = {}) => upload(`${API}flash/rp?${query({ path, drive, name, ident, confirm, ...fromCatalog(catalog), ...aim(rest) })}`, file),
-    flashOta: (file, { id, name, deviceChip, host, confirm, password, catalog, ...rest } = {}) => upload(`${API}flash/ota?${query({ id, name, deviceChip, host, confirm, ...fromCatalog(catalog), ...aim(rest) })}`, file, password ? { 'X-Flash-Password': enc(password) } : {}),
+    flashOta: (file, { id, managed, name, deviceChip, host, confirm, password, catalog, ...rest } = {}) => upload(`${API}flash/ota?${query({ id, managed, name, deviceChip, host, confirm, ...fromCatalog(catalog), ...aim(rest) })}`, file, password ? { 'X-Flash-Password': enc(password) } : {}),
     flashEspUsb: (file, { path, name, ident, confirm, catalog, ...rest } = {}) => upload(`${API}flash/esp-usb?${query({ path, name, ident, confirm, ...fromCatalog(catalog), ...aim(rest) })}`, file),
     flashEspInfo: ({ path, ident } = {}) => call(`${API}flash/esp-info`, 'POST', { path, ident }),
     flashEspReport: (body) => call(`${API}flash/esp-web-report`, 'POST', body),
@@ -319,6 +319,8 @@ export function createApi({ fetchImpl: rawFetchImpl = (...a) => fetch(...a), aut
     consoleKeys: (id, data) => call(`${API}console/keys`, 'POST', { id, data }),
     consoleClose: (id, reason) => call(`${API}console/close`, 'POST', reason ? { id, reason } : { id }),
     ping: ({ address, ip }) => call(`${API}ping`, 'POST', { ...(address ? { address } : {}), ...(ip ? { ip } : {}) }),
+    busScan: (line) => call(`${API}busscan`, 'POST', { line }),
+    cancelBusScan: () => call(`${API}busscan/cancel`, 'POST', {}),
     pingAll: (way, requests) => call(`${API}ping/all`, 'POST', { way, requests }),
     filesVersion: (target) => call(`${API}files/version`, 'POST', { target }),
     filesList: (target, path) => call(`${API}files/list`, 'POST', { target, path }),

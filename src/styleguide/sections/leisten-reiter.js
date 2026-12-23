@@ -83,7 +83,7 @@ export const SECTIONS_LEISTEN_REITER = [
             el('button', 'tool-btn', { type: 'button' }, el('span', '', { text: 'Neu starten' })))))));
       adoptCss(`
         .sg-ld { position: relative; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden;
-          background: var(--color-openknx-green); color: var(--color-text-inverse); font-family: var(--font-family); font-size: var(--font-size); }
+          background: var(--color-shell-bg); color: var(--color-text-inverse); font-family: var(--font-family); font-size: var(--font-size); }
         .sg-ld .ld-logo { width: 84px; height: 84px; background: var(--color-text-inverse); border-radius: 10px; display: flex; align-items: center; justify-content: center; margin-bottom: 16px; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
         .sg-ld .ld-logo img { width: 64px; height: 64px; }
         .sg-ld .ld-name { font-size: 22px; margin-bottom: 26px; }
@@ -95,6 +95,7 @@ export const SECTIONS_LEISTEN_REITER = [
         .sg-ld .ld-err svg { width: 20px; height: 20px; vertical-align: -4px; margin-right: 6px; fill: currentColor; }
         .sg-ld .ld-detail { margin-top: 4px; opacity: .8; }
         .sg-ld .ld-err button { display: inline-flex; align-items: center; margin-top: 10px; font: inherit; font-weight: 600; padding: 5px 16px; border: 0; border-radius: var(--radius-calendar); background: var(--color-text-inverse); color: var(--color-openknx-green-dark); cursor: pointer; }
+        :root[data-theme="dark"] .sg-ld .ld-err button { color: var(--color-shell-bg); }
         .sg-ld .ld-err button svg { width: 14px; height: 14px; margin: 0 5px 0 0; vertical-align: 0; flex: none; fill: currentColor; }
         .sg-ld .ld-err button:hover { background: #e8f3e7; color: #2e6a2c; }
         .sg-ld .ld-err button:active { background: #d4e8d2; color: #2e6a2c; }

@@ -24,3 +24,6 @@ dialog.ld-top::backdrop { background: transparent; }
 #ld-splash.is-error .ld-fill { background: var(--ld-err); }
 #ld-splash.fade-out { opacity: 0; transition: opacity .15s ease; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { #ld-splash .ld-fill, #ld-splash.fade-out { transition: none; } }
+[data-theme="dark"] #ld-splash { --ld-green: #2a5a29; }
+[data-theme="dark"] #ld-splash .ld-logo { background: #3f7d3c; box-shadow: 0 2px 8px rgba(0,0,0,.5); }
+[data-theme="dark"] #ld-splash .ld-logo img { filter: brightness(0) invert(1); }

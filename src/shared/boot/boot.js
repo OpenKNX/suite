@@ -7,6 +7,7 @@ import { createStructure } from '../device/structure.js';
 import { fmtBytes } from '../core/format.js';
 import { createCatalogView } from '../ui/catalog-view.js';
 import { createMakerIcons } from '../ui/maker-icons.js';
+import { createVendorImages } from '../ui/vendor-images.js';
 import { createAppContextMenu } from '../ui/app-context-menu.js';
 import { createTooltips } from '../ui/tooltip.js';
 import { createDragCursor } from '../ui/drag-cursor.js';
@@ -236,6 +237,7 @@ async function start(spec, settings, preloaded = null) {
   viewStorage().setReporter?.((text) => setStatus(t(text), true));
 
   ctx.appMenu = createAppContextMenu({ onStatus: (msg, err) => setStatus(msg, err), linkFor: (target) => ctx.pageLinkFor?.(target) ?? null });
+  createVendorImages();
   ctx.tooltips = createTooltips();
   ctx.touchMenu = createTouchMenu();
 

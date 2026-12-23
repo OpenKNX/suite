@@ -256,6 +256,7 @@ export function helpBox(value, extra = {}) {
 
 export function readTokens() {
   const out = [];
+  const dark = new Map();
   const visit = (sheet) => {
     let rules;
     try { rules = sheet.cssRules; } catch { return; }
@@ -266,11 +267,17 @@ export function readTokens() {
           const name = r.style[i];
           if (name.startsWith('--')) out.push({ name, value: r.style.getPropertyValue(name).trim() });
         }
+      } else if (/^:root\[data-theme=/.test(r.selectorText ?? '') && document.documentElement.matches(r.selectorText)) {
+        for (const name of r.style) if (name.startsWith('--')) dark.set(name, r.style.getPropertyValue(name).trim());
       }
     }
   };
   for (const s of [...document.styleSheets, ...document.adoptedStyleSheets]) visit(s);
-  return out;
+  return out.map((t) => ({ name: t.name, value: dark.get(t.name) ?? t.value }));
+}
+export function refreshTokenValues() {
+  const values = new Map(readTokens().map((t) => [t.name, t.value]));
+  for (const row of document.querySelectorAll('.sg-token')) row.querySelector('.sg-token-value').textContent = values.get(row.dataset.token) ?? '';
 }
 export const tokenGroup = (name) => (name.startsWith('--color-') ? 'tokens-farben' : /^--(font-|line-height)/.test(name) ? 'tokens-schrift' : 'tokens-masse');
 

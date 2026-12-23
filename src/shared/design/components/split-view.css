@@ -1,5 +1,5 @@
-.split-pane { flex: none; height: var(--size-split-h); display: flex; flex-direction: column; min-height: 0; background: var(--color-surface-panel); border-top: var(--size-pane-border) solid var(--color-border); }
-.split-pane.is-vertical { height: auto; width: var(--size-split-w); min-width: var(--size-split-min-w); border-top: 0; border-left: var(--size-pane-border) solid var(--color-border); }
+.split-pane { flex: none; height: var(--size-split-h); display: flex; flex-direction: column; min-height: 0; background: var(--color-surface-panel); border-top: var(--size-pane-border) solid var(--color-splitter-edge); }
+.split-pane.is-vertical { height: auto; width: var(--size-split-w); min-width: var(--size-split-min-w); border-top: 0; border-left: var(--size-pane-border) solid var(--color-splitter-edge); }
 .device:has(> .split-pane.is-vertical:not([hidden])) { display: grid; grid-template-columns: minmax(var(--size-split-min-w), 1fr) auto auto; grid-template-rows: auto auto minmax(0, 1fr); }
 .device:has(> .split-pane.is-vertical:not([hidden])) > :is(.device-tabs, .device-titlebar, .workspace) { grid-column: 1; min-width: 0; }
 .device:has(> .split-pane.is-vertical:not([hidden])) > .device-tabs { grid-row: 1; }

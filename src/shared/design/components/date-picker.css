@@ -37,6 +37,6 @@
 .date-calendar-time { display: flex; align-items: center; gap: 2px; color: var(--color-text-muted); }
 .date-calendar-time-part {
   width: 30px; height: 24px; box-sizing: border-box; padding: 0; border: 1px solid var(--color-border); border-radius: var(--radius-calendar);
-  background: var(--color-surface); color: var(--color-text); font: inherit; text-align: center; outline: none;
+  background: var(--color-field-bg); color: var(--color-text); font: inherit; text-align: center; outline: none;
 }
 .date-calendar-time-part:focus { border-color: var(--color-accent); }

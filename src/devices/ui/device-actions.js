@@ -1,6 +1,6 @@
 import { portOf, usbOf, canAsk, managedKey } from './devices-model.js';
 import { askDeviceFields, askRemove } from './devices-dialogs.js';
-import { foundSeen, foundFields } from './devices-found.js';
+import { foundSeen, reportedFields, nodeTitle } from './devices-found.js';
 import { normalizeKnxSerial } from '../core/identity.mjs';
 import { t } from '../../shared/ui/i18n.js';
 import { flashWays, flashJobFor, runningFirmware, presetFirmware, reportedChipsOf, runningVersion, placeOf, deviceIdOf, deviceSnOf } from './flash/flash-model.js';
@@ -63,7 +63,7 @@ export function createDeviceActions({ store, onError, onNote = () => {}, onBefor
       const ways = flashWays(node, store.state, flashEnv());
       const job = flashJobFor(node, store.state, store.jobVisible);
       if (!ways.length && !job) return undefined;
-      const r = await guard(() => createFlashDialog({ store, beforeFlash: onBeforeFlash, deviceName: node.label, ways, job, tile: node.key ?? null, firmware: runningFirmware(node), presetFirmware: presetFirmware(node), reportedChips: reportedChipsOf(node), runningVersion: runningVersion(node), place: placeOf(node), deviceId: deviceIdOf(node), deviceSn: deviceSnOf(node), ip: ipOf(node), editor, setStatus: onNote, project: projectOfNode(node) }).result);
+      const r = await guard(() => createFlashDialog({ store, beforeFlash: onBeforeFlash, deviceName: nodeTitle(node), ways, job, tile: node.key ?? null, firmware: runningFirmware(node), presetFirmware: presetFirmware(node), reportedChips: reportedChipsOf(node), runningVersion: runningVersion(node), place: placeOf(node), deviceId: deviceIdOf(node), deviceSn: deviceSnOf(node), ip: ipOf(node), editor, setStatus: onNote, project: projectOfNode(node) }).result);
       if (r?.ok && r.mode === 'esp' && alive()) {
         const port = portOf(node);
         const usb = usbOf(node);
@@ -96,11 +96,11 @@ export function createDeviceActions({ store, onError, onNote = () => {}, onBefor
         return null;
       }
     } else if (action === 'edit' && node.managed) {
-      const v = await askDeviceFields(node.managed, { suggest: node.live ? foundFields(node.live).address : null });
+      const v = await askDeviceFields(node.managed, { suggest: node.live ? reportedFields(node.live).address : null, suggestName: node.label || node.standardName });
       if (!v || !alive()) return null;
       await guard(() => store.update(node.managed.id, v));
     } else if (action === 'remove' && node.managed) {
-      if (!(await askRemove(node.label || node.managed.name)) || !alive()) return null;
+      if (!(await askRemove(nodeTitle(node))) || !alive()) return null;
       return (await guard(() => store.remove(node.managed.id))) ? true : null;
     }
     return undefined;

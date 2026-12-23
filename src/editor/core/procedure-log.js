@@ -1,12 +1,21 @@
 
 const INLINE_MAX = 32;
 const SECURITY_OBJECT_TYPE = 17;
+const IP_OBJECT_TYPE = 11;
+const IP_SECRET_PIDS = new Set([91, 92, 93]);
+const PID_PASSWORD_HASHES = 93;
 const HEX = (b) => [...b].map((x) => x.toString(16).toUpperCase().padStart(2, '0')).join('');
 const COMPARE_OPS = new Set(['CompareProp', 'CompareMem', 'CompareRelMem']);
 const SKIP_ATTRS = new Set(['AppliesTo']);
 
 const esc = (v) => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/[\t\r\n]+/g, ' ');
-const secret = (s) => s?.origin?.kind === 'secure' || (s?.target?.objectType ?? s?.object?.type ?? s?.ObjType) === SECURITY_OBJECT_TYPE;
+function secret(s) {
+  if (s?.origin?.secret || s?.origin?.kind === 'secure') return true;
+  const type = s?.target?.objectType ?? s?.object?.type ?? s?.ObjType;
+  if (type === SECURITY_OBJECT_TYPE) return true;
+  if (type !== IP_OBJECT_TYPE || !IP_SECRET_PIDS.has(s.PropId)) return false;
+  return !(s.PropId === PID_PASSWORD_HASHES && s.StartElement === 0);
+}
 
 function attrsOf(e) {
   const s = e.step ?? {};

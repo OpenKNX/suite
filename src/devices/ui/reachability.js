@@ -2,7 +2,7 @@ import { t, locale } from '../../shared/ui/i18n.js';
 import { parseAddress } from '../../shared/core/line-scan.js';
 import { iaText } from '../../shared/core/knxip.js';
 import { addressChoice, addressProblem, connectionReason, filesChoice, UNPROGRAMMED } from './files/files-model.js';
-import { foundFields, mergeFound, enrichPorts } from './devices-found.js';
+import { foundFields, reportedFields, scanOnly, mergeFound, enrichPorts } from './devices-found.js';
 import { normalizeKnxSerial } from '../core/identity.mjs';
 
 const OCTET = '(?:0|[1-9]\\d{0,2})';
@@ -45,7 +45,8 @@ const entry = (state, kind, target) => (target ? state?.reachability?.get?.(`${k
 
 export function fwOf(node, state = null) {
   const live = node?.found ?? node?.live ?? null;
-  const now = live ? foundFields(live) : null;
+  const now = live ? reportedFields(live) : null;
+  const scanned = live?.bus ? { firmware: live.bus.firmware, version: live.bus.version } : null;
   const m = node?.managed ?? null;
   let ping = null;
   if (state?.reachability?.size) {
@@ -53,7 +54,7 @@ export function fwOf(node, state = null) {
     const e = ia !== null ? entry(state, 'knx', iaText(ia)) : null;
     if (e?.firmware) ping = e;
   }
-  const order = [now, ping, m];
+  const order = [now, ping, scanned, m];
   const first = (k) => order.find((o) => o?.[k])?.[k] ?? null;
   return { firmware: first('firmware'), version: first('version') };
 }
@@ -65,7 +66,8 @@ export function reachState(node, state = {}, found = false) {
   const knx = ia !== null ? entry(state, 'knx', iaText(ia)) : null;
   const ip = entry(state, 'ip', ipOf(node));
   const parts = [];
-  let ok = Boolean(found);
+  const onlyScan = scanOnly(live);
+  let ok = Boolean(found) && !onlyScan;
   let down = false;
   if (knx) {
     if (knx.reachable === true) { ok = true; parts.push(t('KNX: erreichbar')); }
@@ -77,7 +79,7 @@ export function reachState(node, state = {}, found = false) {
     else if (ip.reachable === false) { down = true; parts.push(t('IP: keine Antwort ({time})', { time: timeText(ip.at) })); }
     else parts.push(t('IP: nicht prüfbar'));
   }
-  if (found && !mdns) parts.push(t('Erreichbar'));
+  if (found && !mdns && !onlyScan) parts.push(t('Erreichbar'));
   const id = ok ? (down ? 'partial' : 'reachable') : down ? 'unreachable' : 'unknown';
   return { id, text: parts.length ? parts.join(' · ') : t('Erreichbarkeit unbekannt') };
 }
@@ -98,6 +100,7 @@ export function wayStates(node, state = {}) {
 export function pingChoice(node, state = {}, way = null) {
   const c = filesChoice(node, state);
   const ip = node?.kind === 'device' ? ipOf(node) : null;
+  const scanning = state.busScan?.running === true;
   let address = c.target?.address ?? null;
   let hint = c.hint;
   if (node?.kind === 'device' && addressProblem(addressChoice(node).address) === 'unprogrammed') {
@@ -105,6 +108,7 @@ export function pingChoice(node, state = {}, way = null) {
     hint = ia === null ? t('Mehrere Geräte haben die Adresse 15.15.255 – ein Ping wäre nicht eindeutig') : connectionReason(state);
     address = hint ? null : iaText(ia);
   }
+  if (scanning && node?.kind === 'device' && way !== 'ip') { address = null; hint = t('Es läuft gerade ein Bus-Scan'); }
   const a = way === 'ip' ? null : address;
   const i = way === 'knx' ? null : ip;
   if (way === 'ip') return { enabled: Boolean(ip), hint: ip ? null : t('Keine IP-Adresse bekannt'), address: null, ip };

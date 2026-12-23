@@ -4,7 +4,7 @@ import { HOLD_MS } from './devices-found.js';
 export const RELEASE_MS = 500;
 export function createDevicesStore(api, { setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now, releaseMs = RELEASE_MS } = {}) {
   const state = { loaded: false, error: null, connection: 'connecting', discovered: new Map(), status: { running: false, interfaces: [], errors: [] }, managed: new Map(), storage: { source: 'new', locked: false, notice: null },
-    drives: new Map(), driveSeen: new Map(), driveStatus: null, serialPorts: new Map(), serialStatus: null, serialInfo: new Map(), flash: new Map(), chipInfo: new Map(), webChip: new Map(), consoles: new Map(), files: new Map(), reachability: new Map(), pingRuns: new Map(), assetLoads: new Map(), filesSupport: new Map(), knxActive: null, knxKeyMissing: false,
+    drives: new Map(), driveSeen: new Map(), driveStatus: null, serialPorts: new Map(), serialStatus: null, serialInfo: new Map(), flash: new Map(), chipInfo: new Map(), webChip: new Map(), consoles: new Map(), files: new Map(), reachability: new Map(), pingRuns: new Map(), busScan: null, assetLoads: new Map(), filesSupport: new Map(), knxActive: null, knxKeyMissing: false,
     project: { loaded: false, available: false, reason: null, projects: [], selected: null, remembered: null, rememberedEncrypted: false }, projectDevices: [],
     catalog: null, catalogModel: null, catalogError: null, imports: [], favorites: [], usb: new Map(), usbAvailable: false, localUsb: null, webSerial: false, sameHost: false, askLocked: false, espLocal: false };
   const listeners = new Set();
@@ -43,6 +43,7 @@ export function createDevicesStore(api, { setTimer = setTimeout, clearTimer = cl
     held.files.clear();
     state.assetLoads = new Map((data.assetLoads ?? []).map((e) => [e.url, e]));
     state.pingRuns = new Map((data.pingRuns ?? []).map((e) => [e.way, e]));
+    state.busScan = data.busScan ?? null;
     state.reachability = new Map((data.reachability ?? []).map((e) => [`${e.kind}:${e.target}`, e]));
     if (state.catalog) state.catalog = { ...state.catalog, revision: -1 };
     state.loaded = true;
@@ -139,6 +140,11 @@ export function createDevicesStore(api, { setTimer = setTimeout, clearTimer = cl
     emit({ kind: 'pingrun', event: ev });
   }
 
+  function applyBusScan(ev) {
+    state.busScan = ev ?? null;
+    emit({ kind: 'busscan' });
+  }
+
   function setKnxEffective(key, { keyMissing = false } = {}) {
     const next = typeof key === 'string' && key ? key : null;
     const missing = next !== null && next.startsWith('routing:') && keyMissing === true;
@@ -194,6 +200,7 @@ export function createDevicesStore(api, { setTimer = setTimeout, clearTimer = cl
       onSerial: applySerial,
       onSerialStatus: (st) => { state.serialStatus = st; emit({ kind: 'serial' }); },
       onSerialInfo: (entry) => { applySerialInfo(entry); },
+      onBusScan: applyBusScan,
       onFlash: (ev) => { applyFlash(ev); },
       onChipInfo: (entry) => { applyChipInfo(entry); },
       onConsole: (ev) => { applyConsole(ev); },
@@ -397,6 +404,8 @@ export function createDevicesStore(api, { setTimer = setTimeout, clearTimer = cl
     return r;
   }
   const pingAll = (way, requests) => api.pingAll(way, requests);
+  const busScan = (line) => api.busScan(line);
+  const cancelBusScan = () => api.cancelBusScan();
   async function reloadManaged() {
     const r = await api.managed();
     state.managed = new Map((r?.devices ?? []).map((d) => [d.id, d]));
@@ -407,7 +416,7 @@ export function createDevicesStore(api, { setTimer = setTimeout, clearTimer = cl
   const removeCall = async (id) => { const old = state.managed.get(id); await api.removeDevice(id); return old ?? { id }; };
 
   return {
-    state, get windowId() { return windowId(); }, resultOpen, jobVisible, ackFlash, setKnxEffective, ping, pingAll, loadProjects, followProjects, selectProject, setFlashing, flashActive, transferActive, setWorking, setBound, leaveBusy,
+    state, get windowId() { return windowId(); }, resultOpen, jobVisible, ackFlash, setKnxEffective, ping, pingAll, busScan, cancelBusScan, loadProjects, followProjects, selectProject, setFlashing, flashActive, transferActive, setWorking, setBound, leaveBusy,
     local: { roots: () => api.localRoots(), list: (p, hidden) => api.localList(p, hidden), mkdir: (p) => api.localMkdir(p), rename: (a, b) => api.localRename(a, b), remove: (p) => api.localDelete(p), info: (p, prefix) => api.localInfo(p, prefix) },
     files: {
       version: async (t) => {

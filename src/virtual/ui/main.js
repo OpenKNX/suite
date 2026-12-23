@@ -1,4 +1,4 @@
-import { setUiLang, uiLang, t, createLogin, uiLangForLang, installRegionMark, installOverlayScrollbars, createTooltips, linkSuiteHome, setLogoTooltip, createAppContextMenu, createStatusNotify, ask, createReloadWatch, openDialogCount, wireStoreOffline, probeVia, N_, splashDone } from './bridge/editor-ui.mjs';
+import { setUiLang, uiLang, t, createLogin, uiLangForLang, installRegionMark, installOverlayScrollbars, createTooltips, createVendorImages, linkSuiteHome, setLogoTooltip, createAppContextMenu, createStatusNotify, ask, createReloadWatch, openDialogCount, wireStoreOffline, probeVia, N_, splashDone } from './bridge/editor-ui.mjs';
 import en from '../i18n/en/virtual.js';
 import { createApi } from './api.js';
 import { createPlantStore } from './plant-store.js';
@@ -16,6 +16,7 @@ api.auth.restore();
 installRegionMark();
 installOverlayScrollbars();
 createTooltips();
+createVendorImages();
 setUiLang(pickLang(null), { dicts: { en } });
 globalThis.__splash?.lang?.(uiLang());
 document.title = t('OpenKNX Virtual');

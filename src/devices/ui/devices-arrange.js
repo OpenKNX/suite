@@ -1,6 +1,7 @@
 import { t, N_ } from '../../shared/ui/i18n.js';
 import { NATURAL } from '../../shared/ui/collator.js';
 import { tileInfo, placePaths } from './devices-model.js';
+import { isPresent } from './devices-found.js';
 import { reachState, ipOf } from './reachability.js';
 
 export const GROUP_DEFAULT = 'none';
@@ -12,7 +13,7 @@ export const isGroup = (mode, v) => GROUPS(mode).some((s) => s.value === v);
 
 const F_REACH = { key: 'reach', icon: 'check-network-outline', label: N_('Erreichbarkeit'), options: [['ok', N_('Erreichbar'), 'check-network-outline'], ['down', N_('Keine Antwort'), 'close-network-outline'], ['none', N_('Nicht geprüft'), 'help-network-outline']] };
 const F_SEEN = { key: 'seen', icon: 'radar', label: N_('Gefunden'), options: [['yes', N_('Gerade gefunden'), 'radar'], ['no', N_('Nicht gefunden'), 'magnify-close']] };
-const F_WAYS = { key: 'ways', icon: 'lan-connect', label: N_('Weg'), multi: true, options: [['net', 'NET', 'lan-connect'], ['usb', 'USB', 'usb-port']] };
+const F_WAYS = { key: 'ways', icon: 'lan-connect', label: N_('Weg'), multi: true, options: [['net', 'NET', 'lan-connect'], ['usb', 'USB', 'usb-port'], ['bus', N_('KNX-Bus'), 'access-point-network']] };
 const F_PROJECT = { key: 'project', icon: 'home-city-outline', label: N_('Projekt'), options: [['in', N_('Im Projekt'), 'home-city-outline'], ['out', N_('Nicht im Projekt'), 'home-off-outline']] };
 const F_FW = { key: 'fw', icon: 'package-variant-closed', label: N_('Firmware'), options: [['update', N_('Update verfügbar'), 'arrow-up-circle-outline'], ['current', N_('Aktuell'), 'check-circle-outline']] };
 const F_APPS = { key: 'apps', icon: 'apps', label: N_('Applikation'), multi: true, dynamic: true };
@@ -40,8 +41,8 @@ export function factsOf(node, state = {}) {
     name: info.ownName ?? '', title: info.name ?? '', desc: live?.project?.description ?? '', type: info.art ?? null, version: info.version ?? null, pa, paNum, ip, ipNum: ip ? numOf(ip, 4) : null, rooms: placePaths(node),
     usbPort: live?.port?.path ?? (live?.usb ? t('Web Serial') : null),
     line: paNum !== null ? pa.split('.').slice(0, 2).join('.') : null, lineName: live?.project?.lineName ?? null,
-    net: info.ways.some((w) => w.id === 'net'), usb: info.ways.some((w) => w.id === 'usb'),
-    inProject: Boolean(live?.project), seen: Boolean(live?.sources?.some((s) => s !== 'project')),
+    net: info.ways.some((w) => w.id === 'net'), usb: info.ways.some((w) => w.id === 'usb'), bus: Boolean(live?.bus),
+    inProject: Boolean(live?.project), seen: isPresent(live),
     reachAll: reachAll === 'reachable' || reachAll === 'partial' ? 'ok' : reachAll === 'unreachable' ? 'down' : null,
     update: Boolean(node.update),
   };
@@ -55,7 +56,7 @@ export function filterNodes(nodes, state, f = noFilters()) {
     if (f.seen && x.seen !== (f.seen === 'yes')) return false;
     if (f.project && x.inProject !== (f.project === 'in')) return false;
     if (f.fw && x.update !== (f.fw === 'update')) return false;
-    if (f.ways.size && !((f.ways.has('net') && x.net) || (f.ways.has('usb') && x.usb))) return false;
+    if (f.ways.size && !((f.ways.has('net') && x.net) || (f.ways.has('usb') && x.usb) || (f.ways.has('bus') && x.bus))) return false;
     if (f.apps.size && !f.apps.has(x.type)) return false;
     if (f.rooms.size && !x.rooms.some((r) => f.rooms.has(r))) return false;
     return true;

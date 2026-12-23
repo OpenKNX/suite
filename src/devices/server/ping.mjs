@@ -10,7 +10,7 @@ const RUN_SLOTS = 5;
 const RUN_MAX = 5000;
 const RUN_BODY = 1024 * 1024;
 
-export function createPing({ files, send = () => {}, helpers, access = null, managed = null, now = () => Date.now(), ipPing = pingIp } = {}) {
+export function createPing({ files, send = () => {}, helpers, access = null, managed = null, now = () => Date.now(), ipPing = pingIp, onFirmware = () => {} } = {}) {
   const results = new Map();
 
   const record = (kind, target, reachable, fw) => {
@@ -21,10 +21,11 @@ export function createPing({ files, send = () => {}, helpers, access = null, man
   };
   const runs = new Map();
 
-  const recordKnx = (ia, v) => {
+  const recordKnx = (ia, v, { observe = true } = {}) => {
     const fw = v?.reachable ? v.firmware : null;
     const entry = record('knx', iaText(ia), Boolean(v?.reachable), fw);
-    if (fw) { try { managed?.observeFirmware(iaText(ia), fw); } catch { } }
+    if (fw && observe) { try { managed?.observeFirmware(iaText(ia), fw); } catch { } }
+    if (fw) { try { onFirmware(ia, fw); } catch { } }
     return entry;
   };
   const shape = ({ target, reachable, at, firmware, version }) => ({ target, reachable, at, ...(firmware !== undefined ? { firmware, version } : {}) });
@@ -83,6 +84,7 @@ export function createPing({ files, send = () => {}, helpers, access = null, man
         if (!r || !isCanonicalIpv4(r.ip)) throw invalid();
         return { request: { ip: r.ip }, ip: r.ip };
       });
+      if (way === 'knx') files.assertNotBlocked?.();
       if (runs.get(way)?.running) throw new ManagedError(409, 'busy', N_('Es läuft bereits ein Lauf'));
       startRun(way, items, windowOf(req));
       return helpers.json(res, 202, { way, total: items.length });
@@ -126,5 +128,5 @@ export function createPing({ files, send = () => {}, helpers, access = null, man
     return true;
   }
 
-  return { route, snapshot: () => [...results.values()], runs: () => [...runs.values()].map(outRun) };
+  return { route, recordKnx, snapshot: () => [...results.values()], runs: () => [...runs.values()].map(outRun) };
 }

@@ -18,6 +18,7 @@
       "package.json",
       "main.mjs",
       "icon.png",
+      "preload.cjs",
       "THIRD-PARTY-LICENSES.txt",
       "public/**/*"
     ],

@@ -16,7 +16,7 @@ import { renderSearchFoldersSection } from './search-folders-section.js';
 import { createViewFrame } from './side-nav.js';
 import { uiSelect, labelSelect } from './ui-select.js';
 import { renderLogCard } from './log-card.js';
-import { sectionHead, resetButton, renderLanguageSection } from './settings-card.js';
+import { sectionHead, resetButton, renderLanguageSection, renderThemeSection } from './settings-card.js';
 import { N_, uiLangForLang, langOfSettings } from '../core/i18n.js';
 import { LANGUAGES } from '../core/ui-language.js';
 import { BACKUP_DEFAULTS, BACKUP_LIMITS, CHECKPOINT_MINUTES, normalizeBackup } from '../core/backup.js';
@@ -159,7 +159,7 @@ export function renderSettingsView(host, ctx) {
 
   const areas = [
     { id: 'general', icon: 'cog-outline', title: t('Allgemein'),
-      build: () => [langSection, charsetSection, descSection, ...(developerModeSelectable(ctx) ? [developerSection] : []), ...(ctx.config?.features?.welcome ? [welcomeSection] : []), ...((ctx.config?.features?.projects || ctx.config?.features?.about) && ctx.config.api?.about ? [renderAbout(ctx, { sectionHead })] : []), ...(ctx.config?.features?.projects ? [renderIdleLockSection(ctx)] : []), ...(ctx.config?.features?.projects && ctx.config.api?.modelCache ? [renderModelCacheSection(ctx, { sectionHead })] : []), ...(ctx.config?.features?.projects && ctx.config?.api?.master ? [masterCard()] : [])] },
+      build: () => [langSection, charsetSection, ...((ctx.config?.features?.projects || ctx.config?.features?.about) && ctx.config.api?.about ? [renderAbout(ctx, { sectionHead })] : []), renderThemeSection({ sectionHead }), descSection, ...(ctx.config?.features?.welcome ? [welcomeSection] : []), ...(developerModeSelectable(ctx) ? [developerSection] : []), ...(ctx.config?.features?.projects ? [renderIdleLockSection(ctx)] : []), ...(ctx.config?.features?.projects && ctx.config.api?.modelCache ? [renderModelCacheSection(ctx, { sectionHead })] : []), ...(ctx.config?.features?.projects && ctx.config?.api?.master ? [masterCard()] : [])] },
     ctx.config?.features?.diagnostics && ctx.config.api?.diagnostics?.connections
       ? { id: 'connections', icon: 'ethernet-cable', title: t('Verbindungen'), build: () => [renderConnectionsSection(ctx, { sectionHead }), ...(ctx.config.api?.keyring ? [renderKeyringSection(ctx, { sectionHead })] : []), ...(ctx.config.api?.apduMax ? [renderApduMaxSection(ctx, { sectionHead })] : []), renderProgrammingSection(ctx, { sectionHead })] } : null,
     ctx.config?.features?.projects && ctx.config.api?.searchFolders

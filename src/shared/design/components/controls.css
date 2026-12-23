@@ -1,13 +1,13 @@
 
 .ui-select {
   width: 100%; min-width: 0; height: var(--size-ctrl-h); padding: 0 20px 0 5px;
-  border: 1px solid var(--color-ctrl-border); border-radius: 0; background-color: var(--color-surface); color: var(--color-text); outline: none;
+  border: 1px solid var(--color-ctrl-border); border-radius: 0; background-color: var(--color-field-bg); color: var(--color-text); outline: none;
   appearance: none; -webkit-appearance: none; cursor: pointer;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='4'%3E%3Cpath d='M0 0h7L3.5 4z' fill='%23333'/%3E%3C/svg%3E");
+  background-image: var(--image-select-arrow);
   background-repeat: no-repeat; background-position: right 6px center;
 }
 :where(.param) .ui-select { background-color: var(--color-ctrl-bg); }
-.ui-input { height: var(--size-ctrl-h); padding: 0 7px; border: 1px solid var(--color-ctrl-border); border-radius: 0; background: var(--color-surface); color: var(--color-text-param); outline: none; width: 100%; min-width: 0; }
+.ui-input { height: var(--size-ctrl-h); padding: 0 7px; border: 1px solid var(--color-ctrl-border); border-radius: 0; background: var(--color-field-bg); color: var(--color-text-param); outline: none; width: 100%; min-width: 0; }
 .ui-text { height: var(--size-text-h); border-color: var(--color-text-border); padding: 0 4px; }
 .ui-textarea { padding: 3px 4px; line-height: var(--line-height); resize: none; font: inherit; display: block; overflow: hidden; }
 :where(.param:not(.param--cell)) .ui-time {
@@ -21,20 +21,20 @@
 .ui-input.is-warning { border-color: var(--color-warning-border); background: var(--color-warning-bg); }
 .ui-select.is-disabled, .ui-input:is(:disabled, [readonly]) { background-color: var(--color-field-inactive-bg); color: var(--color-field-inactive-text); cursor: default; }
 :where(.param) :is(.ui-select.is-disabled, .ui-input:disabled) { background-color: var(--color-ctrl-bg); color: var(--color-text-muted); }
-:where(.param) .ui-input[readonly]:not(:disabled) { background-color: var(--color-surface); color: var(--color-text-param); cursor: auto; }
+:where(.param) .ui-input[readonly]:not(:disabled) { background-color: var(--color-field-bg); color: var(--color-text-param); cursor: auto; }
 
-.ui-updown { position: relative; display: flex; width: 100%; height: var(--size-ctrl-h); border: 1px solid var(--color-num-border); background: var(--color-surface); }
+.ui-updown { position: relative; display: flex; width: 100%; height: var(--size-ctrl-h); border: 1px solid var(--color-num-border); background: var(--color-field-bg); }
 .ui-updown .ui-input { border: 0; height: 100%; padding: 0 4px; flex: 1; background: transparent; }
 .ui-updown-btns { display: flex; flex-direction: column; width: 18px; flex: none; }
 .ui-updown-btn { flex: 1; border: 0; padding: 0; background: transparent; cursor: pointer; position: relative; }
 .ui-updown-btn::before { content: ""; position: absolute; left: 50%; top: 50%; border-left: 3.5px solid transparent; border-right: 3.5px solid transparent; transform: translate(-50%, -50%); }
 .ui-updown-up::before { border-bottom: 4px solid var(--color-spin); }
 .ui-updown-down::before { border-top: 4px solid var(--color-spin); }
-.ui-updown-btn:hover::before { filter: brightness(0.5); }
+.ui-updown-btn:hover::before { filter: var(--filter-spin-hover); }
 .ui-updown-btn:disabled::before { opacity: .35; }
 .ui-updown.is-disabled, .ui-updown:has(> .ui-input[readonly]) { background: var(--color-field-inactive-bg); }
 :where(.param) .ui-updown.is-disabled { background: var(--color-ctrl-bg); }
-:where(.param) .ui-updown:has(> .ui-input[readonly]):not(.is-disabled) { background: var(--color-surface); }
+:where(.param) .ui-updown:has(> .ui-input[readonly]):not(.is-disabled) { background: var(--color-field-bg); }
 .ui-updown.is-narrow > .ui-updown-btns { display: none; }
 .ui-updown-btns[hidden] { display: none; }
 .ui-updown.ui-updown-std { height: var(--size-text-h); box-sizing: border-box; }
@@ -50,8 +50,8 @@
 .ui-radio-group { display: flex; flex-wrap: wrap; gap: 0 var(--space-radio-gap); align-items: center; }
 .ui-radio { display: inline-flex; align-items: center; gap: var(--space-radio-text); min-height: var(--size-radio-item-h); color: var(--color-text-param); cursor: pointer; white-space: pre-wrap; }
 .ui-radio > .ui-icon { margin-left: var(--space-radio-icon-before); margin-right: calc(var(--space-radio-icon-after) - var(--space-radio-text)); }
-.ui-radio input { appearance: none; -webkit-appearance: none; margin: 0; width: var(--size-radio); height: var(--size-radio); flex: none; border: 1px solid var(--color-radio-border); border-radius: 50%; background: var(--color-surface); cursor: pointer; }
-.ui-radio input:checked { background: radial-gradient(circle, var(--color-selection) 0 3px, var(--color-radio-dot-edge) 3.5px, var(--color-radio-dot) 4px 4.5px, var(--color-surface) 5px); }
+.ui-radio input { appearance: none; -webkit-appearance: none; margin: 0; width: var(--size-radio); height: var(--size-radio); flex: none; border: 1px solid var(--color-radio-border); border-radius: 50%; background: var(--color-field-bg); cursor: pointer; }
+.ui-radio input:checked { background: radial-gradient(circle, var(--color-selection) 0 3px, var(--color-radio-dot-edge) 3.5px, var(--color-radio-dot) 4px 4.5px, var(--color-field-bg) 5px); }
 .ui-radio input:disabled { background-color: var(--color-field-inactive-bg); cursor: default; }
 :where(.param) .ui-radio input:disabled { background-color: var(--color-ctrl-bg); }
 .ui-radio input:focus-visible { outline: 1px dotted var(--color-text); outline-offset: 1px; }
@@ -88,7 +88,7 @@
 
 .ui-checkbox:not(.param *) {
   position: relative; box-sizing: border-box; width: 13px; height: 13px; margin: 0; border: 1px solid var(--color-prop-border);
-  background: var(--color-surface); appearance: none; -webkit-appearance: none; cursor: pointer;
+  background: var(--color-field-bg); appearance: none; -webkit-appearance: none; cursor: pointer;
 }
 .ui-checkbox:not(.param *):checked { border-color: var(--color-check-on-bg); background: var(--color-check-on-bg); }
 .ui-checkbox:not(.param *):checked::after {

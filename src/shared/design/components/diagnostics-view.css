@@ -34,7 +34,7 @@
 .diag-sendlist .diag-value-box .dpt-unit-box, .diag-sendlist .diag-value-box .dpt-number, .diag-sendlist .diag-value-box .dpt-text, .diag-sendlist .diag-value-box .dpt-hex { width: var(--diag-value-w, 120px); }
 .cat-bottom.diag-bottom { gap: var(--size-bar-status-gap); }
 .diag-label { margin: 0 6px 0 4px; white-space: nowrap; color: var(--color-text); }
-.diag-input { height: var(--size-search-h); box-sizing: border-box; padding: 0 6px; border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-text); font: inherit; }
+.diag-input { height: var(--size-search-h); box-sizing: border-box; padding: 0 6px; border: 1px solid var(--color-border); background: var(--color-field-bg); color: var(--color-text); font: inherit; }
 .diag-input::placeholder { color: var(--color-text-muted); }
 .diag-input:focus, .diag-input:focus-visible { outline: none; border-color: var(--color-accent); }
 .diag-input.is-invalid:focus, .diag-input.is-invalid:focus-visible { border-color: var(--color-error-border); }

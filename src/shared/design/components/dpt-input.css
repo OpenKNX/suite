@@ -1,5 +1,5 @@
 .dpt-input { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
-.dpt-field { height: var(--size-search-h); box-sizing: border-box; padding: 0 6px; border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-text); font: inherit; }
+.dpt-field { height: var(--size-search-h); box-sizing: border-box; padding: 0 6px; border: 1px solid var(--color-border); background: var(--color-field-bg); color: var(--color-text); font: inherit; }
 .dpt-field:focus { border-color: var(--color-accent); }
 .dpt-field::placeholder { color: var(--color-text-muted); }
 .dpt-number, .dpt-text, .dpt-hex { width: 160px; }
@@ -34,7 +34,7 @@
 .dpt-num.dpt-ver { width: 52px; }
 .dpt-num.dpt-geo { width: 88px; }
 .dpt-unit-inside .dpt-number, .dpt-unit-inside .dpt-num { text-align: right; }
-.dpt-unit-box { display: inline-flex; align-items: center; box-sizing: border-box; width: 160px; height: var(--size-search-h); border: 1px solid var(--color-border); background: var(--color-surface); }
+.dpt-unit-box { display: inline-flex; align-items: center; box-sizing: border-box; width: 160px; height: var(--size-search-h); border: 1px solid var(--color-border); background: var(--color-field-bg); }
 .dpt-unit-box:focus-within { border-color: var(--color-accent); }
 .dpt-unit-box .dpt-number { flex: 1 1 auto; width: auto; min-width: 0; height: 100%; border: 0; background: transparent; }
 .dpt-unit-fixed { flex: none; display: flex; align-items: center; color: var(--color-text-muted); cursor: text; user-select: none; }

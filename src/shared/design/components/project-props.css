@@ -1,6 +1,6 @@
 .project-setting { display: flex; flex-direction: column; gap: 3px; }
 .project-setting-label { font-weight: var(--font-weight-semibold); }
-.project-input { box-sizing: border-box; height: var(--size-text-h); padding: 0 6px; border: 1px solid var(--color-prop-border); background: var(--color-surface); color: var(--color-text); font: inherit; }
+.project-input { box-sizing: border-box; height: var(--size-text-h); padding: 0 6px; border: 1px solid var(--color-prop-border); background: var(--color-field-bg); color: var(--color-text); font: inherit; }
 .project-input:focus { outline: none; border-color: var(--color-accent); }
 :is(input, textarea).project-input:is(:read-only, :disabled), .project-input.ui-sel.is-disabled {
    background: var(--color-field-inactive-bg); color: var(--color-field-inactive-text); }
@@ -32,7 +32,7 @@
 .rich-size-icon { margin: 0 3px; color: var(--color-text-tab); font-size: var(--size-icon); }
 .rich-size-box { position: relative; display: inline-flex; }
 .rich-size { box-sizing: border-box; width: var(--size-rich-size-w); height: var(--size-rich-btn); padding: 0 var(--size-icon) 0 6px; border: 1px solid var(--color-prop-border);
-  background: var(--color-surface); color: var(--color-text); font: inherit; appearance: none; -webkit-appearance: none; cursor: pointer; }
+  background: var(--color-field-bg); color: var(--color-text); font: inherit; appearance: none; -webkit-appearance: none; cursor: pointer; }
 .rich-size:hover { border-color: var(--color-border-pressed); }
 .rich-size:focus { outline: none; border-color: var(--color-accent); }
 .rich-size-chevron { position: absolute; top: 3px; right: 1px; width: var(--size-icon); height: var(--size-icon); font-size: var(--size-icon); line-height: var(--size-icon); text-align: center; color: var(--color-select-chevron); pointer-events: none; }
@@ -43,7 +43,7 @@
 .rich-swatch { width: var(--size-rich-swatch); height: var(--size-rich-swatch); padding: 0; border: 1px solid var(--color-prop-border); cursor: pointer; }
 .rich-swatch.is-auto { background: var(--color-text-strong); }
 .rich-swatch:hover { outline: 1px solid var(--color-accent); }
-.rich-editor { box-sizing: border-box; flex: 1 1 0; min-height: var(--size-rich-editor-h); padding: 4px 6px; border: 1px solid var(--color-prop-border); background: var(--color-surface); color: var(--color-text-strong); font-family: var(--font-family); white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; cursor: text; }
+.rich-editor { box-sizing: border-box; flex: 1 1 0; min-height: var(--size-rich-editor-h); padding: 4px 6px; border: 1px solid var(--color-prop-border); background: var(--color-field-bg); color: var(--color-text-strong); font-family: var(--font-family); white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; cursor: text; }
 .rich-editor:focus { outline: none; border-color: var(--color-accent); }
 .rich-text.is-readonly .rich-editor { background: var(--color-field-inactive-bg); cursor: default; }
 .project-setting.is-rich.is-compact, .is-compact > .rich-text { flex: none; }
@@ -78,7 +78,7 @@
 .project-spinaddr { display: flex; align-items: center; }
 .project-spinaddr .project-input { padding: 0 9px 0 4px; text-align: right; }
 .project-spin-prefix { width: var(--size-ga-prefix-w); color: var(--color-text); }
-.project-input.project-spin-prefix:read-only { background: var(--color-surface); }
+.project-input.project-spin-prefix:read-only { background: var(--color-field-bg); }
 .project-settings.is-frozen .project-input.project-spin-prefix:read-only { background: var(--color-field-inactive-bg); }
 .project-spin-sep { width: var(--size-ga-sep); text-align: center; color: var(--color-ga-sep); position: relative; top: -2px; }
 .project-spin-box { flex: none; width: var(--size-ga-spin-w); }
@@ -109,7 +109,7 @@
 .project-address .ui-updown.is-disabled .ui-input { color: var(--color-field-inactive-text); }
 .project-check-row { display: flex; align-items: center; gap: var(--space-check-gap); height: var(--size-check); align-self: flex-start; font-size: var(--font-size-check); color: var(--color-check-text); cursor: pointer; }
 .project-check { position: relative; box-sizing: border-box; width: var(--size-check); height: var(--size-check); margin: 0; border: 1px solid var(--check-edge, var(--color-prop-border));
-  background: var(--check-bg, var(--color-surface)); appearance: none; -webkit-appearance: none; cursor: pointer; }
+  background: var(--check-bg, var(--color-field-bg)); appearance: none; -webkit-appearance: none; cursor: pointer; }
 .project-check:checked { border-color: var(--check-edge, var(--check-bg, var(--color-check-on-bg))); background: var(--check-bg, var(--color-check-on-bg)); }
 .project-check:checked::after { content: ''; position: absolute; left: -1px; top: -1px; width: var(--size-check); height: var(--size-check); background: var(--check-mark, var(--color-check-on-mark));
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Cpolyline points='3.3,8.3 6.3,11.3 12.9,4.1' fill='none' stroke='currentColor' stroke-width='1.1'/%3E%3C/svg%3E") 0 0 / 16px 16px no-repeat; }

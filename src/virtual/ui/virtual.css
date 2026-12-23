@@ -28,7 +28,7 @@
 .device-tabs > .virtual-tools { align-self: flex-start; height: var(--size-search-h); margin: var(--size-bar-inset) 0 0 8px; }
 .virtual-tools > .tool-btn, .virtual-tools > .tool-sep { flex: none; }
 .virtual-tools > .tool-sep { margin-left: var(--size-sep-m-bar); margin-right: var(--size-sep-m-bar); }
-.virtual-frame > .cat-top { height: var(--size-toolbar-h); border-bottom-color: var(--color-border); }
+.virtual-frame > .cat-top { height: var(--size-toolbar-h); border-bottom-color: var(--color-splitter-edge); }
 .virtual-nav { display: flex; flex-direction: column; overflow: hidden; }
 .virtual-nav > .virtual-tree { flex: 1 1 auto; min-height: 0; overflow: auto; }
 .virtual-treebar-top { height: var(--size-bar-tool-h); border-right: 0; }
