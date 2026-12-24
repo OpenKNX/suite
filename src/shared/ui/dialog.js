@@ -41,7 +41,8 @@ export function createDialog(host, { text = '', content = null, icon, kind = nul
     frame.setButtons(props.buttons.map((b, i, all) => {
       const isCancel = b.cancel ?? (all.length > 1 && i === all.length - 1 && (b.value === false || b.value === null));
       const btn = el('button', 'msg-btn' + (b.primary ? ' is-primary' : '') + (b.danger ? ' is-danger' : '') + (isCancel ? ' is-cancel' : ''), { type: 'button', text: b.label });
-      btn.addEventListener('click', () => done(b.value));
+      if (b.ariaDisabled) btn.setAttribute('aria-disabled', 'true');
+      btn.addEventListener('click', () => { if (!b.ariaDisabled) done(b.value); });
       return btn;
     }));
   };
@@ -57,6 +58,7 @@ export function createDialog(host, { text = '', content = null, icon, kind = nul
       props = { ...props, ...next };
       if ('text' in next || 'content' in next) renderText();
       if ('title' in next) frame.setTitle(next.title);
+      if ('locked' in next) frame.setLocked(next.locked);
       if ('kind' in next) kind = next.kind;
       if ('icon' in next) frame.setIcon(next.icon);
       if ('icon' in next || 'kind' in next) { frame.setKind(kind ?? deriveKind(props.icon)); syncRole(); }

@@ -360,10 +360,12 @@ export function createProjectRouting(sh) {
     const pendingTab = d.pendingTableSel;
     d.routePending = null;
     d.routeLost = false;
-    applySel(d, fsel);
+    const keepTab = d.keepRows === hash ? sh.centerOf(d) : null;
+    d.keepRows = null;
+    applySel(d, fsel, { keepMarks: !!keepTab });
     settleTreePick(d);
     if (split.view === 'todos') { if (!derivedPanel(fsel) && d.panel !== 'buildings') setPanel(d, 'buildings'); } else if (split.view && viewFits(fsel, split.view)) { if (d.panel !== split.view) setPanel(d, split.view); } else if (!split.view && stepKind && !derivedPanel(fsel) && d.panel !== 'buildings') setPanel(d, 'buildings');
-    d.center = tab && centerTabsOf(d).some((c) => c.key === tab) ? tab : pendingTab ? 'devices' : null;
+    d.center = tab && centerTabsOf(d).some((c) => c.key === tab) ? tab : pendingTab ? 'devices' : keepTab;
     if (d.restoreMarks) {
       const u = d.restoreMarks;
       d.restoreMarks = null;
@@ -414,6 +416,7 @@ export function createProjectRouting(sh) {
     const lost = d.routeLost || (!!d.routePending && d.routePending !== hash);
     d.routePending = null;
     d.routeLost = false;
+    d.keepRows = null;
     if (lost) { settleTreePick(d); renderWindow(d, 'upper'); }
   }
 

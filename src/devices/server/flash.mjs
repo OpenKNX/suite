@@ -12,7 +12,7 @@ import { normalizeKnxSerial } from '../core/identity.mjs';
 import { waitRestart, targetOfKnx, RESTART_TIMEOUT_MS, RESTART_POLL_MS } from './restart-wait.mjs';
 import { sha256Of } from './flash-log.mjs';
 import { windowOf } from './window.mjs';
-import { variantMatches, normalizeVariant, fileMatches } from '../catalog/model/variant.mjs';
+import { checkVariant } from './variant-check.mjs';
 
 export const MAX_FIRMWARE = 16 * 1024 * 1024;
 const RP_CHIPS = new Set(['rp2040', 'rp2350']);
@@ -36,7 +36,7 @@ export function crossSite(req) {
 
 const cleanName = (v) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, '').split(/[\\/]/).pop().slice(0, 120);
 
-export function createFlash({ closeConsole = async () => {}, catalogFile = null, deviceIdOfPort = () => null, deviceIdOfSerial = () => null, discovery, managed = null, drives = null, serialList = null, send = () => {}, network = false, access = null, helpers, firmwareOfPort = () => null, chipOfSerial = () => null, onDone = () => {}, onChipInfo = () => null, flashLog = null, usbProbe = null, usbDone = null, versionOfPort = () => null, hasConsole = () => false, askBusy = () => false, deps = {} } = {}) {
+export function createFlash({ closeConsole = async () => {}, catalogFile = null, exportRefOf = () => null, deviceIdOfPort = () => null, deviceIdOfSerial = () => null, discovery, managed = null, drives = null, serialList = null, send = () => {}, network = false, access = null, helpers, firmwareOfPort = () => null, chipOfSerial = () => null, onDone = () => {}, onChipInfo = () => null, flashLog = null, usbProbe = null, usbDone = null, versionOfPort = () => null, hasConsole = () => false, askBusy = () => false, deps = {} } = {}) {
   const {
     flashRp = defaultFlashRp, uploadOta = defaultUploadOta, localAddressFor = defaultLocalAddressFor, inspect = inspectFirmware, maxBytes = MAX_FIRMWARE,
     flashEspLocal = defaultFlashEspLocal, readEspInfoLocal = defaultReadEspInfoLocal, espLocalAvailable: espLocalPlatform = () => canFlashLocally(),
@@ -55,6 +55,7 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
     return {
       tile: short(q.get('tile')), sn: short(q.get('deviceSn')), device: short(q.get('deviceName')), way, file: nameOf(q) || null,
       source: q.get('source') === 'catalog' ? (q.get('import') ? 'import' : 'catalog') : 'local', release: cleanName(q.get('release')) || null,
+      exportRef: q.get('source') === 'catalog' ? exportRefOf({ url: q.get('url'), import: q.get('import') }) : null,
       targetVersion: short(q.get('targetVersion')), targetFirmware: short(q.get('targetFirmware')), chip: chip && /^[A-Za-z0-9-]{1,32}$/.test(chip) ? chip : null,
       owner, seen: seen || owner === null,
     };
@@ -103,12 +104,6 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
   }
 
   const confirmed = (confirm, what) => String(confirm ?? '').split(',').includes(what);
-
-  function checkVariant(info, deviceId, confirm) {
-    if (!info || info.variants.length < 2 || normalizeVariant(deviceId).length < 3 || confirmed(confirm, 'variant')) return;
-    if (Array.isArray(info.files) ? fileMatches(info.chosen, deviceId, info.files) : variantMatches(info.chosen, deviceId, info.variants)) return;
-    throw new ManagedError(409, 'variantMismatch', N_('Gewählt ist die Firmware für „{variant}“, das Gerät meldet sich als „{device}“.'), { variant: info.variant, device: deviceId });
-  }
 
   function checkMismatch(file, deviceFirmware, confirm) {
     if (confirmed(confirm, 'mismatch') || !deviceFirmware) return;

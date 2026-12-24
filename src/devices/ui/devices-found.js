@@ -180,6 +180,8 @@ export const nodeTitle = (node) => node?.label || node?.standardName || noNameTe
 
 export const firmwareOfProject = (project) => { const m = /_A-([0-9A-F]{4})(?![0-9A-F])/i.exec(project?.appId ?? project?.app ?? ''); return m ? `$${m[1].toUpperCase()}` : null; };
 
+export const appVersionOfProject = (project) => { const m = /_A-[0-9A-F]{4}-([0-9A-F]{2})(?![0-9A-F])/i.exec(project?.appId ?? ''); if (!m) return null; const v = Number.parseInt(m[1], 16); return `${v >> 4}.${v & 15}`; };
+
 export function foundOwnName(found) {
   const { mdns, port, usb } = found;
   if (mdns) return deviceLabel(mdns);

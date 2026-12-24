@@ -1,7 +1,7 @@
 import { t } from '../../shared/ui/i18n.js';
 import { N_ } from '../../shared/core/i18n.js';
-import { ask, createDialog, messageBlocks } from '../../shared/ui/dialog.js';
-import { loadingBox } from '../../shared/ui/loading-box.js';
+import { ask, messageBlocks } from '../../shared/ui/dialog.js';
+import { openWaitDialog } from './wait-dialog.js';
 import { saveBlob } from '../../shared/ui/save-blob.js';
 import { signHintShown, setSignHintShown } from './sign-hint.js';
 
@@ -12,14 +12,11 @@ export function createKnxprodExport({ store, onError = () => {}, setStatus = () 
 
   async function signing(ref) {
     const ctl = new AbortController();
-    let finished = false;
-    const wait = createDialog(document.body, {
-      title: t('Produktdatei wird signiert …'), kind: 'info', icon: 'information-outline', text: '',
-      content: loadingBox(t('Die ETS signiert die Produktdatei. Das kann einen Moment dauern.'), true),
-      buttons: [{ label: t('Abbrechen'), value: 'cancel', cancel: true }],
+    const wait = openWaitDialog({
+      title: t('Produktdatei wird signiert …'), text: t('Die ETS signiert die Produktdatei. Das kann einen Moment dauern.'),
+      onCancel: () => ctl.abort(),
     });
-    wait.result.then(() => { if (!finished) ctl.abort(); });
-    const close = () => wait.destroy();
+    const close = () => { wait.close(); ctl.abort(); };
     signal.addEventListener('abort', close, { once: true });
     try {
       return await store.knxprodExport({ ...ref, sign: true, signal: ctl.signal });
@@ -27,9 +24,8 @@ export function createKnxprodExport({ store, onError = () => {}, setStatus = () 
       if (!ctl.signal.aborted && isAlive()) onError(e);
       return null;
     } finally {
-      finished = true;
       signal.removeEventListener('abort', close);
-      wait.destroy();
+      wait.close();
     }
   }
 

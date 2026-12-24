@@ -21,7 +21,7 @@ const STEP_DONE = new Set(['ok', 'skipped']);
 
 export const fmtSize = (b, opts) => fmtBytes(b, locale(), opts);
 
-export function createImportDialog(host, { title = t('Import'), files = [], steps = null, file = null, cancelNote = '', log = false, total = null, body = null, onCancel, onClose } = {}) {
+export function createImportDialog(host, { title = t('Import'), files = [], steps = null, file = null, cancelNote = '', log = false, total = null, body = null, size = 'l', onCancel, onClose } = {}) {
   let props = { title, onCancel, onClose, cancelNote, cancellable: true };
   const stepMode = Array.isArray(steps);
   let resolve;
@@ -34,7 +34,7 @@ export function createImportDialog(host, { title = t('Import'), files = [], step
     ? steps.map((s) => ({ id: s.id, name: s.label, state: 'waiting', text: '', progress: null, action: null, detail: false }))
     : files.map((f) => ({ name: f.name, size: f.size, state: 'waiting', text: '', progress: null, action: null }));
 
-  const frame = createDialogFrame({ kind: 'info', size: 'l', title, icon: 'tray-arrow-down', className: 'import-dialog', enterSubmits: false, onCancel: () => press() });
+  const frame = createDialogFrame({ kind: 'info', size, title, icon: 'tray-arrow-down', className: 'import-dialog', enterSubmits: false, onCancel: () => press() });
   const dlg = frame.dialog;
   const countEl = el('div', 'import-count');
   const bar = el('div', 'import-bar-fill');

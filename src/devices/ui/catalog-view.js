@@ -13,12 +13,15 @@ import { markdown } from '../../shared/core/markdown.js';
 import { createColumnTable, columnState } from '../../shared/ui/column-table.js';
 import { createTableSelection } from '../../shared/ui/table-select.js';
 import { buildCatalog, compareVersion, parseVersion, normalizeAppId } from '../../shared/core/openknx-catalog-model.js';
+import { withoutSamd } from '../catalog/model/variant.mjs';
 import { saveBlob } from '../../shared/ui/save-blob.js';
 import { createKnxprodExport } from './knxprod-export.js';
+import { createEditorCatalog } from './editor-catalog.js';
+import { handoffText } from './flash/editor-handoff.js';
 import { errorText } from './labels.js';
 import { createCatalogProps } from './catalog-props.js';
-import { zipParts, zipVariant } from '../catalog/model/zip-name.mjs';
-import { GROUP_LISTED, GROUP_FAVORITES, GROUP_IMPORTED, GROUP_DEVICES, GROUP_ICON, APP_ICON, DEV_ICON, appIcon, deviceIcon, devKey, isDevKey, repoKey, favKey, impApp, importKey, favoriteApps, favoriteKeys, sortedApps, groupApps, categoryGroups, categoryValue, categoryLabel, catKey, devCatKey, isCatKey, isDevCatKey, isDevAllKey, DEV_ALL, catValueOf, groupIcon } from './catalog-groups.js';
+import { zipVariant } from '../catalog/model/zip-name.mjs';
+import { GROUP_LISTED, GROUP_FAVORITES, GROUP_IMPORTED, GROUP_DEVICES, GROUP_ICON, APP_ICON, DEV_ICON, appIcon, deviceIcon, devKey, isDevKey, repoKey, favKey, impApp, importKey, importVersion, favoriteApps, favoriteKeys, sortedApps, groupApps, categoryGroups, categoryValue, categoryLabel, catKey, devCatKey, isCatKey, isDevCatKey, isDevAllKey, DEV_ALL, catValueOf, groupIcon } from './catalog-groups.js';
 import { deviceHit, appHit, importHit, deviceQuery, appQuery, importQuery, sortedDevices, deviceRows, statusText, categoryText, connectionText } from './catalog-device.js';
 import { createTabBar } from './tab-bar.js';
 import { deviceDrawing } from './device-drawing.js';
@@ -85,7 +88,7 @@ export const deviceAppColumns = () => [
   { key: 'firmware', title: t('Neueste Firmware'), grow: 0, minWidth: 110, sample: '88.88.88' },
 ];
 const importRelease = (imp) => ({
-  tag: importKey(imp), version: zipParts(imp.name)?.version ?? imp.version ?? null, parts: parseVersion(zipParts(imp.name)?.version ?? imp.version)?.parts ?? null, publishedAt: Number.isFinite(imp.importedAt) ? new Date(imp.importedAt).toISOString() : null, prerelease: false, body: '', url: null,
+  tag: importKey(imp), version: importVersion(imp), parts: parseVersion(importVersion(imp))?.parts ?? null, publishedAt: Number.isFinite(imp.importedAt) ? new Date(imp.importedAt).toISOString() : null, prerelease: imp.prerelease === true, body: '', url: null,
   assets: [{ name: imp.name, size: imp.size, sha256: imp.sha256 ?? null, zip: true }], import: imp,
 });
 const releaseAppIds = (r, app, asset = null) => {
@@ -93,7 +96,7 @@ const releaseAppIds = (r, app, asset = null) => {
   return ids.map((id) => app.appIds.find((x) => x.appId === id) ?? { appId: id, label: r.assets.find((a) => a.appId === id)?.type ?? '' });
 };
 
-export function createCatalogView({ host, store, toolsHost = null, initial = null, initialVersion = null, onSelect = () => {}, onError = (e) => messageBox(errorText(e), { kind: 'error' }), setStatus = (text) => messageBox(text, { title: t('Hinweis') }) }) {
+export function createCatalogView({ host, store, toolsHost = null, initial = null, initialVersion = null, onSelect = () => {}, onError = (e) => messageBox(handoffText(e), { kind: 'error' }), setStatus = (text) => messageBox(text, { title: t('Hinweis') }), editor = null }) {
   let alive = true;
   let selected = initial || GROUP_LISTED;
   let wantVersion = initialVersion;
@@ -182,7 +185,7 @@ export function createCatalogView({ host, store, toolsHost = null, initial = nul
   const ensureModel = () => {
     const c = current();
     if (c?.applications !== modelFor?.applications || c?.devices !== modelFor?.devices || c?.releases !== modelFor?.releases) {
-      model = c?.applications || c?.devices || c?.releases ? buildCatalog({ applications: c.applications, devices: c.devices, releases: c.releases }) : null;
+      model = c?.applications || c?.devices || c?.releases ? buildCatalog({ applications: c.applications, devices: c.devices, releases: withoutSamd(c.releases) }) : null;
       modelFor = { applications: c?.applications, devices: c?.devices, releases: c?.releases };
     }
     return model;
@@ -252,6 +255,7 @@ export function createCatalogView({ host, store, toolsHost = null, initial = nul
         ? [{ action: 'load', icon: 'tray-arrow-down', label: t('Lokal herunterladen (neueste Version)'), disabled: loading.has(hit.a.url) }]
         : [
           { action: 'knxprod', icon: 'package-down', label: t('Erstelle .knxprod (neueste Version)'), disabled: !hit || busy.has(busyKey('knxprod', app.key, hit.r, hit.asset)), title: why },
+          ...editorItem(t('In den Editor-Katalog übernehmen (neueste Version)'), !hit || busy.has(busyKey('editor', app.key, hit.r, hit.asset)), why),
           { action: 'zip', icon: 'tray-arrow-down', label: t('Exportieren (neueste Version)'), disabled: !hit || busy.has(busyKey('zip', app.key, hit.r, hit.asset)), title: why },
         ]),
     ];
@@ -264,6 +268,7 @@ export function createCatalogView({ host, store, toolsHost = null, initial = nul
     if (action === 'favorite') toggleFavorite(app);
     else if (action === 'load' && hit) loadZip(hit.a);
     else if (action === 'knxprod' && hit) exportKnxprod(app.key, hit.r, hit.asset);
+    else if (action === 'editor' && hit) toEditor(app.key, hit.r, hit.asset);
     else if (action === 'zip' && hit) exportZip(app.key, hit.r, hit.asset);
     else if (action === 'help' && app.helpThread) window.open(app.helpThread, '_blank', 'noopener,noreferrer');
     else if (action === 'repo' && app.repoUrl) window.open(app.repoUrl, '_blank', 'noopener,noreferrer');
@@ -313,6 +318,15 @@ export function createCatalogView({ host, store, toolsHost = null, initial = nul
     busy.add(key);
     try { await knxprod.exportKnxprod(refOf(appKey, r, asset), asset); } finally { busy.delete(key); }
   }
+  const editorItem = (label, disabled, title) => (editor?.suite ? [{ action: 'editor', icon: 'open-in-app', label, disabled, title }] : []);
+  const editorCatalog = createEditorCatalog({ store, editor, onError: (e) => onError(e), setStatus: (text, art) => setStatus(text, art), isAlive: () => alive, signal: ac.signal });
+  async function toEditor(appKey, r, asset) {
+    const key = busyKey('editor', appKey, r, asset);
+    if (busy.has(key)) return;
+    busy.add(key);
+    const name = (r.import ? [impApp(r.import), r.version] : [labelOfKey(appKey), r.version ?? r.tag]).filter(Boolean).join(' ');
+    try { await editorCatalog.toCatalog(refOf(appKey, r, asset), { name, fileName: asset }); } finally { busy.delete(key); }
+  }
   async function exportZip(appKey, r, asset) {
     const key = busyKey('zip', appKey, r, asset);
     if (busy.has(key)) return;
@@ -357,9 +371,10 @@ export function createCatalogView({ host, store, toolsHost = null, initial = nul
 
   const zipItems = (appKey, r, a) => (a && !isLoaded(a) ? [{ action: 'load', icon: 'tray-arrow-down', label: t('Lokal herunterladen'), disabled: loading.has(a.url) }, { separator: true }] : [
     { action: 'knxprod', icon: 'package-down', label: t('Erstelle .knxprod'), disabled: !a || busy.has(busyKey('knxprod', appKey, r, a.name)) || Boolean(r.import && !r.import.hasApp), title: !a ? t('Dieses Release hat kein Zip') : r.import && !r.import.hasApp ? t('Dieses Zip enthält keine Applikation') : '' },
+    ...editorItem(t('In den Editor-Katalog übernehmen'), !a || busy.has(busyKey('editor', appKey, r, a.name)) || Boolean(r.import && !r.import.hasApp), !a ? t('Dieses Release hat kein Zip') : r.import && !r.import.hasApp ? t('Dieses Zip enthält keine Applikation') : ''),
     { action: 'zip', icon: 'tray-arrow-down', label: t('Exportieren'), disabled: !a || busy.has(busyKey('zip', appKey, r, a.name)), title: a ? '' : t('Dieses Release hat kein Zip') },
     { separator: true },
-    ...(a?.url ? [{ action: 'unload', icon: 'trash-can-outline', label: t('Lokal entfernen'), disabled: loading.has(a.url) || busy.has(busyKey('knxprod', appKey, r, a.name)) || busy.has(busyKey('zip', appKey, r, a.name)) }, { separator: true }] : []),
+    ...(a?.url ? [{ action: 'unload', icon: 'trash-can-outline', label: t('Lokal entfernen'), disabled: loading.has(a.url) || ['knxprod', 'editor', 'zip'].some((kind) => busy.has(busyKey(kind, appKey, r, a.name))) }, { separator: true }] : []),
   ]);
   const loading = new Set();
   async function unloadZip(a) {
@@ -485,6 +500,7 @@ export function createCatalogView({ host, store, toolsHost = null, initial = nul
         if (action === 'load' && a) loadZip(a);
         else if (action === 'unload' && a) unloadZip(a);
         else if (action === 'knxprod' && a) exportKnxprod(app.key, r, a.name);
+        else if (action === 'editor' && a) toEditor(app.key, r, a.name);
         else if (action === 'zip' && a) exportZip(app.key, r, a.name);
         else if (action === 'page' && r.url) window.open(r.url, '_blank', 'noopener,noreferrer');
       },
@@ -500,6 +516,7 @@ export function createCatalogView({ host, store, toolsHost = null, initial = nul
       menu: (r, a) => [...zipItems('', r, a), { action: 'remove', icon: 'delete-outline', label: t('Entfernen') }],
       pickMenu: (action, r, a) => {
         if (action === 'knxprod' && a) exportKnxprod('', r, a.name);
+        else if (action === 'editor' && a) toEditor('', r, a.name);
         else if (action === 'zip' && a) exportZip('', r, a.name);
         else if (action === 'remove') removeImport(r.import);
       },
@@ -508,9 +525,11 @@ export function createCatalogView({ host, store, toolsHost = null, initial = nul
   function importInfo(r) {
     const imp = r.import;
     const body = el('div', 'catalog-body help-body');
+    const description = imp.application?.description;
     body.append(
-      el('p', '', { text: t('Applikation: {name}', { name: imp.appName ?? '–' }) }),
-      el('p', '', { text: t('Version: {version}', { version: imp.version ?? '–' }) }),
+      el('p', '', { text: t('Applikation: {name}', { name: imp.productName || imp.appName || '–' }) }),
+      el('p', '', { text: t('Version: {version}', { version: importVersion(imp) ?? '–' }) }),
+      ...(description ? [el('p', '', { text: description })] : []),
       el('p', '', { text: imp.hasFirmware ? t('Firmware enthalten') : t('Keine Firmware') }),
     );
     return body;
@@ -1022,7 +1041,7 @@ export function createCatalogView({ host, store, toolsHost = null, initial = nul
     try {
       const imp = await store.importZip(file, file.name, (fraction) => { if (alive) paintProgress(file.name, fraction); });
       if (!alive) return;
-      if (imp) pick = { key: IMPORT_ID, tag: importKey(imp), row: `${importKey(imp)}${ROW_SEP}${imp.name}`, version: zipParts(imp.name)?.version ?? imp.version ?? importKey(imp) };
+      if (imp) pick = { key: IMPORT_ID, tag: importKey(imp), row: `${importKey(imp)}${ROW_SEP}${imp.name}`, version: importVersion(imp) ?? importKey(imp) };
       wantVersion = null;
       select(GROUP_IMPORTED);
     } catch (e) { failDialog(t('Import fehlgeschlagen'), t('„{name}“ konnte nicht importiert werden: {reason}', { name: file.name, reason: importReason(e) })); } finally { importing = false; store.setBound?.(false); if (alive) { progress.hidden = true; drawBar(); } }

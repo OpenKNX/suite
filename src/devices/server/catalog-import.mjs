@@ -6,13 +6,26 @@ import { ManagedError } from '../store/managed-store.mjs';
 import { writeFileAtomicDurable } from '../../shared/server/durable-write.js';
 import { renameRetrySync } from '../../shared/server/rename-retry.mjs';
 import { readReleaseInfo } from '../../shared/server/openknx-catalog/release-knxprod.js';
-import { ZipError } from '../../shared/server/openknx-catalog/zip-reader.mjs';
+import { ZipError, listZip } from '../../shared/server/openknx-catalog/zip-reader.mjs';
+import { readReleaseMeta } from '../catalog/release-meta.mjs';
+import { listedFiles } from '../catalog/firmware-files.mjs';
 
 export const MAX_IMPORT_BYTES = 128 * 1024 * 1024;
 export const MAX_FAVORITES = 1000;
 const FAVORITES_BODY_LIMIT = 1024 * 1024;
 const SHA = /^[0-9a-f]{64}$/;
 const ZIP_TYPE = /^application\/(zip|octet-stream)\b/i;
+const INFO_VERSION = 1;
+const RETRY_WRITE_MS = 60000;
+
+function metaFields(bytes, base) {
+  const meta = readReleaseMeta(bytes);
+  return {
+    infoVersion: INFO_VERSION, infoSource: meta.source, hasFirmware: listedFiles(bytes, meta.firmwares).length > 0,
+    version: meta.version ?? base.version ?? null, appName: meta.application?.name ?? base.appName ?? null, appIds: meta.appId ? [meta.appId] : base.appIds ?? [],
+    productName: meta.application?.productName ?? null, type: meta.type, beta: meta.beta, prerelease: meta.prerelease, built: meta.built, application: meta.application,
+  };
+}
 
 export function cleanFilename(raw) {
   let text = String(raw ?? '');
@@ -46,7 +59,33 @@ export function createCatalogImports({ dir = null, favoriteKeys = null, json, re
     try { info = readReleaseInfo(buffer); } catch { }
     let importedAt = now();
     try { importedAt = Math.round(fsImpl.statSync(zipFile(id)).mtimeMs); } catch { }
-    return { id, name: names.get(id) ?? 'import.zip', size: buffer.length, sha256: id, importedAt, version: info.version, appName: info.name, appIds: info.appIds, hasFirmware: info.hasFirmware, hasApp: info.hasApp };
+    const entry = { id, name: names.get(id) ?? 'import.zip', size: buffer.length, sha256: id, importedAt, version: info.version, appName: info.name, appIds: info.appIds, hasFirmware: info.hasFirmware, hasApp: info.hasApp };
+    if (sha256Of(buffer) !== id) return entry;
+    try { listZip(buffer); return { ...entry, ...metaFields(buffer, entry) }; } catch { return entry; }
+  }
+  const topUps = new Map();
+  function topUpFields(entry) {
+    if (topUps.has(entry.id)) return topUps.get(entry.id);
+    let buffer;
+    try { buffer = fsImpl.readFileSync(zipFile(entry.id)); } catch { return null; }
+    let fields = null;
+    try { if (sha256Of(buffer) === entry.sha256) { listZip(buffer); fields = metaFields(buffer, entry); } } catch { fields = null; }
+    topUps.set(entry.id, fields);
+    return fields;
+  }
+  let writeFailedAt = null;
+  function topUp(list) {
+    let changed = false;
+    const out = list.map((entry) => {
+      const fields = entry.infoVersion === INFO_VERSION ? null : topUpFields(entry);
+      if (!fields) return entry;
+      changed = true;
+      return { ...entry, ...fields };
+    });
+    if (changed && (writeFailedAt === null || now() - writeFailedAt >= RETRY_WRITE_MS)) {
+      try { writeIndex(out); writeFailedAt = null; } catch { writeFailedAt = now(); }
+    }
+    return out;
   }
   function readIndex() {
     const text = readText(indexFile);
@@ -56,12 +95,12 @@ export function createCatalogImports({ dir = null, favoriteKeys = null, json, re
       const valid = parsed.filter((e) => SHA.test(String(e.id ?? '')));
       const have = new Set(valid.map((e) => e.id));
       const missing = zipIds().filter((id) => !have.has(id));
-      if (!missing.length && valid.length === parsed.length) return valid;
+      if (!missing.length && valid.length === parsed.length) return topUp(valid);
       const names = new Map(parsed.map((e) => [String(e.id ?? e.sha256 ?? ''), typeof e.name === 'string' && e.name ? e.name : null]).filter(([, n]) => n));
       const list = [...valid, ...missing.map((id) => entryFromFile(id, names))];
       if (valid.length !== parsed.length) setAside(indexFile, path.join(importsDir, `index.defekt.${now()}.json`));
       writeIndex(list);
-      return list;
+      return topUp(list);
     }
     const ids = zipIds();
     if (text === null && !ids.length) return [];
@@ -121,20 +160,25 @@ export function createCatalogImports({ dir = null, favoriteKeys = null, json, re
       if (e instanceof ZipError) throw new ManagedError(422, 'badZip', N_('Das Zip lässt sich nicht lesen ({reason})'), { reason: e.code });
       throw e;
     }
-    if (!info.hasFirmware && !info.hasApp) throw new ManagedError(422, 'noContent', N_('Das Zip enthält weder Firmware noch eine Applikationsdatei'));
     const sha = sha256Of(bytes);
+    const base = {
+      id: sha, name: cleanFilename(req.headers['x-openknx-filename']), size: bytes.length, sha256: sha, importedAt: now(),
+      version: info.version, appName: info.name, appIds: info.appIds, hasFirmware: info.hasFirmware, hasApp: info.hasApp,
+    };
+    const entry = { ...base, ...metaFields(bytes, base) };
+    if (!entry.hasFirmware && !entry.hasApp) throw new ManagedError(422, 'noContent', N_('Das Zip enthält weder Firmware noch eine Applikationsdatei'));
     const list = readIndex();
     const known = list.find((e) => e.id === sha);
     if (known) {
       let intact = false;
       try { intact = sha256Of(fsImpl.readFileSync(zipFile(sha))) === sha; } catch { intact = false; }
-      if (!intact) writeAtomic(zipFile(sha), bytes);
-      return json(res, 200, { import: known });
+      if (intact) return json(res, 200, { import: known });
+      writeAtomic(zipFile(sha), bytes);
+      topUps.delete(sha);
+      const repaired = { ...entry, name: known.name, importedAt: known.importedAt };
+      writeIndex(list.map((e) => (e.id === sha ? repaired : e)));
+      return json(res, 200, { import: repaired });
     }
-    const entry = {
-      id: sha, name: cleanFilename(req.headers['x-openknx-filename']), size: bytes.length, sha256: sha, importedAt: now(),
-      version: info.version, appName: info.name, appIds: info.appIds, hasFirmware: info.hasFirmware, hasApp: info.hasApp,
-    };
     writeAtomic(zipFile(sha), bytes);
     writeIndex([...list, entry]);
     return json(res, 201, { import: entry });

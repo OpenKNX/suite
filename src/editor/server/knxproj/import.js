@@ -31,6 +31,7 @@ import { checkModuleInstances } from '../../core/module-instances.js';
 import { fullValues } from '../../../shared/core/upgrade.js';
 import { isCp437Name } from '../../../shared/core/knxproj-container.js';
 import { FIXED_NAMES, namesInXml, renamesInXml, unnamedNote } from '../store/projects/project-names.js';
+import { deviceSplicer } from '../store/snapshot-stand.js';
 import { MASTER_MAX_BYTES } from '../../../shared/core/knxproj-master.js';
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -66,9 +67,9 @@ const dropHistoryEntriesBytes = (bytes) => {
 const writeFile = (stage, sub, name, data) => !!safePath(path.join(stage.rawDir, sub), name) && stage.writeRaw(`${sub}/${name.replace(/\\/g, '/')}`, data);
 const writeOuterFile = (stage, name, data, cp437) => stage.writeOuter(name.replace(/\\/g, '/'), data, cp437);
 
-function openOrExplain(buffer, password) {
+function openOrExplain(buffer, password, verify = true) {
   try {
-    return openContainer(buffer, { password });
+    return openContainer(buffer, { password, verify });
   } catch (e) {
     if (e instanceof StoreError && (e.extra?.code === 'notZip' || e.extra?.code === 'noProject')) {
       throw new StoreError(400, 'Keine ETS-Projektdatei (.knxproj): {detail}', { code: e.extra.code }, { detail: { text: e.text, params: e.params } });
@@ -76,6 +77,21 @@ function openOrExplain(buffer, password) {
     throw e;
   }
 }
+
+function oneDeviceProject(project, deviceId) {
+  const held = new Map();
+  const read = (name) => {
+    if (!/^\d+\.xml$/.test(name)) return project.read(name);
+    if (!held.has(name)) {
+      const bytes = project.read(name);
+      const bom = bytes[0] === 0xEF && bytes[1] === 0xBB && bytes[2] === 0xBF;
+      held.set(name, Buffer.from((bom ? '\uFEFF' : '') + deviceSplicer(decodeText(bytes)).only(deviceId), 'utf8'));
+    }
+    return held.get(name);
+  };
+  return { ...project, read, text: (name) => decodeText(read(name)) };
+}
+const MAKER_ENTRY = /^M-[0-9A-Fa-f]{4}\//;
 
 const XML_ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 export function appNameOf(container, file) {
@@ -90,7 +106,7 @@ export function appNameOf(container, file) {
 
 const unreadable = () => unreadableError('importFileUnreadable', N_('Eine eben geschriebene Produktdatei ist nicht lesbar – der Import wurde abgebrochen, es wurde kein Projekt angelegt. Bitte später erneut versuchen.'));
 
-export async function importKnxproj({ projects, buffer, upload, password, fileName = 'projekt.knxproj', log = () => {}, progress = () => {}, signal, mode, target, allowSameId = false, factsGuard, allowUnsupportedMedia = false, adoptMaster = true, raiseOld = false, t } = {}) {
+export async function importKnxproj({ projects, buffer, upload, password, fileName = 'projekt.knxproj', log = () => {}, progress = () => {}, signal, mode, target, allowSameId = false, factsGuard, allowUnsupportedMedia = false, adoptMaster = true, raiseOld = false, onlyDevice = null, t } = {}) {
   if (!buffer?.length && !upload?.size) throw new StoreError(400, 'Keine Datei empfangen.');
   const started = Date.now();
   const mem = (what) => { const m = process.memoryUsage(); log(`${fileName}: ${what} – rss ${Math.round(m.rss / 1048576)} MiB, heap ${Math.round(m.heapUsed / 1048576)} MiB`); };
@@ -98,7 +114,7 @@ export async function importKnxproj({ projects, buffer, upload, password, fileNa
   const stepped = (x) => { if (x?.step && x.step !== lastStep) { lastStep = x.step; mem(`Schritt ${x.step}`); } progress(x); };
   mem('Import gestartet');
   try { projects.relieveMemory?.('import', mode === 'overwrite' ? target : undefined); } catch { }
-  const prep = await prepare({ projects, buffer, upload, password, fileName, log, progress: stepped, signal, mode, target, allowSameId, factsGuard, allowUnsupportedMedia });
+  const prep = await prepare({ projects, buffer, upload, password, fileName, log, progress: stepped, signal, mode, target, allowSameId, factsGuard, allowUnsupportedMedia, onlyDevice });
   const { stage } = prep;
   try {
     mem('Ableiten und Anlegen');
@@ -137,7 +153,7 @@ async function prepare(args) {
   const source = args.buffer?.length ? null : args.upload.source();
   try { return await prepareFrom({ ...args, source }); } finally { source?.close(); }
 }
-async function prepareFrom({ projects, buffer: given, source, password, fileName, log, progress, signal, mode, target, allowSameId, factsGuard, allowUnsupportedMedia }) {
+async function prepareFrom({ projects, buffer: given, source, password, fileName, log, progress, signal, mode, target, allowSameId, factsGuard, allowUnsupportedMedia, onlyDevice }) {
   let saving = false;
   const check = () => { if (!saving && signal?.aborted) throw new StoreError(409, 'Import abgebrochen – es wurde kein Projekt angelegt.', { code: 'cancelled' }); };
   let last = Date.now();
@@ -145,7 +161,8 @@ async function prepareFrom({ projects, buffer: given, source, password, fileName
   const soon = () => (Date.now() - last >= YIELD_MS ? pause() : null);
   progress({ step: 'decrypt' });
   await pause();
-  const container = openOrExplain(given ?? source, password);
+  let container = openOrExplain(given ?? source, password, !onlyDevice);
+  if (onlyDevice) container = { ...container, projects: container.projects.map((p, i) => (i ? p : oneDeviceProject(p, onlyDevice))) };
   progress({ step: 'decrypt', info: { encrypted: !!container.projects[0]?.encrypted } });
   progress({ step: 'read' });
   await pause();
@@ -165,7 +182,16 @@ async function prepareFrom({ projects, buffer: given, source, password, fileName
   };
   const firstPlan = planFor();
   const pd = readProductData(container);
-  progress({ step: 'products', done: 0, total: pd.apps.size });
+  let appIds = [...pd.apps.keys()].sort();
+  if (onlyDevice) {
+    const D = model.installations[0]?.devices.find((d) => d.id === onlyDevice);
+    if (!D) throw new StoreError(404, 'Gerät nicht gefunden.');
+    const needed = new Set([...(pd.h2p.get(D.hardware2ProgramRefId)?.appIds ?? []), D.appId]);
+    let mine = appIds.filter((a) => needed.has(a));
+    if (!mine.length) { const maker = /^M-[0-9A-Fa-f]{4}/.exec(D.productRefId ?? '')?.[0]; mine = appIds.filter((a) => pd.apps.get(a).manufacturer === maker); }
+    appIds = mine;
+  }
+  progress({ step: 'products', done: 0, total: appIds.length });
   await pause();
   const stage = projects.stageImport();
   try {
@@ -177,7 +203,8 @@ async function prepareFrom({ projects, buffer: given, source, password, fileName
     const warn = (code, text, params = null) => warnings.push({ code, text, params });
     const keep = (code, text, params = null) => notMapped.push({ code, text, params });
     for (const r of model.report) if (r.code !== 'spaceType') (r.code === 'unknownElement' ? notMapped : warnings).push(r);
-    const productCheck = checkProductData({ names: container.names, text: container.text, head: (n, max) => entryHead(container, n, max) }, { signatureInfo: hasProjectSignature(container) });
+    const productCheck = onlyDevice ? { warnings: [], info: [] }
+      : checkProductData({ names: container.names, text: container.text, head: (n, max) => entryHead(container, n, max) }, { signatureInfo: hasProjectSignature(container) });
     warnings.push(...productCheck.warnings);
 
     const nameOf = (name) => pd.zipNameRepairs?.get(name)?.name ?? name;
@@ -185,8 +212,10 @@ async function prepareFrom({ projects, buffer: given, source, password, fileName
     const built = new Map();
     const inKnxprod = new Set();
     const masterKept = !!container.master && writeOuterFile(stage, container.master, container.read(container.master));
-    for (const appId of [...pd.apps.keys()].sort()) {
+    const checked = new Set();
+    for (const appId of appIds) {
       const names = await pd.filesFor(appId);
+      if (onlyDevice) for (const name of names) if (!checked.has(name)) { checked.add(name); if (!(await hashedStreaming(container, name))) container.read(name); await soon(); }
       const files = names.map((from) => ({ from, name: nameOf(from), cp437: cp437Of(from), raw: () => container.raw(from) }));
       const refused = await stage.addProduct({ appId, files, pause: soon });
       built.set(appId, { pid: productKey(appId), files: names.filter((f) => !refused.has(f)) });
@@ -416,10 +445,11 @@ async function prepareFrom({ projects, buffer: given, source, password, fileName
     for (const file of etsApps.unreadable) keep('etsAppUnreadable', N_('Projektdatei „{file}“ ist keine lesbare ETS App – unverändert aufbewahrt.'), { file });
     const projectEntry = new RegExp(`^${etsProject.id}(\\.zip$|/)`);
     let masterData = null;
-    const signed = new Map(container.manufacturers.filter((m) => m.signature).map((m) => [m.id, { file: m.signature, files: [] }]));
+    const signed = new Map(container.manufacturers.filter((m) => m.signature && !onlyDevice).map((m) => [m.id, { file: m.signature, files: [] }]));
     const signatureNames = new Set([...signed.values()].map((s) => s.file));
     for (const name of container.names) {
       if (projectEntry.test(name) || signatureNames.has(name)) continue;
+      if (onlyDevice && name !== container.master && MAKER_ENTRY.test(name)) continue;
       const list = signed.get(/^(M-[0-9A-Fa-f]{4})\//.exec(name)?.[1])?.files;
       const write = !inKnxprod.has(name);
       const isMaster = name === container.master;

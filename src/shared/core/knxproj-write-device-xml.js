@@ -30,7 +30,7 @@ export function writeIpConfig(ctx, dEl, cfg) {
 const STORED_SECURITY_ATTRS = [['loadedToolKey', 'LoadedToolKey'], ['loadedIpRoutingBackboneKey', 'LoadedIPRoutingBackboneKey'], ['loadedDeviceManagementPasswordHash', 'LoadedDeviceManagementPasswordHash'],
   ['loadedDeviceAuthenticationCodeHash', 'LoadedDeviceAuthenticationCodeHash'], ['sequenceNumber', 'SequenceNumber'], ['sequenceNumberTimestamp', 'SequenceNumberTimestamp']];
 const LOADED_IP_KEYS = new Set(['loadedIpRoutingBackboneKey', 'loadedDeviceManagementPasswordHash', 'loadedDeviceAuthenticationCodeHash']);
-export function writeSecurity(ctx, dEl, dev, bd = null) {
+export function writeSecurity(ctx, dEl, dev, bd = null, { created = false } = {}) {
   const { project, toolKey, caps, insertChild, detach, skipSecure } = ctx;
   const cur = child(dEl, 'Security');
   if (!caps.secure) { if (dev.secureCommissioning === true && !secureCommissioningOf(cur?.attrs)) skipSecure(dEl); return false; }
@@ -62,6 +62,10 @@ export function writeSecurity(ctx, dEl, dev, bd = null) {
     return changed;
   }
   const storedOff = project.deviceKeys?.[dev.id];
+  if (created && !cur && storedOff?.loadedToolKey) {
+    insertChild(dEl, el('Security', Object.fromEntries(STORED_SECURITY_ATTRS.filter(([k, attr]) => storedOff[k] && (caps.secureHashes || !/Hash$/.test(attr))).map(([k, attr]) => [attr, String(storedOff[k])]))));
+    return true;
+  }
   const dropIp = cur && storedOff ? [...LOADED_IP_KEYS].filter((k) => storedOff[k] === null && cur.attrs[STORED_SECURITY_ATTRS.find((x) => x[0] === k)[1]] !== undefined) : [];
   if (dev.secureCommissioning !== true && cur && ((storedOff?.loadedToolKey === null && cur.attrs.LoadedToolKey) || dropIp.length)) {
     delete cur.attrs.LoadedToolKey;
@@ -144,7 +148,7 @@ export function writePasswords(ctx, dEl, dev) {
   if (cur && !Object.keys(cur.attrs).length && !cur.children.length) detach(cur);
   return any;
 }
-export function writeTunnels(ctx, dEl, tunnels, secrets = {}, { appChanged = false } = {}) {
+export function writeTunnels(ctx, dEl, tunnels, secrets = {}, { appChanged = false, created = false } = {}) {
   const { B, passwordHash, caps, full, insertChild, detach, ensureChild, skipSecure, gaElId } = ctx;
   let box = child(dEl, 'AdditionalAddresses');
   const real = tunnels.filter((x) => x?.host !== true);
@@ -200,6 +204,7 @@ export function writeTunnels(ctx, dEl, tunnels, secrets = {}, { appChanged = fal
   };
   tunnels.forEach((x, i) => {
     if (syncConnectors(x)) any = true;
+    if (created && caps.busInterfaceSecurity && x.secureGroups === false && busOf(x) !== undefined) { setOrdered(busEl(x.bus), 'IsSecureEnabled', 'false'); any = true; }
     const host = x.host === true;
     const e = host ? undefined : elOf.get(i);
     if (host ? busOf(x) === undefined : !e && busOf(x) === undefined) return;

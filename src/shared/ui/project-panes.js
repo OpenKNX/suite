@@ -338,7 +338,7 @@ export function createProjectPanes(sh) {
     if (x === d) {
       const h = stamp(d, hashOf(d.id, sel, selKey(sel) === selKey(d.sel) ? tabArgOf(d) : undefined));
       const before = d.routePending;
-      if (location.hash !== h) { location.hash = h; d.routePending = location.hash; if (before && before !== d.routePending) d.routeLost = true; if (P.keySel) P.keyNavHash = location.hash; return; }
+      if (location.hash !== h) { d.keepRows = null; location.hash = h; d.routePending = location.hash; if (before && before !== d.routePending) d.routeLost = true; if (P.keySel) P.keyNavHash = location.hash; return; }
       P.leave = null;
       if (!isDevSel(sel) || devShown(d, sel)) { if (selKey(sel) === selKey(d.sel)) settleTreePick(d); renderWindow(d); ctx.renderProps(); return; }
       routeProjects(h);

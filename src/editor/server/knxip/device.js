@@ -429,7 +429,8 @@ export function createDeviceService({ bus, buses = null, chosenKey = null, ignor
       try {
         lease = await b.acquire({ forIa, signal });
         const opened = await openToolLink(b, { reserved, signal, project });
-        meta.source = opened.source;
+        const named = b.status().target;
+        meta.source = { ...opened.source, ...(named?.name && { name: named.name }) };
         guard = guardLink(opened.link, signal);
         const gsig = guard.signal;
         progress({ step: 'state', done: 0, total: 1 });

@@ -1943,7 +1943,10 @@ async function afterConnect(c, o) {
   c.wayApdu = o.wayApdu;
   const found = c.sec ? await secureConnect(c, { fail, negotiate: (mask) => negotiateApdu(c, mask), apduUnknown: (need) => apduUnknownError(c, need) }) : await session.deviceDescriptor();
   if (found === null || found === undefined) fail('noReply', { what: 'deviceDescriptor' });
-  if (o.expectMask !== null && !maskAccepted(found, o.expectMask, o.expect.maskCompatible)) fail('maskMismatch', { expected: hex(o.expectMask), found: hex(found) });
+  if (o.expectMask !== null && !maskAccepted(found, o.expectMask, o.expect.maskCompatible)) {
+    if (found === 0xffff && !c.sec) fail('secureUnsupported', { reason: 'device' });
+    fail('maskMismatch', { expected: hex(o.expectMask), found: hex(found) });
+  }
   if (c.family === null || c.mask !== found) familyChecks(c, found, o.expect);
   const props = !NO_PROPERTIES.has(found);
   c.wayApdu = o.wayApdu;

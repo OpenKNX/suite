@@ -57,6 +57,8 @@ export const EDIT_FREE = [
   ['POST', /^\/devices\/[^/]+\/device-bus\/[a-z-]+$/],
   ['DELETE', /^\/last-values$/],
   ['POST', /^\/group-addresses\/import\/plan$/],
+  ['DELETE', /^\/source\/jobs\/[^/]+$/],
+  ['DELETE', /^\/sources\/[^/]+$/],
 ];
 export const projectReplacedError = () => new StoreError(409, 'Das Projekt wurde inzwischen ersetzt oder zurückgesetzt – die Änderung wurde nicht übernommen.', { code: 'projectReplaced' });
 const aborted = (req, res) => res?.destroyed === true || req.socket?.destroyed === true;
@@ -70,6 +72,7 @@ const AHEAD_ROUTES = [
   ['DELETE', /^\/devices\/[^/]+\/links\/[^/]+(?:\/[^/]+)?\/?$/i],
   ['PATCH', /^\/devices\/[^/]+\/links\/[^/]+\/[^/]+\/?$/i],
   ['POST', /^\/links\/batch\/?$/i],
+  ['POST', /^\/sources\/[^/]+\/devices\/[^/]+\/restore\/?$/i],
 ];
 const DEVICE_BUSY_RE = /^\/devices\/([^/]+)\/(?:state|links|coms|application|reconstruct)(?:\/|$)/i;
 export const isEditFree = (method, sub) => method === 'GET' || method === 'HEAD' || method === 'OPTIONS' || EDIT_FREE.some(([m, re]) => m === method && re.test(sub));

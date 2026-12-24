@@ -671,5 +671,5 @@ export function createProjectCatalog(ctx) {
     return list.some((x) => { const stamp = listStamp(prj, x.pid); const e = store[x.pid]; return !!stamp && !(e?.stamp === stamp && Object.hasOwn(e.apps, x.appId)); });
   }
 
-  return { templateAhead, addToCatalog, catalogToGlobal, checkProductCapabilities, couplerCapabilitiesOf, cloudConnectOf, checkProductSchema, productZip, requireSchemaFeature, chooseFassung, cleanupCatalog, entrySchema, getCatalogEntry, getProduct, localizedTemplate, appLanguages, requireApp, residentTemplate, listCatalog, listDpts, dptBitsOf, dptBitsMissing, couplerCapsMissing, publicIndex, readIndex, readIndexShared, removeFromCatalog };
+  return { ap2Uses, templateAhead, addToCatalog, catalogToGlobal, checkProductCapabilities, couplerCapabilitiesOf, cloudConnectOf, checkProductSchema, productZip, requireSchemaFeature, chooseFassung, cleanupCatalog, entrySchema, getCatalogEntry, getProduct, localizedTemplate, appLanguages, requireApp, residentTemplate, listCatalog, listDpts, dptBitsOf, dptBitsMissing, couplerCapsMissing, publicIndex, readIndex, readIndexShared, removeFromCatalog };
 }

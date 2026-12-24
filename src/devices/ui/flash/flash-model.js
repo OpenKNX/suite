@@ -136,14 +136,12 @@ function judgeFile(way, analysis) {
     if (way.id === 'rp-drive' && way.chip && analysis.chip && way.chip.toLowerCase() !== analysis.chip) {
       return reject('chip', t('Die Datei ist für einen {file}, das Gerät ist ein {device}.', { file: analysis.chip.toUpperCase(), device: way.chip }));
     }
-    if (!analysis.knx) notes.push(t('Die Datei trägt keine OpenKNX-Kennzeichnung; ob sie zur laufenden Firmware passt, lässt sich nicht prüfen.'));
     return { ok: true, reject: null, warn: way.id === 'rp-usb' ? mismatchWarn(analysis) : null, notes, plan: { mode: 'rp' } };
   }
 
   if (way.id === 'knx') {
     if (k === 'esp-app' || k === 'esp-complete') return reject('esp-for-rp', t('Das ist ein ESP32-Image, keine Firmware für einen RP2040/RP2350. Wähle eine .uf2.'));
     if (k === 'uf2' && analysis.chip !== 'rp2040') return reject('chip', t('Das Update über den KNX-Bus gibt es nur für den RP2040; die Datei ist für einen {file}.', { file: String(analysis.chip ?? '?').toUpperCase() }));
-    if (k === 'uf2' && !analysis.knx) notes.push(t('Die Datei trägt keine OpenKNX-Kennzeichnung; ob sie zum Gerät passt, lässt sich nicht prüfen.'));
     const time = estimateText(transferBytes(analysis));
     if (time) notes.push(t('Die Übertragung über den KNX-Bus ist langsam (400 bis 570 Byte/s): etwa {time}.', { time }));
     return { ok: true, reject: null, warn: null, notes, plan: { mode: 'knx', chip: 'rp2040' } };
@@ -154,7 +152,6 @@ function judgeFile(way, analysis) {
     if (k === 'esp-complete') return reject('complete-for-ota', t('Ein komplettes ESP32-Image (*.factory.bin) lässt sich nicht per OTA aufspielen – nur das Applikations-Image (firmware.bin). Das komplette Image geht per USB.'));
     if (k === 'esp-app') return { ok: true, reject: null, warn: null, notes, plan: { mode: 'ota', chip: 'esp' } };
     if (k === 'uf2') {
-      if (!analysis.knx) notes.push(t('Die Datei trägt keine OpenKNX-Kennzeichnung; ob sie zur laufenden Firmware passt, lässt sich nicht prüfen.'));
       notes.push(t('Die UF2 wird in das OTA-Image (.bin, gzip) umgewandelt und hochgeladen; das Gerät muss ein RP2040/RP2350 sein.'));
       return { ok: true, reject: null, warn: mismatchWarn(analysis), notes, plan: { mode: 'ota', chip: analysis.chip } };
     }

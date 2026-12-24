@@ -10,6 +10,11 @@ export function dateText(iso) {
   return Number.isNaN(d.getTime()) ? '–' : d.toLocaleDateString(locale());
 }
 
+export function dateTimeText(iso) {
+  const d = new Date(iso ?? '');
+  return Number.isNaN(d.getTime()) ? '–' : d.toLocaleString(locale());
+}
+
 export function shorten(body, { lines = 6, chars = 400 } = {}) {
   const all = String(body ?? '').replace(/\r\n?/g, '\n').trim();
   let text = all.split('\n').slice(0, lines).join('\n');

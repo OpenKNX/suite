@@ -210,7 +210,5 @@ const ISSUES = {
   appNumber: N_('Die Firmware gehört zu einer anderen Applikation als die im Gerät. Das Gerät bekäme danach die Adresse 15.15.255.'),
   older: N_('Die Firmware ist älter als die im Gerät (Downgrade).'),
   same: N_('Die Firmware hat dieselbe Version wie die im Gerät.'),
-  noTag: N_('Die Datei trägt keine OpenKNX-Kennzeichnung – ob sie zum Gerät passt, lässt sich nicht prüfen.'),
-  noDevice: N_('Die Firmware im Gerät ließ sich nicht lesen – ob die Datei dazu passt, lässt sich nicht prüfen.'),
 };
 export const issueTexts = (codes) => (Array.isArray(codes) ? codes : String(codes ?? '').split(',')).map((c) => c.trim()).filter(Boolean).map((c) => t(ISSUES[c] ?? N_('Unbekannter Hinweis ({code})'), { code: c }));

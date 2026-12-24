@@ -2,6 +2,7 @@ import { el } from './dom.js';
 import { t } from './i18n.js';
 import { wheelStep } from './wheel-step.js';
 import { foldText, expandText, queryTerms, matchesQuery, matchRanges } from '../core/fold.js';
+import { fitMiddleRange, ELLIPSIS } from '../core/text-fit.js';
 
 export const boxedSelect = (sel) => el('div', 'project-select-box', {}, sel, el('span', 'project-select-chevron mdi mdi-chevron-down', { 'aria-hidden': 'true' }));
 
@@ -16,18 +17,129 @@ const SEQ = { n: 0 };
 
 export { foldText, expandText, queryTerms, matchesQuery, matchRanges };
 
-function highlighted(text, terms) {
+function highlighted(text, terms, cut = null) {
   const ranges = terms.length ? matchRanges(text, terms) : [];
-  if (!ranges.length) return [document.createTextNode(text)];
   const out = [];
-  let at = 0;
-  for (const [from, to] of ranges) {
-    if (from > at) out.push(document.createTextNode(text.slice(at, from)));
-    out.push(el('mark', 'ui-sel-mark', { text: text.slice(from, to) }));
-    at = to;
+  const mark = (s) => el('mark', 'ui-sel-mark', { text: s });
+  const part = (start, end) => {
+    let at = start;
+    for (const [from, to] of ranges) {
+      const a = Math.max(from, at);
+      const b = Math.min(to, end);
+      if (a >= b) continue;
+      if (a > at) out.push(document.createTextNode(text.slice(at, a)));
+      out.push(mark(text.slice(a, b)));
+      at = b;
+    }
+    if (at < end) out.push(document.createTextNode(text.slice(at, end)));
+  };
+  if (!cut) part(0, text.length);
+  else {
+    part(0, cut.a);
+    out.push(ranges.some(([from, to]) => from < cut.b && to > cut.a) ? mark(ELLIPSIS) : document.createTextNode(ELLIPSIS));
+    part(cut.b, text.length);
   }
-  if (at < text.length) out.push(document.createTextNode(text.slice(at)));
   return out;
+}
+
+const canvas = { ctx: null };
+function measurer(node) {
+  canvas.ctx ??= document.createElement('canvas').getContext?.('2d') ?? null;
+  const measureCtx = canvas.ctx;
+  if (!measureCtx) return null;
+  const cs = getComputedStyle(node);
+  const font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  return (s) => { measureCtx.font = font; return measureCtx.measureText(s).width; };
+}
+function middleCut(node, text, width = node.clientWidth, measure = width > 0 ? measurer(node) : null) {
+  if (!(width > 0)) return null;
+  return measure ? fitMiddleRange(text, '', width - 1, measure) : null;
+}
+
+export const fieldFrame = (field) => (field.parentElement?.classList.contains('project-select-box') ? field.parentElement : field).getBoundingClientRect();
+function boundList(box, r, { overhang = true, minWidth = 0 } = {}) {
+  const max = overhang ? Math.max(r.width, innerWidth - EDGE - r.left) : r.width;
+  box.style.left = `${r.left}px`;
+  box.style.width = overhang ? '' : `${max}px`;
+  box.style.minWidth = `${Math.min(max, Math.max(r.width, minWidth))}px`;
+  box.style.maxWidth = `${max}px`;
+  return max;
+}
+function fitList(box, width, max, items) {
+  if (width < max - 0.5) return false;
+  box.style.width = `${max}px`;
+  cutRows(items());
+  return true;
+}
+export function cutRows(items) {
+  const kinds = new Map();
+  const kind = ({ row, label, own }) => {
+    const key = own ? row : `${row.classList.contains('is-grouped')}${row.classList.contains('is-selected')}`;
+    let k = kinds.get(key);
+    if (!k) {
+      const width = label.clientWidth;
+      kinds.set(key, k = { width, measure: width > 0 ? measurer(label) : null });
+    }
+    return k;
+  };
+  const long = items.map((x) => { const { width, measure } = kind(x); return { ...x, at: middleCut(x.label, x.text, width, measure) }; }).filter((x) => x.at);
+  for (const { row, label, text, title, terms = [], at } of long) {
+    label.replaceChildren(...highlighted(text, terms, at));
+    row.setAttribute('data-cut', '');
+    row.setAttribute('aria-label', text);
+    row.title = title && title !== text ? `${text}\n${title}` : text;
+  }
+}
+function restoreRows(items) {
+  for (const { row, label, text, title, terms = [] } of items) {
+    if (!row.hasAttribute('data-cut')) continue;
+    label.replaceChildren(...highlighted(text, terms));
+    row.removeAttribute('data-cut');
+    row.removeAttribute('aria-label');
+    if (title || text.length > 40) row.title = title || text; else row.removeAttribute('title');
+  }
+}
+
+function titleGroups(list) {
+  const groups = [...list.querySelectorAll('.ui-sel-group')].map((g) => [g, g.scrollWidth > g.clientWidth]);
+  for (const [g, long] of groups) if (long) g.title = g.textContent; else g.removeAttribute('title');
+}
+export function placeList(pop, r, { count, overhang = true, minWidth = 0, items }) {
+  const { box, list } = pop;
+  const across = `${r.left}|${r.width}|${innerWidth}`;
+  const sig = `${across}|${r.top}|${r.height}|${innerHeight}|${count}`;
+  if (sig === pop.rect) return;
+  const full = !pop.rect || across !== pop.across;
+  pop.rect = sig;
+  const scroll = list.scrollTop;
+  if (full) {
+    if (pop.cut) { restoreRows(items()); pop.cut = false; }
+    if (across !== pop.across) { pop.across = across; pop.widest = 0; }
+    pop.max = boundList(box, r, { overhang, minWidth: Math.max(minWidth, pop.widest ?? 0) });
+  }
+  const rowH = list.querySelector('.ui-sel-item')?.offsetHeight || ROW_H;
+  const cap = MAX_ROWS * rowH;
+  list.style.maxHeight = `${cap}px`;
+  const height = box.getBoundingClientRect().height;
+  const chrome = height - list.getBoundingClientRect().height;
+  const below = innerHeight - r.bottom - EDGE;
+  const above = r.top - EDGE;
+  const down = height <= below || below >= above;
+  const room = (down ? below : above) - GAP;
+  if (height > room) list.style.maxHeight = `${Math.max(rowH * 3, Math.min(cap, room - chrome))}px`;
+  const b = box.getBoundingClientRect();
+  box.style.top = `${Math.round(down ? r.bottom + GAP : Math.max(EDGE, r.top - b.height - GAP))}px`;
+  const bar = list.scrollHeight > list.clientHeight;
+  if (!full && bar !== pop.bar) {
+    pop.rect = '';
+    placeList(pop, r, { count, overhang, minWidth, items });
+  } else if (full) {
+    pop.bar = bar;
+    pop.widest = b.width;
+    pop.cut = fitList(box, b.width, pop.max, items);
+    titleGroups(list);
+  }
+  list.scrollTop = scroll;
 }
 
 function normalize(o) {
@@ -75,6 +187,9 @@ export function createUiSelect(host, props = {}) {
   const wantsSearch = () => (p.search === undefined ? opts.filter(selectable).length > SEARCH_MIN : !!p.search);
   const valueOf = () => (index >= 0 ? opts[index].value : '');
 
+  let spoken = null;
+  let observer = null;
+
   let fieldIcon = null;
   function refreshIcon() {
     const part = index >= 0 ? iconPart(opts[index]) : null;
@@ -87,6 +202,18 @@ export function createUiSelect(host, props = {}) {
     refreshIcon();
     text.textContent = index >= 0 ? (opts[index].short || opts[index].label) : (p.placeholder ?? '');
     field.classList.toggle('is-placeholder', index < 0 && !!p.placeholder);
+    fitField();
+  }
+  function fitField() {
+    if (!p.fitMiddle) return;
+    const full = index >= 0 ? (opts[index].short || opts[index].label) : (p.placeholder ?? '');
+    text.textContent = full;
+    const cut = middleCut(text, full);
+    if (cut) text.textContent = full.slice(0, cut.a) + ELLIPSIS + full.slice(cut.b);
+    if (cut) field.title = full; else if (p.attrs?.title === undefined) field.removeAttribute('title');
+    spoken?.remove();
+    spoken = cut ? el('span', 'ui-sel-spoken', { text: full }) : null;
+    if (cut) { text.setAttribute('aria-hidden', 'true'); field.append(spoken); } else text.removeAttribute('aria-hidden');
   }
 
   function setOptions(list, { keep = true } = {}) {
@@ -119,6 +246,7 @@ export function createUiSelect(host, props = {}) {
     isOpen: { configurable: true, value: () => !!pop },
     uiSelect: { configurable: true, get: () => api },
   });
+  if (p.fitMiddle && typeof ResizeObserver === 'function') { observer = new ResizeObserver(fitField); observer.observe(field); }
   setDisabled(attrDisabled !== undefined && attrDisabled !== false || !!p.disabled);
   setOptions(p.options ?? [], { keep: false });
   if (p.value !== undefined) field.value = p.value;
@@ -274,6 +402,9 @@ export function createUiSelect(host, props = {}) {
     list.replaceChildren(...nodes);
     pop.rows = rows;
     pop.shown = shown;
+    pop.terms = terms;
+    pop.rect = '';
+    pop.cut = false;
     const stay = keepAt !== undefined && shown.includes(keepAt) && selectable(opts[keepAt]) ? keepAt : (shown.find((i) => selectable(opts[i])) ?? -1);
     pop.act = -1;
     setActive(stay, false);
@@ -304,28 +435,11 @@ export function createUiSelect(host, props = {}) {
     else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
   }
 
+  const rowItems = () => pop.shown.map((i) => ({ row: pop.rows[i], label: pop.rows[i].querySelector('.ui-sel-label'), text: opts[i].label, title: opts[i].title, terms: pop.terms,
+    own: !!opts[i].icon && (!opts[i].align || opts[i].align === 'Left') }));
+
   function place() {
-    if (!pop) return;
-    const { box, list } = pop;
-    const r = anchor().getBoundingClientRect();
-    const sig = `${r.left}|${r.top}|${r.width}|${r.height}|${innerWidth}|${innerHeight}|${pop.shown.length}`;
-    if (sig === pop.rect) return;
-    pop.rect = sig;
-    box.style.minWidth = `${Math.ceil(Math.max(r.width, p.popMinWidth ?? 0))}px`;
-    list.style.maxHeight = '';
-    const rowH = list.querySelector('.ui-sel-item')?.offsetHeight || ROW_H;
-    const cap = MAX_ROWS * rowH;
-    list.style.maxHeight = `${cap}px`;
-    const full = box.getBoundingClientRect().height;
-    const chrome = full - list.getBoundingClientRect().height;
-    const below = innerHeight - r.bottom - EDGE;
-    const above = r.top - EDGE;
-    const down = full <= below || below >= above;
-    const room = (down ? below : above) - GAP;
-    if (full > room) list.style.maxHeight = `${Math.max(rowH * 3, Math.min(cap, room - chrome))}px`;
-    const b = box.getBoundingClientRect();
-    box.style.left = `${Math.round(Math.max(EDGE, Math.min(r.left, innerWidth - b.width - EDGE)))}px`;
-    box.style.top = `${Math.round(down ? r.bottom + GAP : Math.max(EDGE, r.top - b.height - GAP))}px`;
+    if (pop) placeList(pop, fieldFrame(anchor()), { count: pop.shown.length, overhang: p.overhang !== false, minWidth: p.popMinWidth, items: rowItems });
   }
 
   function pick(i) {
@@ -396,9 +510,10 @@ export function createUiSelect(host, props = {}) {
       if ('value' in next) field.value = next.value;
       if ('disabled' in next) setDisabled(next.disabled);
       if ('placeholder' in next) refresh();
+      if (pop && 'overhang' in next) { pop.rect = ''; pop.across = ''; place(); }
       if (pop && 'search' in next) { close(false); }
     },
-    destroy() { if (!alive) return; close(false); wheel.destroy(); alive = false; },
+    destroy() { if (!alive) return; close(false); wheel.destroy(); observer?.disconnect(); alive = false; },
   };
   return api;
 }

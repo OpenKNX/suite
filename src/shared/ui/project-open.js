@@ -472,7 +472,7 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
     }
   }
   async function dropDeviceTabs(prj, dev = null, { forget = true, save = true } = {}) {
-    if (ctx.onlineRunning?.(prj, dev)) throw new Error(runText(prj, dev));
+    if (ctx.onlineRunning?.(prj, dev)) throw Object.assign(new Error(runText(prj, dev)), { untouched: true });
     if (forget) forgetHistory(prj, dev);
     const hit = ctx.tabs.filter((x) => x.prj === prj && (!dev || x.dev === dev));
     for (const tb of hit) {

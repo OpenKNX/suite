@@ -1,5 +1,5 @@
 import { pipeline } from 'node:stream';
-import { handle, sendError, windowOf, jobTag, jobWish } from './kit.js';
+import { handle, sendError, windowOf, jobTag, jobWish, takeImportSlot } from './kit.js';
 import { jobRoutes } from './jobs.js';
 import { StoreError } from '../store/projects.js';
 import { N_ } from '../../../shared/core/i18n.js';
@@ -86,8 +86,7 @@ export function lifecycleRoutes({ app, json, P, projects, catalog, upload, diskU
       guardOverwrite(req);
       const fileName = Buffer.from(req.file.originalname, 'latin1').toString('utf8');
       const password = typeof req.body?.password === 'string' && req.body.password !== '' ? req.body.password : undefined;
-      const release = imports.acquire();
-      if (!release) throw new StoreError(409, 'Es laufen bereits zwei Importe – bitte warten, bis einer fertig ist.', { code: 'importBusy' });
+      const release = takeImportSlot(imports);
       let done;
       try {
         done = await importKnxproj({ projects, ...sourceOf(req.file), password, fileName, t: req.t, raiseOld: true, log: (m) => console.log(m), ...importChoice(req.body) });
@@ -109,8 +108,7 @@ export function lifecycleRoutes({ app, json, P, projects, catalog, upload, diskU
       const password = typeof req.body?.password === 'string' && req.body.password !== '' ? req.body.password : undefined;
       const t = req.t;
       const choice = importChoice(req.body);
-      const release = imports.acquire();
-      if (!release) throw new StoreError(409, 'Es laufen bereits zwei Importe – bitte warten, bis einer fertig ist.', { code: 'importBusy' });
+      const release = takeImportSlot(imports);
       const job = importJobs.start(({ progress, signal }) => importKnxproj({ projects, ...source, password, fileName, t, raiseOld: true, progress, signal, log: (m) => console.log(m), ...choice })
         .catch((e) => { if (!(e instanceof StoreError)) console.error(e); throw e; })
         .finally(() => { release(); source.upload?.remove(); }),

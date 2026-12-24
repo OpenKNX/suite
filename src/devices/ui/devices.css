@@ -43,18 +43,20 @@
 .flash-sum { display: flex; flex-direction: column; gap: 8px; }
 .flash-sum-head { display: flex; align-items: center; gap: 6px; font-weight: var(--font-weight-semibold); }
 .flash-sum-head .mdi { font-size: var(--size-icon); }
-.flash-sum-list { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
-.flash-sum-list dt { color: var(--color-text-muted); }
-.flash-sum-list dd { margin: 0; }
+.flash-sum-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.flash-sum-flow > .mdi { font-size: var(--size-icon); color: var(--color-text-muted); }
 .flash-offer { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--color-splitter-edge); }
-.flash-next-list { display: flex; flex-direction: column; gap: 8px; }
+.flash-next-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 8px; }
 .flash-next { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--color-ctrl-border); background: var(--color-surface); color: var(--color-text); font: inherit; text-align: left; cursor: pointer; }
 .flash-next:hover { border-color: var(--color-accent); background: var(--color-surface-hover); }
 .flash-next:focus-visible { outline: 1px dotted var(--color-text); outline-offset: 1px; }
 .flash-next > .mdi { font-size: 20px; line-height: 1; color: var(--color-accent); }
 .flash-next-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .flash-next-title { font-weight: var(--font-weight-semibold); }
-.flash-next-sub { color: var(--color-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flash-next-sub { color: var(--color-text-muted); }
+.flash-next:disabled { color: var(--color-text-disabled); cursor: default; }
+.flash-next:disabled:hover { border-color: var(--color-ctrl-border); background: var(--color-surface); }
+.flash-next:disabled > .mdi, .flash-next:disabled .flash-next-sub { color: inherit; }
 
 .devices-frame[hidden], .catalog-frame[hidden] { display: none; }
 .devices-view-pair { display: inline-flex; align-items: center; gap: var(--size-toolbar-gap); }

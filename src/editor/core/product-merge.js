@@ -127,6 +127,25 @@ function mergeElements(parent, src, { name, rule, touch, conflicts }) {
   if (added.length) { parent.children = [...parent.children, ...added]; touch(); }
 }
 
+export function restoreProgramRefs(have, add, apps) {
+  const doc = parseXml(have);
+  const programs = (d) => kids(child(manufacturerOf(d), 'Hardware'), 'Hardware').flatMap((hw) => kids(child(hw, 'Hardware2Programs'), 'Hardware2Program'));
+  const theirs = byKey(programs(parseXml(add)), 'Id');
+  let changed = false;
+  for (const hp of programs(doc)) {
+    const want = kids(theirs.get(hp.attrs.Id), 'ApplicationProgramRef');
+    const old = kids(hp, 'ApplicationProgramRef');
+    const there = byKey(old, 'RefId');
+    if (!want.some((r) => !there.has(r.attrs.RefId) && apps.includes(r.attrs.RefId))) continue;
+    const refs = want.flatMap((r) => there.get(r.attrs.RefId) ?? (apps.includes(r.attrs.RefId) ? [r] : []));
+    const at = old.length ? hp.children.indexOf(old[0]) : 0;
+    const rest = hp.children.filter((c) => !refs.includes(c));
+    hp.children = [...rest.slice(0, at), ...refs, ...rest.slice(at)];
+    changed = true;
+  }
+  return changed ? writeXml(child(doc, 'KNX')) : undefined;
+}
+
 function mergeHardware(box, src, { touch, conflicts, rules }) {
   const index = byKey(kids(box, 'Hardware'), 'Id');
   const added = [];

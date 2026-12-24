@@ -33,6 +33,7 @@ export default {
   'Glastaster Serie .01': 'Glass push button series .01',
   'Glastaster Serie .02': 'Glass push button series .02',
   'Glastaster (Testprodukt)': 'Glass push button (test product)',
+  'Taster Smart 55/63': 'Push button Smart 55/63',
   'Bedienzentrale Smart': 'Operation unit Smart',
   'Verwendete Symbole': 'Used symbols',
   'Ansicht': 'View',

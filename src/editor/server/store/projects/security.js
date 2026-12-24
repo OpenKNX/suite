@@ -383,7 +383,7 @@ export function createSecurity(ctx) {
       const walk = (e) => {
         if (e.name === 'DeviceInstance' && e.attrs?.Id) {
           const a = child(e, 'Security')?.attrs;
-          if (a?.ToolKey || a?.LoadedToolKey || a?.LoadedIPRoutingBackboneKey || a?.LoadedDeviceManagementPasswordHash || a?.LoadedDeviceAuthenticationCodeHash) out.tool.set(e.attrs.Id, { toolKey: a.ToolKey || null, loadedToolKey: a.LoadedToolKey || null, hasLoadedIp: !!(a.LoadedIPRoutingBackboneKey || a.LoadedDeviceManagementPasswordHash || a.LoadedDeviceAuthenticationCodeHash), loadedIp: { loadedIpRoutingBackboneKey: a.LoadedIPRoutingBackboneKey, loadedDeviceManagementPasswordHash: a.LoadedDeviceManagementPasswordHash, loadedDeviceAuthenticationCodeHash: a.LoadedDeviceAuthenticationCodeHash }, sequenceNumber: a.SequenceNumber ?? null });
+          if (a?.ToolKey || a?.LoadedToolKey || a?.LoadedIPRoutingBackboneKey || a?.LoadedDeviceManagementPasswordHash || a?.LoadedDeviceAuthenticationCodeHash) out.tool.set(e.attrs.Id, { toolKey: a.ToolKey || null, loadedToolKey: a.LoadedToolKey || null, hasLoadedIp: !!(a.LoadedIPRoutingBackboneKey || a.LoadedDeviceManagementPasswordHash || a.LoadedDeviceAuthenticationCodeHash), loadedIp: { loadedIpRoutingBackboneKey: a.LoadedIPRoutingBackboneKey, loadedDeviceManagementPasswordHash: a.LoadedDeviceManagementPasswordHash, loadedDeviceAuthenticationCodeHash: a.LoadedDeviceAuthenticationCodeHash }, sequenceNumber: a.SequenceNumber ?? null, sequenceNumberTimestamp: a.SequenceNumberTimestamp ?? null });
         } else if (e.name === 'GroupAddress' && e.attrs?.Id && e.attrs.Key) out.groups.set(e.attrs.Id, e.attrs.Key);
         else if (e.name === 'Installation' && !out.installation) out.installation = { backboneKey: e.attrs?.IPRoutingBackboneKey || null, backboneSecurity: e.attrs?.IPRoutingBackboneSecurity || null, latency: e.attrs?.IPRoutingLatencyTolerance, fraction: e.attrs?.IPSyncLatencyFraction };
         for (const c of e.children ?? []) walk(c);
@@ -391,6 +391,21 @@ export function createSecurity(ctx) {
       walk(rawTree(prj));
     } catch (e) { rethrowFrozen(e); }
     return out;
+  }
+  function deviceSecrets(prj, d) {
+    if (d.ets?.id) rawTree(prj);
+    const raw = d.ets?.id ? rawSecrets(prj).tool.get(d.ets.id) : null;
+    const { toolKey, loadedToolKey, loadedIp, sequenceNumber, sequenceNumberTimestamp } = raw ?? {};
+    const keys = Object.fromEntries(Object.entries({ toolKey, loadedToolKey, ...loadedIp, sequenceNumber, sequenceNumberTimestamp }).filter(([, v]) => v !== undefined && v !== null));
+    const passwords = currentPasswords(prj, d);
+    const tunnels = Object.fromEntries(tunnelsOf(d).filter((x) => x.bus !== undefined && x.hasPassword === true).map((x) => [x.bus, tunnelPasswordOf(prj, null, d, x)]).filter(([, v]) => v));
+    const fdsk = fdskOfSerial(prj, d.serialNumber);
+    const certificate = fdsk ? { serialNumber: d.serialNumber, fdsk } : null;
+    return certificate || [keys, passwords, tunnels].some((x) => Object.keys(x).length) ? { keys, passwords, tunnels, certificate } : null;
+  }
+  function keysInUse(prj, secrets) {
+    const keys = [secrets?.keys.toolKey, secrets?.keys.loadedToolKey].filter(Boolean);
+    return keys.length > 0 && [...rawSecrets(prj).tool.values()].some((x) => keys.includes(x.toolKey) || keys.includes(x.loadedToolKey));
   }
   function fdskOfSerial(prj, serial) {
     if (!serial) return null;
@@ -759,5 +774,5 @@ export function createSecurity(ctx) {
     return { applied, conflicts, skipped };
   }
 
-  return { cloudDevices, deviceSerials, cloudToolKey, cloudTunnelAccess, proxyCandidate, monitorKeys, certificateList, addProjectCertificate, removeDeviceCertificate, importKeyring, ipSecureFacts, proxyFacts, blockingProxies, secureCouplerAccess, groupSendTargets, secureAccess, interfaceAccessOfAsync, warmInterfaceAccess, autoGroupKeys, gasOfDevice, gasAffected, setBackboneKey, renewBackboneKey, applyBackboneSecurity, backboneAfterDeviceSecurity, backboneModeOf, addDeviceCertificate, appSecure, currentPasswords, getDevicePasswords, ipCapable, writePasswordOverrides, getTunnelPassword, tunnelUserOfSlot, secureImpact, tunnelPasswordOf, withCertificates, writeTunnelPassword, backboneKeyOf, backboneSecureOf };
+  return { deviceSecrets, keysInUse, cloudDevices, deviceSerials, cloudToolKey, cloudTunnelAccess, proxyCandidate, monitorKeys, certificateList, addProjectCertificate, removeDeviceCertificate, importKeyring, ipSecureFacts, proxyFacts, blockingProxies, secureCouplerAccess, groupSendTargets, secureAccess, interfaceAccessOfAsync, warmInterfaceAccess, autoGroupKeys, gasOfDevice, gasAffected, setBackboneKey, renewBackboneKey, applyBackboneSecurity, backboneAfterDeviceSecurity, backboneModeOf, addDeviceCertificate, appSecure, currentPasswords, getDevicePasswords, ipCapable, writePasswordOverrides, getTunnelPassword, tunnelUserOfSlot, secureImpact, rawCertificateList, tunnelPasswordOf, withCertificates, writeTunnelPassword, backboneKeyOf, backboneSecureOf };
 }

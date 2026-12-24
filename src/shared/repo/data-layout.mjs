@@ -81,6 +81,7 @@ export function dataLayout(root) {
       work: verbinden(editorDir, 'work'),
       uploads: verbinden(editorDir, 'work', 'uploads'),
       exports: verbinden(editorDir, 'work', 'exports'),
+      sources: verbinden(editorDir, 'work', 'sources'),
       cache: verbinden(editorDir, 'cache'),
       modelCache: verbinden(editorDir, 'cache', 'models'),
       parCache: verbinden(editorDir, 'cache', 'par'),

@@ -241,7 +241,7 @@ export function mountSymbols(host, context, spec) {
     const free = !locked() && targets.length > 0;
     const one = targets.length === 1;
     const items = [
-      { action: 'open', icon: 'image-edit-outline', label: t('Öffnen…'), disabled: !(free && one) },
+      { action: 'open', icon: 'image-edit-outline', label: t('Öffnen…'), disabled: !(free && one), shortcut: 'open', gesture: 'dblclick' },
       { action: 'invert', icon: 'invert-colors', label: t('Invertieren'), disabled: !free },
       { action: 'reset', icon: 'restore', label: t('Auf Standard zurücksetzen'), disabled: !free || !targets.some((x0) => ctl.kindOf(x0) !== ctl.generation), shortcut: 'delete' },
       { separator: true },

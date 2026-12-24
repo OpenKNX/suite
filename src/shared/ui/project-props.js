@@ -1,4 +1,5 @@
 import { el, NO_AUTOFILL, keepDefaultEditable } from './dom.js';
+import { createParkButton } from './park-button.js';
 import { setImageSrc } from '../platform/api-client.js';
 import { createRichText } from './rich-text.js';
 import { uiSelect, labelSelect } from './ui-select.js';
@@ -210,12 +211,7 @@ export function renderSettings(fields, onCommit, { frozen = false, focus: radioF
         if (park) {
           const empty = tn.value.trim() === '';
           const noLine = empty && !!f.autoNeedsLine && !bl.value;
-          park.disabled = locked || busy || noLine;
-          park.classList.toggle('is-auto', empty);
-          park.firstChild.className = `mdi ${empty ? 'mdi-auto-fix' : 'mdi-close-circle-outline'}`;
-          const label = empty ? t('Automatisch vergeben') : t('Parken');
-          park.title = noLine ? t('Zum automatischen Vergeben zuerst eine Linie wählen.') : label;
-          park.setAttribute('aria-label', `${f.label}: ${label}`);
+          parker.update({ empty, name: f.label, noLine, disabled: locked || busy || noLine });
         }
         spin.classList.toggle('is-busy', busy);
         spin.classList.toggle('is-disabled', locked);
@@ -238,7 +234,8 @@ export function renderSettings(fields, onCommit, { frozen = false, focus: radioF
       const up = spinBtn('up', t('Erhöhen'));
       const down = spinBtn('down', t('Verringern'));
       const spin = el('div', 'ui-updown', {}, tn, el('span', 'ui-updown-btns', {}, up, down));
-      const park = f.park ? el('button', 'project-park-btn', { type: 'button' }, el('span', 'mdi')) : null;
+      const parker = f.park ? createParkButton() : null;
+      const park = parker?.element ?? null;
       if (park) park.addEventListener('click', () => {
         if (park.disabled || busy) return;
         if (tn.value.trim() === '') {

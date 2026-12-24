@@ -29,7 +29,7 @@ export function pidWithoutApp(index, D) {
 }
 const empty = (derived = {}) => ({ entries: [], src: {}, makers: {}, derived, fresh: true });
 
-export function createProductIndex({ writes, folders, boxFor, contentOf, save: saving = true }) {
+export function createProductIndex({ writes, folders, boxFor, contentOf, save: saving = true, wanted = () => true, complete = () => true }) {
   const held = new Map();
   const primed = new Map();
   const warming = new Map();
@@ -113,8 +113,8 @@ export function createProductIndex({ writes, folders, boxFor, contentOf, save: s
         const was = old.src[id];
         const had = before.get(id);
         const same = !!had && !!was;
-        const appSame = same && was.app === src.app;
-        let { plugin, refs, named: bags } = was ?? {};
+        const appSame = same && was.app === src.app && !(was.stub && wanted(appId));
+        let { plugin, refs, named: bags, stub } = was ?? {};
         let entry = same && (src.app === '!' || src.lists.includes('!')) ? had : null;
         if (!entry && appSame && was.lists === src.lists && (master === null || was.master === master)) { entry = had; src.master = was.master; }
         if (!entry) {
@@ -123,9 +123,11 @@ export function createProductIndex({ writes, folders, boxFor, contentOf, save: s
           const fields = named(itemsFor(from, (i) => i.appId === appId), had);
           if (!app) {
             let now = primed.get(dir)?.get(name);
+            stub = false;
             if (now?.stamp !== src.app) {
               now = null;
-              if (src.app !== '!') {
+              if (!wanted(appId)) { now = { app: { id: appId, name: appId }, plugin: false }; stub = true; }
+              else if (src.app !== '!') {
                 try {
                   const model = readKnxprod(fs.readFileSync(entryAt(name).file), { assets: false, appId }).find((a) => a.id === appId);
                   now = model ? appSummary(model, fields.schema) : null;
@@ -141,12 +143,15 @@ export function createProductIndex({ writes, folders, boxFor, contentOf, save: s
           if (app) app = { ...app, downloadPlugin: plugin || rules.some((x) => x.noPluginApps.includes(appId)), hasAp2: rules.some((x) => x.ap2Apps.includes(appId)) };
           entry = { id, metaVersion: META_VERSION, ...fields, ...(bare.length && { hardwareItems: bare }), apps: [app ?? { id: appId, name: appId }], ...(other.length && { makers: from.map((x) => x.maker) }), ...(from.some((x) => !x.hardware) && { noHardware: true }) };
         }
-        if (!appSame || !refs) {
+        const unread = stub && !complete();
+        if (unread) refs = null;
+        else if (!appSame || !refs) {
           yield;
           const given = primed.get(dir)?.get(name);
           try { refs = src.app === '!' ? [] : given?.refs && given.stamp === src.app ? [...given.refs] : [...folders.refsOf(entryAt(name))]; } catch { refs = []; src.app = '!'; } yield; }
-        if (!appSame || was.bags !== src.bags || !bags) { m.bagList ??= src.bags.startsWith('!') || src.bags === '-' ? '' : textAt(`${m.maker}/Baggages.xml`); try { bags = m.bagList ? baggageFilesOf(m.maker, refs, m.bagList) : []; } catch { bags = []; } }
-        parts.push({ m, entry, src: { ...src, plugin, refs, named: bags }, app: name });
+        if (unread) bags = [];
+        else if (!appSame || !was.refs || was.bags !== src.bags || !bags) { m.bagList ??= src.bags.startsWith('!') || src.bags === '-' ? '' : textAt(`${m.maker}/Baggages.xml`); try { bags = m.bagList ? baggageFilesOf(m.maker, refs, m.bagList) : []; } catch { bags = []; } }
+        parts.push({ m, entry, src: { ...src, plugin, refs, named: bags, ...(stub && { stub: true }) }, app: name });
       }
       const loose = old.makers[m.maker]?.lists === m.lists && (master === null || old.makers[m.maker].master === master) ? old.entries.filter((e) => old.src[e.id]?.loose === m.maker) : null;
       if (loose) for (const entry of loose) parts.push({ m, entry, src: { loose: m.maker, named: [] }, app: null });
@@ -169,7 +174,7 @@ export function createProductIndex({ writes, folders, boxFor, contentOf, save: s
       const used = new Set();
       const filesOf = (p) => [...new Set(p.src.named.map((n) => (there.has(n) ? n : lower.get(n.toLowerCase()))).filter(Boolean))];
       for (const p of own) for (const n of p.files = filesOf(p)) used.add(n);
-      const rest = [...there].filter((n) => !used.has(n)).sort();
+      const rest = own.some((p) => p.app && !p.src.refs) ? [] : [...there].filter((n) => !used.has(n)).sort();
       for (const p of own) {
         const files = [...(p.app ? [p.app] : []), ...p.files, ...rest];
         put(JSON.stringify(p.entry.files) === JSON.stringify(files) ? p.entry : { ...p.entry, files }, p.src);

@@ -106,7 +106,7 @@ export function createAccess(ctx) {
     sealRemaining(prj, box);
     keys.set(prj, { cipher, ...zipMaterial(password) });
     ctx.openProjects?.add(prj);
-    if (typeof readJson(path.join(dir, 'summary.json'))?.etsProjectId !== 'string') refreshSummary(prj);
+    if (!ctx.sourceApps && typeof readJson(path.join(dir, 'summary.json'))?.etsProjectId !== 'string') refreshSummary(prj);
     factsChecked.delete(prj);
     return lockState(prj);
   }

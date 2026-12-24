@@ -37,10 +37,21 @@ export function createSnapshotDialog(host, props = {}) {
   }
   async function run(a) {
     if (!isEnabled(a)) return;
+    const from = dlg.contains(document.activeElement) ? document.activeElement : null;
+    if (from) list.focus();
     busy = true;
     frame.setLocked(true);
     syncActions();
-    try { await p.onAction?.(a.id, current()); } finally { busy = false; if (!closed) { frame.setLocked(false); syncActions(); } }
+    try { await p.onAction?.(a.id, current()); } finally {
+      busy = false;
+      if (!closed) { frame.setLocked(false); syncActions(); refocus(from); }
+    }
+  }
+  function refocus(from) {
+    const active = document.activeElement;
+    if (!from || (active && active !== document.body && !dlg.contains(active))) return;
+    const button = from.dataset.action ? actionsEl.querySelector(`[data-action="${from.dataset.action}"]`) : null;
+    (button && !button.disabled ? button : list.hidden ? close : list).focus();
   }
 
   function syncActions() {

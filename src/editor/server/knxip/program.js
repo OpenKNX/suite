@@ -330,7 +330,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
         const opts = { link, ia, signal, timing: { ...T.session, ...T.ia }, ignoreIas: ignoreProgMode, quiet: quietBlink, onState: (s) => { phase(s.phase); if (s.round) item.round = s.round; item.progModeCount = s.phase === 'multipleProgMode' || s.phase === 'foreignProgMode' ? s.count : null; } };
         if (spec.maskExpect && meta.mode === 'button' && !spec.secure) {
           const me = spec.maskExpect;
-          opts.maskCheck = { accepts: (m) => maskAccepted(m, me.mask, me.compatible), expected: me.expected };
+          opts.maskCheck = { accepts: (m) => maskAccepted(m, me.mask, me.compatible), expected: me.expected, secureOff: me.secureOff === true };
         }
         const secured = (fn) => withSecureIa({ link, secure: spec.secure, signal, timing: T, now: T.secureNow, ia }, fn);
         const ipSkip = (reason, e = null) => collectIssues(ctx, [{ code: 'ipConfigSkipped', reason, ...(e ? { cause: e.code, ...(e.params?.op ? { op: e.params.op } : {}), ...(e.params?.family ? { family: e.params.family } : {}) } : {}) }]);
@@ -803,7 +803,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
               if (item.secureOff && !item.secureOff.done && (meta.kind === 'full' || meta.kind === 'partial')) {
                 const sl = (interfaceLink ? await ifLink(ctx, ctx.link, guard.signal).catch((e) => { if (guard.signal.aborted) throw e; return ctx.link; }) : ctx.link);
                 action?.device('secure-off', { device: item.address });
-                const off = await deactivateOnDevice({ link: sl, ia: item.ia, mask: item.mask, secure: item.secureOff, signal: guard.signal, timing: { ...(timing.session ?? {}), ...(timing.reset ?? {}), secureSyncMs: timing.secureSyncMs, secureSyncGapMs: timing.secureSyncGapMs, secureNow: timing.secureNow }, maxWay });
+                const off = await deactivateOnDevice({ link: sl, ia: item.ia, mask: item.mask, secure: item.secureOff, signal: guard.signal, timing: { ...(timing.session ?? {}), ...(timing.reset ?? {}), secureSyncMs: timing.secureSyncMs, secureSyncGapMs: timing.secureSyncGapMs, secureNow: timing.secureNow }, maxWay, onIssue: (i) => collectIssues(ctx, [i]) });
                 item.secureOff.done = true;
                 if (off?.alreadyPlain) collectIssues(ctx, [{ code: 'secureAlreadyPlain', via: off.via }]);
                 if (off?.restarted !== false && guard.expected() && !guard.failure() && !guard.signal.aborted) {
@@ -816,6 +816,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
                     meta.source = { ...meta.source, ...fresh.source };
                   } else guard.clearExpect();
                 }
+                if (off?.restarted === false && guard.lost() === null) guard.clearExpect();
               }
               ctx.relinked = false;
               const proxies = typeof item.proxiesNow === 'function' ? (() => { try { return item.proxiesNow(); } catch { return item.proxies; } })() : item.proxies;

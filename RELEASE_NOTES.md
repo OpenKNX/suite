@@ -1,31 +1,33 @@
 ## What's new
 
-**All tools**
-- Dark mode: follows the operating system by default and can be changed in the settings under "Appearance".
-
 **Editor**
-- Secure download: no longer aborts on devices without a security IA table if that table would be empty (e.g. MDT SCN-IP100.03).
-- Telegram log: keys and password hashes of KNX IP Secure devices are now redacted. Older logs may contain them in plain text, so please do not share those.
+- New "Restore Device": brings back a single device from a checkpoint or backup without resetting the whole project.
+- "Symbols" tab now also for the MDT push button Smart 55/63.
+- Switching off device security no longer fails if the device does not respond to the reset.
+- Device info: the card under operations shows connection and progress even without an open window.
+- Tables: the selected row is kept while the view is still loading.
+- Online buttons in the parameters work again when the suite runs with a password (e.g. Docker).
 
 **Device Manager**
-- New "Bus Scan": finds the OpenKNX devices of a line over the KNX bus and shows them under "Found".
-- Firmware update over the network also works via an IP address you entered, even if the device is not detected.
-- Firmware update over KNX is also available for devices under "Manual" with only a physical address.
-- The firmware dialog shows all firmware files of a package. Unsuitable ones are grayed out, with the reason.
-- "Found" and "Manual" only show project data if the KNX serial number matches.
+- Product databases (.knxprod) can be added from the catalog directly to the editor catalog.
+- After a firmware update, "Load into the editor" is now always offered if the application needs an update. If the matching device in the project is known, it is updated and opened as well.
+- Imported release zips bring their own details, such as version and device names. Older zips with an extra top-level folder also work.
+- Firmware update: the program warns if the firmware is meant for a different device. Firmware for the unsupported SAMD chips is hidden.
+- Firmware update: clicking "Continue in background" is no longer lost.
 
 ## Neu in dieser Version
 
-**Alle Werkzeuge**
-- Dark Mode: folgt standardmäßig dem Betriebssystem, umstellbar in den Einstellungen unter „Darstellung“.
-
 **Editor**
-- Sicheres Laden: bricht bei Geräten ohne Security-IA-Tabelle nicht mehr ab, wenn diese Tabelle leer wäre (z. B. MDT SCN-IP100.03).
-- Telegramm-Protokoll: Schlüssel und Passwort-Hashes von KNX-IP-Secure-Geräten werden jetzt geschwärzt. Ältere Protokolle können sie im Klartext enthalten, bitte nicht weitergeben.
+- Neu „Gerät zurückholen“: holt ein einzelnes Gerät aus einem Checkpoint oder einer Sicherung zurück, ohne das ganze Projekt zurückzusetzen.
+- Reiter „Symbole“ jetzt auch für den MDT Taster Smart 55/63.
+- Gerätesicherheit ausschalten scheitert nicht mehr, wenn das Gerät nicht auf das Zurücksetzen antwortet.
+- Geräteinfo: Die Karte in den Operationen zeigt Verbindung und Fortschritt auch ohne geöffnetes Fenster.
+- Tabellen: Die gewählte Zeile bleibt erhalten, während die Ansicht noch lädt.
+- Online-Schaltflächen in den Parametern funktionieren wieder, wenn die Suite mit Passwort läuft (z. B. Docker).
 
 **Gerätemanager**
-- Neu „Bus-Scan“: findet die OpenKNX-Geräte einer Linie über den KNX-Bus und zeigt sie unter „Gefunden“.
-- Firmware über das Netzwerk geht auch über eine eingetragene IP-Adresse, selbst wenn das Gerät nicht erkannt wird.
-- Firmware über KNX geht auch bei Geräten unter „Manuell“, von denen nur die Physikalische Adresse bekannt ist.
-- Der Firmware-Dialog zeigt alle Firmwares eines Pakets. Unpassende sind ausgegraut, mit Grund.
-- „Gefunden“ und „Manuell“ zeigen Projektdaten nur noch bei gleicher KNX-Seriennummer.
+- Produktdatenbanken (.knxprod) lassen sich aus dem Katalog direkt in den Katalog des Editors übernehmen.
+- Nach dem Aufspielen einer Firmware gibt es „In den Editor laden“ jetzt immer, wenn die Applikation ein Update braucht. Ist das passende Gerät im Projekt bekannt, wird es gleich mit aktualisiert und geöffnet.
+- Importierte Release-Zips bringen ihre Angaben selbst mit, z. B. Version und Gerätenamen. Auch ältere Zips mit zusätzlichem Oberordner funktionieren.
+- Firmware aufspielen: Das Programm warnt, wenn die Firmware für ein anderes Gerät ist. Firmware für die nicht unterstützten SAMD-Chips wird ausgeblendet.
+- Firmware aufspielen: Der Klick auf „Im Hintergrund weiter“ geht nicht mehr verloren.

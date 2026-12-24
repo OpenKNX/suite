@@ -7,6 +7,7 @@ import { masterSourceOptions } from './read-safe.js';
 import { heavyBusy } from './memory-budget.js';
 import { adoptKnxprodMaster, adoptMasterBytes } from './knxprod-master-adopt.js';
 import { createSnapshots } from './snapshots.js';
+import { createSnapshotSources, createSourceStore } from './snapshot-source.js';
 import { dataLayout } from '../../../shared/repo/data-layout.mjs';
 import { StoreError } from './projects/base.js';
 import { tamperedError, clearBuf } from './projects/io.js';
@@ -29,6 +30,7 @@ import { createLiftRunner } from './knxprod-lift-runner.js';
 import { createProductStore, createStampMemo } from './projects/product-store.js';
 import { createProjectCatalog } from './projects/project-catalog.js';
 import { createDevices } from './projects/devices.js';
+import { createDeviceRestore } from './projects/device-restore.js';
 import { createAppChange } from './projects/app-change.js';
 import { createTopology } from './projects/topology-buildings.js';
 import { createGroupAddresses } from './projects/group-addresses.js';
@@ -62,7 +64,7 @@ export { ID_RE, StoreError, newId, isId } from './projects/base.js';
 export { rawPath, coverType } from './projects/io.js';
 export { PROJECT_SCHEMA } from './projects/checks.js';
 
-export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linkedComIds(d), backup = () => ({}), masterFetch = null, kdf = KDF, now = Date.now, closeNow = () => performance.now(), historyLimits = null, xmlWriteMode = process.env.OPENKNX_XML_WRITE_MODE || 'held', journalMs = journalIdleMs(), spliceStats = null, koStats = null, parStats = null, facts = {}, calcSpawn, modelDiskOpts = {}, liftWorker, heavyGate, liftRunner, linkHints = true, prepareRunner = null, workerFits = null, guest = null, memoryValve = null } = {}) {
+export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linkedComIds(d), backup = () => ({}), masterFetch = null, kdf = KDF, now = Date.now, closeNow = () => performance.now(), historyLimits = null, xmlWriteMode = process.env.OPENKNX_XML_WRITE_MODE || 'held', journalMs = journalIdleMs(), spliceStats = null, koStats = null, parStats = null, facts = {}, calcSpawn, modelDiskOpts = {}, liftWorker, heavyGate, liftRunner, linkHints = true, prepareRunner = null, workerFits = null, guest = null, sourceReady = null, memoryValve = null } = {}) {
   if (!dataDir) throw new Error('createProjects: dataDir fehlt');
   const masterSource = createMasterSource({ fetch: masterFetch, ...masterSourceOptions(dataDir) });
   const ROOT = dataLayout(dataDir).editor.projects;
@@ -160,6 +162,7 @@ export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linked
     createProjectCatalog,
     createParInfluence,
     createDevices,
+    createDeviceRestore,
     createAppChange,
     createTopology,
     createGroupAddresses,
@@ -237,6 +240,23 @@ export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linked
   Object.assign(api, { settleFacts: async () => { await ctx.settleFacts(); await ctx.settlePrime(); }, factsPending: ctx.factsPending, comFactsStats: ctx.comFactsStats, factsPendingOf: ctx.factsPendingOf, comFactsOf: ctx.comFactsOf, testCtx: ctx });
   ctx.api = api;
   Object.assign(api, { releaseMemory: ctx.releaseMemory, relieveMemory: ctx.relieve, registerMemoryReleaser: ctx.registerReleaser, memoryValve: ctx.memoryValve });
+  if (sourceReady) {
+    ctx.relieve = () => null;
+    ctx.primeParInfluence = () => {};
+    ctx.primeProductFacts = () => {};
+    ctx.sourceApps = new Set();
+    Object.assign(api, { releaseMemory: ctx.relieve, relieveMemory: ctx.relieve });
+    sourceReady(ctx);
+  } else {
+    const { inside, ...sources } = createSnapshotSources({
+      projects: ctx, snapshots: ctx.snapshots, dir: dataLayout(dataDir).editor.sources, now,
+      createStore: (root) => createSourceStore((ready) => createProjects({ dataDir: root, catalog, kdf, heavyGate, liftRunner: ctx.liftRunner, calcSpawn, modelDiskOpts: { maxBytes: 0 }, sourceReady: ready })),
+    });
+    ctx.sourceInside = inside;
+    ctx.sources = sources;
+    api.sources = sources;
+    Object.assign(api, { previewDevice: ctx.previewDevice, restoreDevice: ctx.restoreDevice });
+  }
   if (memoryValve && !guest) ctx.memoryValve.start(memoryValve);
   guest?.ready(ctx);
   return api;

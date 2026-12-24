@@ -48,7 +48,7 @@ export function createFunctionWriter(ctx) {
       const mappedDev = new Set(devEls.values());
       const walkCi = (x, owner) => {
         for (const c of x.children) {
-          if (c.name === 'ChannelInstance' && c.attrs.Id) { scan.live.add(c.attrs.Id); if (owner) scan.mapped.add(c.attrs.Id); }
+          if (c.name === 'ChannelInstance' && c.attrs.Id) { scan.live.add(c.attrs.Id); if (owner && c.attrs.RefId) scan.mapped.add(c.attrs.Id); }
           walkCi(c, mappedDev.has(c) ? c : owner);
         }
       };
@@ -72,11 +72,12 @@ export function createFunctionWriter(ctx) {
     return todoChannelIds.map;
   }
   function writeImplements(F, e) {
-    if (F.channels === undefined) return;
+    const carried = Object.entries(project.deviceCarry ?? {}).flatMap(([dev, x]) => (x.implements ?? []).filter((i) => i.func === F.id).map((i) => `${devEls.get(dev)?.attrs.Id}${i.instance}`));
+    if (F.channels === undefined && !carried.length) return;
     const have = String(e.attrs.Implements ?? '').split(/\s+/).filter(Boolean);
     const scan = channelInstances();
-    const want = [];
-    for (const c of F.channels) {
+    const want = carried.filter((id) => scan.live.has(id));
+    for (const c of F.channels ?? []) {
       const dEl = devEls.get(c.device);
       if (!dEl) { warn('functionChannel', N_('Funktion „{name}“: Gerät nicht exportiert – Verbindung mit dem Kanal nicht exportiert.'), { name: F.name ?? '' }); continue; }
       const list = child(dEl, 'ChannelInstances')?.children ?? [];

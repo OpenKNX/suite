@@ -46,7 +46,7 @@ export function createUsedView({ context, spec, ctl }) {
     select.addEventListener('change', async () => {
       const slot = Number(select.value);
       if (!Number.isInteger(slot)) return;
-      try { await used.writeSymbol(context.params, sym.name, slot); setStatus(''); render(); } catch (e) { setStatus(errorText(e)); }
+      try { await used.writeSymbol(context.params, sym, slot); setStatus(''); render(); } catch (e) { setStatus(errorText(e)); }
     });
     return el('span', 'sym-used-pick', {}, pic, select);
   }
@@ -79,7 +79,7 @@ export function createUsedView({ context, spec, ctl }) {
     if (reloading || !alive) return;
     reloading = true;
     try {
-      const next = await used.readModel(context.params, (done, total) => setStatus(t('Parameter einlesen: Schritt {done} von {total}', { done, total }), false));
+      const next = await used.readModel(context.params, (done, total) => setStatus(t('Parameter einlesen: Schritt {done} von {total}', { done, total }), false), context.device?.application);
       if (!alive) return;
       const same = JSON.stringify(next) === JSON.stringify(model);
       model = next;

@@ -41,6 +41,7 @@ export async function startSuite({
       return t.handler(req, res);
     },
     ready: () => Boolean(tools[app.name]?.ready()),
+    ownAuth: (r) => tools[app.name]?.ownAuth?.(r) === true,
   }));
   const front = await startGateway({
     host: cfg.host, port: cfg.port, fallbackPort, apps: entries, password: cfg.password ?? '', throttle: cfg.passwordSource !== 'random', loginFirst: true,

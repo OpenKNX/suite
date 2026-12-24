@@ -22,6 +22,7 @@ import { prepareFirmware, readDeviceFirmware, readOpenKnxFirmware, compareFirmwa
 import { waitRestart, targetOfKnx, RESTART_TIMEOUT_MS, RESTART_POLL_MS } from './restart-wait.mjs';
 import { sha256Of } from './flash-log.mjs';
 import { windowOf } from './window.mjs';
+import { checkVariant } from './variant-check.mjs';
 import { describeCemi } from '../../shared/core/cemi-describe.js';
 
 export const MAX_UPLOAD = 16 * 1024 * 1024;
@@ -66,7 +67,7 @@ export function asManaged(e) {
 }
 const errorOf = (m) => ({ code: m.code, text: m.text, params: m.params, ...(m.status === 422 && { device: true }) });
 
-export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpers, network = false, access = null, catalogFile = null, local = null, secureAccess = null, flashLog = null, routingKey = null, routingOpen = null, reserved = null, multicast = null, projectDeviceAt = null, log = () => {}, onFirmware = null, deps = {} } = {}) {
+export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpers, network = false, access = null, catalogFile = null, exportRefOf = () => null, deviceIdOfSerial = () => null, local = null, secureAccess = null, flashLog = null, routingKey = null, routingOpen = null, reserved = null, multicast = null, projectDeviceAt = null, log = () => {}, onFirmware = null, deps = {} } = {}) {
   const {
     openTunnel = (target, { signal = null } = {}) => openLink({ target, secureAccess, routingKey, routingOpen, reserved, ...link, signal }), createTransport = createFileTransport, createClient = createFileTransferClient,
     apduProbe = (endpoint) => (endpoint?.secured ? null : readInterfaceApdu(endpoint)), idleMs = 5000, progressMs = 200, now = () => Date.now(), timers = { setTimeout, clearTimeout },
@@ -479,7 +480,7 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
     end(job);
   }
   const failedLine = (job, e) => `${iaText(job.ia)}: ${job.op} failed: ${e?.code ?? asManaged(e)?.code ?? e?.name ?? 'error'}${e?.cause?.code ? ` (cause ${e.cause.code})` : ''}`;
-  const QUESTIONS = new Set(['firmwareMismatch', 'firmwareUnchecked', 'versionIncompatible', 'defaultIaOccupied']);
+  const QUESTIONS = new Set(['firmwareMismatch', 'variantMismatch', 'versionIncompatible', 'defaultIaOccupied']);
   function finishError(job, e, extra = {}) {
     const m = asManaged(e);
     if (!job.quiet && m?.code !== 'aborted' && !QUESTIONS.has(m?.code)) log(failedLine(job, e));
@@ -624,12 +625,12 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
   }
 
   async function bodyFile(req, q) {
-    if (q.get('source') !== 'catalog') return readOctets(req);
+    if (q.get('source') !== 'catalog') return { file: await readOctets(req), variantInfo: null };
     req.resume();
     if (!catalogFile) throw new ManagedError(404, 'unknownAsset', N_('Der Katalog ist hier nicht verfügbar'));
     const info = await catalogFile({ url: q.get('url') ?? '', sha256: q.get('sha256'), file: q.get('file') ?? '', import: q.get('import') });
     if (info.buffer.length > maxBytes) throw new ManagedError(413, 'tooLarge', N_('Die Datei ist zu groß (höchstens {mb} MiB)'), { mb: Math.round(maxBytes / 1048576) });
-    return info.buffer;
+    return { file: info.buffer, variantInfo: info };
   }
 
   async function handle(op, req, res, url, fail) {
@@ -863,12 +864,15 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
   }
 
   async function fwupdate(ia, q, req, res) {
-    const file = await bodyFile(req, q);
+    const { file, variantInfo } = await bodyFile(req, q);
     const name = String(q.get('name') ?? q.get('file') ?? '').replace(/[\u0000-\u001f\u007f]/g, '').split(/[\\/]/).pop().slice(0, 120);
     const confirmed = new Set(String(q.get('confirm') ?? '').split(',').filter(Boolean));
     const prep = prepareFirmware({ file, name });
     if (!prep.ok) throw new ManagedError(400, 'invalidFirmware', N_('Die Datei ist keine passende Firmware für den Update über den Bus: {reason}'), { reason: prep.message });
     const job = begin(ia, 'fwupdate', { owner: windowOf(req) });
+    const short = (v) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 120) || null;
+    const fromCatalog = q.get('source') === 'catalog';
+    job.event = { ...job.event, source: fromCatalog ? (q.get('import') ? 'import' : 'catalog') : 'local', release: short(q.get('release')), targetVersion: short(q.get('targetVersion')), targetFirmware: short(q.get('targetFirmware')), exportRef: fromCatalog ? exportRefOf({ url: q.get('url'), import: q.get('import') }) : null };
     const target = { version: q.get('targetVersion') || targetOfKnx(prep.knx).version || null, firmware: q.get('targetFirmware') || targetOfKnx(prep.knx).firmware || null };
     const beginEntry = () => {
       if (!flashLog || job.entry) return;
@@ -903,7 +907,7 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
       try { sn = serialText(await sess.transport.readProperty(PID_SERIAL_NUMBER)) ?? sn; } catch (e) { if (e?.name === 'AbortError') throw e; }
       issues = compareFirmware(prep.knx, device);
       if (issues.length && !confirmed.has('mismatch')) throw new ManagedError(409, 'firmwareMismatch', N_('Die Firmware passt nicht zur Firmware im Gerät (anderes Gerät, ältere oder gleiche Version)'), { issues: issues.join(',') });
-      if ((!prep.knx || !device) && !confirmed.has('unchecked')) throw new ManagedError(409, 'firmwareUnchecked', N_('Ob die Firmware zum Gerät passt, lässt sich nicht prüfen'), { issues: !prep.knx ? 'noTag' : 'noDevice' });
+      checkVariant(variantInfo, deviceIdOfSerial(sn), q.get('confirm'));
       if (ia !== DEFAULT_IA && !confirmed.has('defaultIa')) {
         let occupied = false;
         try { const pr = sess?.hub ? await pingDefaultOn(sess.hub, job.ac.signal) : null; occupied = typeof pr === 'boolean' ? pr : pr?.reachable === true; } catch (e) { if (job.ac.signal.aborted) throw e; }

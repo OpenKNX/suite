@@ -2,10 +2,10 @@ import { el } from '../../../shared/ui/dom.js';
 import { uiSelect, labelSelect } from '../../../shared/ui/ui-select.js';
 import { t } from '../../../shared/ui/i18n.js';
 import { errorText as apiErrorText } from '../labels.js';
-import { bestVariantsOf, normalizeVariant } from '../../catalog/model/variant.mjs';
+import { bestVariantsOf, normalizeVariant, foreignId, variantOf } from '../../catalog/model/variant.mjs';
 import { zipParts } from '../../catalog/model/zip-name.mjs';
 import { parseVersion, compareVersion, normalizeAppId } from '../../../shared/core/openknx-catalog-model.js';
-import { appIcon, repoKey, favKey, impApp, importKey, importVersion, groupApps } from '../catalog-groups.js';
+import { appIcon, repoKey, favKey, impApp, importName, importKey, importVersion, groupApps } from '../catalog-groups.js';
 import { sizeText } from './flash-model.js';
 import { catalogOf, defaultApp, zipAssets, fileChoices, variantChoices, wayNote, deviceChipOf, firmwareChipOf, chipName, zipFits, appFits, versionText } from './flash-catalog.js';
 
@@ -38,10 +38,10 @@ export function createFlashSource({ store, firmware = null, runningFirmware = nu
     const items = list.map((i) => {
       const v = importVersion(i);
       const variant = zipParts(i.name, i.appName)?.variant;
-      return { name: i.name, base: v ? `${impApp(i)} ${versionText(v)}${variant ? ` – ${variant}` : ''}` : i.name };
+      return { name: i.name, base: v ? `${impApp(i)} ${versionText(v)}${variant ? ` – ${variant}` : ''}` : importName(i) };
     });
     const labels = unique(items);
-    return new Map(list.map((i, n) => [importKey(i), labels[n]]));
+    return new Map(list.map((i, n) => [importKey(i), `${labels[n]}${i.prerelease === true ? ` (${t('Vorabversion')})` : ''}`]));
   }
 
   const firmwareChip = () => {
@@ -88,7 +88,8 @@ export function createFlashSource({ store, firmware = null, runningFirmware = nu
     const vs = variantList(choices);
     const best = bestOf();
     if (best) return vs.includes(best) ? best : '';
-    return vs.length === 1 && choices.every((c) => c.selectable || c.cause === 'chip') ? vs[0] : '';
+    const own = vs.length === 1 ? cat.files.filter((f) => variantOf(f) === vs[0]) : [];
+    return vs.length === 1 && !own.every((f) => foreignId(f, deviceId)) && choices.every((c) => c.selectable || c.cause === 'chip') ? vs[0] : '';
   }
 
   async function settle() {
@@ -387,7 +388,7 @@ export function createFlashSource({ store, firmware = null, runningFirmware = nu
     } else if (cat.state === 'ready') {
       const choices = choicesOf();
       if (!choices.length) { out.push(el('p', 'flash-reject', { role: 'alert', 'data-role': 'cat-nofit', text: t('Im Paket liegen keine Firmware-Dateien (.uf2, .bin).') })); return; }
-      const options = choices.map((c) => ({ value: c.variant, text: c.label, ...(c.selectable ? {} : { disabled: true, title: c.reason }) }));
+      const options = choices.map((c) => ({ value: c.variant, text: c.label, ...(c.selectable ? (c.title ? { title: c.title } : {}) : { disabled: true, title: c.reason }) }));
       out.push(select(t('Firmware (Gerät)'), cat.variant, [{ value: '', text: t('– bitte wählen –') }, ...options], selectVariant, { 'data-role': 'cat-file' }));
       const note = wayNote(choices);
       if (note) out.push(el('p', 'flash-info', { 'data-role': 'cat-file-note', text: note }));
@@ -441,7 +442,7 @@ export function createFlashSource({ store, firmware = null, runningFirmware = nu
     if (cat.imported) {
       const i = importOf(cat.impKey);
       const version = i ? importVersion(i) : null;
-      return i ? { app: version ? impApp(i) : i.name, version: version ? versionText(version) : '', raw: version ?? '', parts: parseVersion(version)?.parts ?? null } : null;
+      return i ? { app: version ? impApp(i) : importName(i), version: version ? versionText(version) : '', raw: version ?? '', parts: parseVersion(version)?.parts ?? null } : null;
     }
     if (!cat.app) return null;
     const raw = cat.release?.version ?? cat.release?.tag ?? '';
@@ -454,7 +455,7 @@ export function createFlashSource({ store, firmware = null, runningFirmware = nu
       if (!i) return '';
       const v = importVersion(i);
       const variant = zipParts(i.name, i.appName)?.variant;
-      return v ? `${impApp(i)} ${versionText(v)}${variant ? ` – ${variant}` : ''}` : i.name;
+      return v ? `${impApp(i)} ${versionText(v)}${variant ? ` – ${variant}` : ''}` : importName(i);
     }
     if (!cat.app) return '';
     const p = cat.asset ? zipParts(cat.asset.name, cat.app.repository) : null;

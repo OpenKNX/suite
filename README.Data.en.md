@@ -47,6 +47,7 @@ No folder and no file in the data folder starts with a dot. Extensions such as `
 │   ├── routing-secure.json     legacy (former project choice for secure routing) – no longer read and left in place
 │   ├── work/uploads/           only during an import: uploaded files, each upload encrypted with a random key, deleted afterwards
 │   ├── work/exports/           finished exports until pickup (also encrypted, deleted afterwards)
+│   ├── work/sources/           backup states opened to bring back a device (encrypted like the project), deleted afterwards
 │   ├── cache/models/           cache of the derived application models (can be recreated, can be emptied in the settings)
 │   ├── logs/                   editor.log (desktop), telegram.log
 │   └── desktop/                desktop program only
@@ -122,7 +123,7 @@ Every project id exists only once, so backups and archive belong in the project 
 
 `checkpoints/`, `backups/`, `work/` and `cache/` belong to no backup state: backup states do not copy them, restoring and
 overwriting leave `backups/` in place, duplicating does not take them over. A running import builds its intermediate folder `editor/projects/import.<random>/`
-and renames it at the end; leftover intermediate folders (and remnants in `work/uploads/`) are cleaned up at the next start. Details on every file: [docs/editor/betrieb/datenordner.md](docs/editor/betrieb/datenordner.md) (in German).
+and renames it at the end; leftover intermediate folders (and remnants in `work/uploads/` and `work/sources/`) are cleaned up at the next start. Details on every file: [docs/editor/betrieb/datenordner.md](docs/editor/betrieb/datenordner.md) (in German).
 
 ## Without internet (`shared/master/`)
 

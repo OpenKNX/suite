@@ -208,6 +208,7 @@ export function errorText(err) {
   const msg = code === 'maskMismatch' && raw.written === true ? N_('Das Gerät im Programmiermodus ist nicht kompatibel mit dem projektierten Applikationsprogramm (gelesen: {found}, erwartet: {expected}). Das Gerät hat jetzt die {ia}.')
     : code === 'maskMismatch' && Number.isInteger(raw.progModeIa) ? N_('Das Gerät im Programmiermodus ist nicht kompatibel mit dem projektierten Applikationsprogramm (gelesen: {found}, erwartet: {expected}). Es wurde nichts geschrieben.')
     : code === 'noProgMode' && Number.isFinite(raw.timeoutMs) && raw.timeoutMs >= 60000 ? (Math.round(raw.timeoutMs / 60000) === 1 ? N_('Kein Gerät im Programmiermodus nach einer Minute.') : N_('Kein Gerät im Programmiermodus nach {n} Minuten.'))
+    : code === 'secureUnsupported' && Number.isInteger(raw.progModeIa) ? N_('Das Gerät im Programmiermodus arbeitet im sicheren Modus (KNX Secure) und lässt sich unverschlüsselt nicht ansprechen. Es wurde nichts geschrieben.')
     : code === 'secureUnsupported' && (raw.reason === 'project' || raw.reason === 'notYet')
     ? N_('Für das Gerät ist die sichere Inbetriebnahme aktiviert (KNX Secure), aber der gesicherte Zugriff ist hier nicht möglich.')
     : code === 'tables' && raw.reason === 'duplicateFastAckSlot' ? N_('Der Fast-Ack-Slot {slot} ist in der RF-Domäne für die Gruppenadresse {ga} doppelt vergeben – es wurde nichts an das Gerät gesendet.')
@@ -229,6 +230,9 @@ export function errorText(err) {
   const unique = uniqueErrorText({ code, detail: params.detail, params: raw }, t);
   const autoNone = autoNoneText({ code, params: raw }, t);
   let text = unique ?? autoNone ?? busyText({ code, detail: params.detail, params: raw }, t) ?? (msg ? t(msg, params) : t(GENERIC, params));
+  if (code === 'secureUnsupported' && raw.written === true) text += ` ${t('Das Gerät hat jetzt die {ia}.', params)}`;
+  if (code === 'secureUnsupported' && raw.secureOff === true) text += ` ${t('Um die Gerätesicherheit auszuschalten, nur die Applikation programmieren.')}`;
+  if (raw.reset === 'noReply') text += ` ${t('Das Gerät hat auf den Neustart nicht geantwortet.')}`;
   const lsm = lsmDetail(code, raw);
   if (lsm) text += ` ${lsm}`;
   const appMessage = typeof raw.message === 'string' ? raw.message.trim() : '';

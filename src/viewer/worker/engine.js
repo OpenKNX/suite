@@ -466,7 +466,7 @@ export function createEngine({ indexedDB = globalThis.indexedDB, crypto = global
     }
     if (m === 'POST' && (rest === 'unlock' || rest === 'lock')) return json({ encrypted: false, locked: false });
     if (/^password(\/|$)/.test(rest)) return readonly();
-    if (/^(snapshots|backups|checkpoints|restore)(\/|$)/.test(rest)) return readonly();
+    if (/^(snapshots|backups|checkpoints|restore|source|sources)(\/|$)/.test(rest)) return readonly();
     if (rest === 'upgrade-schema' || rest === 'upgrade-ets6') return readonly();
     if (rest === 'duplicate') return readonly();
     if (m === 'POST' && (x = /^catalog\/([^/]+)\/global$/.exec(rest))) return toGlobalRoute(session, decodeURIComponent(x[1]), t);

@@ -17,6 +17,10 @@ export class IaProgramError extends Error {
 }
 
 const FACTORY_IA = 0xffff;
+const HIDDEN_MASK = 0xffff;
+const maskError = (maskCheck, mask, params) => (mask === HIDDEN_MASK
+  ? new IaProgramError('secureUnsupported', { reason: 'device', ...params, ...(maskCheck.secureOff === true && params.progModeIa === params.ia && { secureOff: true }) })
+  : new IaProgramError('maskMismatch', { ...params, found: mask.toString(16).toUpperCase().padStart(4, '0'), expected: maskCheck.expected ?? null }));
 
 export function serialHex(serial) {
   if (serial === null || serial === undefined) return null;
@@ -113,7 +117,7 @@ async function finish(ctx, ia, { restart, onState, progModeOff = false, masterRe
     }
     if (maskCheck && session.hasConflict?.() !== true && !maskCheck.accepts(mask)) {
       try { await switchProgModeOff(session, mask); } catch (e) { if (!(e instanceof ProgModeError)) throw e; }
-      throw new IaProgramError('maskMismatch', { ia, found: mask.toString(16).toUpperCase().padStart(4, '0'), expected: maskCheck.expected ?? null, written: true });
+      throw maskError(maskCheck, mask, { ia, written: true });
     }
     let access = null;
     if (progModeOff) {
@@ -175,7 +179,7 @@ async function checkProgMask(ctx, { target, found, maskCheck }) {
   } finally { await s.close().catch(() => {}); }
   if (!Number.isInteger(mask) || conflict) return;
   maskCheck.judged = true;
-  if (!maskCheck.accepts(mask)) throw new IaProgramError('maskMismatch', { ia: target, progModeIa: found, found: mask.toString(16).toUpperCase().padStart(4, '0'), expected: maskCheck.expected ?? null });
+  if (!maskCheck.accepts(mask)) throw maskError(maskCheck, mask, { ia: target, progModeIa: found });
 }
 
 async function verifyUnloadedByProgMode(ctx, { onState, ia }) {

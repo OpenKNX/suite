@@ -4,6 +4,8 @@ import { waitFrame } from '../../shared/ui/catalog-add-progress.js';
 import { createReconstructDialog } from '../../shared/ui/reconstruct-dialog.js';
 import { lineScanRows } from '../../shared/core/line-scan.js';
 import { createSnapshotDialog } from '../../shared/ui/snapshot-dialog.js';
+import { createDeviceRestoreDialog, restoreReportBlocks } from '../../shared/ui/device-restore-dialog.js';
+import { createDialog } from '../../shared/ui/dialog.js';
 import { createOnlineCatalogDialog } from '../../shared/ui/online-catalog-dialog.js';
 import { createAddDialog } from '../../shared/ui/add-dialog.js';
 import { askTopologyAdd } from '../../shared/ui/topology-add-dialog.js';
@@ -229,6 +231,7 @@ export const SECTIONS_DIALOGE_IMPORT = [
       const warnRows = [{ id: 'w1', kind: 'backup', cells: { kind: cell('Manuell', 'content-save-outline'),
         name: { text: 'Haus – 22.10.2026', icon: 'lock-outline', warn: 'Hinweise zu dieser Sicherung:\n• Ohne Stammdaten gesichert.' }, created: '22.10.2026 10:15:00', size: '2.048 KiB' } }, ...rows.slice(1)];
       const actions = [{ id: 'create', label: 'Sicherung erstellen …', icon: 'content-save-outline', enabled: () => true }, { id: 'restore', label: 'Zurücksetzen …', icon: 'backup-restore' },
+        { id: 'device', label: 'Gerät zurückholen …', icon: 'file-restore-outline' },
         { id: 'remove', label: 'Löschen …', icon: 'delete-outline' }];
       const foot = 'Checkpoints belegen zusammen 89,2 MiB.';
       const note = 'Automatische Sicherungen entstehen vor riskanten Aktionen und zeitgesteuert bei Änderungen. Manuelle werden nie automatisch gelöscht.';
@@ -238,6 +241,64 @@ export const SECTIONS_DIALOGE_IMPORT = [
         sample('Sicherung mit Hinweisen des Exportberichts: Warnsymbol (alert-outline, --color-warning-border) hinter dem Namen, Tooltip mit den Hinweisen', frame('sg-scrim', '', shot({ title: 'Sicherungen – Projekt „Haus“', columns, rows: warnRows, actions, note, foot }, 'w1'))),
         sample('leer: Hinweistext statt Liste, Aktionen ohne Zeile gesperrt', frame('sg-scrim', '', shot({ title: 'Sicherungen – Projekt „Haus“', columns, rows: [], actions, note,
           empty: 'Noch keine Sicherungen. Automatische entstehen vor riskanten Aktionen und zeitgesteuert bei Änderungen, eine manuelle legt „Sicherung erstellen …“ an.' })))));
+    } },
+
+  { name: 'device-restore', bereich: 'dialoge', doku: 'dialoge/geraet-zurueckholen.md', title: 'Dialog „Gerät zurückholen“', css: 'src/shared/design/components/snapshot-dialog.css', api: 'device-restore-dialog.js: createDeviceRestoreDialog(host, { title, devices, topology, projectDevices, taken, preview, restore, after }) → { result, element, destroy } · restoreReportBlocks(report, style) · project-snapshots.js: Ablauf',
+    intro: 'Ein Gerät aus einem Sicherungsstand zurückholen (nur Editor, SICH-39; Gerüst, Größe M): links das Gerät aus dem Stand (nichts vorgewählt), rechts Linie, Teilnehmer und „Parken“/„Automatisch vergeben“, Meldungen direkt darunter, Haken für die Gruppenadressen (die Vorschau lädt im Hintergrund); danach die Meldung mit dem, was fehlt oder anders ist.',
+    build(body) {
+      const topology = { areas: [{ address: 1, name: 'Haus', lines: [{ address: 1, name: 'Erdgeschoss', medium: 'TP' }] }] };
+      const devices = [{ id: 'd1', address: '1.1.5', name: 'Schaltaktor Küche', product: 'Schaltaktor 8fach', line: '1.1' }];
+      const preview = async () => ({ total: 12, possible: 10, originalPresent: false, lines: ['1.1'] });
+      const shot = async (props = {}, drive, pick = true) => {
+        const d = createDeviceRestoreDialog(document.body, { title: 'Gerät zurückholen – Sicherung vom 22.10.2026 10:15:00', devices, topology, taken: () => null, preview, restore: () => new Promise(() => {}), ...props });
+        if (pick) {
+          d.element.querySelector('.device-restore-device').click();
+          d.element.querySelector('.ui-sel-item').click();
+        }
+        await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+        drive?.(d.element);
+        const copy = d.element.cloneNode(true);
+        const live = d.element.querySelectorAll('input');
+        copy.querySelectorAll('input').forEach((inp, i) => { inp.value = live[i].value; inp.checked = live[i].checked; });
+        d.destroy();
+        copy.setAttribute('open', '');
+        return copy;
+      };
+      const done = () => {
+        const report = { sending: [{ com: '1: Ausgang A - Ein/Aus', from: { full: 2305, name: 'Licht Küche' }, to: { full: 2306, name: 'Licht Küche Status' } }],
+          skipped: [{ reason: 'missing', full: 2305, name: 'Licht Küche' }], tunnels: [], space: 'missing', todos: ['Beschriftung am Verteiler prüfen'],
+          left: [{ reason: 'original', path: 'IPConfig@MACAddress' }, { reason: 'reference', path: 'DeviceInstance/AddInData' }, { reason: 'unknown', path: 'ParameterInstanceRef' }] };
+        const d = createDialog(document.body, { text: '„Schaltaktor Küche“ wurde als 1.1.6 zurückgeholt. Das Gerät gilt als nicht programmiert.', title: 'Gerät zurückgeholt', icon: 'alert-outline',
+          content: restoreReportBlocks(report, 'ThreeLevel'), buttons: [{ label: 'OK', value: true, primary: true }] });
+        const copy = d.element.cloneNode(true);
+        d.destroy();
+        copy.setAttribute('open', '');
+        return copy;
+      };
+      const col = el('div', 'sg-col');
+      body.append(col);
+      return async () => {
+        const add = (title, node) => col.append(sample(title, frame('sg-scrim', '', node)));
+        add('nichts gewählt: Ziel und „Zurückholen“ gesperrt', await shot({}, null, false));
+        add('lädt: alte Werte bedienbar, Drehsymbol in der Zeile des Hakens', await shot({ preview: () => new Promise(() => {}) }));
+        add('gewählt: vorbelegt mit den alten Werten', await shot());
+        add('Linie fehlt im Projekt: keine gewählt, „Zurückholen“ gesperrt', await shot({ devices: [{ ...devices[0], line: null }] }));
+        add('Teilnehmer leer: geparkt, Knopf „Automatisch vergeben“', await shot({}, (d) => d.querySelector('.project-park-btn').click()));
+        add('keine Linie passt zum Medium', await shot({ preview: async () => ({ total: 12, possible: 10, originalPresent: false, lines: [] }) }));
+        add('langer Name: in Feld und Linienwahl in der Mitte gekürzt', await shot({ devices: [{ ...devices[0], name: 'Schaltaktor Unterverteilung Erdgeschoss Küche und Esszimmer mit Strommessung 16-fach' }] }));
+        add('Adresse vergeben: Teilnehmerfeld und Meldung rot', await shot({ taken: () => 'Taster Flur' }, (d) => {
+          const num = d.querySelector('.project-address-num');
+          num.value = '5';
+          num.dispatchEvent(new Event('input', { bubbles: true }));
+        }));
+        add('alte Adresse nicht mehr frei: geparkt vorgeschlagen', await shot({ taken: () => 'Taster Flur' }));
+        add('Gerät lässt sich nicht zurückholen: Meldung schon bei der Auswahl', await shot({ preview: async () => ({ total: 12, possible: 10, originalPresent: false, lines: ['1.1'], blocked: 'productOtherVersion',
+          message: 'Das Produkt steht in anderer Fassung im Projektkatalog.' }) }));
+        add('Original noch im Projekt: Hinweis', await shot({ preview: async () => ({ total: 12, possible: 12, originalPresent: true, lines: ['1.1'] }) }));
+        add('beim Übernehmen gesperrt', await shot({}, (d) => d.querySelector('.msg-btn.is-primary').click()));
+        add('Sicherungsstand nicht mehr geöffnet', await shot({ preview: async () => { throw Object.assign(new Error('410'), { status: 410 }); } }));
+        add('Abschlussmeldung: etwas fehlt (Warnsymbol), Sendende zuerst, Angaben je Grund, technische Namen zugeklappt', done());
+      };
     } },
 
   { name: 'online-catalog', bereich: 'dialoge', doku: 'dialoge/online-katalog.md', title: 'Dialog „Online-Katalog“', css: 'src/shared/design/components/online-catalog.css', api: 'online-catalog-dialog.js: createOnlineCatalogDialog(host, { api, lang, importFiles, catalogList, onClose }) → { result, element, ready, selected, update, destroy }',

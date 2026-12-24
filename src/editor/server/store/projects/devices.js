@@ -92,19 +92,29 @@ export function createDevices(ctx) {
     if (!pid || !productRefId) return false;
     try { return hardwareFlagsOfProduct(productView(prj, pid), productRefId)?.hasIndividualAddress === false; } catch { return false; }
   }
-  function checkMediumFits(prj, p, d, line, segment) {
-    if (!line || !d.pid || !d.product?.hardware2ProgramRefId) return;
+  function mediumRule(prj, d) {
+    const none = () => null;
+    if (!d.pid || !d.product?.hardware2ProgramRefId) return none;
     let media = null;
-    try { media = hardware2ProgramMedia(productView(prj, d.pid), d.product.hardware2ProgramRefId); } catch { return; }
-    const bad = mediumMismatch({ topology: p.topology, line, segment, productMedia: media, coupler: isCoupler(prj, d) || /\.0$/.test(d.address ?? ''), ipCapable: ipCapable(prj, d) });
+    try { media = hardware2ProgramMedia(productView(prj, d.pid), d.product.hardware2ProgramRefId); } catch { return none; }
+    const coupler = isCoupler(prj, d), ip = ipCapable(prj, d);
+    return (p, line, segment) => (line ? mediumMismatch({ topology: p.topology, line, segment, productMedia: media, coupler, ipCapable: ip }) : null);
+  }
+  function mediumFitter(prj, d) {
+    const rule = mediumRule(prj, d);
+    return (p, line, segment) => !rule(p, line, segment);
+  }
+  function checkMediumFits(prj, p, d, line, segment) {
+    if (!line) return;
+    const bad = mediumRule(prj, d)(p, line, segment);
     if (!bad) return;
     const name = d.product?.text ?? d.name ?? '';
     const extra = { code: 'mediumMismatch', name, ...(d.product?.manufacturer && { manufacturer: d.product.manufacturer }) };
     if (bad.kind === 'worldCoupler') throw new StoreError(400, N_('Ein Weltenkoppler kann nur benutzt werden, wenn der Medientyp des Backbones TP ist.'), extra);
     throw new StoreError(400, N_("Das Gerät '{name}' ist nicht kompatibel zu dem Medientyp der Linie."), extra, { name });
   }
-  function isCoupler(prj, d) {
-    if (d.address && /\.0$/.test(d.address)) return true;
+  const isCoupler = (prj, d) => (!!d.address && /\.0$/.test(d.address)) || isCouplerProduct(prj, d);
+  function isCouplerProduct(prj, d) {
     if (!d.pid) return false;
     if (d.product?.productRefId) {
       try { if (hardwareFlagsOfProduct(productView(prj, d.pid), d.product.productRefId)?.isCoupler === true) return true; } catch { }
@@ -597,14 +607,7 @@ export function createDevices(ctx) {
       if (!findLine(p.topology, targetLine)) throw new StoreError(400, 'Linie {line} gibt es nicht.', {}, { line: targetLine });
     }
     const sp = checkDeviceSpace(p, space);
-    const state = d.appId ? readState(prj, d) : null;
-    let coms = d.coms;
-    if (coms === undefined && d.ets?.id && d.appId) {
-      const raw = rawComs(rawExtras(prj).get(d.ets.id), d.appId);
-      let model = null;
-      if (!raw) model = loadDeviceModel(prj, d, { lang: 'de-DE', values: state?.values ?? {} });
-      coms = raw ?? currentComs(prj, d, { model, values: model ? fullValues(model, state?.values ?? {}) : null });
-    }
+    const { state, coms } = copySource(prj, d);
     const target = sp === undefined ? d.space : sp ?? undefined;
     const copy = deviceCopy(d, { id: '', created: now(), coms, line: lineForCopy(p.topology, p.buildings, d, target) });
     delete copy.created; copy.modified = now();
@@ -620,26 +623,39 @@ export function createDevices(ctx) {
     } else if (d.segment && deviceLine(copy) === deviceLine(d)) copy.segment = d.segment;
     if (deviceLine(copy) !== deviceLine(d)) checkMediumFits(prj, p, copy, deviceLine(copy), copy.segment ?? null);
     if (links === true && d.links && Object.keys(d.links).length) copy.links = structuredClone(d.links);
-    do copy.id = newId(); while (p.devices.some((x) => x.id === copy.id) || fs.existsSync(stateFile(prj, copy.id)));
-    if (state) xmlStageValues(p, copy.id, { values: structuredClone(state.values ?? {}) });
-    p.devices.splice(p.devices.indexOf(d) + 1, 0, copy);
-    const base = copy.links ? deviceModels(prj, p) : null;
-    if (copy.links) fastAckSlots(prj, p, { facts: (x, keys) => base.facts(x === copy ? d : x, keys) }, [...new Set(Object.values(copy.links).flat())].map((ga) => ({ device: copy.id, ga, add: true })));
+    placeCopy(prj, p, copy, state, { index: p.devices.indexOf(d) + 1, facts: (keys, models) => models.facts(d, keys) });
+    const view = copyView(state);
     if (project) {
-      if (state) {
-        const { values: _v, valuesSchema: _s, savedAt: _a, changedAt: _c, ...view } = state;
-        if (Object.keys(view).length) xmlStageView(project, copy.id, view);
-      }
+      if (view) xmlStageView(project, copy.id, view);
       return copy;
     }
     autoGroupKeys(prj, p, gasAffected(prj, p, copy));
     saveProject(p);
     ctx.cloneFacts?.(prj, d.id, copy.id);
-    if (state) {
-      const { values: _v, valuesSchema: _s, savedAt: _a, changedAt: _c, ...view } = state;
-      if (Object.keys(view).length) writeView(prj, copy.id, view);
-    }
+    if (view) writeView(prj, copy.id, view);
     return copy;
+  }
+  function copySource(prj, d) {
+    const state = d.appId ? readState(prj, d) : null;
+    let coms = d.coms;
+    if (coms === undefined && d.ets?.id && d.appId) {
+      const raw = rawComs(rawExtras(prj).get(d.ets.id), d.appId);
+      let model = null;
+      if (!raw) model = loadDeviceModel(prj, d, { lang: 'de-DE', values: state?.values ?? {} });
+      coms = raw ?? currentComs(prj, d, { model, values: model ? fullValues(model, state?.values ?? {}) : null });
+    }
+    return { state, coms };
+  }
+  function placeCopy(prj, p, copy, state, { index, facts }) {
+    do copy.id = newId(); while (p.devices.some((x) => x.id === copy.id) || fs.existsSync(stateFile(prj, copy.id)));
+    if (state) xmlStageValues(p, copy.id, { values: structuredClone(state.values ?? {}) });
+    p.devices.splice(index, 0, copy);
+    const base = copy.links ? deviceModels(prj, p) : null;
+    if (copy.links) fastAckSlots(prj, p, { facts: (x, keys) => (x === copy ? facts(keys, base) : base.facts(x, keys)) }, [...new Set(Object.values(copy.links).flat())].map((ga) => ({ device: copy.id, ga, add: true })));
+  }
+  function copyView(state) {
+    const { values: _v, valuesSchema: _s, savedAt: _a, changedAt: _c, ...view } = state ?? {};
+    return Object.keys(view).length ? view : null;
   }
   function discardDeviceFiles(prj, dev) {
     try { ctx.dropFactsFiles?.(prj, dev); } catch { }
@@ -939,5 +955,5 @@ export function createDevices(ctx) {
     return { tunnels: d.tunnels };
   }
 
-  return { addDevice, startLangOf, getDeviceStateResident, tunnelsForApp, warmTunnelSlots, catalogHardware, activeComsChanged, koRefsRelevant, checkDeviceSpace, currentComs, discardDeviceFiles, duplicateDevice, findDevice, getDevice, getDeviceState, getDeviceKoTree, listDevices, ownComs, putDeviceState, removeDevice, updateDevice, updateDeviceCom, updateDeviceTunnel, updateTunnelGroups, applySecureTunneling, withoutImage };
+  return { addDevice, assertFreeAddress, checkMediumFits, mediumFitter, copySource, copyView, isCoupler, isCouplerProduct, placeCopy, startLangOf, getDeviceStateResident, tunnelsForApp, warmTunnelSlots, catalogHardware, activeComsChanged, koRefsRelevant, checkDeviceSpace, currentComs, discardDeviceFiles, duplicateDevice, hasNoAddress, findDevice, getDevice, getDeviceState, getDeviceKoTree, listDevices, ownComs, putDeviceState, removeDevice, updateDevice, updateDeviceCom, updateDeviceTunnel, updateTunnelGroups, applySecureTunneling, withoutImage };
 }

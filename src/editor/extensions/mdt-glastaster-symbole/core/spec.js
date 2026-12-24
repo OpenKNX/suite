@@ -1,10 +1,18 @@
 import { N_ } from '../../../../shared/core/i18n.js';
 import { SYMBOL_DEVICES } from '../../../core/symbol-devices.js';
-import { usedTab } from './used.js';
+import { usedTab as glassTab } from './used.js';
+import * as taster from './used-taster.js';
 
 export const seriesOf = (applicationId) => (/_A-018[0-9A-F]/i.test(String(applicationId ?? '')) ? '02' : '01');
 
 const DEVICE = SYMBOL_DEVICES['mdt-glastaster-symbole'];
+
+const usedTab = Object.freeze({
+  ...glassTab,
+  available: (applicationId) => glassTab.available(applicationId) || taster.available(applicationId),
+  readModel: (params, onStep, applicationId) => (taster.available(applicationId) ? taster : glassTab).readModel(params, onStep),
+  writeSymbol: (params, cell, slot, label) => (cell.ref ? taster.writeSymbol(params, cell.ref, slot, label) : glassTab.writeSymbol(params, cell.name, slot, label)),
+});
 
 export const SPEC = Object.freeze({
   id: 'glastaster',

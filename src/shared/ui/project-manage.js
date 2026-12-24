@@ -105,10 +105,16 @@ export function createProjectManage(sh) {
       if (!(await unlockFor(id, cur))) return;
       opened = !P.open.some((o) => o.id === id);
     }
+    const from = document.activeElement;
     try { await action({ id, name: cur.name }); } finally {
       if (opened && !P.open.some((o) => o.id === id)) { try { await api.projects.lock(id); } catch { } }
       await refreshHome();
+      refocusTile(id, from);
     }
+  }
+  function refocusTile(id, from) {
+    if (!from?.classList.contains('project-tile') || (document.activeElement && document.activeElement !== document.body)) return;
+    [...P.homeHost.querySelectorAll('.project-tile')].find((x) => x.dataset.id === id)?.focus();
   }
   async function refreshHome() {
     if (ctx.view === 'projects') await showHome(); else ctx.renderProps();
@@ -329,6 +335,7 @@ export function createProjectManage(sh) {
     });
     P.snapshots = RO ? null : createProjectSnapshots({
       api, setStatus, ask,
+      readOnly: (id) => !!sh.frozen?.(id),
       beforeRestore: (id) => dropDeviceTabs(id, null, { forget: false }),
       afterRestore: async (id, { restored = true } = {}) => { if (restored) forgetHistory(id); await reloadProject(id); await refreshHome(); },
       onChanged: () => { if (ctx.view === 'projects') showHome(); },

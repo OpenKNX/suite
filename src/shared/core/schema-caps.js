@@ -29,6 +29,7 @@ const capsOf = (n) => ({
   secureHashes: n >= 14,
   groupSecurity: n >= 13,
   busInterfaces: n >= 14,
+  busInterfaceSecurity: n >= 21,
   segmentCoupler: n >= 21,
   subnetIsolation: n >= 21,
   segments: n > ETS5_SCHEMA,

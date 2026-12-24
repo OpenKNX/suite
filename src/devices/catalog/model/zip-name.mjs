@@ -21,6 +21,9 @@ export function zipParts(name, base = null) {
 
 export const zipVariant = (name, base = null) => zipParts(name, base)?.variant ?? null;
 
+export const impApp = (imp) => imp.productName || (zipParts(imp.name, imp.appName)?.app ?? imp.appName ?? String(imp.name ?? '').replace(/\.zip$/i, ''));
+export const importVersion = (imp) => (imp.infoSource === 'json' && imp.version) || (zipParts(imp.name)?.version ?? imp.version ?? null);
+
 export function zipTitle(parts) {
   if (!parts) return '';
   return `${parts.app} ${parts.version}${parts.variant && parts.variant.toLowerCase() !== 'release' ? ` (${parts.variant})` : ''}`;

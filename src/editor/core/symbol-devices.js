@@ -9,6 +9,8 @@ export const SYMBOL_DEVICES = Object.freeze({
       { application: 'M-0083_A-008B', text: N_('Glastaster Serie .01') },
       { application: 'M-0083_A-018A', text: N_('Glastaster Serie .02') },
       { application: 'M-0083_A-018B', text: N_('Glastaster Serie .02') },
+      { application: 'M-0083_A-0098', text: N_('Taster Smart 55/63') },
+      { application: 'M-0083_A-0099', text: N_('Taster Smart 55/63') },
       { application: 'M-00FA_A-F050', text: N_('Glastaster (Testprodukt)') },
     ],
   }),

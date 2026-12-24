@@ -54,6 +54,7 @@
   border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-text); box-shadow: var(--shadow-popup);
   font-family: var(--font-family); font-size: var(--font-size); user-select: none;
 }
+.ui-sel-spoken { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .ui-sel-search { flex: none; position: relative; display: flex; align-items: center; height: var(--size-select-search-h); padding: 0 3px; border-bottom: 1px solid var(--color-border-tab); }
 .ui-sel-search-icon { position: absolute; left: 9px; font-size: var(--size-icon); line-height: var(--size-icon); color: var(--color-select-chevron); pointer-events: none; }
 .ui-sel-search-input {

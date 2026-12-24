@@ -107,6 +107,7 @@ export async function startServer({ discovery, knx = null, language = null, view
   const flash = createFlash({
     closeConsole: async (path) => { await consoles?.closeByPath(path, 'flash'); },
     catalogFile: assets.catalogFile,
+    exportRefOf: assets.exportRefOf,
     discovery, managed, drives, serialList, send, network, access, deps: flashDeps, flashLog,
     usbProbe: async (match, { query = true } = {}) => {
       const port = serialList?.list().find((d) => d.path && d.kind !== 'bootloader' && match(d));
@@ -148,10 +149,7 @@ export async function startServer({ discovery, knx = null, language = null, view
     firmwareOfPort: (path) => serialInfo.get(path)?.info?.firmwareNumber ?? null,
     versionOfPort: (path) => serialInfo.get(path)?.info?.firmwareVersion ?? null,
     deviceIdOfPort: (path) => serialInfo.get(path)?.info?.deviceId ?? null,
-    deviceIdOfSerial: (serial) => {
-      const s = String(serial ?? '').toUpperCase();
-      return (s && portOfSerial(s)?.entry.info?.deviceId) || (s && drives?.list().find((d) => d.kind === 'openknx' && String(d.serial ?? '').toUpperCase() === s)?.board) || null;
-    },
+    deviceIdOfSerial,
     chipOfSerial: (serial) => {
       const s = String(serial ?? '').toUpperCase();
       if (!s) return null;
@@ -191,7 +189,7 @@ export async function startServer({ discovery, knx = null, language = null, view
     try { for (const d of projects?.selection?.()?.devices ?? []) add(d.address); } catch { }
     return out;
   };
-  const fileTransfer = createFiles({ onFirmware: (ia, firmware) => pingRoutes.recordKnx(ia, { reachable: true, firmware }), knx, maxApdu: knx?.connections?.wayCap ? () => knx.connections.wayCap() : null, send, helpers: { json, readJson: (req) => readBody(req) }, network, access, catalogFile: assets.catalogFile, local: localFiles, secureAccess, flashLog, routingKey: backboneKey, routingOpen: backbone.open, reserved: reservedAddresses, multicast: () => projects?.selection?.()?.ipMulticast ?? null, projectDeviceAt: projects?.deviceAt ? (address) => projects.deviceAt(address) : null, log: (text) => log?.(text), deps: filesDeps });
+  const fileTransfer = createFiles({ deviceIdOfSerial, onFirmware: (ia, firmware) => pingRoutes.recordKnx(ia, { reachable: true, firmware }), knx, maxApdu: knx?.connections?.wayCap ? () => knx.connections.wayCap() : null, send, helpers: { json, readJson: (req) => readBody(req) }, network, access, catalogFile: assets.catalogFile, exportRefOf: assets.exportRefOf, local: localFiles, secureAccess, flashLog, routingKey: backboneKey, routingOpen: backbone.open, reserved: reservedAddresses, multicast: () => projects?.selection?.()?.ipMulticast ?? null, projectDeviceAt: projects?.deviceAt ? (address) => projects.deviceAt(address) : null, log: (text) => log?.(text), deps: filesDeps });
   const viewRoutes = createViewRoutes({ view, json, readJson: (req) => readBody(req, { limit: VIEW_BODY_LIMIT }), onChange: (c) => send('view', c) });
   const interfaceAddressRoute = knx ? createInterfaceAddressRoutes({ service: createInterfaceAddress({ knx, files: fileTransfer, secureAccess, keyring, log: (name, fields) => log?.(`${name} ${JSON.stringify(fields)}`), refresh: () => knx.monitor.run?.({}, {}), ...(interfaceAddressDeps ?? {}) }), json, readBody: (req) => readBody(req), fail }) : () => false;
   const keyringRoutes = createKeyringRoutes({ keyring, secureAccess, readJson: (req) => readBody(req) });
@@ -265,6 +263,10 @@ export async function startServer({ discovery, knx = null, language = null, view
     }
   }
 
+  function deviceIdOfSerial(serial) {
+    const s = String(serial ?? '').toUpperCase();
+    return (s && portOfSerial(s)?.entry.info?.deviceId) || (s && drives?.list().find((d) => d.kind === 'openknx' && String(d.serial ?? '').toUpperCase() === s)?.board) || null;
+  }
   function portOfSerial(serial) {
     for (const e of serialInfo.values()) {
       if (e.status !== 'ok' || String(e.info?.serial ?? '').toUpperCase() !== serial) continue;

@@ -232,18 +232,20 @@ export function createCheckpointFiles(c) {
     return { store, info: s.info, manifest };
   }
 
-  async function planRestore(prj, id, box, { put, step = async () => {} }) {
+  async function writeTo(prj, id, box, { put, step = async () => {} }) {
     const { store, manifest } = load(prj, id, box.cipher);
-    const moves = [];
-    const keep = new Set();
     for (const e of manifest.files) {
       await step();
-      const stage = put(readEntry(store, e, box.cipher));
-      moves.push({ from: e.path, to: e.path, stage });
-      keep.add(e.path);
+      put(e.path, readEntry(store, e, box.cipher));
     }
+    return manifest.files.map((e) => e.path);
+  }
+  async function planRestore(prj, id, box, { put, step }) {
+    const moves = [];
+    const paths = await writeTo(prj, id, box, { step, put: (rel, bytes) => { moves.push({ from: rel, to: rel, stage: put(bytes) }); } });
+    const keep = new Set(paths);
     for (const rel of walk(box.dir)) if (!skipRel(rel) && !keep.has(rel)) moves.push({ from: rel, to: null, stage: null });
-    return { moves, files: manifest.files.length };
+    return { moves, files: paths.length };
   }
   const restoreWork = (prj, id) => { const s = safeId(id) ? headOf(cpStore(prj), id) : null; return s && s.state === 'ok' ? s.info.files ?? 0 : 0; };
 
@@ -312,5 +314,5 @@ export function createCheckpointFiles(c) {
     return moves;
   }
 
-  return { list, listWithUsage, newest, pendingDigest, check, create, remove, prune, sweepUnfinished, planRestore, restoreWork, rekeyWork, planRekey };
+  return { list, listWithUsage, newest, pendingDigest, check, create, remove, prune, sweepUnfinished, writeTo, planRestore, restoreWork, rekeyWork, planRekey };
 }

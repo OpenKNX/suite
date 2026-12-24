@@ -145,7 +145,8 @@ export async function buildProgramTargets({ projects, project, devices, kind, mo
             if (!text && official) { try { const r = await official(x.schema ?? ETS6_SCHEMA); text = r?.master?.data ? Buffer.from(r.master.data).toString('utf8') : null; } catch { text = null; } }
             if (text) compatible = masksCompatibleTo(parsedMaster(text), base.mask);
           }
-          base.maskExpect = { mask: base.mask, compatible, expected: base.mask.toString(16).toUpperCase().padStart(4, '0') };
+          const secureOff = x.device?.secureCommissioning !== true && x.secure?.toolKeyLoaded === true && typeof projects.secureAccess === 'function' && !!projects.secureAccess(project, x.id).keys().fdsk;
+          base.maskExpect = { mask: base.mask, compatible, expected: base.mask.toString(16).toUpperCase().padStart(4, '0'), secureOff };
         }
         if (kind === 'unloadIa') {
           let text = x.masterXml;

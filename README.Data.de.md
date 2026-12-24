@@ -47,6 +47,7 @@ Kein Ordner und keine Datei im Datenordner beginnt mit einem Punkt. Endungen wie
 │   ├── routing-secure.json     Altbestand (frühere Projektwahl für gesichertes Routing) – wird nicht mehr gelesen und bleibt liegen
 │   ├── work/uploads/           nur während eines Imports: hochgeladene Dateien, je Upload mit zufälligem Schlüssel verschlüsselt, danach gelöscht
 │   ├── work/exports/           fertige Exporte bis zur Abholung (ebenso verschlüsselt, danach gelöscht)
+│   ├── work/sources/           zum Zurückholen eines Geräts geöffnete Sicherungsstände (verschlüsselt wie das Projekt), danach gelöscht
 │   ├── cache/models/           Zwischenspeicher der abgeleiteten Applikationsmodelle (neu erzeugbar, in den Einstellungen leerbar)
 │   ├── logs/                   editor.log (Desktop), telegram.log
 │   └── desktop/                nur Desktop-Programm
@@ -122,7 +123,7 @@ Es gibt jede Projekt-Id nur einmal, darum gehören Sicherungen und Archiv in den
 
 `checkpoints/`, `backups/`, `work/` und `cache/` gehören zu keinem Sicherungsstand: Sicherungsstände kopieren sie nicht mit, Wiederherstellen und
 Überschreiben lassen `backups/` stehen, Duplizieren übernimmt sie nicht. Ein laufender Import baut seinen Zwischenordner `editor/projects/import.<zufall>/` auf
-und benennt ihn am Ende um; liegengebliebene Zwischenordner (und Reste in `work/uploads/`) räumt der nächste Start auf. Einzelheiten zu jeder Datei: [docs/editor/betrieb/datenordner.md](docs/editor/betrieb/datenordner.md).
+und benennt ihn am Ende um; liegengebliebene Zwischenordner (und Reste in `work/uploads/` und `work/sources/`) räumt der nächste Start auf. Einzelheiten zu jeder Datei: [docs/editor/betrieb/datenordner.md](docs/editor/betrieb/datenordner.md).
 
 ## Ohne Internet (`shared/master/`)
 

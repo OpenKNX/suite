@@ -1,8 +1,10 @@
 import { DEVICE_ICON } from '../../shared/ui/device-icon.js';
-import { zipParts } from '../catalog/model/zip-name.mjs';
+import { impApp, importVersion } from '../catalog/model/zip-name.mjs';
 import { t } from '../../shared/ui/i18n.js';
 import { NATURAL_BASE } from '../../shared/ui/collator.js';
 import { categoryValue, categoryOf, categoryLabel as labelOf, sortCategories } from '../../shared/core/openknx-categories.js';
+
+export { impApp, importVersion };
 
 export const GROUP_LISTED = 'group:listed';
 export const GROUP_FAVORITES = 'group:favorites';
@@ -34,10 +36,9 @@ export function categoryGroups(items, labelFn = categoryLabel) {
   return sortCategories([...by.keys()], t).map((value) => ({ value, label: labelFn(value), items: by.get(value) }));
 }
 
-export const impApp = (imp) => zipParts(imp.name, imp.appName)?.app ?? imp.appName ?? String(imp.name ?? '').replace(/\.zip$/i, '');
+export const importName = (imp) => imp.productName || imp.name;
 
 export const importKey = (imp) => imp.sha256 ?? imp.id;
-export const importVersion = (imp) => zipParts(imp.name)?.version ?? imp.version ?? null;
 
 export function favoriteKeys(model, favorites = []) {
   return new Set(favorites.map((f) => (model?.appOfKey && !model.appOfKey(f) ? model.appOfRepository?.(f)?.key ?? f : f)));

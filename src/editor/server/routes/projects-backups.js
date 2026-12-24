@@ -1,11 +1,11 @@
 import path from 'node:path';
-import { handle, windowOf, CONTENT_HEADERS, jobTag, jobWish } from './kit.js';
+import { handle, windowOf, CONTENT_HEADERS, jobTag, jobWish, takeImportSlot } from './kit.js';
 import { attachmentHeader } from '../../../shared/core/download.js';
 import { jobRoutes, internalFailure } from './jobs.js';
 import { StoreError, ID_RE } from '../store/projects.js';
 import { N_ } from '../../../shared/core/i18n.js';
 
-export function backupRoutes({ app, json, P, projects, startOut, restoreJobs, upgradeJobs, projectBusy, writesRunning }) {
+export function backupRoutes({ app, json, P, projects, startOut, restoreJobs, upgradeJobs, sourceJobs, imports, projectBusy, writesRunning, aheadRun }) {
   const withMessages = (list, t) => ({ ...list, backups: list.backups.map((b) => (b.notes ? { ...b, notes: b.notes.map((n) => ({ ...n, message: n.text ? t(n.text, n.params ?? undefined) : null })) } : b)) });
   app.get(`${P}/:prj/snapshots`, handle((req, res) => res.json(withMessages(projects.listSnapshots(req.params.prj), req.t))));
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -52,6 +52,42 @@ export function backupRoutes({ app, json, P, projects, startOut, restoreJobs, up
     res.status(202).json(restoreJobs.view(job));
   }));
   jobRoutes(app, { path: `${P}/:prj/restore/jobs`, jobs: restoreJobs, busy: N_('Das Projekt wird bereits zurückgesetzt – Abbrechen ist nicht mehr möglich.') });
+
+  app.post(`${P}/:prj/snapshots/:kind/:id/source/jobs`, json, handle((req, res) => {
+    const { prj, kind, id } = req.params;
+    const opts = { id: jobWish(req), tag: jobTag(req, { scope: 'window', project: prj, meta: { kind, id } }) };
+    const release = takeImportSlot(imports);
+    const job = startOut(sourceJobs, ({ progress, signal }) => projects.sources.open(prj, { kind, id }, { progress, signal }).finally(release), opts);
+    job.prj = prj;
+    res.status(202).json(sourceJobs.view(job));
+  }));
+  jobRoutes(app, { path: `${P}/:prj/source/jobs`, jobs: sourceJobs, onDelete: (req, res, job, out) => {
+    const running = job.state === 'running';
+    if (running) sourceJobs.cancel(job.id);
+    else if (job.result) projects.sources.close(job.prj, job.result.source);
+    res.status(running ? 202 : 200).json(out(req, job));
+  } });
+  const slot = () => imports.acquire();
+  app.get(`${P}/:prj/sources/:source/devices/:dev`, handle(async (req, res) => {
+    const { prj, source, dev } = req.params;
+    await projects.sources.load(prj, source, dev, { slot });
+    const { message, ...view } = projects.previewDevice(prj, source, dev);
+    res.set('Cache-Control', 'no-store').json({ ...view, message: message && req.t(message.text, message.params ?? undefined) });
+  }));
+  app.post(`${P}/:prj/sources/:source/devices/:dev/restore`, json, handle(async (req, res) => {
+    const { prj, source, dev } = req.params;
+    const { address, line, links } = req.body ?? {};
+    let failed = null;
+    const wait = projects.sources.load(prj, source, dev, { slot }).catch((e) => { failed = e; });
+    res.status(201).json(await aheadRun(req, wait, () => {
+      if (failed) throw failed;
+      return projects.restoreDevice(prj, source, dev, { address, line, links: links !== false });
+    }));
+  }));
+  app.delete(`${P}/:prj/sources/:source`, handle((req, res) => {
+    projects.sources.close(req.params.prj, req.params.source);
+    res.status(204).end();
+  }));
   const guardBackup = (req) => { if (ID_RE.test(req.params.aprj) && projects.exists(req.params.aprj)) projects.guardEdit(req.params.aprj, windowOf(req)); };
   app.get('/api/backups/:aprj/:id/file', handle((req, res) => {
     const f = projects.backupFile(req.params.aprj, req.params.id);

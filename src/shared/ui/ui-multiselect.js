@@ -1,11 +1,8 @@
 import { el } from './dom.js';
 import { t } from './i18n.js';
 import { luminance } from './color-picker.js';
+import { fieldFrame, placeList, cutRows } from './ui-select.js';
 
-const EDGE = 8;
-const GAP = 1;
-const MAX_ROWS = 12;
-const ROW_H = 20;
 const SEQ = { n: 0 };
 const DARK_MARK_MAX = 0.25;
 const EDGE_MIN = 0.8;
@@ -47,7 +44,7 @@ export function createUiMultiSelect(host, props = {}) {
     opts = (list ?? []).map((o) => ({ value: String(o?.value ?? ''), label: String(o?.label ?? o?.value ?? ''), title: o?.title ? String(o.title) : '', color: o?.color ? String(o.color) : '', divider: !!o?.divider, dividerAfter: !!o?.dividerAfter }));
     chosen = new Set(values());
     refresh();
-    if (pop) { renderList(pop.act); place(); }
+    if (pop) { pop.cut = false; renderList(pop.act); pop.rect = ''; place(); }
   }
   function setValues(list) {
     const want = new Set((list ?? []).map(String));
@@ -158,7 +155,9 @@ export function createUiMultiSelect(host, props = {}) {
     pop.rows = rows;
     pop.act = -1;
     setActive(keep !== undefined && rows[keep] ? keep : 0, false);
+    if (pop.cut) cutRows(rowItems());
   }
+  const rowItems = () => pop.rows.map((row, i) => ({ row, label: row.querySelector('.ui-sel-label'), text: opts[i].label, title: opts[i].title }));
 
   function setActive(i, scroll = true) {
     if (!pop) return;
@@ -171,27 +170,7 @@ export function createUiMultiSelect(host, props = {}) {
   }
 
   function place() {
-    if (!pop) return;
-    const { box, list } = pop;
-    const r = field.getBoundingClientRect();
-    const sig = `${r.left}|${r.top}|${r.width}|${r.height}|${innerWidth}|${innerHeight}|${opts.length}`;
-    if (sig === pop.rect) return;
-    pop.rect = sig;
-    box.style.minWidth = `${Math.ceil(r.width)}px`;
-    list.style.maxHeight = '';
-    const rowH = list.querySelector('.ui-sel-item')?.offsetHeight || ROW_H;
-    const cap = MAX_ROWS * rowH;
-    list.style.maxHeight = `${cap}px`;
-    const full = box.getBoundingClientRect().height;
-    const chrome = full - list.getBoundingClientRect().height;
-    const below = innerHeight - r.bottom - EDGE;
-    const above = r.top - EDGE;
-    const down = full <= below || below >= above;
-    const room = (down ? below : above) - GAP;
-    if (full > room) list.style.maxHeight = `${Math.max(rowH * 3, Math.min(cap, room - chrome))}px`;
-    const b = box.getBoundingClientRect();
-    box.style.left = `${Math.round(Math.max(EDGE, Math.min(r.left, innerWidth - b.width - EDGE)))}px`;
-    box.style.top = `${Math.round(down ? r.bottom + GAP : Math.max(EDGE, r.top - b.height - GAP))}px`;
+    if (pop) placeList(pop, fieldFrame(field), { count: opts.length, items: rowItems });
   }
 
   function onKey(e) {

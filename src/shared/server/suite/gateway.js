@@ -151,7 +151,13 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
   const clientOf = (req) => browserOf(req.socket?.remoteAddress, req.headers, proxies);
   const cookieOf = (token, https) => `${cookieName}=${token}; HttpOnly; SameSite=Strict; Path=/${https ? '; Secure' : ''}`;
 
-  function invoke(req, res, app, rest, query, client) {
+  function targetOf(p, query) {
+    const seg = /^\/([a-z]+)\//.exec(p);
+    const app = seg ? byName.get(seg[1]) : undefined;
+    return app && p.startsWith(`${app.prefix}/`) ? { app, url: `/${p.slice(app.prefix.length).replace(/^\/+/, '')}${query}` } : null;
+  }
+
+  function invoke(req, res, { app, url }, client) {
     const proto = (client.trusted ? forwardedProto(req.headers) : '') || (req.socket?.encrypted ? 'https' : 'http');
     const browser = client.address;
     const h = req.headers;
@@ -162,7 +168,6 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
     if (givenOf(h).length === 0 && sessionValid(token)) h.authorization = `Bearer ${encodeURIComponent(pw)}`;
     Object.assign(h, { [GATEWAY_HEADER]: app.secret, 'x-forwarded-for': browser, 'x-forwarded-proto': proto, 'x-forwarded-prefix': app.prefix });
     if (!browser) delete h['x-forwarded-for'];
-    const url = `${rest}${query}`;
     req.url = url;
     if (typeof req.originalUrl === 'string') req.originalUrl = url;
     wrapResponse(res, (loc) => rewriteLocation(loc, { prefix: app.prefix }));
@@ -246,10 +251,15 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
       }
     });
   }
+  function ownAuthorized(req, p, query) {
+    const t = targetOf(p, query);
+    try { return t?.app.ownAuth?.({ method: req.method, originalUrl: t.url, headers: req.headers }) === true; } catch { return false; }
+  }
   function admitted(req, res, p, query, client) {
     if (!loginFirst || pw === '') return true;
     if (p === HEALTH_PATH || p.startsWith(START_PATH)) return true;
     if (p === LOGIN_PATH) { loginPost(req, res, client); return false; }
+    if (ownAuthorized(req, p, query)) return true;
     const { token } = splitSessionCookie(req.headers.cookie, cookieName);
     const given = givenOf(req.headers);
     const seg = /^\/([a-z]+)(\/.*)$/.exec(p);
@@ -381,7 +391,8 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
       const read = req.method === 'GET' || req.method === 'HEAD';
       const seg = /^\/([a-z]+)(\/.*)?$/.exec(p);
       const app = seg ? byName.get(seg[1]) : undefined;
-      if (app && p.startsWith(`${app.prefix}/`)) return invoke(req, res, app, `/${p.slice(app.prefix.length).replace(/^\/+/, '')}`, query, client);
+      const tool = targetOf(p, query);
+      if (tool) return invoke(req, res, tool, client);
       if (app && p === app.prefix) return reply(res, 301, '', { Location: `${app.name}/${query}` });
       if (seg && !app && TOOL_NAMES.includes(seg[1])) return replyError(res, 404, 'Not Found', {}, { kind: 'tool-off', tool: seg[1] });
       if (p === '/') {

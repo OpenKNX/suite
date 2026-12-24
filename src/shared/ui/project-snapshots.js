@@ -2,9 +2,12 @@ import { ApiError } from '../platform/api-client.js';
 import { askForm } from './form-dialog.js';
 import { createImportDialog, fmtSize } from './import-dialog.js';
 import { createSnapshotDialog } from './snapshot-dialog.js';
+import { createDeviceRestoreDialog, restoreReportBlocks } from './device-restore-dialog.js';
 import { saveBlob } from './save-blob.js';
 import { t, tn, pt, locale } from './i18n.js';
 import { N_ } from '../core/i18n.js';
+import { deviceName } from '../core/device-label.js';
+import { addressOwner } from '../core/topology.js';
 
 const REASONS = {
   timer: N_('Nach Änderungen'),
@@ -33,6 +36,7 @@ const REASONS = {
   importOverwrite: N_('Vor dem Überschreiben durch Import'),
   upgradeEts: N_('Vor dem Anheben auf ETS6'),
   upgradeSchema: N_('Vor dem Anheben des Schemas'),
+  restoreDevice: N_('Vor dem Zurückholen eines Geräts'),
 };
 export const reasonText = (reason) => (REASONS[reason] ? t(REASONS[reason]) : t('Checkpoint'));
 
@@ -75,7 +79,32 @@ export function incompleteNote({ reason, missing = [] } = {}) {
   return `${head} ${rest > 0 ? tn(rest, 'Es fehlen: {files} und 1 weitere Datei.', 'Es fehlen: {files} und {n} weitere Dateien.', { files, n: rest.toLocaleString(locale()) }) : t('Es fehlen: {files}.', { files })}`;
 }
 
-export function createProjectSnapshots({ api, setStatus, ask, beforeRestore, afterRestore, onChanged }) {
+function stepProgress(dlg, stepList) {
+  const rowOf = (id, s = {}, done) => {
+    const text = id === 'files' && s.total > 0
+      ? tn(s.total, '{fertig} von 1 Datei', '{fertig} von {gesamt} Dateien', { fertig: (done ? s.total : s.done ?? 0).toLocaleString(locale()), gesamt: s.total.toLocaleString(locale()) })
+      : undefined;
+    if (done) return { state: 'ok', ...(text && { text }) };
+    return { state: 'running', ...(text && { progress: Math.min(1, (s.done ?? 0) / s.total), text }) };
+  };
+  let current = 'check';
+  let lastSteps = {};
+  return {
+    show(snap) {
+      lastSteps = snap.steps ?? lastSteps;
+      const at = stepList.findIndex((x) => x.id === (snap.step ?? 'check'));
+      if (at < 0) return;
+      current = stepList[at].id;
+      const upTo = snap.state === 'done' ? at + 1 : at;
+      stepList.forEach((x, i) => dlg.set(x.id, i < upTo ? rowOf(x.id, snap.steps?.[x.id], true) : i === at ? rowOf(x.id, snap.steps?.[x.id], false) : { state: 'waiting' }));
+      dlg.update({ cancellable: snap.cancellable !== false });
+    },
+    current: () => current,
+    complete() { for (const x of stepList) dlg.set(x.id, rowOf(x.id, lastSteps[x.id], true)); },
+  };
+}
+
+export function createProjectSnapshots({ api, setStatus, ask, beforeRestore, afterRestore, onChanged, readOnly }) {
   let running = false;
   const errorText = (e) => (e instanceof ApiError ? e.message : String(e?.message ?? e));
   const NO_YES = () => [{ label: t('Ja'), value: true }, { label: t('Nein'), value: false, primary: true }];
@@ -115,34 +144,17 @@ export function createProjectSnapshots({ api, setStatus, ask, beforeRestore, aft
       { id: 'files', label: t('Dateien zurücksetzen') },
       { id: 'finish', label: t('Abschließen') },
     ];
-    const rowOf = (id, s = {}, done) => {
-      const text = id === 'files' && s.total > 0
-        ? tn(s.total, '{fertig} von 1 Datei', '{fertig} von {gesamt} Dateien', { fertig: (done ? s.total : s.done ?? 0).toLocaleString(locale()), gesamt: s.total.toLocaleString(locale()) })
-        : undefined;
-      if (done) return { state: 'ok', ...(text && { text }) };
-      return { state: 'running', ...(text && { progress: Math.min(1, (s.done ?? 0) / s.total), text }) };
-    };
     const ctrl = new AbortController();
     const title = t('Projekt „{name}“ zurücksetzen', { name: prj.name });
     const dlg = createImportDialog(document.body, { title, file: { name: what }, steps: stepList, cancelNote: t('Wird abgebrochen …'), onCancel: () => ctrl.abort(), onClose: () => ctrl.abort() });
-    let current = 'check';
-    let lastSteps = {};
-    const show = (snap) => {
-      lastSteps = snap.steps ?? lastSteps;
-      const at = stepList.findIndex((x) => x.id === (snap.step ?? 'check'));
-      if (at < 0) return;
-      current = stepList[at].id;
-      const upTo = snap.state === 'done' ? at + 1 : at;
-      stepList.forEach((x, i) => dlg.set(x.id, i < upTo ? rowOf(x.id, snap.steps?.[x.id], true) : i === at ? rowOf(x.id, snap.steps?.[x.id], false) : { state: 'waiting' }));
-      dlg.update({ cancellable: snap.cancellable !== false });
-    };
+    const progress = stepProgress(dlg, stepList);
     dlg.set('check', { state: 'running' });
     try {
       await beforeRestore?.(prj.id);
-      await api.projects.restoreSnapshot(prj.id, row.kind, row.ref.id, { onProgress: show, signal: ctrl.signal });
+      await api.projects.restoreSnapshot(prj.id, row.kind, row.ref.id, { onProgress: progress.show, signal: ctrl.signal });
     } catch (e) {
       const code = e instanceof ApiError ? e.data?.code : null;
-      if (e instanceof ApiError && e.data?.step && stepList.some((x) => x.id === e.data.step)) current = e.data.step;
+      const current = e instanceof ApiError && stepList.some((x) => x.id === e.data?.step) ? e.data.step : progress.current();
       if (code === 'cancelled' || dlg.cancelled) {
         dlg.set(current, { state: 'cancelled' });
         dlg.finish(t('Abgebrochen – das Projekt wurde nicht zurückgesetzt.'));
@@ -159,11 +171,108 @@ export function createProjectSnapshots({ api, setStatus, ask, beforeRestore, aft
       return false;
     }
     dlg.update({ cancellable: false });
-    for (const x of stepList) dlg.set(x.id, rowOf(x.id, lastSteps[x.id], true));
+    progress.complete();
     dlg.finish(t('Das Projekt wurde zurückgesetzt.'));
     setStatus(t('Projekt „{name}“ auf den Stand von {what} zurückgesetzt.', { name: prj.name, what }));
     await dlg.result;
     await afterRestore?.(prj.id, { restored: true });
+    return true;
+  }
+
+  async function openSource(prj, row, what, onShow) {
+    const stepList = [
+      { id: 'check', label: t('Projekt prüfen') },
+      { id: 'files', label: t('Sicherungsstand lesen') },
+    ];
+    const ctrl = new AbortController();
+    onShow?.();
+    const dlg = createImportDialog(document.body, { title: t('Sicherungsstand öffnen'), size: 'm', file: { name: what }, steps: stepList, cancelNote: t('Wird abgebrochen …'), onCancel: () => ctrl.abort(), onClose: () => ctrl.abort() });
+    const progress = stepProgress(dlg, stepList);
+    const show = (snap) => progress.show(snap.step === 'finish' ? { ...snap, step: 'files', state: 'running' } : snap);
+    dlg.set('check', { state: 'running' });
+    let out = null;
+    try {
+      out = await api.projects.openSource(prj.id, row.kind, row.ref.id, { onProgress: show, signal: ctrl.signal });
+      show({ step: 'finish' });
+      const aborted = new Promise((_, reject) => {
+        if (ctrl.signal.aborted) reject(new Error('cancelled'));
+        else ctrl.signal.addEventListener('abort', () => reject(new Error('cancelled')));
+      });
+      const project = await Promise.race([aborted, api.projects.get(prj.id)]);
+      dlg.update({ cancellable: false });
+      progress.complete();
+      return { ...out, project, close: () => dlg.destroy() };
+    } catch (e) {
+      if (out) api.projects.closeSource(prj.id, out.source)?.catch(() => { });
+      const failedAt = e instanceof ApiError ? (e.data?.step === 'finish' ? 'files' : e.data?.step) : null;
+      const step = stepList.some((x) => x.id === failedAt) ? failedAt : progress.current();
+      if (e?.data?.code === 'cancelled' || dlg.cancelled) {
+        dlg.set(step, { state: 'cancelled' });
+        dlg.finish(t('Abgebrochen – der Sicherungsstand wurde nicht geöffnet.'));
+      } else {
+        dlg.set(step, { state: 'error', text: errorText(e) });
+        dlg.finish(t('Der Sicherungsstand wurde nicht geöffnet.'));
+        setStatus(t('Zurückholen eines Geräts fehlgeschlagen: {error}', { error: errorText(e) }));
+      }
+      await dlg.result;
+      return null;
+    }
+  }
+
+  async function restoreDevice(prj, row, onShow) {
+    const date = fmtWhen(row.created);
+    const what = row.kind === 'backup' ? t('Sicherung vom {date}', { date }) : t('Checkpoint vom {date}', { date });
+    const opened = await openSource(prj, row, what, onShow);
+    if (!opened) return false;
+    const { source, devices, project, close } = opened;
+    let touched = false;
+    let reloadError = null;
+    let out = null;
+    let style;
+    let cleaned = null;
+    const cleanup = () => (cleaned ??= (async () => {
+      api.projects.closeSource(prj.id, source)?.catch(() => { });
+      if (touched) {
+        try { await afterRestore?.(prj.id, { restored: false }); }
+        catch (e) { reloadError = e; }
+      }
+    })());
+    try {
+      style = project.groupAddresses?.style;
+      const dlg = createDeviceRestoreDialog(document.body, {
+        title: t('Gerät zurückholen – {what}', { what }), devices, topology: project.topology, projectDevices: project.devices ?? [], after: cleanup,
+        taken: (address) => { const owner = addressOwner(project.devices ?? [], address)?.device; return owner ? deviceName(owner) || owner.address : null; },
+        preview: (dev) => api.projects.previewSourceDevice(prj.id, source, dev),
+        restore: async (dev, body) => {
+          try {
+            await beforeRestore?.(prj.id);
+          } catch (e) {
+            touched ||= !e?.untouched;
+            throw e;
+          }
+          touched = true;
+          return api.projects.restoreSourceDevice(prj.id, source, dev, body);
+        },
+      });
+      close();
+      out = await dlg.result;
+    } catch (e) {
+      close();
+      setStatus(t('Zurückholen eines Geräts fehlgeschlagen: {error}', { error: errorText(e) }), e);
+    } finally {
+      await cleanup();
+    }
+    const reportReload = () => { if (reloadError) setStatus(t('Das Projekt ließ sich nicht neu laden: {error}', { error: errorText(reloadError) }), reloadError); };
+    if (!out) { reportReload(); return touched; }
+    const name = deviceName(out.device);
+    const message = out.address
+      ? t('„{name}“ wurde als {address} zurückgeholt. Das Gerät gilt als nicht programmiert.', { name, address: out.address })
+      : t('„{name}“ wurde in Linie {line} geparkt, ohne physikalische Adresse. Das Gerät gilt als nicht programmiert.', { name, line: out.line });
+    const notes = restoreReportBlocks(out.report, style);
+    const differs = restoreReportBlocks({ ...out.report, productAdded: false }, style).length > 0;
+    setStatus(out.address ? t('„{name}“ wurde als {address} zurückgeholt.', { name, address: out.address }) : t('„{name}“ wurde geparkt in Linie {line} zurückgeholt.', { name, line: out.line }));
+    reportReload();
+    await ask(message, { title: t('Gerät zurückgeholt'), icon: differs ? 'alert-outline' : 'information-outline', content: notes, buttons: [{ label: t('OK'), value: true, primary: true }] });
     return true;
   }
 
@@ -196,6 +305,8 @@ export function createProjectSnapshots({ api, setStatus, ask, beforeRestore, aft
   async function openProject(prj) {
     if (running) { setStatus(t('Es läuft bereits ein Import oder Export.'), 'hint'); return; }
     running = true;
+    const origin = document.activeElement;
+    let device = null;
     try {
       let data;
       try { data = await api.projects.snapshots(prj.id); } catch (e) { setStatus(t('Sicherungen von „{name}“ nicht lesbar: {error}', { name: prj.name, error: errorText(e) }), e); return; }
@@ -211,6 +322,7 @@ export function createProjectSnapshots({ api, setStatus, ask, beforeRestore, aft
         actions: [
           { id: 'create', label: t('Sicherung erstellen …'), icon: 'content-save-outline', enabled: () => true },
           { id: 'restore', label: t('Zurücksetzen …'), icon: 'backup-restore', dbl: true, enabled: (r) => !!r },
+          ...(readOnly?.(prj.id) ? [] : [{ id: 'device', label: t('Gerät zurückholen …'), icon: 'file-restore-outline', enabled: (r) => !!r }]),
           { id: 'download', label: pt('Sicherung', 'Herunterladen'), icon: 'download-outline', enabled: (r) => r?.kind === 'backup' },
           { id: 'remove', label: t('Löschen …'), icon: 'delete-outline' },
         ],
@@ -218,13 +330,21 @@ export function createProjectSnapshots({ api, setStatus, ask, beforeRestore, aft
           let changed = false;
           if (id === 'create') changed = !!(await createManual(prj));
           else if (id === 'restore') { await restore(prj, row); changed = true; }
+          else if (id === 'device') {
+            device = restoreDevice(prj, row, () => dlg.destroy()).then((did) => { if (did) onChanged?.(); });
+            return;
+          }
           else if (id === 'download') await download(prj, row);
           else if (id === 'remove') changed = await removeRow(prj, row);
           if (changed) { await reload(); onChanged?.(); }
         },
       });
       await dlg.result;
-    } finally { running = false; }
+      await device;
+    } finally {
+      running = false;
+      if (device && (!document.activeElement || document.activeElement === document.body) && origin?.isConnected) origin.focus();
+    }
   }
 
   return { openProject, createManual, busy: () => running };

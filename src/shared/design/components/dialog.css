@@ -1,10 +1,10 @@
 .msg-text { white-space: pre-wrap; line-height: var(--line-height); padding-top: 2px; overflow-wrap: anywhere; }
 .msg-btn { box-sizing: border-box; min-width: 60px; height: var(--size-text-h); padding: 0 11px; border: 1px solid var(--color-border); background: var(--color-ctrl-bg); color: var(--color-text); font: inherit; cursor: pointer; }
-.msg-btn:hover:not(:disabled) { border-color: var(--color-dialog-btn-hover-border); background: var(--color-dialog-btn-hover-bg); color: var(--color-dialog-btn-hover-text); }
+.msg-btn:hover:not(:disabled):not([aria-disabled="true"]) { border-color: var(--color-dialog-btn-hover-border); background: var(--color-dialog-btn-hover-bg); color: var(--color-dialog-btn-hover-text); }
 .msg-btn.is-primary { border-color: var(--color-accent); }
 .msg-btn.is-danger { border-color: var(--color-error-border); color: var(--color-error-border); }
 .msg-btn.is-cancel { min-width: 78px; }
-.msg-btn:disabled { color: var(--color-text-disabled); cursor: default; }
+.msg-btn:disabled, .msg-btn[aria-disabled="true"] { color: var(--color-text-disabled); cursor: default; }
 .msg-btn.is-busy, .msg-btn.is-busy:disabled { position: relative; color: transparent; cursor: progress; }
 .msg-btn-spin { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--color-accent); font-size: var(--size-icon); }
 .msg-btn:focus-visible { outline: none; border-color: var(--color-button-focus-border); background: var(--color-button-focus-bg); box-shadow: 0 0 2px var(--color-button-focus-border), inset 0 0 2px var(--color-button-focus-border); }

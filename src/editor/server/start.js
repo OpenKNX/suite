@@ -116,7 +116,8 @@ export function runApp(app, { dev = false, ui, log = console.log } = {}) {
     else { app.locals.toolBus?.close(); tools = app.locals.toolsPool?.closeAll(); }
     await settleTunnels([app.locals.bus, app.locals.busmonitor, app.locals.toolBus].map((b) => b?.settled?.()).concat([tools, extraMonitors]));
     await settleLog(app.locals.telegramLog);
-    await Promise.all([app.locals.projects?.closePrepare?.(), closeHttp(), settleJobs(app.locals.importJobs), settleJobs(app.locals.passwordJobs), settleJobs(app.locals.restoreJobs), settleJobs(app.locals.upgradeJobs), settleJobs(app.locals.exportJobs), settleJobs(app.locals.prepareJobs), settleJobs(app.locals.catalogImportJobs)]);
+    await Promise.all([app.locals.projects?.closePrepare?.(), closeHttp(), settleJobs(app.locals.importJobs), settleJobs(app.locals.passwordJobs), settleJobs(app.locals.restoreJobs), settleJobs(app.locals.upgradeJobs), settleJobs(app.locals.exportJobs), settleJobs(app.locals.prepareJobs), settleJobs(app.locals.catalogImportJobs),
+      settleJobs(app.locals.sourceJobs).then(() => app.locals.projects?.sources?.closeAll())]);
     await app.locals.probePool?.close();
     try { flushDeferred(); } catch (e) { log(`Zusammenschreiben beim Beenden fehlgeschlagen (${e?.message ?? e}) – das Protokoll bleibt, der nächste Start spielt es nach.`); }
   };

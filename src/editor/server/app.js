@@ -200,6 +200,7 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
   const passwordJobs = createImportJobs({ newId: () => crypto.randomBytes(12).toString('base64url') });
   const restoreJobs = createImportJobs({ newId: () => crypto.randomBytes(12).toString('base64url') });
   const upgradeJobs = createImportJobs({ newId: () => crypto.randomBytes(12).toString('base64url') });
+  const sourceJobs = createImportJobs({ newId: () => crypto.randomBytes(12).toString('base64url') });
   const exportJobs = createImportJobs({ newId: () => crypto.randomBytes(12).toString('base64url') });
   const prepareJobs = createImportJobs({ newId: () => crypto.randomBytes(12).toString('base64url') });
   const appCheckJobs = createImportJobs({ newId: () => crypto.randomBytes(12).toString('base64url') });
@@ -213,6 +214,7 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
     operations.register('password', passwordJobs, { path: prjPfad('password') });
     operations.register('restore', restoreJobs, { path: prjPfad('restore') });
     operations.register('upgrade', upgradeJobs, { path: prjPfad('upgrade') });
+    operations.register('source', sourceJobs, { path: prjPfad('source') });
     operations.register('prepare', prepareJobs, { path: prjPfad('prepare') });
     operations.register('appCheck', appCheckJobs, { path: devPfad('application/check/jobs') });
     operations.register('appChange', appChangeJobs, { path: devPfad('application/jobs') });
@@ -227,7 +229,7 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
   if (localOnly) app.use(createLocalOnlyGuard());
   const upload = limitedUpload(multer({ storage: multer.memoryStorage(), limits: { fileSize: UPLOAD_FILE_MAX, files: UPLOAD_FILES_MAX } }));
   const uploadStore = createUploadStore({ dir: dataLayout(dataDir).editor.uploads, log: (m) => console.warn(m) });
-  app.locals.sweepStale = () => { projects.removeStaleStages({ all: true, log: (m) => console.warn(m) }); uploadStore.sweep(); exportFiles.sweep(); };
+  app.locals.sweepStale = () => { projects.removeStaleStages({ all: true, log: (m) => console.warn(m) }); uploadStore.sweep(); exportFiles.sweep(); projects.sources.sweep(); };
   const exportFiles = createUploadStore({ dir: dataLayout(dataDir).editor.exports, log: (m) => console.warn(m) });
   const diskUpload = limitedUpload(multer({ storage: uploadStore.storage, limits: { fileSize: UPLOAD_FILE_MAX, files: UPLOAD_FILES_MAX } }));
   let runningImports = 0;
@@ -700,7 +702,7 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
     projectBusy,
     historyBusy: (prj, ids) => programBusy(prj, ids),
     deviceBusy: (prj, dev) => programBusy(prj, [dev]),
-    lastValues, projects, catalog, upload, diskUpload, exportFiles, serverId, importJobs, passwordJobs, restoreJobs, upgradeJobs, exportJobs, prepareJobs, appCheckJobs, appChangeJobs, imports: { acquire: () => { if (runningImports >= MAX_IMPORTS) return null; runningImports++; return () => { runningImports--; }; } }, dataDir, authNow, about });
+    lastValues, projects, catalog, upload, diskUpload, exportFiles, serverId, importJobs, passwordJobs, restoreJobs, upgradeJobs, sourceJobs, exportJobs, prepareJobs, appCheckJobs, appChangeJobs, imports: { acquire: () => { if (runningImports >= MAX_IMPORTS) return null; runningImports++; return () => { runningImports--; }; } }, dataDir, authNow, about });
 
   app.locals.catalog = catalog;
   app.locals.stateStore = stateStore;
@@ -726,6 +728,7 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
   app.locals.exportJobs = exportJobs;
   app.locals.passwordJobs = passwordJobs;
   app.locals.restoreJobs = restoreJobs;
+  app.locals.sourceJobs = sourceJobs;
   app.locals.upgradeJobs = upgradeJobs;
   app.locals.prepareJobs = prepareJobs;
   app.locals.appCheckJobs = appCheckJobs;

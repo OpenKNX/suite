@@ -1,10 +1,11 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { ConvertError, ETS5_SCHEMA, schemaOfXml } from '../../../../shared/knx-convert/src/index.js';
 import { liftFailureMessage } from '../../../../shared/core/knxproj-products-lift.js';
 import { tidyManufacturer } from '../../../core/product-refs.js';
-import { completeCatalog, ETS_RULES, hasAllEntries, mergeApplication, mergeManufacturer, missingLines } from '../../../core/product-merge.js';
+import { completeCatalog, ETS_RULES, hasAllEntries, mergeApplication, mergeManufacturer, missingLines, restoreProgramRefs } from '../../../core/product-merge.js';
 import { N_ } from '../../../../shared/core/i18n.js';
 import { appIdOfPath } from '../../../../shared/core/share-products.js';
 import { hardwareRefs } from '../../../../shared/core/knxproj-write.js';
@@ -110,6 +111,8 @@ export function createProductChange(ctx) {
         const known = left.has(m) && hasAllEntries(have, add);
         const r = known ? mergeManufacturer({ baggages: have.baggages }, { baggages: add.baggages }, { rules: ONLY_NEW }) : mergeManufacturer(have, add);
         conflicts.push(...r.conflicts);
+        const before = r.files.hardware ?? have.hardware;
+        if (added.restore && before != null && add.hardware != null) r.files.hardware = restoreProgramRefs(before, add.hardware, added.apps.map((a) => a.id)) ?? r.files.hardware;
         for (const [kind, file] of Object.entries(KINDS)) {
           const text = r.files[kind];
           if (text == null) continue;
@@ -275,7 +278,8 @@ export function createProductChange(ctx) {
     const signedFile = (name, e) => ({ name, size: e.size, sha256: crypto.createHash('sha256').update(readZipEntry(added.buffer, e)).digest('hex'), ...(isCp437Name(e) && { cp437: true }) });
     const signatures = new Map([...new Set([...puts.keys(), ...gone].filter((n) => MAKER_FILE.test(n)).map(makerOf))].map((m) => [m, signatureOf(m)]));
 
-    function save(before = () => {}) {
+    function save(before = () => {}, { undoable = false } = {}) {
+      let undo = () => {};
       const here = new Set(all.map(low));
       const rescued = plan || leaving.length ? [...todo.outer].filter(([name, data]) => data === null || isListFile(name) || !here.has(low(name))) : [];
       const master = puts.get(MASTER_NAME);
@@ -290,9 +294,20 @@ export function createProductChange(ctx) {
           for (const name of gone) batch.remove(name);
           for (const [m, sig] of signatures) if (sig) batch.signature(m, sig.bytes, sig.files);
           for (const f of outer) batch.restore(f.rel, f.bytes);
-          touch(prj, batch.places());
+          const places = batch.places();
+          touch(prj, places);
+          if (undoable) undo = putBack(prj, places);
           batch.commit();
         } catch (e) { batch.discard(); throw e; }
+      }
+      try { settle(puts.size || gone.size || outer.length); } catch (e) {
+        if (undoable) { try { undo(); } catch (x) { console.warn(`Produktdaten: Zurücknehmen unvollständig (${x?.code ?? x?.name}).`); } }
+        throw e;
+      }
+      return undo;
+    }
+    function settle(wrote) {
+      if (wrote) {
         primeProducts(prj, readNow());
         refreshDevices([...puts.keys()]);
       }
@@ -311,6 +326,25 @@ export function createProductChange(ctx) {
       return new Map((added?.apps ?? []).map((app) => [files.find((n) => appIdOfPath(n) === app.id), app]).filter(([n]) => puts.get(n)?.raw).map(([n, app]) => [n, { stamp: `${puts.get(n).crc.toString(16)}/${puts.get(n).size}`, ...appSummary(app, added.schema) }]));
     }
     return { save };
+  }
+  function putBack(prj, rels) {
+    const dir = dirOf(prj);
+    const was = rels.map((rel) => {
+      const at = path.posix.join(FOLDER, rel);
+      let bytes = null;
+      try { bytes = fs.readFileSync(path.join(dir, ...at.split('/'))); } catch (e) { if (e?.code !== 'ENOENT' && e?.code !== 'ENOTDIR') throw e; }
+      return { at, bytes };
+    });
+    return () => {
+      const batch = beginProducts(prj, { convert: false });
+      try {
+        for (const { at, bytes } of was) batch.restore(at, bytes);
+        batch.commit();
+      } catch (e) { batch.discard(); throw e; }
+      for (const k of [...ctx.cache.keys()]) if (k.startsWith(`${prj}/`)) ctx.cache.delete(k);
+      ctx.refreshSummary?.(prj);
+      if (productsPending(prj)) ctx.historyClear?.(prj, 'replaced');
+    };
   }
   function touch(prj, rels) {
     const root = path.join(dirOf(prj), FOLDER);

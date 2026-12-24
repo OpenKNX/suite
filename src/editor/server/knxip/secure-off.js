@@ -1,5 +1,6 @@
 import { createSendQueue } from '../../../shared/core/scan-transport.js';
 import { createDeviceSession, ProgModeError, PROG_TIMING } from '../../../shared/core/prog-mode.js';
+import { abortError, defaultSleep } from '../../../shared/core/abort.js';
 import { DeviceResetError } from '../../../shared/core/device-reset.js';
 import { ERASE } from '../../../shared/core/mgmt-frames.js';
 import { secureLink, SecureOpenError } from './secure-link.js';
@@ -10,7 +11,7 @@ export const SECURED_FAMILIES = [3, 4, 5];
 const PID = { securityMode: 51, toolKey: 56, passwordHashes: 93, secureFamilies: 94, deviceAuthCode: 92, tunnellingUsers: 97 };
 const IP_MASKS = new Set([0x091a, 0x57b0]);
 
-export async function deactivateOnDevice({ link, ia, mask = null, secure, signal = null, timing = {}, sleep, maxWay = null }) {
+export async function deactivateOnDevice({ link, ia, mask = null, secure, signal = null, timing = {}, sleep, maxWay = null, onIssue = null }) {
   const T = { ...PROG_TIMING, repeats: 3, ...timing };
   const fdsk = secure.keys().fdsk;
   const build = ({ fdskFirst = false, plain = false } = {}) => {
@@ -27,6 +28,24 @@ export async function deactivateOnDevice({ link, ia, mask = null, secure, signal
   const cl = !IP_MASKS.has(mask);
   const openC = (cc) => (cl ? (cc.prov ? cc.prov.attachCl(cc.session) : Promise.resolve(cc.session.openConnectionless())) : cc.session.open());
   let c = build();
+  const reopenAfterReset = async (via, noReply) => {
+    const old = via === 'fdsk';
+    const order = [old, ...(noReply ? [old] : []), ...(old ? [] : [true])];
+    let first = null;
+    for (const fdskFirst of order) {
+      await c.close();
+      c = build({ fdskFirst });
+      try {
+        await openC(c);
+        return fdskFirst ? 'fdsk' : 'toolKey';
+      } catch (e) {
+        if (signal?.aborted) throw abortError();
+        if (!noSync(e) && !(noReply && e instanceof ProgModeError && e.code === 'noReply')) throw e;
+        first ??= e;
+      }
+    }
+    throw new DeviceResetError(first.code, { ...first.params, ia, mask, ...(noReply && { reset: 'noReply' }) });
+  };
   try {
     let via = 'toolKey';
     try {
@@ -55,11 +74,13 @@ export async function deactivateOnDevice({ link, ia, mask = null, secure, signal
     if (resetFirst) {
       await readSecurityMode(c.session, cl);
       const r0 = await c.session.masterResetUnnumbered(ERASE.factoryResetKeepIa, 0, { wait: true });
-      if (!r0) throw new DeviceResetError('masterResetNoReply', { ia, mask });
-      if (r0.errorCode !== 0) throw new DeviceResetError(r0.error, { ia, mask, eraseCode: ERASE.factoryResetKeepIa, errorCode: r0.errorCode });
-      await c.close();
-      c = build({ fdskFirst: via === 'fdsk' });
-      await openC(c);
+      if (signal?.aborted) throw abortError();
+      if (r0 && r0.errorCode !== 0) throw new DeviceResetError(r0.error, { ia, mask, eraseCode: ERASE.factoryResetKeepIa, errorCode: r0.errorCode });
+      if (!r0) {
+        await (sleep ?? defaultSleep)(T.restartMs, signal);
+        onIssue?.({ code: 'secureResetNoReply' });
+      }
+      via = await reopenAfterReset(via, !r0);
     }
     const { session, prov, sec } = c;
     if (IP_MASKS.has(mask)) {

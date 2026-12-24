@@ -291,6 +291,7 @@ export function createApi({ fetchImpl: rawFetchImpl = (...a) => fetch(...a), aut
       const state = res.headers.get('X-OpenKNX-Sign');
       return { blob: await res.blob(), name: fileNameFromHeader(res.headers.get('Content-Disposition')), warnings: warningsOf(res.headers.get('X-OpenKNX-Warnings')), sign: SIGN_STATES.has(state) ? state : null, signError: signErrorOf(res.headers.get('X-OpenKNX-Sign-Error')) };
     },
+    catalogApplication: (ref) => call(`${API}catalog/application`, 'POST', ref),
     catalogZip: async ({ key, tag, asset, import: imported }) => {
       const sent = auth.header()[AUTH_HEADER] ?? null;
       let res;

@@ -109,7 +109,7 @@ function showTab(key) {
   if (view) view.element.hidden = key !== 'devices';
   if (key === 'catalog' && !failure) {
     const created = !catalogView;
-    catalogView ??= createCatalogView({ host: views, toolsHost: document.getElementById('catalog-tools'), store, setStatus: notify.setStatus, onSelect: (info) => { drawPosition(); recordCatalog(info); } });
+    catalogView ??= createCatalogView({ host: views, toolsHost: document.getElementById('catalog-tools'), store, editor: editorHandoff, setStatus: notify.setStatus, onSelect: (info) => { drawPosition(); recordCatalog(info); } });
     catalogView.element.hidden = false;
     if (activatesCatalog({ created, changed })) catalogView.activate();
   } else if (catalogView) { catalogView.element.hidden = true; }

@@ -1,4 +1,5 @@
 import { buildCatalog } from '../../shared/core/openknx-catalog-model.js';
+import { withoutSamd } from '../catalog/model/variant.mjs';
 import { HOLD_MS } from './devices-found.js';
 
 export const RELEASE_MS = 500;
@@ -163,7 +164,7 @@ export function createDevicesStore(api, { setTimer = setTimeout, clearTimer = cl
     state.catalogError = null;
     const raw = state.catalog;
     if (raw.applications !== prev?.applications || raw.devices !== prev?.devices || raw.releases !== prev?.releases || !state.catalogModel) {
-      state.catalogModel = raw.applications || raw.devices || raw.releases ? buildCatalog({ applications: raw.applications, devices: raw.devices, releases: raw.releases }) : null;
+      state.catalogModel = raw.applications || raw.devices || raw.releases ? buildCatalog({ applications: raw.applications, devices: raw.devices, releases: withoutSamd(raw.releases) }) : null;
     }
     emit({ kind: 'catalog' });
   }
@@ -434,7 +435,7 @@ export function createDevicesStore(api, { setTimer = setTimeout, clearTimer = cl
       remove: (t, p) => api.filesDelete(t, p), mkdir: (t, p) => api.filesMkdir(t, p), rmdir: (t, p) => api.filesRmdir(t, p), rmtree: (t, p) => api.filesRmtree(t, p), rename: (t, a, b) => api.filesRename(t, a, b),
       format: (t) => api.filesFormat(t), cancel: (t) => api.filesCancel(t), uploadLocal: (t, p, l, o) => api.filesUploadLocal(t, p, l, o), downloadLocal: (t, p, l, o) => api.filesDownloadLocal(t, p, l, o), uploadFile: (t, p, f, o) => api.filesUploadFile(t, p, f, o),fwupdate: (f, o) => api.filesFwupdate(f, o), firmware: (t, o) => api.filesFirmware(t, o), retryNow: (t) => api.filesRetryNow(t),
     },
-    on: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, start, stop, askSerial, consolePaths, consoleOpen: (path) => api.consoleOpen(path), consoleKeys: (id, data) => api.consoleKeys(id, data), consoleClose: (id, reason) => api.consoleClose(id, reason), loadCatalog, refreshCatalog, loadImports, importZip, removeImport, loadFavorites, setFavorites, toggleFavorite, flashInspect: (file, o) => api.flashInspect(file, o), flashRp: (file, o) => api.flashRp(file, o), flashOta: (file, o) => api.flashOta(file, o), flashCancel: (...a) => api.flashCancel(...a), flashLog: api.flashLog, reportEspWeb: (body) => api.flashEspReport(body), flashEspUsb: (file, o) => api.flashEspUsb(file, o), flashEspInfo: (o) => api.flashEspInfo(o), reportEspInfo: (info, path) => api.reportEspInfo(info, path), catalogAsset: (o) => api.catalogAsset(o), catalogAssetState: (url) => api.catalogAssetState(url), catalogAssetStates: (o) => api.catalogAssetStates(o), catalogAssetRemove: (url) => api.catalogAssetRemove(url), catalogDeviceImage: (id) => api.catalogDeviceImage(id), knxprodSign: () => api.catalogKnxprodSign(), knxprodExport: (o) => api.catalogKnxprod(o), zipExport: (o) => api.catalogZip(o), catalogAssetFile: (o) => api.catalogAssetFile(o), portOfUsb: (id) => usbWatch?.portOf?.(id) ?? null, setEspLocal, setLocalUsb, setWebSerial, setSameHost, setAskLocked, attachUsb, detachUsb, requestUsb, askUsb, releasedUsb, noteWebChip, hasServerPort,
+    on: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, start, stop, askSerial, consolePaths, consoleOpen: (path) => api.consoleOpen(path), consoleKeys: (id, data) => api.consoleKeys(id, data), consoleClose: (id, reason) => api.consoleClose(id, reason), loadCatalog, refreshCatalog, loadImports, importZip, removeImport, loadFavorites, setFavorites, toggleFavorite, flashInspect: (file, o) => api.flashInspect(file, o), flashRp: (file, o) => api.flashRp(file, o), flashOta: (file, o) => api.flashOta(file, o), flashCancel: (...a) => api.flashCancel(...a), flashLog: api.flashLog, reportEspWeb: (body) => api.flashEspReport(body), flashEspUsb: (file, o) => api.flashEspUsb(file, o), flashEspInfo: (o) => api.flashEspInfo(o), reportEspInfo: (info, path) => api.reportEspInfo(info, path), catalogAsset: (o) => api.catalogAsset(o), catalogAssetState: (url) => api.catalogAssetState(url), catalogAssetStates: (o) => api.catalogAssetStates(o), catalogAssetRemove: (url) => api.catalogAssetRemove(url), catalogDeviceImage: (id) => api.catalogDeviceImage(id), knxprodSign: () => api.catalogKnxprodSign(), knxprodExport: (o) => api.catalogKnxprod(o), catalogApplication: (ref) => api.catalogApplication(ref), zipExport: (o) => api.catalogZip(o), catalogAssetFile: (o) => api.catalogAssetFile(o), portOfUsb: (id) => usbWatch?.portOf?.(id) ?? null, setEspLocal, setLocalUsb, setWebSerial, setSameHost, setAskLocked, attachUsb, detachUsb, requestUsb, askUsb, releasedUsb, noteWebChip, hasServerPort,
     create: act('added', (fields) => api.createDevice(fields)),
     adopt: act('added', (serial, extra) => api.adopt(serial, extra)),
     reloadManaged,

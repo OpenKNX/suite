@@ -319,7 +319,7 @@ export function createProductStore(ctx) {
   const folders = createProductFolders(writes, { unit: (dir) => unitOf(ctx, path.basename(dir)) });
   const sealed = (prj, dir) => { const fr = unitOf(ctx, prj); if (fr && fr.sealed !== undefined) return fr.sealed; const v = !!statIf(path.join(dir, 'vault.json')); if (fr) fr.sealed = v; return v; };
   const boxFor = (prj, dir) => () => { const cipher = ctx.keys?.get(prj)?.cipher ?? null; return cipher || !sealed(prj, dir) ? { dir, cipher } : null; };
-  const list = createProductIndex({ writes, folders, boxFor: (dir) => boxFor(path.basename(dir), dir), contentOf });
+  const list = createProductIndex({ writes, folders, boxFor: (dir) => boxFor(path.basename(dir), dir), contentOf, wanted: (appId) => ctx.sourceApps?.has(appId) ?? true, complete: () => !ctx.sourceApps || !!ctx.sourceComplete });
   const of = (prj) => { const dir = dirOf(prj); return access(dir, folders, (pid) => list.entry(dir, pid), boxFor(prj, dir)); };
   const plugins = createStampMemo(DIRS_MAX);
   const writesRef = new WeakRef(writes);
@@ -368,6 +368,8 @@ export function createProductStore(ctx) {
     productSignature(prj, maker) { const dir = dirOf(prj); const bytes = folders.signature(dir, maker); return bytes && { bytes, files: folders.signedFiles(dir, maker, bytes) }; },
     beginProducts: (prj, opts) => writes.begin(dirOf(prj), opts),
     productList: (prj) => list.list(dirOf(prj)),
+    completeProducts(prj) { if (ctx.sourceApps && !ctx.sourceComplete) { ctx.sourceComplete = true; list.forget(dirOf(prj)); } },
+    forgetProductList: (prj) => list.forget(dirOf(prj)),
     warmProducts: (prj, opts) => list.warm(dirOf(prj), opts),
     productListReady: (prj) => list.ready(dirOf(prj)),
     primeProducts: (prj, apps) => list.prime(dirOf(prj), apps),

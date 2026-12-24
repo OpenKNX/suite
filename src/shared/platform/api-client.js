@@ -620,6 +620,15 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
   const restoreSnapshot = (prj, kind, id, opts) => afterJob(prj, runJob(prjPath(prj, `/snapshots/${enc(kind)}/${enc(id)}/restore/jobs`), (job) => prjPath(prj, `/restore/jobs/${enc(job)}`),
     {}, { ...opts, kind: 'restore' }, restoreResult));
 
+  const sourceResult = (data) => ({ source: data.source, devices: data.devices });
+  const closeSource = (prj, source) => call('DELETE', prjPath(prj, `/sources/${enc(source)}`));
+  const openSource = async (prj, kind, id, opts = {}) => {
+    const out = await runJob(prjPath(prj, `/snapshots/${enc(kind)}/${enc(id)}/source/jobs`), (job) => prjPath(prj, `/source/jobs/${enc(job)}`), {}, { ...opts, kind: 'source' }, sourceResult);
+    if (!opts.signal?.aborted) return out;
+    await closeSource(prj, out.source).catch(() => { });
+    throw new ApiError(409, t('Abgebrochen – der Sicherungsstand wurde nicht geöffnet.'), { code: 'cancelled', state: 'cancelled' });
+  };
+
   const upgradeResult = (data) => {
     const { id, state, step, cancellable, steps, ...rest } = data;
     return rest;
@@ -665,6 +674,7 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
       case 'password': return afterJob(prj, plain('password', passwordResult));
       case 'restore': return afterJob(prj, plain('restore', restoreResult));
       case 'upgrade': return afterJob(prj, plain('upgrade', upgradeResult));
+      case 'source': return plain('source', sourceResult);
       case 'appCheck': return plain('appCheck', (data) => jobResult(data), { onProgress: checkPoll(checkEmitter(onProgress)) });
       case 'appChange': {
         const emit = applyEmitter(onProgress);
@@ -1169,6 +1179,10 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
       createBackup: (prj, data) => call('POST', prjPath(prj, '/backups'), data),
       removeCheckpoint: (prj, id) => call('DELETE', prjPath(prj, `/checkpoints/${enc(id)}`)),
       restoreSnapshot,
+      openSource,
+      previewSourceDevice: (prj, source, dev) => call('GET', prjPath(prj, `/sources/${enc(source)}/devices/${enc(dev)}`)),
+      restoreSourceDevice: (prj, source, dev, { address, line, links } = {}) => call('POST', prjPath(prj, `/sources/${enc(source)}/devices/${enc(dev)}/restore`), { address, line, links }),
+      closeSource,
       upgradeSchema: (prj, opts) => upgradeRun(prj, '/upgrade-schema', opts),
       upgradeEts6: (prj, opts) => upgradeRun(prj, '/upgrade-ets6', opts),
       async import(file, { password, mode, target, onProgress, signal, pollMs = POLL_MS, graceMs = POLL_GRACE_MS } = {}) {

@@ -9,6 +9,12 @@ export const windowOf = (req) => windowIdOf(req.get('X-OpenKNX-Window'));
 export const pageOf = (req) => windowIdOf(req.get('X-OpenKNX-Page'));
 export const opOf = (req) => windowIdOf(req.get('X-OpenKNX-Op'));
 
+export function takeImportSlot(imports) {
+  const release = imports.acquire();
+  if (!release) throw new StoreError(409, 'Es laufen bereits zwei Importe – bitte warten, bis einer fertig ist.', { code: 'importBusy' });
+  return release;
+}
+
 export const jobTag = (req, { scope, project = null, device = null, meta = {} }) => ({ scope, window: windowOf(req), project, device, meta: { ...cleanMeta(req.body?.meta), ...meta } });
 export const jobWish = (req) => req.body?.job;
 

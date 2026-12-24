@@ -152,6 +152,16 @@ export function dropMemory(prj, reason) {
 
 const renewHooks = new Set();
 export function onCachesRenewed(fn) { renewHooks.add(fn); return () => renewHooks.delete(fn); }
+export const hookCount = () => memoryHooks.size + renewHooks.size;
+export function scopeHooks(make) {
+  const before = [new Set(memoryHooks), new Set(renewHooks)];
+  const added = () => [memoryHooks, renewHooks].map((set, i) => [...set].filter((fn) => !before[i].has(fn)));
+  const remove = ([memory, renew]) => { for (const fn of memory) memoryHooks.delete(fn); for (const fn of renew) renewHooks.delete(fn); };
+  let value;
+  try { value = make(); } catch (e) { remove(added()); throw e; }
+  const mine = added();
+  return { value, release: () => remove(mine) };
+}
 export function cachesRenewed(prj) { for (const fn of renewHooks) { try { fn(prj); } catch { } } }
 
 function treesOf(files) {

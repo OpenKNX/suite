@@ -4,12 +4,13 @@ import { N_ } from '../../shared/core/i18n.js';
 import { saveBlob } from '../../shared/ui/save-blob.js';
 import { createTableSelection } from '../../shared/ui/table-select.js';
 import { createColumnTable } from '../../shared/ui/column-table.js';
+import { setTip } from '../../shared/ui/tooltip.js';
 import { createPropsShell, propsList } from './props-shell.js';
-import { dateText, sizeText } from './catalog-format.js';
+import { dateText, dateTimeText, sizeText } from './catalog-format.js';
 import { errorText } from './labels.js';
-import { variantLabel } from '../catalog/model/variant.mjs';
+import { variantLabel, shownNames } from '../catalog/model/variant.mjs';
 import { DEVICE_ICON } from '../../shared/ui/device-icon.js';
-import { APP_ICON } from './catalog-groups.js';
+import { APP_ICON, importVersion } from './catalog-groups.js';
 import { statusText, categoryText, formFactorText, listText, listWords } from './catalog-device.js';
 
 const OPEN_KEY = 'openknx.devices.catalogProps';
@@ -34,12 +35,14 @@ export function shortFileName(f) {
 export function groupVariants(files) {
   const map = new Map();
   for (const f of files) { const k = variantLabel(f); if (!map.has(k)) map.set(k, []); map.get(k).push(f); }
-  return [...map].map(([name, list]) => ({ name, files: list })).sort((a, b) => (a.name === '' ? 1 : 0) - (b.name === '' ? 1 : 0));
+  const groups = [...map].map(([name, list]) => ({ name, files: list })).sort((a, b) => (a.name === '' ? 1 : 0) - (b.name === '' ? 1 : 0));
+  const shown = shownNames(groups);
+  return groups.map((g, i) => (shown[i] === g.name ? g : { ...g, shown: shown[i] }));
 }
 
 export const fwColumns = () => [
   { key: 'device', title: t('Firmware'), grow: 1, minWidth: 80, shrink: 'middle' },
-  { key: 'deviceId', title: t('Geräte-ID'), grow: 0, minWidth: 80, sample: 'REG1-LAN-TP-Base', shrink: 'middle' },
+  { key: 'deviceId', title: t('Geräte-ID'), grow: 0, minWidth: 80, sample: 'REG1-LAN-TP-Base', shrink: 'middle', optional: 1 },
 ];
 
 export function createCatalogProps({ store, menu, onError = () => {}, onOpenApp = null, knowsApp = () => true, labelOfApp = (key) => key, onOpenDevice = null, knowsDevice = () => false, nameOfDevice = () => null, deviceApps = () => [], onShowApp = null }) {
@@ -98,6 +101,24 @@ export function createCatalogProps({ store, menu, onError = () => {}, onOpenApp 
       el('span', `mdi mdi-${icon}`, { 'aria-hidden': 'true' })))))];
   }
 
+  function importSections(i) {
+    const app = i.application ?? null;
+    const appIds = tags([...new Set(i.appIds ?? [])]);
+    return [
+      ...(app ? [
+        ...linkSection([['forum-outline', t('Hilfe-Thread'), app.links?.forum], ['book-open-variant', t('Wiki'), app.links?.wiki], ['file-document-outline', t('Dokumentation'), app.links?.docs], linkOf('source-repository', t('Repository'), app.repo)]),
+        section('app', t('Applikation'), list([
+          [t('Applikationsname'), app.name ?? i.appName], [t('Kategorie'), categoryText(app.category)], [t('Status'), statusTag(app.status)], [t('Maintainer'), maintainer(app.maintainer)], [t('App-IDs'), appIds],
+        ])),
+      ] : []),
+      section('import', t('Import'), list([
+        [t('Name'), i.name], [t('Version'), importVersion(i)], [t('Vorabversion'), i.prerelease === true ? t('Ja') : null], [t('Bauzeit'), i.built ? dateTimeText(i.built) : null],
+        ...(app ? [] : [[t('Applikation'), i.appName ?? null], [t('App-IDs'), appIds]]),
+        [t('Größe'), sizeText(i.size)], [t('SHA-256'), i.sha256 ?? null], [t('Importiert am'), Number.isFinite(i.importedAt) ? dateText(new Date(i.importedAt).toISOString()) : null],
+        [t('Firmware enthalten'), yesNo(i.hasFirmware === true)],
+      ])),
+    ];
+  }
   function deviceSection(d) {
     return [
       ...linkSection([['forum-outline', t('Forum'), d.links.forum], ['book-open-variant', t('Wiki'), d.links.wiki], linkOf('developer-board', t('Hardware'), d.links.hardware), linkOf('web', t('Webseite'), d.links.source)]),
@@ -112,14 +133,7 @@ export function createCatalogProps({ store, menu, onError = () => {}, onOpenApp 
   function general() {
     if (ctx.kind === 'group') return [section('group', t('Gruppe'), list([[t('Name'), ctx.title], [t('Anzahl'), String(ctx.count)]]))];
     if (ctx.kind === 'device') return deviceSection(ctx.dev);
-    if (ctx.kind === 'import') {
-      const i = ctx.imp;
-      return [section('import', t('Import'), list([
-        [t('Name'), i.name], [t('Version'), i.version ?? null], [t('Applikation'), i.appName ?? null], [t('App-IDs'), tags([...new Set(i.appIds ?? [])])],
-        [t('Größe'), sizeText(i.size)], [t('SHA-256'), i.sha256 ?? null], [t('Importiert am'), Number.isFinite(i.importedAt) ? dateText(new Date(i.importedAt).toISOString()) : null],
-        [t('Firmware enthalten'), yesNo(i.hasFirmware === true)],
-      ]))];
-    }
+    if (ctx.kind === 'import') return importSections(ctx.imp);
     const { app, release, asset } = ctx;
     const out = [
       ...linkSection([['forum-outline', t('Hilfe-Thread'), app.helpThread], ['book-open-variant', t('Wiki'), app.links?.wiki], ['file-document-outline', t('Dokumentation'), app.links?.docs], linkOf('source-repository', t('Repository'), app.repoUrl)]),
@@ -151,7 +165,7 @@ export function createCatalogProps({ store, menu, onError = () => {}, onOpenApp 
   };
   function openMenu(item, x, y, target) {
     const entries = item.v.files.map((f, i) => ({ action: `file:${i}`, icon: 'download', label: t('{typ} herunterladen', { typ: t(KIND_SHORT[f.kind] ?? f.kind) }) }));
-    const deviceId = item.a?.import ? null : item.v.files.map((f) => f.deviceId).find((d) => typeof d === 'string' && d) ?? null;
+    const deviceId = item.v.files.map((f) => f.deviceId).find((d) => typeof d === 'string' && d) ?? null;
     const known = Boolean(deviceId && onOpenDevice && knowsDevice(deviceId));
     const show = { action: 'device', icon: DEVICE_ICON, label: t('Gerät im Katalog zeigen'), ...(known ? {} : { disabled: true, title: t('Dieses Gerät steht nicht im Katalog') }) };
     menu.open([...entries, { separator: true }, show], x, y, (action) => {
@@ -162,17 +176,26 @@ export function createCatalogProps({ store, menu, onError = () => {}, onOpenApp 
   const MAIN_ORDER = ['uf2', 'factory', 'bin', 'gz'];
   const NL = String.fromCharCode(10);
   const mainFile = (v) => [...v.files].sort((x, y) => MAIN_ORDER.indexOf(x.kind) - MAIN_ORDER.indexOf(y.kind))[0];
-  const deviceIdOf = (v) => [mainFile(v), ...v.files].map((f) => f.deviceId).find((d) => typeof d === 'string' && d) ?? '–';
-  const FW_VALUE = { device: (it) => it.v.name || '–', deviceId: (it) => deviceIdOf(it.v) };
+  const deviceIdOf = (v) => [mainFile(v), ...v.files].map((f) => f.deviceId).find((d) => typeof d === 'string' && d) ?? null;
+  const variantText = (v) => v.shown ?? (v.name || '–');
+  const FW_VALUE = { device: (it) => variantText(it.v), deviceId: (it) => deviceIdOf(it.v) ?? '–' };
+  function rowTip(v) {
+    const id = deviceIdOf(v);
+    const name = id ? nameOfDevice(id) : null;
+    return { title: variantText(v), nowrap: true, rows: [[t('Datei'), v.files.map((f) => f.base).join(NL)], ...(id ? [[t('Geräte-ID'), id]] : []), ...(name ? [[t('Gerät'), name]] : [])] };
+  }
   function fileTable(variants, a) {
     const host = el('div', 'catalog-fw-host');
     const items = variants.map((v) => ({ v, main: mainFile(v) }));
     const row = (it) => {
       const id = it.main.name;
       shownFiles.set(id, { f: it.main, v: it.v, a });
-      const tr = el('tr', 'catalog-fw-file', { 'data-file': id, tabindex: '-1', title: it.v.files.map((f) => f.name).join(NL) });
-      const deviceId = deviceIdOf(it.v);
-      return { tr, cells: { device: el('span', '', { text: it.v.name || '–', title: it.v.files.map((f) => f.base).join(NL) }), deviceId }, titles: { deviceId: nameOfDevice(deviceId) || deviceId } };
+      const tr = el('tr', 'catalog-fw-file', { 'data-file': id, tabindex: '-1' });
+      const tip = () => rowTip(it.v);
+      setTip(tr, tip);
+      tr.setAttribute('aria-description', tip().rows.map(([k, v]) => `${k}: ${v.split(NL).join(', ')}`).join('; '));
+      const cellNode = (text) => { const span = el('span', '', { text }); setTip(span, tip); return span; };
+      return { tr, cells: { device: cellNode(FW_VALUE.device(it)), deviceId: cellNode(FW_VALUE.deviceId(it)) } };
     };
     const decorate = () => { const first = ct.table.querySelector('tbody tr[data-file]'); if (first && !ct.table.querySelector('tbody tr[data-file][tabindex="0"]')) first.tabIndex = 0; };
     const redraw = () => { shownFiles = new Map(); ct.update({ items, columns: fwColumns() }); decorate(); };
@@ -355,9 +378,10 @@ export function createCatalogProps({ store, menu, onError = () => {}, onOpenApp 
     if (mode === 'info' || !ctx || ctx.kind !== 'device' || shell.tab() !== 'general') releaseImage();
     if (mode === 'info') { body.replaceChildren(); return; }
     if (!ctx) { body.replaceChildren(el('div', 'props-empty', { text: t('Wähle links eine Applikation oder eine Gruppe, um ihre Eigenschaften zu sehen.') })); return; }
-    const title = ctx.kind === 'group' ? ctx.title : ctx.kind === 'import' ? ctx.imp.name : ctx.kind === 'device' ? ctx.dev.name : ctx.app.label ?? ctx.app.key;
+    const about = ctx.kind === 'import' ? ctx.imp.application : null;
+    const title = ctx.kind === 'group' ? ctx.title : ctx.kind === 'import' ? (about ? ctx.imp.productName || about.name || ctx.imp.name : ctx.imp.name) : ctx.kind === 'device' ? ctx.dev.name : ctx.app.label ?? ctx.app.key;
     const sub = ctx.kind === 'device' ? ctx.dev.id : '';
-    const text = ctx.kind === 'app' ? ctx.app.description : '';
+    const text = ctx.kind === 'app' ? ctx.app.description : about?.description ?? '';
     if (shell.tab() === 'apps') { body.replaceChildren(...deviceAppsPane()); selApps.sync(); return; }
     if (shell.tab() !== 'general') { body.replaceChildren(...devices()); return; }
     const pic = ctx.kind === 'device' ? imageNode(ctx.dev) : null;

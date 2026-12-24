@@ -1,3 +1,13 @@
+export const isSamd = (text) => /^samd/i.test(String(text ?? ''));
+
+const isObject = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
+export function withoutSamd(releases) {
+  if (!isObject(releases?.data)) return releases;
+  const entry = (e) => (isObject(e) && Array.isArray(e.firmwares) ? { ...e, firmwares: e.firmwares.filter((f) => !isSamd(f?.processor)) } : e);
+  const app = (a) => (isObject(a) && Array.isArray(a.releases) ? { ...a, releases: a.releases.map(entry) } : a);
+  return { ...releases, data: Object.fromEntries(Object.entries(releases.data).map(([key, a]) => [key, app(a)])) };
+}
+
 export const normalizeVariant = (text) => String(text ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
 const lastSegment = (dir) => String(dir ?? '').split('/').filter(Boolean).pop() ?? '';
@@ -12,7 +22,7 @@ export function variantOf(file) {
 export function variantLabel(file) {
   const base = String(file?.base ?? String(file?.name ?? '').split('/').pop() ?? '');
   const dir = String(file?.dir ?? (String(file?.name ?? '').includes('/') ? String(file.name).slice(0, String(file.name).lastIndexOf('/')) : ''));
-  const m = /^firmware\/([^/]+)/i.exec(dir);
+  const m = /^(?:[^/]+\/)?firmware\/([^/]+)/i.exec(dir);
   if (m) return m[1];
   return base.replace(/\.(?:factory\.bin|bin\.gz|bin|uf2)$/i, '').replace(/^firmware[-_ ]?/i, '');
 }
@@ -40,9 +50,18 @@ export function variantMatches(fileOrName, deviceId, variants = null) {
   return matchScore(name, deviceId) !== null;
 }
 
+export function foreignId(file, deviceId) {
+  const own = normalizeVariant(file?.deviceId);
+  const device = normalizeVariant(deviceId);
+  return Boolean(own && device) && own !== device;
+}
+
 export function pickVariant(files = [], deviceId = null) {
   const variants = [...new Set(files.map(variantOf))];
-  if (variants.length <= 1) return { state: 'single', variants, variant: variants[0] ?? null };
+  if (variants.length <= 1) {
+    if (files.length && files.every((f) => foreignId(f, deviceId))) return { state: 'unmatched', variants, variant: null };
+    return { state: 'single', variants, variant: variants[0] ?? null };
+  }
   const known = normalizeVariant(deviceId).length >= 3;
   if (!known) return { state: 'unknown', variants, variant: null };
   const hits = bestVariantsOf(files, deviceId);
@@ -62,6 +81,26 @@ export function catalogDeviceIdOf(file, binaries = []) {
 }
 
 export const withCatalogIds = (files = [], binaries = []) => files.map((f) => ({ ...f, deviceId: catalogDeviceIdOf(f, binaries) }));
+
+function sharedValue(file, firmwares, field) {
+  const name = String(file?.name ?? '');
+  const list = Array.isArray(firmwares) ? firmwares.filter((b) => b && typeof b === 'object') : [];
+  let hits = list.filter((b) => b.firmware === name || b.ota === name);
+  if (!hits.length) {
+    const v = normalizeVariant(variantOf(file));
+    hits = list.filter((b) => [b.firmware, b.ota].some((p) => p && normalizeVariant(variantOf({ name: p })) === v));
+  }
+  const values = [...new Set(hits.map((b) => b[field]).filter(Boolean))];
+  return values.length === 1 ? values[0] : null;
+}
+export const labelOf = (file, firmwares = []) => sharedValue(file, firmwares, 'name');
+export const processorOf = (file, firmwares = []) => sharedValue(file, firmwares, 'processor');
+
+export function shownNames(groups = []) {
+  const labels = groups.map((g) => g.files.map((f) => f.label).find(Boolean) ?? null);
+  const shown = groups.map((g, i) => labels[i] ?? g.name);
+  return shown.map((text, i) => (labels[i] && groups[i].name && groups[i].name !== text && shown.filter((x) => x === text).length > 1 ? `${text} (${groups[i].name})` : text));
+}
 
 export function bestVariantsOf(files = [], deviceId = null) {
   const n = normalizeVariant(deviceId);

@@ -1,12 +1,12 @@
 import { collatorFor } from '../../../shared/ui/collator.js';
 import { t, N_ } from '../../../shared/ui/i18n.js';
 import { buildCatalog, safeUrl } from '../../../shared/core/openknx-catalog-model.js';
-import { pickVariant, variantOf, variantLabel } from '../../catalog/model/variant.mjs';
+import { pickVariant, variantOf, variantLabel, shownNames, withoutSamd } from '../../catalog/model/variant.mjs';
 import { chipsFit } from './flash-model.js';
 
 export function catalogOf(state) {
   if (!state || (!state.applications && !state.releases)) return null;
-  return buildCatalog({ applications: state.applications, devices: state.devices, releases: state.releases });
+  return buildCatalog({ applications: state.applications, devices: state.devices, releases: withoutSamd(state.releases) });
 }
 
 export function defaultApp(model, firmware) {
@@ -24,10 +24,12 @@ const wantedOf = (way, chip) => (way?.id === 'ota' && (chip ?? way.chipKnown) ==
 
 const NUMERIC = collatorFor(undefined, { numeric: true });
 
+const unsupported = (f) => Boolean(f.arch) && archChip(f.arch) === null;
+
 export function fileChoices(files = [], way = null, deviceId = null, deviceChip = null) {
   const wanted = wantedOf(way, deviceChip);
   const rank = (f) => { const i = wanted.indexOf(f.kind); return i < 0 ? 99 : i; };
-  let shown = files.filter((f) => rank(f) < 99);
+  let shown = files.filter((f) => rank(f) < 99 && !unsupported(f));
   if (way?.id === 'ota') {
     const best = new Map();
     for (const f of shown) { const v = variantOf(f); if (!best.has(v) || rank(f) < best.get(v)) best.set(v, rank(f)); }
@@ -69,16 +71,25 @@ export function variantChoices(files = [], ways = [], { deviceId = null, deviceC
   for (const f of files) { const v = variantOf(f); if (!all.has(v)) all.set(v, []); all.get(v).push(f); }
   const open = new Set();
   for (const w of ways) for (const x of fileChoices(files, w, deviceId, deviceChip).list) open.add(x.variant);
-  const label = (v) => variantLabel(all.get(v)[0]) || v;
-  const choice = (variant, cause = null, need = null, reason = null) => ({ variant, label: label(variant), selectable: !cause, cause, need, reason });
+  const keys = [...all.keys()];
+  const plain = keys.map((v) => variantLabel(all.get(v)[0]) || v);
+  const shown = shownNames(keys.map((v, i) => ({ name: plain[i], files: all.get(v) })));
+  const label = (v) => shown[keys.indexOf(v)];
+  const titleOf = (v) => (label(v) === plain[keys.indexOf(v)] ? null : all.get(v).map((f) => f.base).join(', '));
+  const choice = (variant, cause = null, need = null, reason = null) => ({ variant, label: label(variant), selectable: !cause, cause, need, reason, title: titleOf(variant) });
+  const byLabel = (a, b) => NUMERIC.compare(a.label, b.label);
   const locked = [...all.keys()].filter((v) => !open.has(v)).map((v) => {
     const chip = variantChip(all.get(v));
+    const foreign = all.get(v).every(unsupported) ? all.get(v)[0].arch : null;
+    if (foreign) return choice(v, deviceChip ? 'chip' : 'unsupported', null, t('Die Firmware ist für einen {chip}. Das unterstützt der Gerätemanager nicht.', { chip: foreign }));
     if (chip && deviceChip && !chipsFit(chip, deviceChip)) return choice(v, 'chip', null, t('Die Datei ist für einen {fileChip}. Das Gerät ist ein {deviceChip}.', { fileChip: chipName(chip), deviceChip: chipName(deviceChip) }));
     const need = needOf(all.get(v));
     if (!need.length || ways.some((w) => need.includes(wayType(w)))) return choice(v, 'file', null, t('Im Paket liegt dafür keine Datei, die zu den erreichbaren Wegen passt.'));
     return choice(v, 'way', need.join('+'), t(NEED_REASON[need.join('+')]));
-  }).sort((a, b) => NUMERIC.compare(a.label, b.label));
-  return [...[...open].map((v) => choice(v)), ...locked];
+  }).sort(byLabel);
+  const selectable = [...open].map((v) => choice(v));
+  if (files.some((f) => f.label)) selectable.sort(byLabel);
+  return [...selectable, ...locked];
 }
 
 export function wayNote(choices = []) {

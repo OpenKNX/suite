@@ -49,14 +49,18 @@ export function createSnapshots(deps) {
 
   const backupFile = (prj, id) => backups.fileInfo(prj, id);
 
+  function stepper({ progress, aborted, tick }) {
+    let done = 0;
+    return async () => { aborted(); progress({ done: done++ }); if (done % 4 === 0) await tick(); };
+  }
+
   async function planRestore(prj, kind, id, box, { put, progress = () => {}, aborted = () => {}, tick = async () => {} }) {
     if (kind !== 'checkpoint') throw notFound();
-    let done = 0;
-    const step = async () => { aborted(); progress({ done: done++ }); if (done % 4 === 0) await tick(); };
-    const r = await checkpoints.planRestore(prj, id, box, { put, step });
+    const r = await checkpoints.planRestore(prj, id, box, { put, step: stepper({ progress, aborted, tick }) });
     c.forget(prj);
     return r;
   }
+  const writeTo = (prj, id, box, { put, progress = () => {}, aborted = () => {}, tick = async () => {} }) => checkpoints.writeTo(prj, id, box, { put, step: stepper({ progress, aborted, tick }) });
   const restoreWork = (prj, kind, id) => (kind === 'checkpoint' ? checkpoints.restoreWork(prj, id) : 0);
 
   const rekeyWork = (prj) => checkpoints.rekeyWork(prj) + backups.rekeyWork(prj);
@@ -73,6 +77,6 @@ export function createSnapshots(deps) {
 
   return {
     check, create, list, remove, prune, sweepUnfinished, warnOnce: c.warnOnce, clearWarned: c.clearWarned, newestCheckpoint, newestAutoBackup, pendingDigest, backupFile,
-    planRestore, restoreWork, rekeyWork, planRekey, forget,
+    planRestore, writeTo, restoreWork, rekeyWork, planRekey, forget,
   };
 }

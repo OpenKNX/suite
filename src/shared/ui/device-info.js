@@ -14,7 +14,7 @@ import { rowProgress } from './row-progress.js';
 import { createRun, reconstructDevices, deviceReport, withPresets, readHints, readReason, PARAMS_TEXT, ADOPT_BLOCK, bytesText, readMain, undoEnv, stateEnv, applicationCell } from './reconstruct-run.js';
 import { conflictText, progModeNotes } from './diag-notes.js';
 import { projectOp, stepLabel as L } from './project-step.js';
-import { apduRows } from './apdu-view.js';
+import { apduRows, apduEffective } from './apdu-view.js';
 import { APDU_STD } from '../core/apdu.js';
 import { deviceName } from '../core/device-label.js';
 import { parseAddress, lineScanRows } from '../core/line-scan.js';
@@ -49,6 +49,20 @@ const ERROR_TEXT = {
 };
 
 export const errorText = (code, detail = '', params = null) => uniqueErrorText({ code, detail, params }, t) ?? autoNoneText({ code, params }, t) ?? busyText({ code, detail, params }, t) ?? t(ERROR_TEXT[code] ?? ERROR_TEXT.connect, { detail });
+
+function runningLine(jobView, fallback) {
+  if (jobView?.waitPress === true) return { text: t(N_('Programmiertaste am Gerät drücken')), level: 'busy' };
+  const s = jobView?.step === 'read' ? jobView.steps?.read : null;
+  if (!s?.total) return { text: t(fallback), level: 'busy', fraction: null };
+  return { text: t('{done} von {total} Byte', { done: bytesText(s.done ?? 0), total: bytesText(s.total) }), level: 'busy', fraction: Math.min(1, (s.done ?? 0) / s.total) };
+}
+const stepText = (jobView) => STEP_TEXT[jobView?.step] ?? STEP_TEXT.state;
+function reportRow(row, jobView, fallback) {
+  if (!row) return;
+  const line = !jobView || jobView.state === 'running' ? runningLine(jobView, fallback) : null;
+  const apdu = apduEffective(jobView?.info?.imageApdu ?? jobView?.info?.apdu);
+  row.progress({ ...(line && { text: line.text, ...(line.fraction != null && { fraction: line.fraction }) }), ...(jobView?.source && { connection: jobView.source }), ...(apdu && { apdu }) });
+}
 const hex4 = (n) => n.toString(16).toUpperCase().padStart(4, '0');
 const dollar = (h) => (h ? `$${String(h).toUpperCase()}` : '');
 const na = () => t('nicht verfügbar');
@@ -270,18 +284,21 @@ export function createDeviceInfo(ctx, deps = {}) {
     let secureError = null;
     const row = trackRow(st, groups ? t('Geräteinfo mit Gruppenadressen') : t('Geräteinfo'), () => { if (st.job) api().info.cancel(st.job).catch(() => {}); else st.pendingCancel = true; });
     st.row = row;
+    reportRow(row, null, stepText(null));
     onUpdate();
     try {
       const v = await runJob(() => (attach ? api().info.get(attach) : api().info.start(st.project, st.device, { groups, meta: { shown } })), still, (jv, first) => {
         if (first && !still()) { if (!attach) stopId(jv.id); return; }
         if (first) { st.job = jv.id; if (st.pendingCancel) api().info.cancel(jv.id).catch(() => {}); }
         st.view = jv;
+        reportRow(row, jv, stepText(jv));
         onUpdate();
       });
       if (!v) { finishRow(st, row, 'cancelled', t('Abgebrochen')); return null; }
       ended = v.id;
       st.view = v;
       st.job = null;
+      reportRow(row, v, stepText(v));
       await localizeName(st, still);
       await syncSerial(st, v, still);
     } catch (e) { if (still()) { st.error = e?.message ?? String(e); secureError = e?.data ?? null; } }
@@ -396,18 +413,12 @@ export function createDeviceInfo(ctx, deps = {}) {
     }
     function statusLine() {
       const v = st.view;
-      const readText = (jobView, fallback) => {
-        const s = jobView?.steps?.read;
-        return jobView?.step === 'read' && s?.total ? t('{done} von {total} Byte', { done: bytesText(s.done ?? 0), total: bytesText(s.total) }) : t(fallback);
-      };
-      const bytes = (jobView) => { const s = jobView?.steps?.read; return jobView?.step === 'read' && s?.total ? Math.min(1, (s.done ?? 0) / s.total) : null; };
       if (st.error) return { text: st.error, level: 'error' };
       if (v?.state === 'error' && v.error) return { text: errorText(v.error.code, v.error.detail, v.error.params), level: 'error' };
       if (v?.state === 'cancelled') return { text: t('Abgebrochen') };
       if (v?.state === 'done' && v.info && !v.info.reachable) return { text: t('{address}: nicht erreichbar', { address: st.address }), level: 'error' };
-      if (st.busy && v?.waitPress === true) return { text: t(N_('Programmiertaste am Gerät drücken')), level: 'busy' };
-      if (st.busy) return { text: readText(v, STEP_TEXT[v?.step] ?? STEP_TEXT.state), level: 'busy', fraction: bytes(v) };
-      if (st.gbusy) return { text: readText(st.gview, GROUPS_STEP_TEXT), level: 'busy', fraction: bytes(st.gview) };
+      if (st.busy) return runningLine(v, stepText(v));
+      if (st.gbusy) return runningLine(st.gview, GROUPS_STEP_TEXT);
       if (st.gerror) return { text: st.gerror, level: 'error' };
       if (reconRunning()) return { text: t('Rekonstruktion läuft …'), level: 'busy' };
       return { text: st.note };
@@ -416,7 +427,6 @@ export function createDeviceInfo(ctx, deps = {}) {
       if (st.closed) return;
       const line = statusLine();
       status.textContent = line.text ?? '';
-      (st.busy ? st.row : st.gbusy ? st.grow : null)?.progress({ text: line.text ?? '', ...(line.fraction != null && { fraction: line.fraction }), ...(st.view?.source && { connection: st.view.source }) });
       status.className = `devinfo-status${line.level ? ` is-${line.level}` : ''}`;
       meter.hidden = line.fraction == null;
       meterFill.style.width = `${Math.round((line.fraction ?? 0) * 100)}%`;
@@ -483,17 +493,20 @@ export function createDeviceInfo(ctx, deps = {}) {
       st.pendingCancel = false;
       const row = trackRow(st, t('Gruppenadressen lesen'), () => { if (st.gjob) api().info.cancel(st.gjob).catch(() => {}); else st.pendingCancel = true; });
       st.grow = row;
+      reportRow(row, null, GROUPS_STEP_TEXT);
       render();
       try {
         const v = await runJob(() => (id ? api().info.get(id) : api().info.start(st.project, st.device, { groupsOnly: true, meta: { shown: true } })), () => !st.closed && gen === st.ggen, (jv, first) => {
           if (first && st.closed) { if (!id) stopId(jv.id); return; }
           if (first) { st.gjob = jv.id; if (st.pendingCancel) api().info.cancel(jv.id).catch(() => {}); }
           st.gview = jv;
+          reportRow(row, jv, GROUPS_STEP_TEXT);
           render();
         });
         if (!v) { finishRow(st, row, 'cancelled', t('Abgebrochen')); return; }
         st.gjob = null;
         ended = v.id;
+        reportRow(row, v, GROUPS_STEP_TEXT);
         if (v.state === 'done' && v.info) st.gdata = { groups: v.info.groups ?? null, groupsError: v.info.groupsError ?? null, ...(v.info.imageApdu && { imageApdu: v.info.imageApdu }) };
         else if (v.state === 'error' && v.error) { st.gerror = errorText(v.error.code, v.error.detail, v.error.params); secureError = v.error; }
         else if (v.state === 'cancelled') st.gerror = t('Abgebrochen');

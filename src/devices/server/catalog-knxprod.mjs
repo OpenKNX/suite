@@ -1,7 +1,7 @@
 import { N_ } from '../../shared/core/i18n.js';
 import { ManagedError } from '../store/managed-store.mjs';
 import { buildCatalog } from '../../shared/core/openknx-catalog-model.js';
-import { buildKnxprodFromRelease, knxprodNameOf, ReleaseError } from '../../shared/server/openknx-catalog/release-knxprod.js';
+import { buildKnxprodFromRelease, knxprodNameOf, readReleaseApplication, ReleaseError } from '../../shared/server/openknx-catalog/release-knxprod.js';
 import { ZipError } from '../../shared/server/openknx-catalog/zip-reader.mjs';
 import { createKnxprodSigner, KnxprodSignError } from '../../shared/server/openknx-catalog/knxprod-sign.mjs';
 
@@ -65,6 +65,18 @@ export function createCatalogKnxprod({ source, assets, imports = null, masterOf 
     res.end(out.bytes);
   }
 
+  async function application(res, body) {
+    let buffer;
+    if (body?.import !== undefined && body?.import !== null) ({ buffer } = await sourceOf(body));
+    else buffer = assets.cachedZip(find({ key: String(body?.key ?? ''), tag: String(body?.tag ?? ''), asset: String(body?.asset ?? '') }).url);
+    try {
+      return json(res, 200, readReleaseApplication(buffer));
+    } catch (e) {
+      if (e instanceof ZipError) throw new ManagedError(422, 'badZip', N_('Das Zip lässt sich nicht lesen ({reason})'), { reason: e.code });
+      throw e;
+    }
+  }
+
   async function zip(res, body) {
     const file = await sourceOf(body);
     const bytes = Buffer.from(file.buffer);
@@ -77,11 +89,12 @@ export function createCatalogKnxprod({ source, assets, imports = null, masterOf 
 
   function route(req, res, url, fail) {
     const p = url.pathname;
-    if (p !== '/api/catalog/knxprod' && p !== '/api/catalog/knxprod-sign' && p !== '/api/catalog/zip') return false;
+    if (p !== '/api/catalog/knxprod' && p !== '/api/catalog/knxprod-sign' && p !== '/api/catalog/zip' && p !== '/api/catalog/application') return false;
     const run = async () => {
       if (req.method !== (p === '/api/catalog/knxprod-sign' ? 'GET' : 'POST')) throw new ManagedError(405, 'method', N_('Diese Methode ist hier nicht erlaubt'));
       if (p === '/api/catalog/knxprod-sign') return json(res, 200, await signer.status());
       if (p === '/api/catalog/zip') return zip(res, await readJson(req));
+      if (p === '/api/catalog/application') return application(res, await readJson(req));
       const ac = new AbortController();
       res.once('close', () => { if (!res.writableEnded) ac.abort(); });
       return build(res, await readJson(req), ac.signal);

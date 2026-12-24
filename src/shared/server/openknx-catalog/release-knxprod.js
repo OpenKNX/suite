@@ -1,6 +1,7 @@
 import { N_ } from '../../core/i18n.js';
 import { listZip, readZipFile, firmwareFiles, ZipError } from './zip-reader.mjs';
 import { writeZip } from './zip-writer.js';
+import { releaseRoot } from './release-root.mjs';
 
 const MAX_XML_BYTES = 160 * 1024 * 1024;
 const MAX_BAGGAGE_BYTES = 64 * 1024 * 1024;
@@ -163,8 +164,10 @@ ${media.join('\n')}
 const isStored = (name) => /\.(zip|png|jpe?g|gif|knxprod|etsapp)$/i.test(name);
 const zipFail = (e) => new ReleaseError('not-zip', N_('Das Release ist kein lesbares Zip ({detail})'), { detail: e.code });
 
-function xmlEntryOf(entries) {
-  const xml = entries.filter((e) => /^data\/[^/]+\.xml$/i.test(e.name) && !/^data\/content\.xml$/i.test(e.name));
+const isAppXml = (root) => (e) => { const rel = e.name.slice(root.length); return /^data\/[^/]+\.xml$/i.test(rel) && !/^data\/content\.xml$/i.test(rel); };
+
+function xmlEntryOf(entries, root) {
+  const xml = entries.filter(isAppXml(root));
   if (xml.length !== 1) throw new ReleaseError('no-xml', xml.length ? N_('Das Release enthält mehrere Applikationsdateien (data/*.xml)') : N_('Das Release enthält keine Applikationsdatei (data/*.xml)'));
   return xml[0];
 }
@@ -172,17 +175,18 @@ function xmlEntryOf(entries) {
 export async function buildKnxprodFromRelease(zip, { master = null, maxXmlBytes = MAX_XML_BYTES } = {}) {
   let entries;
   try { entries = listZip(zip); } catch (e) { throw e instanceof ZipError ? zipFail(e) : e; }
-  const xmlEntry = xmlEntryOf(entries);
+  const root = releaseRoot(entries);
+  const xmlEntry = xmlEntryOf(entries, root);
   if (xmlEntry.usize > maxXmlBytes) throw new ReleaseError('too-large', N_('Die Applikationsdatei des Releases ist zu groß'));
-  const base = xmlEntry.name.replace(/^data\//, '').replace(/\.xml$/i, '');
+  const base = xmlEntry.name.slice(root.length).replace(/^data\//i, '').replace(/\.xml$/i, '');
   let xmlText;
   try { xmlText = readZipFile(zip, xmlEntry, { maxFileBytes: maxXmlBytes }).toString('utf8'); } catch (e) { throw e instanceof ZipError ? zipFail(e) : e; }
   const split = splitReleaseXml(xmlText);
   const warnings = [];
 
-  const prefix = `data/${base}.baggages/`;
+  const prefix = `${root}data/${base}.baggages/`;
   const baggageEntries = entries.filter((e) => e.name.startsWith(prefix));
-  const others = entries.some((e) => /^data\/[^/]+\.baggages\//i.test(e.name) && !e.name.startsWith(prefix));
+  const others = entries.some((e) => /^data\/[^/]+\.baggages\//i.test(e.name.slice(root.length)) && !e.name.startsWith(prefix));
   if (others) warnings.push({ text: N_('Das Release enthält weitere Baggages-Ordner, nur „{name}.baggages“ wird übernommen'), params: { name: base } });
   const m = split.manufacturerId;
   const files = Object.entries(split.files).map(([name, text]) => ({ name: `${m}/${name}`, data: Buffer.from(text, 'utf8') }));
@@ -228,7 +232,7 @@ export async function buildKnxprodFromRelease(zip, { master = null, maxXmlBytes 
 export function readReleaseInfo(zip, { maxXmlBytes = MAX_XML_BYTES } = {}) {
   const entries = listZip(zip);
   const hasFirmware = firmwareFiles(entries).length > 0;
-  const xml = entries.find((e) => /^data\/[^/]+\.xml$/i.test(e.name) && !/^data\/content\.xml$/i.test(e.name));
+  const xml = entries.find(isAppXml(releaseRoot(entries)));
   const info = { hasApp: Boolean(xml), hasFirmware, name: null, version: null, appIds: [] };
   if (!xml || xml.usize > maxXmlBytes) return info;
   let text;
@@ -243,9 +247,42 @@ export function readReleaseInfo(zip, { maxXmlBytes = MAX_XML_BYTES } = {}) {
     if (info.name === null) {
       info.name = attr(tag, 'Name');
       const v = Number(attr(tag, 'ApplicationVersion'));
-      if (Number.isInteger(v) && v >= 0 && v <= 255) info.version = `${v >> 4}.${v & 15}`;
+      if (Number.isInteger(v) && v >= 0 && v <= 255) info.version = versionOfByte(v);
     }
   }
   info.appIds = [...ids];
   return info;
+}
+
+const versionOfByte = (v) => `${v >> 4}.${v & 15}`;
+
+function checkedVersion(text, numbers) {
+  const found = new Set();
+  for (const m of text.replace(/<!--[\s\S]*?-->/g, '').matchAll(/<LdCtrlCompareProp\s[^>]*>/g)) {
+    const tag = m[0];
+    if (Number(attr(tag, 'ObjIdx') ?? NaN) !== 0 || Number(attr(tag, 'PropId') ?? NaN) !== 78) continue;
+    const data = attr(tag, 'InlineData') ?? '';
+    if (!/^[0-9A-Fa-f]{12}$/.test(data) || !numbers.has(`$${data.slice(4, 8).toUpperCase()}`)) continue;
+    if (attr(tag, 'Range') !== null || /^(true|1)$/i.test(attr(tag, 'Invert') ?? '')) return null;
+    const mask = attr(tag, 'Mask');
+    const byte = mask ? mask.slice(8, 10).toUpperCase() : 'FF';
+    if (byte === '00') found.add('*');
+    else if (byte === 'FF') found.add(versionOfByte(Number.parseInt(data.slice(8, 10), 16)));
+    else return null;
+  }
+  return found.size === 1 ? [...found][0] : null;
+}
+
+export function readReleaseApplication(zip, { maxXmlBytes = MAX_XML_BYTES } = {}) {
+  const { version, appIds } = readReleaseInfo(zip, { maxXmlBytes });
+  const out = { version, firmwareVersion: null, manufacturerId: null, appIds };
+  const entries = listZip(zip);
+  const xml = entries.find(isAppXml(releaseRoot(entries)));
+  if (!xml || xml.usize > maxXmlBytes) return out;
+  let text;
+  try { text = readZipFile(zip, xml, { maxFileBytes: maxXmlBytes }).toString('utf8'); } catch { return out; }
+  const tag = /<ApplicationProgram\s[^>]*>/.exec(text)?.[0];
+  out.manufacturerId = /^(M-[0-9A-Fa-f]{4})_A-/.exec((tag && attr(tag, 'Id')) ?? '')?.[1]?.toUpperCase() ?? null;
+  out.firmwareVersion = checkedVersion(text, new Set(appIds));
+  return out;
 }

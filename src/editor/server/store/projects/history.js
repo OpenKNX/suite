@@ -112,6 +112,7 @@ const ROUTE_LABELS = [
   ['PATCH', /^\/devices\/([^/]+)\/tunnels/, N_('Tunnel geändert'), 'device'],
   ['POST', /^\/devices\/([^/]+)\/certificate$/, N_('Gerätezertifikat geändert'), 'device'],
   ['POST', /^\/devices$/, N_('Gerät hinzugefügt'), 'device'],
+  ['POST', /^\/sources\/[^/]+\/devices\/[^/]+\/restore$/, N_('Gerät zurückgeholt'), 'device'],
   ['DELETE', /^\/devices\/([^/]+)$/, N_('Gerät gelöscht'), 'device'],
   ['PATCH', /^\/devices\/([^/]+)$/, N_('Gerät geändert'), 'device'],
   ['POST', /^\/keyring\/import$/, N_('Schlüsselbund importiert'), 'project'],

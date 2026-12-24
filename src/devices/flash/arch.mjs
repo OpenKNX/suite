@@ -45,4 +45,17 @@ export function archOfName(variantName) {
   return null;
 }
 
-export const archOf = (head, variantName) => archOfHead(head) ?? archOfName(variantName);
+const RP2040_BOOT2 = Buffer.from([0x00, 0xb5, 0x32, 0x4b, 0x21, 0x20, 0x58, 0x60]);
+export function archOfRawBin(buffer) {
+  const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer ?? []);
+  if (buf.length < 8) return null;
+  if (buf.subarray(0, 8).equals(RP2040_BOOT2)) return 'RP2040';
+  const stack = buf.readUInt32LE(0);
+  const reset = buf.readUInt32LE(4);
+  if (stack === 0x20008000 && reset % 2 === 1 && reset < 0x40000) return 'SAMD';
+  if (stack === 0x20082000 && reset >= 0x10000000 && reset <= 0x10ffffff) return 'RP2350';
+  return null;
+}
+
+export const archOf = (head, variantName, { raw = false } = {}) => archOfHead(head) ?? (raw ? archOfRawBin(head) : null) ?? archOfName(variantName);
+export const isUnsupportedArch = (arch) => Boolean(arch) && !/^(?:ESP32|RP2040$|RP2350$)/.test(arch);

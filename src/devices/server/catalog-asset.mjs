@@ -1,29 +1,14 @@
 import { N_ } from '../../shared/core/i18n.js';
-import { firmwaresOf } from '../../shared/core/openknx-catalog-model.js';
+import { buildCatalog, firmwaresOf } from '../../shared/core/openknx-catalog-model.js';
 import { ManagedError } from '../store/managed-store.mjs';
 import { AssetError, parseDigest } from '../../shared/server/openknx-catalog/asset-cache.mjs';
 import { listZip, firmwareFiles, readZipFile, ZipError } from '../../shared/server/openknx-catalog/zip-reader.mjs';
-import zlib from 'node:zlib';
-import { variantOf, variantLabel, withCatalogIds } from '../catalog/model/variant.mjs';
-import { archOf } from '../flash/arch.mjs';
+import { variantOf, withCatalogIds, labelOf, isSamd } from '../catalog/model/variant.mjs';
+import { zipParts, impApp, importVersion } from '../catalog/model/zip-name.mjs';
+import { readReleaseMeta } from '../catalog/release-meta.mjs';
+import { filesWithArch, listedFiles } from '../catalog/firmware-files.mjs';
+import { isUnsupportedArch } from '../flash/arch.mjs';
 import { crossSite } from './flash.mjs';
-
-const HEAD_BYTES = 0x2100;
-function zipHead(zip, entry) {
-  try {
-    const o = entry.offset;
-    if (o + 30 > zip.length || zip.readUInt32LE(o) !== 0x04034b50) return null;
-    const start = o + 30 + zip.readUInt16LE(o + 26) + zip.readUInt16LE(o + 28);
-    if (entry.method === 0) return zip.subarray(start, start + Math.min(entry.csize, HEAD_BYTES));
-    const part = zip.subarray(start, Math.min(start + entry.csize, start + 24 * 1024));
-    return zlib.inflateRawSync(part, { finishFlush: zlib.constants.Z_SYNC_FLUSH, maxOutputLength: 8 * 1024 * 1024 }).subarray(0, HEAD_BYTES);
-  } catch { return null; }
-}
-export function firmwareFilesWithArch(zip) {
-  const entries = listZip(zip);
-  const byName = new Map(entries.map((e) => [e.name, e]));
-  return firmwareFiles(entries).map((f) => ({ ...f, arch: f.kind === 'gz' ? archOf(null, variantLabel(f)) : archOf(zipHead(zip, byName.get(f.name)), variantLabel(f)) }));
-}
 
 const pause = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -48,15 +33,17 @@ export function findAsset(releases, url) {
 export function createCatalogAssets({ source, cache, imports = null, send = () => {}, json, access = null }) {
   const archMemo = new Map();
   const importArchMemo = new Map();
-  const archsOf = (buffer) => firmwareFilesWithArch(buffer).map((f) => f.arch ?? null);
+  const archsOf = (buffer, firmwares = []) => listedFiles(buffer, firmwares).map((f) => f.arch ?? null);
   async function cachedArchs(url, digest) {
-    if (archMemo.has(url)) return archMemo.get(url);
+    const firmwares = findAsset(source?.state().releases, url)?.binaries ?? [];
+    const key = JSON.stringify(firmwares);
+    if (archMemo.get(url)?.key === key) return archMemo.get(url).archs;
     await pause();
     const hit = cache?.peek({ url, sha256: digest });
     if (!hit) return null;
     let archs = null;
-    try { archs = archsOf(hit.buffer); } catch { archs = null; }
-    archMemo.set(url, archs);
+    try { archs = archsOf(hit.buffer, firmwares); } catch { archs = null; }
+    archMemo.set(url, { key, archs });
     return archs;
   }
   async function importArchs() {
@@ -66,7 +53,7 @@ export function createCatalogAssets({ source, cache, imports = null, send = () =
       if (!importArchMemo.has(e.sha256)) {
         await pause();
         let archs = null;
-        try { archs = archsOf(imports.resolve(e.sha256).buffer); } catch { archs = null; }
+        try { const { buffer } = imports.resolve(e.sha256); archs = archsOf(buffer, readReleaseMeta(buffer).firmwares); } catch { archs = null; }
         if (archs) importArchMemo.set(e.sha256, archs);
         else continue;
       }
@@ -107,9 +94,9 @@ export function createCatalogAssets({ source, cache, imports = null, send = () =
     try {
       const entry = listZip(zip).find((x) => x.name === file);
       if (!entry || !firmwareFiles([entry]).length) throw new ManagedError(404, 'noFile', N_('Diese Datei steht nicht im Zip'));
-      const all = withCatalogIds(firmwareFiles(listZip(zip)), binaries);
+      const all = withCatalogIds(filesWithArch(zip, binaries), binaries);
       const chosen = all.find((f) => f.name === file);
-      const group = all.filter((f) => GROUP[chosen.kind].includes(f.kind));
+      const group = all.filter((f) => GROUP[chosen.kind].includes(f.kind) && (f === chosen || !isSamd(f.arch)));
       const variants = [...new Set(group.map(variantOf))];
       return { buffer: readZipFile(zip, entry), chosen, variant: variantOf(chosen), variants, files: group };
     } catch (e) { return zipError(e); }
@@ -118,6 +105,11 @@ export function createCatalogAssets({ source, cache, imports = null, send = () =
   function importOf(id) {
     if (!imports) throw new ManagedError(404, 'unknownImport', N_('Dieser Import ist nicht vorhanden'));
     return imports.resolve(id);
+  }
+
+  function importFiles(buffer) {
+    const { firmwares } = readReleaseMeta(buffer);
+    return withCatalogIds(listedFiles(buffer, firmwares), firmwares).map((f) => ({ ...f, label: labelOf(f, firmwares) }));
   }
 
   function peekCached(url, sha256) {
@@ -133,8 +125,36 @@ export function createCatalogAssets({ source, cache, imports = null, send = () =
     return { a, r };
   }
 
-  async function catalogFile({ url, sha256, file, import: importId = null }) {
-    if (importId) return fileOfZip(importOf(importId).buffer, file);
+  const cachedZip = (url) => peekCached(url, null).r.buffer;
+
+  const refuse = (info) => { throw new ManagedError(409, 'unsupportedChip', N_('Die Firmware ist für einen {chip}. Das unterstützt der Gerätemanager nicht.'), { chip: info.chosen.arch }); };
+  async function catalogFile(request) {
+    const info = await readFile(request);
+    if (isUnsupportedArch(info.chosen.arch)) refuse(info);
+    return info;
+  }
+
+  function exportRefOf({ url = null, import: importId = null } = {}) {
+    if (importId) {
+      const e = (imports?.list?.() ?? []).find((x) => x.sha256 === String(importId).toLowerCase());
+      if (!e) return null;
+      return { ref: { import: e.sha256 }, fileName: e.name, app: impApp(e), version: importVersion(e), variant: zipParts(e.name, e.appName)?.variant ?? null, appIds: e.appIds ?? [] };
+    }
+    if (!url) return null;
+    const state = source?.state() ?? {};
+    for (const app of buildCatalog({ applications: state.applications, devices: state.devices, releases: state.releases }).apps) {
+      for (const r of app.releases) {
+        const a = r.assets.find((x) => x.url === url && /\.zip$/i.test(x.name));
+        if (!a) continue;
+        const p = zipParts(a.name, app.repository);
+        return { ref: { key: app.key, tag: r.tag, asset: a.name }, fileName: a.name, app: app.label ?? app.key, version: p?.version ?? r.version ?? r.tag, variant: p?.variant ?? null, appIds: app.appIds.map((x) => x.appId) };
+      }
+    }
+    return null;
+  }
+
+  async function readFile({ url, sha256, file, import: importId = null }) {
+    if (importId) { const { buffer } = importOf(importId); const { firmwares } = readReleaseMeta(buffer); return fileOfZip(buffer, file, firmwares); }
     const { a, r } = peekCached(url, sha256);
     return fileOfZip(r.buffer, file, a.binaries);
   }
@@ -161,10 +181,12 @@ export function createCatalogAssets({ source, cache, imports = null, send = () =
       if (importId && p === '/api/catalog/asset-state') throw new ManagedError(400, 'badRequest', N_('Für Importe gibt es keinen Ladezustand'));
       if (importId && p === '/api/catalog/asset') {
         const { entry, buffer } = importOf(importId);
-        try { return json(res, 200, { url: null, import: entry.id, name: entry.name, sha256: entry.sha256, verified: true, size: buffer.length, cached: true, files: withCatalogIds(firmwareFilesWithArch(buffer), []) }); } catch (e) { return zipError(e); }
+        try { return json(res, 200, { url: null, import: entry.id, name: entry.name, sha256: entry.sha256, verified: true, size: buffer.length, cached: true, files: importFiles(buffer) }); } catch (e) { return zipError(e); }
       }
       if (p === '/api/catalog/asset-file') {
-        const { buffer: data } = await catalogFile({ url: target, sha256: url.searchParams.get('sha256'), file: url.searchParams.get('file') ?? '', import: importId });
+        const info = await readFile({ url: target, sha256: url.searchParams.get('sha256'), file: url.searchParams.get('file') ?? '', import: importId });
+        if (isSamd(info.chosen.arch)) refuse(info);
+        const data = info.buffer;
         res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': data.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
         return res.end(data);
       }
@@ -182,11 +204,11 @@ export function createCatalogAssets({ source, cache, imports = null, send = () =
       }
       if (url.searchParams.get('cachedOnly') === '1') {
         const { a, r: hit } = peekCached(target, url.searchParams.get('sha256'));
-        try { return json(res, 200, { url: target, name: a.name, sha256: hit.sha256, verified: a.digest !== null, size: hit.buffer.length, cached: true, files: withCatalogIds(firmwareFilesWithArch(hit.buffer), a.binaries) }); } catch (e) { return zipError(e); }
+        try { return json(res, 200, { url: target, name: a.name, sha256: hit.sha256, verified: a.digest !== null, size: hit.buffer.length, cached: true, files: withCatalogIds(listedFiles(hit.buffer, a.binaries), a.binaries) }); } catch (e) { return zipError(e); }
       }
       const r = await load(target, url.searchParams.get('sha256'));
       try {
-        const files = withCatalogIds(firmwareFilesWithArch(r.buffer), r.binaries);
+        const files = withCatalogIds(listedFiles(r.buffer, r.binaries), r.binaries);
         return json(res, 200, { url: target, name: r.name, sha256: r.sha256, verified: r.verified, size: r.size, cached: r.cached, files });
       } catch (e) { return zipError(e); }
     };
@@ -194,5 +216,5 @@ export function createCatalogAssets({ source, cache, imports = null, send = () =
     return true;
   }
 
-  return { route, catalogFile, load, snapshot: () => [...running.values()].map((e) => ({ ...e })), close() {} };
+  return { route, catalogFile, exportRefOf, cachedZip, load, snapshot: () => [...running.values()].map((e) => ({ ...e })), close() {} };
 }

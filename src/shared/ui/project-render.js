@@ -170,7 +170,6 @@ export function createProjectRender(sh) {
       },
       onDeviceSelect: (id) => {
         const x = X();
-        if (!x.isLower && x.routePending && x.routePending === location.hash) x.pendingTableSel = id;
         x.tableSel = id; chosenRow(x); savePanes(x); renderPane(x); ctx.renderProps(); },
       onDeviceOpen: (id) => nav(X(), { kind: 'dev', dev: id }),
       onDeviceDelete: (id) => removeDevice(X(), id),
@@ -226,7 +225,10 @@ export function createProjectRender(sh) {
     activatePane(which, inDevice);
     followRegion(which, region);
   }
-  const chosenRow = (x) => sh.noteRegion?.(x, 'center');
+  const chosenRow = (x) => {
+    if (!x.isLower && x.routePending && x.routePending === location.hash) x.keepRows = location.hash;
+    sh.noteRegion?.(x, 'center');
+  };
   function followRegion(which, region) {
     const d = P.data.get(P.active);
     if (!d || !region) return;
@@ -551,7 +553,7 @@ export function createProjectRender(sh) {
       gaStyle: gaStyleOf(x.project.groupAddresses),
       centerMid: Object.hasOwn(x, 'centerMid') && !!x.centerMid, centerMidSoft: x.centerMid === 'soft', onMidCentered: () => { x.centerMid = false; },
       assocSel: Object.hasOwn(x, 'assocSel') ? x.assocSel : null,
-      onAssocSel: (key) => { x.assocSel = key; chosenRow(x); },
+      onAssocSel: (key) => { x.assocSel = key; sh.noteRegion?.(x, 'center'); },
       onAssocMarks: (keys) => { x.assocMarks = keys; redrawPropsAfterSave(ctx); },
       assocWant: Object.hasOwn(x, 'assocWant') && x.assocWant?.ga === x.assocs?.ga && !x.assocsBusy ? x.assocWant.key : null, onAssocWanted: () => { x.assocWant = null; },
       devices: rows, deviceSel: x.tableSel, devicesDrop: deviceDrop(x).kind,

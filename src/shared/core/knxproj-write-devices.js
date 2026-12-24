@@ -4,6 +4,7 @@ import { deviceLabel as label } from './device-label.js';
 import { N_ } from './i18n.js';
 import { importDeviceValues, importDeviceLinks, ValuesVerifyError } from './knxproj-values.js';
 import { SharedValuesError } from './knxproj-write-shared.js';
+import { carryDevice } from './knxproj-write-carry.js';
 import { writeBackbone, writeIpConfig, writeSecurity, writeRetransmitter, writeFastAckSlots, writePasswords, writeTunnels } from './knxproj-write-device-xml.js';
 import { serialBase64, writeComment, tunnelAttrs, sameValues, sameLinks, etsTime, sameTime } from './knxproj-write-helpers.js';
 import { writeAllLinks, mergeLinks, mergeComSettings, syncDerivedComTexts, setFreshComTexts, dropBareComInstances } from './knxproj-write-links.js';
@@ -107,17 +108,24 @@ export function writeDevices(ctx, { topoEl, holderOf, inLine }) {
     }
     for (const [key, attr] of Object.entries(DEVICE_COMMENT_ATTRS)) if (writeComment(dEl, attr, dev[key], 16, setOrdered)) changed = true;
     if (dev.ipConfig !== undefined && writeIpConfig(ctx, dEl, dev.ipConfig)) changed = true;
-    if (writeSecurity(ctx, dEl, dev, bd)) changed = true;
+    if (writeSecurity(ctx, dEl, dev, bd, { created })) changed = true;
     if (writeRetransmitter(ctx, dEl, dev, bd)) changed = true;
     if (writeFastAckSlots(ctx, dEl, dev, created ? null : bd)) changed = true;
     if (writePasswords(ctx, dEl, dev)) changed = true;
     const extraAddr = created ? (dev.additionalAddresses ?? []).filter((n) => Number.isInteger(n) && n >= 1 && n <= 255) : [];
+    const onBus = (x) => caps.busInterfaces && x?.bus !== undefined;
     const slots = created && Array.isArray(dev.tunnels) ? dev.tunnels.filter((x) => x?.host !== true) : [];
     if (created && slots.length) {
-      const els = slots.map((x) => el('Address', tunnelAttrs(x))).filter((e) => caps.tunnelAddressOptional || e.attrs.Address !== undefined);
+      const els = slots.map((x) => el('Address', tunnelAttrs(onBus(x) ? { address: x.address } : x))).filter((e) => caps.tunnelAddressOptional || e.attrs.Address !== undefined);
       if (els.length) insertChild(dEl, el('AdditionalAddresses', {}, els));
     } else if (extraAddr.length) insertChild(dEl, el('AdditionalAddresses', {}, extraAddr.map((n) => el('Address', { Address: String(n) }))));
-    if (created && Array.isArray(dev.tunnels) && dev.tunnels.some((x) => x?.host === true) && writeTunnels(ctx, dEl, dev.tunnels.filter((x) => x?.host === true))) changed = true;
+    if (created && Array.isArray(dev.tunnels)) {
+      const secrets = project.tunnelPasswords?.[dev.id] ?? {};
+      const list = dev.tunnels.map((x) => (x?.hasPassword === true && typeof secrets[x.bus] !== 'string' ? { ...x, hasPassword: undefined } : x));
+      const carries = (x) => x?.host === true || (onBus(x) && (x.name || x.description || x.comment || x.hasPassword || x.groups?.length || x.secureGroups === false));
+      if (!caps.tunnelAddressOptional) list.sort((a, b) => Number.isInteger(b?.address) - Number.isInteger(a?.address));
+      if (list.some(carries) && writeTunnels(ctx, dEl, list, secrets, { created: true })) changed = true;
+    }
     else if (!created && Array.isArray(dev.tunnels) && writeTunnels(ctx, dEl, dev.tunnels, project.tunnelPasswords?.[dev.id], { appChanged })) changed = true;
 
     const stored = states.get(dev.id) ?? ctx.noValues(dev);
@@ -155,6 +163,9 @@ export function writeDevices(ctx, { topoEl, holderOf, inLine }) {
         if (mergeLinks(ctx, dev, dEl, desired, base)) { delete dEl.attrs.CommunicationPartLoaded; changed = true; }
       }
     }
+
+    const carry = created ? project.deviceCarry?.[dev.id] : null;
+    if (carry) carry.left = carryDevice(ctx, dEl, { ...carry, app: !!dev.appId, appId: dev.appId, model: dev.appId ? ctx.modelOf(dev, stored ?? {}) : null });
 
     if (!created && !appChanged && dev.appId && dev.coms !== undefined) {
       const r = mergeComSettings(ctx, dev, dEl);
