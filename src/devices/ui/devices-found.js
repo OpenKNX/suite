@@ -67,6 +67,15 @@ export function pairedPorts(usb = new Map(), ports = new Map(), { sameHost = fal
   return { byUsb, web };
 }
 
+export function enrichDiscovered(discovered = new Map(), netInfo = new Map()) {
+  if (!netInfo.size) return discovered;
+  return new Map([...discovered].map(([id, d]) => {
+    const entry = netInfo.get(d.id);
+    return [id, entry ? { ...d, net: { state: entry.status, ...Object.fromEntries(INFO_FIELDS.map((k) => [k, entry.info?.[k] ?? null])) } } : d];
+  }));
+}
+export const firmwareInfo = (found, key) => found?.port?.[key] ?? found?.usb?.[key] ?? found?.mdns?.net?.[key] ?? null;
+
 export function busHits(busScan, catalogModel) {
   return (busScan?.devices ?? []).filter((d) => catalogModel?.appOf(d.firmware)).map((d) => ({ ...d, id: `bus:${d.address}` }));
 }
@@ -158,11 +167,11 @@ export function foundFields(found) {
     serial: first(mdns?.serial, port?.serial, usb?.serial, drive?.serial, bus?.serial, found.project?.serial),
     hostname: mdns?.hostname ?? null,
     addresses: mdns?.addresses ?? [],
-    firmware: first(mdns?.firmware, port?.firmwareNumber, usb?.firmwareNumber, drive?.firmwareNumber, bus?.firmware),
-    version: first(mdns?.version, port?.firmwareVersion, usb?.firmwareVersion, drive?.firmwareVersion, bus?.version),
-    address: first(mdns?.address, port?.individualAddress, usb?.individualAddress, drive?.individualAddress, bus?.address),
+    firmware: first(mdns?.firmware, port?.firmwareNumber, usb?.firmwareNumber, mdns?.net?.firmwareNumber, drive?.firmwareNumber, bus?.firmware),
+    version: first(mdns?.version, port?.firmwareVersion, usb?.firmwareVersion, mdns?.net?.firmwareVersion, drive?.firmwareVersion, bus?.version),
+    address: first(mdns?.address, port?.individualAddress, usb?.individualAddress, mdns?.net?.individualAddress, drive?.individualAddress, bus?.address),
     projectAddress: found.project?.address ?? null,
-    configured: first(mdns?.configured, port?.configured, usb?.configured, drive?.configured),
+    configured: first(mdns?.configured, port?.configured, usb?.configured, mdns?.net?.configured, drive?.configured),
   };
 }
 
@@ -260,6 +269,15 @@ export function usbRows(usb, { identity = true } = {}) {
   if (usb.state === 'ok') {
     rows.push([t('Firmware-Name'), usb.firmwareName], [t('Gerätename'), usb.deviceName], [t('Maske'), usb.mask], [t('KNX-Typ'), usb.knxType],
       [t('Applikationsnummer'), usb.applicationNumber], [t('Applikationsversion'), usb.applicationVersion]);
+  }
+  return rows;
+}
+
+export function netRows(net) {
+  const rows = [[t('Zustand der Netzwerkabfrage'), net.state === 'mismatch' ? t('Die Antwort stammt von einem anderen Gerät (OpenKNX-SN passt nicht)') : usbStateText(net.state)]];
+  if (net.state === 'ok') {
+    rows.push([t('Firmware-Name'), net.firmwareName], [t('Gerätename'), net.deviceName], [t('Maske'), net.mask], [t('KNX-Typ'), net.knxType],
+      [t('Applikationsnummer'), net.applicationNumber], [t('Applikationsversion'), net.applicationVersion]);
   }
   return rows;
 }

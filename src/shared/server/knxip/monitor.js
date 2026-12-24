@@ -1,5 +1,5 @@
 import { DiscoveryBusy, DiscoveryAborted, withConnections, overlayResult } from './discovery.js';
-import { pickConnection, rankConnections, pickCloud, pickOwn, foundSerial, isTunnel, hasRouting, routingInterfaces, connectionAvailable, isRouterTunnel, CONNECTION_AUTO } from '../../core/knxip.js';
+import { pickConnection, rankConnections, pickCloud, pickOwn, foundSerial, isTunnel, hasRouting, routingInterfaces, switchCandidates, connectionAvailable, isRouterTunnel, CONNECTION_AUTO } from '../../core/knxip.js';
 import { CLOUD_UNKNOWN } from '../../core/cloud-connect.js';
 import { usbIdOf } from '../../core/usb-connect.js';
 import { validId } from './connections.js';
@@ -204,7 +204,7 @@ export function createMonitor({ discovery, connections, pauseMs = BACKGROUND_PAU
       const k = own[id];
       if (!k) {
         const a = autoOf(id, mode);
-        const rank = () => { const o = automaticOpts(mode, result, id); return !a.key || (o.fixed && a.key === o.fixed) ? null : [...new Set([a.key, ...rankConnections(result, o)])]; };
+        const rank = () => { const o = automaticOpts(mode, result, id); return !a.key || (o.fixed && a.key === o.fixed) ? null : switchCandidates(result, [...new Set([a.key, ...rankConnections(result, o)])]); };
         return Object.defineProperty({ chosen: null, active: a.key, auto: false, ...(a.held && { unreachable: true }) }, 'rank', { value: rank });
       }
       if (usbIdOf(k)) return fixedChoice(k);
@@ -217,7 +217,7 @@ export function createMonitor({ discovery, connections, pauseMs = BACKGROUND_PAU
       try { serials = serialsOf(prj); } catch { serials = null; }
       let jobs = [];
       try { jobs = jobsOf(prj) ?? []; } catch { jobs = []; }
-      const cards = (d) => routingInterfaces({ devices: [d], interfaces: (result?.interfaces ?? []).map(({ routers: _r, ...i }) => i) }).map((i) => `routing:${i.name}`);
+      const cards = (d) => routingInterfaces({ devices: [d], interfaces: (result?.interfaces ?? []).map(({ routers: _r, ...i }) => i) }, { routerOnly: true }).map((i) => `routing:${i.name}`);
       const own = [...seenAt].filter(([, e]) => serials?.has(e.serial) && (isTunnel(e.device) || hasRouting(e.device)));
       if (jobs.length) for (const [key, e] of seenAt) if (jobs.includes(key) || (own.some(([k]) => k === key) && cards(e.device).some((k) => jobs.includes(k)))) e.at = t;
       const fresh = (e) => !!e && t - e.at < deadMs;
@@ -227,7 +227,7 @@ export function createMonitor({ discovery, connections, pauseMs = BACKGROUND_PAU
       const fixedUse = !!fx && !exclude.includes(fx) && fresh(seenAt.get(fx));
       const fixedOk = fixedUse && !skip.includes(fx);
       const fixedHere = fixedOk && connectionAvailable(result, fx);
-      const taken = routingInterfaces(result).map((i) => `routing:${i.name}`);
+      const taken = routingInterfaces(result, { routerOnly: true }).map((i) => `routing:${i.name}`);
       return (target = null) => (fixedHere ? fx : null) ?? pickOwn(present, result?.interfaces, { target, avoid: skip, exclude }) ?? ((shared ? fixedUse : fixedOk) ? fx : null) ?? pickOwn(lost, result?.interfaces, { target, avoid: skip, exclude: [...taken, ...exclude] }) ?? pickCloud(list, target);
     };
     const infos = new Map();

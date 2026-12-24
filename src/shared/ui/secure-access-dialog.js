@@ -8,7 +8,7 @@ export const secureUserOk = (v) => /^\d{1,3}$/.test(String(v).trim()) && Number(
 
 const ids = { n: 0 };
 
-export function createSecureAccessDialog(host, { interfaceText = '', purpose = 'tunnel', wrong = false, busy = null, keyring = null, keyringWrong = false, keyringNotice = null, onClose } = {}) {
+export function createSecureAccessDialog(host, { interfaceText = '', purpose = 'tunnel', wrong = false, source = null, busy = null, keyring = null, keyringWrong = false, keyringNotice = null, onClose } = {}) {
   let resolve;
   const result = new Promise((r) => { resolve = r; });
   let closed = false;
@@ -40,12 +40,22 @@ export function createSecureAccessDialog(host, { interfaceText = '', purpose = '
     if (plainNote) plainNote.hidden = !(remember.checked && !keyring.protected && !damaged);
   };
 
+  const stored = wrong && source && source !== 'entered';
+  const wrongText = !wrong ? ''
+    : !stored ? t('Passwort falsch – bitte Benutzer und Passwort prüfen.')
+      : source === 'project' ? t('Das im Projekt gespeicherte Passwort passt nicht zur Schnittstelle {interface}.', { interface: interfaceText })
+        : source === 'keyring' ? t('Das im Schlüsselbund gespeicherte Passwort passt nicht zur Schnittstelle {interface}.', { interface: interfaceText })
+          : t('Das gespeicherte Passwort passt nicht zur Schnittstelle {interface}.', { interface: interfaceText });
+  const noteText = free.length
+    ? t('Die bekannten Zugänge zur Schnittstelle {interface} (KNX IP Secure) sind belegt (Benutzer {users}). Freie Tunnel: {free}. Bitte Benutzer und Passwort eines freien Tunnels eingeben. Die Angaben bleiben nur im Arbeitsspeicher und sind nach dem Neustart weg.', { interface: interfaceText, users: taken.join(', '), free: free.join(', ') })
+    : stored ? t('Die Angaben bleiben nur im Arbeitsspeicher und sind nach dem Neustart weg.')
+      : wrong ? t('Die Schnittstelle {interface} ist gesichert (KNX IP Secure). Die Angaben bleiben nur im Arbeitsspeicher und sind nach dem Neustart weg.', { interface: interfaceText })
+        : t('Die Schnittstelle {interface} ist gesichert (KNX IP Secure), für sie ist kein Zugang bekannt. Die Angaben bleiben nur im Arbeitsspeicher und sind nach dem Neustart weg.', { interface: interfaceText });
+
   frame.body.append(
     ...(keyringNotice ? [el('p', 'keyring-note secure-access-wrong', { role: 'alert', text: keyringNotice })] : keyringWrong ? [el('p', 'keyring-note secure-access-wrong', { role: 'alert', text: t('Das Passwort des Schlüsselbunds ist falsch.') })] : []),
-    ...(wrong ? [el('p', 'keyring-note secure-access-wrong', { role: 'alert', text: t('Passwort falsch – bitte Benutzer und Passwort prüfen.') })] : []),
-    el('p', 'keyring-note', { text: free.length
-      ? t('Die bekannten Zugänge zur Schnittstelle {interface} (KNX IP Secure) sind belegt (Benutzer {users}). Freie Tunnel: {free}. Bitte Benutzer und Passwort eines freien Tunnels eingeben. Die Angaben bleiben nur im Arbeitsspeicher und sind nach dem Neustart weg.', { interface: interfaceText, users: taken.join(', '), free: free.join(', ') })
-      : t('Die Schnittstelle {interface} ist gesichert (KNX IP Secure), für sie ist kein Zugang bekannt. Die Angaben bleiben nur im Arbeitsspeicher und sind nach dem Neustart weg.', { interface: interfaceText }) }),
+    ...(wrong ? [el('p', 'keyring-note secure-access-wrong', { role: 'alert', text: wrongText })] : []),
+    el('p', 'keyring-note', { text: noteText }),
     ...(management ? [el('p', 'keyring-note', { text: t('Für die Geräteverwaltung der Schnittstelle gilt immer der Benutzer 1.') })] : []),
     el('label', 'keyring-label', { for: user.id, text: t('Benutzer') }),
     userSpin.element,

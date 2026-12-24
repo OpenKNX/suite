@@ -16,13 +16,13 @@ export function createSecureAccess({ keyring = null, ram = createSecureAccessRam
     const { remember: _r, remembered, ...rest } = a;
     return { ...rest, ...mark, confirm: ({ tunnelIa = null } = {}) => remember(tg, a, tunnelIa, remembered) };
   }
-  function withDiscard(tg, a) {
+  function withDiscard(tg, a, source, own) {
     const id = idOf(tg, a);
     return { ...a, ...(rejected.has(id) && { demoted: true }), accepted: () => { rejected.delete(id); }, discard: ({ ask = true } = {}) => {
       rejected.add(id);
       const r = ram.get(tg);
       if (r && idOf(tg, r) === id) r.discard({ ask: false });
-      if (ask) ram.wrong(tg);
+      if (ask) ram.wrong(tg, own && !ram.get(tg) ? 'entered' : source);
     } };
   }
   function remember(tg, a, tunnelIa, remembered) {
@@ -52,20 +52,21 @@ export function createSecureAccess({ keyring = null, ram = createSecureAccessRam
     return keyring.findInterface({ hostIa: tg.hostIa ?? null, serial: tg.serial ?? null, tunnelIa: null, purpose: tg.purpose === 'management' ? 'management' : 'tunnel' });
   };
   const stored = [
-    { find: fromProject },
-    { find: fromKeyring, extra: (tg, a) => ({ confirm: ({ tunnelIa = null } = {}) => refresh(tg, a, tunnelIa) }) },
-    ...legacySources().map((find) => ({ find })),
+    { find: fromProject, source: 'project' },
+    { find: fromKeyring, source: 'keyring', extra: (tg, a) => ({ confirm: ({ tunnelIa = null } = {}) => refresh(tg, a, tunnelIa) }) },
+    ...legacySources().map((find) => ({ find, source: 'legacy' })),
   ];
   const listOf = async (find, tg) => { try { return accessList((await find(tg)) ?? null).map(({ alternatives: _a, ...a }) => a); } catch { return []; } };
 
   return {
     async resolve(tg) {
       const all = [];
-      for (const { find, extra } of stored) {
+      const own = !!ram.get(tg);
+      for (const { find, source, extra } of stored) {
         const before = [...all];
         for (const a of await listOf(find, tg)) {
           const twin = before.find((x) => idOf(tg, x) === idOf(tg, a));
-          if (!twin) all.push({ ...withDiscard(tg, a), ...extra?.(tg, a) });
+          if (!twin) all.push({ ...withDiscard(tg, a, source, own), ...extra?.(tg, a) });
           else if (!twin.tunnels?.length && a.tunnels?.length) twin.tunnels = a.tunnels;
         }
       }

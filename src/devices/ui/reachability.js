@@ -98,7 +98,7 @@ export function wayStates(node, state = {}) {
 }
 
 export function pingChoice(node, state = {}, way = null) {
-  const c = filesChoice(node, state);
+  const c = filesChoice(node, { ...state, knxKeyLocked: false });
   const ip = node?.kind === 'device' ? ipOf(node) : null;
   const scanning = state.busScan?.running === true;
   let address = c.target?.address ?? null;

@@ -1064,10 +1064,11 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
         if (!isBus()) { if (id === 'group') st.errSeen = text; reports.claim(id, text, { force: true }); }
         if (s?.error && isSecureAccessError(s.error)) {
           let again = 0;
-          const handled = await handleSecureError({ api: ctx.config.api, unlockProject: ctx.unlockProjectFor, project: prj, code: s.error.code, detail: s.error.detail, params: s.error.params, ...(!hold && { retry: async () => { if (!isBus()) { if (id === 'group') st.errSeen = ''; reports.release(id); } again = (await retry()) || 0; } }) });
+          let unlocked = false;
+          const handled = await handleSecureError({ onUnlocked: () => { unlocked = true; }, api: ctx.config.api, unlockProject: ctx.unlockProjectFor, project: prj, code: s.error.code, detail: s.error.detail, params: s.error.params, ...(!hold && { retry: async () => { if (!isBus()) { if (id === 'group') st.errSeen = ''; reports.release(id); } again = (await retry()) || 0; } }) });
           if (handled) {
             if (hold && !isBus()) { if (id === 'group') st.errSeen = ''; reports.release(id); }
-            if (hold) ctx.setStatus?.(t('Zugang gespeichert – bitte die Taste erneut drücken.'), 'hint');
+            if (hold) ctx.setStatus?.(unlocked ? t('Schlüsselbund entsperrt – bitte die Taste erneut drücken.') : t('Zugang gespeichert – bitte die Taste erneut drücken.'), 'hint');
             return { again };
           }
         }

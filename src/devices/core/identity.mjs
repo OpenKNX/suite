@@ -49,3 +49,9 @@ export function displayName({ manual, project, reported } = {}, first = 'project
   }
   return '';
 }
+
+export function knxVersionText(knx) {
+  const v = knx?.applicationVersion;
+  const r = knx?.firmwareRevision;
+  return Number.isInteger(v) && Number.isInteger(r) ? `${(v & 0xf0) >> 4}.${v & 0x0f}.${r & 0x1f}` : null;
+}

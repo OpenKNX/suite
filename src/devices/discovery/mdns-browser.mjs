@@ -68,7 +68,7 @@ export function createMdnsBrowser({
     return {
       id: f.serial ?? instance, instance, hostname: targetHost ? targetHost.replace(/\.local$/i, '') : null, addresses, interface: iface,
       serial: f.serial, firmware: f.firmware, version: f.version, address: f.address, otaPort: f.otaPort, configured: f.configured, product: f.product,
-      loader: f.loader, vendor: f.vendor, hardware: f.hardware, chip: f.chip, lastSeen: inst.seen,
+      loader: f.loader, loaderVersion: f.loaderVersion, vendor: f.vendor, hardware: f.hardware, chip: f.chip, lastSeen: inst.seen,
     };
   }
 

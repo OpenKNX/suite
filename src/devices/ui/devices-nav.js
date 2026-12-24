@@ -100,7 +100,7 @@ export function positionCrumbs({ tab, node = null, title = null, list = null }) 
   }
   if (tab === 'catalog') return [{ label: t('Katalog'), key: 'catalog', icon: tabIcon('catalog') }];
   if (tab === 'settings') return [{ label: t('Einstellungen'), key: 'settings', icon: tabIcon('settings') }];
-  const isConsole = String(tab).startsWith('console:');
+  const isConsole = /^console:/.test(String(tab));
   const kind = isConsole ? t('Konsole') : t('Dateien');
   const text = node ? deviceText(node) : (title === kind ? '' : (title ?? ''));
   return [home, ...(text ? [{ label: text, key: CRUMB_DEVICE + (node?.key ?? ''), ...(node ? deviceMark(node) : { icon: DEVICE_ICON, iconCls: DEVICE_ICON_CLS }) }] : []), { label: kind, key: tab, icon: isConsole ? CONSOLE_ICON : FILES_ICON }];

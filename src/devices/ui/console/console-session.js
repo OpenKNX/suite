@@ -5,7 +5,7 @@ import { busyText } from '../devices-found.js';
 const isBusyOpen = (e) => e?.name === 'NetworkError' || e?.name === 'InvalidStateError';
 const busyError = (text, cause) => Object.assign(new Error(text), { code: 'portBusy', cause });
 
-export function createConsoleSession({ kind = 'server', store, path = null, port = null, ident = null, usbId = null, pairedPaths = [], pairedWeb = false, openWeb = openConsoleWeb } = {}) {
+export function createConsoleSession({ kind = 'server', store, path = null, port = null, ident = null, usbId = null, device = null, pairedPaths = [], pairedWeb = false, openWeb = openConsoleWeb } = {}) {
   let state = 'idle';
   let id = null;
   let link = null;
@@ -45,7 +45,7 @@ export function createConsoleSession({ kind = 'server', store, path = null, port
         });
         hold();
       } else {
-        const r = await store.consoleOpen(path);
+        const r = kind === 'net' ? await store.consoleOpenNet(device) : await store.consoleOpen(path);
         id = r.id;
         resetRisk = r.resetRisk === true;
         off = store.on(onStore);
@@ -92,11 +92,16 @@ export function createConsoleSession({ kind = 'server', store, path = null, port
     else await store.consoleKeys(id, r.data);
   }
 
+  async function line(text) {
+    if (state !== 'open') throw Object.assign(new Error('not-connected'), { code: 'notConnected' });
+    await store.consoleLine(id, text);
+  }
+
   return {
     kind,
     get state() { return state; },
     get resetRisk() { return resetRisk; },
-    connect, disconnect, closeForFlash, keys,
+    connect, disconnect, closeForFlash, keys, line,
     on(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     async destroy() { if (!alive) return; alive = false; await disconnect(); listeners.clear(); },
   };

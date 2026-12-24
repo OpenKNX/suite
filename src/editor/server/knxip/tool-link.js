@@ -1,6 +1,6 @@
 import { cloudSerialOf } from '../../../shared/core/cloud-connect.js';
 import { usbIdOf } from '../../../shared/core/usb-connect.js';
-import { connectionAvailable, iaText, pickConnection, rankConnections } from '../../../shared/core/knxip.js';
+import { connectionAvailable, iaText, pickConnection, rankConnections, switchCandidates } from '../../../shared/core/knxip.js';
 
 export const monitorKeys = (id) => ({ targetKey: (st) => { const m = st.monitors?.[id]; return (usbIdOf(m?.chosen) ? m.chosen : m?.pick ? m.pick() : m?.active) ?? null; }, chosenKey: (st) => st.monitors?.[id]?.chosen ?? null, choiceKey: (st) => st.monitors?.[id]?.chosen ?? null,
   autoKeys: (st) => { const m = st.monitors?.[id]; return !m || m.chosen || typeof m.pick === 'function' || typeof m.rank !== 'function' ? null : m.rank(); } });
@@ -19,7 +19,7 @@ export const toolAutoKeys = (st, { forIa = null, fixed = null } = {}) => {
   const fx = fixed ?? o.fixed ?? null;
   const first = toolTargetKey(st, { forIa, fixed });
   if (!first || (fx && first === fx)) return null;
-  return [...new Set([first, ...rankConnections(st.result, { target: o.ia ?? null, fixed: fx, avoid: st.avoid })])];
+  return switchCandidates(st.result, [...new Set([first, ...rankConnections(st.result, { target: o.ia ?? null, fixed: fx, avoid: st.avoid })])], { target: o.ia ?? null });
 };
 export const choiceTargetKey = (id, avoidOf = null) => (st, opts = {}) => {
   const m = st?.monitors?.[id];

@@ -63,13 +63,13 @@ function reasonOf(node, state) {
   const address = addressOf(node);
   const problem = addressProblem(address);
   if (problem) return t(PROBLEMS[problem], undefined);
-  return connectionReason(state);
+  return connectionReason(state, { unlockable: true });
 }
 
-export function connectionReason(state) {
+export function connectionReason(state, { unlockable = false } = {}) {
   const kind = knxKind(state?.knxActive ?? null);
   if (kind === 'none') return t(NO_CONNECTION);
-  if (kind === 'routing' && state?.knxKeyMissing) return t(ROUTING_KEY);
+  if (kind === 'routing' && state?.knxKeyMissing && !(unlockable && state.knxKeyLocked)) return t(ROUTING_KEY);
   return null;
 }
 

@@ -25,8 +25,9 @@ export function createSecureAccessSessionApi({ ram, keyring = null } = {}) {
     pending() {
       const p = ram.pending();
       if (!p) return null;
+      ram.seen?.();
       let k = null;
-      try { const st = p.canRemember ? keyring?.state() : null; if (st) k = { exists: st.exists, protected: st.protected, locked: st.locked, damaged: st.damaged }; } catch { }
+      try { const st = p.canRemember || p.serial ? keyring?.state() : null; if (st) k = { exists: st.exists, protected: st.protected, locked: st.locked, damaged: st.damaged }; } catch { }
       return { ...p, keyring: k };
     },
     list: () => ram.list(),

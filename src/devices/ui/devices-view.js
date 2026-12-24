@@ -7,7 +7,7 @@ import { createContextMenu } from '../../shared/ui/context-menu.js';
 import { MANUAL_ICON, MANUAL_ADD_ICON } from './devices-found.js';
 import { createSplitter } from '../../shared/ui/splitter.js';
 import { createDeviceProps } from './device/device-props.js';
-import { buildTree, searchValues, menuFor, searchInfo, tileInfo, connectionsOf, nodeForTab, canAsk, managedKey } from './devices-model.js';
+import { usbOf, portOf, buildTree, searchValues, menuFor, searchInfo, tileInfo, connectionsOf, nodeForTab, canAsk, askHint, managedKey } from './devices-model.js';
 import { unknownDrawing } from './device-drawing.js';
 import { createDevicesReiter, FOUND, MANUAL } from './devices-reiter.js';
 import { createDevicesFilter } from './devices-filter.js';
@@ -16,7 +16,7 @@ import { arrange, filterNodes, choices, factsOf } from './devices-arrange.js';
 import { createDevicesTable, tableSort } from './devices-table.js';
 import { errorText } from './labels.js';
 import { chipReadChoice } from './chip-info-model.js';
-import { consoleChoice, consoleBusy } from './console/console-model.js';
+import { consoleChoice, consoleBusy, mdnsOf } from './console/console-model.js';
 import { filesChoice } from './files/files-model.js';
 import { createDeviceActions, createBusyKeys } from './device-actions.js';
 import { UPDATE_ICON, updateTitle, nodeTitle } from './devices-found.js';
@@ -32,6 +32,7 @@ const UPDATE_ICON_FILLED = UPDATE_ICON.replace(/-outline$/, '');
 
 const REACH_DOT = { reachable: ['is-ok', 'circle'], unknown: ['is-unknown', 'circle-outline'], unreachable: ['is-down', 'circle'] };
 const NO_STATE = { open: false, console: false, files: false };
+const RECHECK_MS = 60000;
 let localNetworkShown = false;
 export const resetLocalNetworkAlert = () => { localNetworkShown = false; };
 
@@ -99,16 +100,27 @@ export function createDevicesView({ host, store, contextHost = null, contextSep 
   filter.setLead([buttons.usb, buttons.create, usbSep, buttons.busScan, buttons.pingKnx, buttons.pingIp]);
   toolsHost?.replaceChildren(filter.viewButton);
 
-  function openConsole(node) {
+  function openConsole(node, way = null) {
     if (!alive) return;
+    if (way === null && deviceState(node).console) { onOpenConsole(node, null); return; }
     const c = consoleChoice(node, store.state, { portOfUsb: (id) => store.portOfUsb(id) });
-    if (!c.usb.enabled) { onNote(c.usb.hint ?? t('Das Gerät hat keinen USB-Anschluss, den Devices öffnen kann')); return; }
-    onOpenConsole(node);
+    const netOnly = !portOf(node) && !usbOf(node) && Boolean(mdnsOf(node));
+    const use = way ?? ((c.net.enabled && !c.usb.enabled) || netOnly ? 'net' : 'usb');
+    if (use === 'net' && way === null) recheckConsole(node);
+    if (!c[use].enabled) { onNote(c[use].hint ?? t('Das Gerät hat keinen USB-Anschluss, den Devices öffnen kann')); return; }
+    onOpenConsole(node, use);
+  }
+
+  function recheckConsole(node) {
+    const id = mdnsOf(node)?.id;
+    const last = id ? store.state.consoleNet.get(id) : null;
+    if (!last || !['no', 'refused', 'unreachable'].includes(last.state) || Date.now() - last.at <= RECHECK_MS || store.state.askLocked) return;
+    store.consoleCheck(id).catch(() => {});
   }
 
   async function run(action, node) {
     if (!alive) return;
-    if (action === 'console') { if (node) openConsole(node); return; }
+    if (action === 'console' || action === 'console-net') { if (node) openConsole(node, action === 'console' ? 'usb' : 'net'); return; }
     if (action === 'busScan') { await busScan(); return; }
     if (action === 'pingKnx') { await pingAll('knx'); return; }
     if (action === 'pingIp') { await pingAll('ip'); return; }
@@ -166,9 +178,9 @@ export function createDevicesView({ host, store, contextHost = null, contextSep 
         { action: 'ping-ip', icon: 'ip-network-outline', label: t('IP anpingen'), disabled: !pi.enabled, title: pi.hint ?? undefined },
       ] },
       { icon: 'console', label: t('Konsole'), items: [
-        { action: 'console', icon: 'usb-port', label: t('USB'), shortcut: 'open', disabled: !c.usb.enabled, title: c.usb.hint ?? undefined },
+        { action: 'console', icon: 'usb-port', label: t('USB'), shortcut: c.net.enabled && !c.usb.enabled ? undefined : 'open', disabled: !c.usb.enabled, title: c.usb.hint ?? undefined },
         { action: 'console-knx', icon: 'access-point-network', label: t('KNX'), disabled: true, title: t('Diese Funktion ist noch nicht fertig') },
-        { action: 'console-net', icon: 'lan-connect', label: t('Netzwerk'), disabled: true, title: t('Diese Funktion ist noch nicht fertig') },
+        { action: 'console-net', icon: 'lan-connect', label: t('Netzwerk'), shortcut: c.net.enabled && !c.usb.enabled ? 'open' : undefined, disabled: !c.net.enabled, title: c.net.hint ?? undefined },
       ] },
       ask, pick('chipinfo'), pick('flash'),
       { action: 'files', icon: 'file-tree-outline', label: t('Dateien (KNX)'), disabled: !files.enabled, title: files.hint ?? undefined },
@@ -178,6 +190,7 @@ export function createDevicesView({ host, store, contextHost = null, contextSep 
   const ctxMenu = createContextMenu();
   function openMenu(x, y, node, target = undefined) {
     menuNow?.close();
+    recheckConsole(node);
     const mark = (e) => (e.items ? { ...e, items: e.items.map(mark) } : e.action === 'remove' ? { ...e, iconCls: 'is-danger' } : e);
     ctxMenu.open(menuEntries(node).map(mark), x, y, (action) => run(action, node), { target: target ?? [...section.querySelectorAll('.project-tile')].find((n) => n.dataset.key === node.key)?.querySelector('.tile-name') ?? null });
     menuNow = ctxMenu;
@@ -341,7 +354,7 @@ export function createDevicesView({ host, store, contextHost = null, contextSep 
     const inConsole = consoleBusy(node, store);
     const chip = chipReadChoice(node, store.state, { ...actions.flashEnv(), consoleOpen: inConsole });
     return {
-      ask: { disabled: !canAsk(node, store.state) || inConsole, title: undefined },
+      ask: { disabled: !canAsk(node, store.state) || inConsole, title: askHint(node, store.state) },
       chipinfo: { disabled: !chip.enabled, title: chip.hint ?? t('Chip, Hardware-Seriennummer, Flash und Sicherheitszustand eines ESP32 aus dem Bootloader lesen (das Gerät startet dabei neu)') },
     };
   }
@@ -448,7 +461,7 @@ export function createDevicesView({ host, store, contextHost = null, contextSep 
     if (ev.kind === 'busscan') { if (scanKey() !== drawnScan) redraw(); else drawTools(); }
     else if (ev.kind === 'knx' || ev.kind === 'filesSupport') drawTools();
     else if (ev.kind === 'pingrun') { drawTools(); drawTiles(); }
-    else if (ev.kind !== 'connection' && ev.kind !== 'flash' && ev.kind !== 'files' && ev.kind !== 'assetload' && ev.kind !== 'hello' && ev.kind !== 'reload' && !(ev.kind === 'console' && ev.event.type !== 'status')) redraw();
+    else if (ev.kind !== 'connection' && ev.kind !== 'consoleNet' && ev.kind !== 'flash' && ev.kind !== 'files' && ev.kind !== 'assetload' && ev.kind !== 'hello' && ev.kind !== 'reload' && !(ev.kind === 'console' && ev.event.type !== 'status')) redraw();
   });
   tree = build(FOUND);
   redraw();

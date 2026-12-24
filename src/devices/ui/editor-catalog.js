@@ -54,7 +54,7 @@ export function createEditorCatalog({ store, editor, onError = () => {}, setStat
     return result.status;
   }
 
-  const toProject = async (ref, { fileName, projectId }) => Boolean(await transfer(ref, fileName, (file) => editor.load({ ...file, projectId })));
+  const toProject = async (ref, { fileName, projectId }) => Boolean(await transfer(ref, fileName, (file) => (projectId ? editor.load({ ...file, projectId }) : editor.toCatalog(file))));
 
   return { toCatalog, toProject };
 }

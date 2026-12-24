@@ -287,9 +287,11 @@ export async function startSim(options = {}) {
   await openSearch();
   Object.defineProperty(main, 'searchWanted', { get: () => !!searchOpt, enumerable: true, configurable: true });
   const stopAll = main.stop;
+  let offKeyring = null;
   let ended = false;
   main.stop = () => {
     ended = true;
+    offKeyring?.();
     return serial(async () => { await main.stopCoupling('stopped'); await main.search.stop(); await stopAll(); });
   };
 
@@ -404,8 +406,9 @@ export async function startSim(options = {}) {
     return { keySet: !!b, source: b?.source ?? (secured ? 'participants' : null), keyring: keyringState(), protected: keyringProtected(), secured, unused: !!b && !list.some((x) => x.domain === mine) };
   };
   const rereadKey = () => { keyringRead = { at: -Infinity, key: null }; const before = bridgeSig; bridgeKey(); try { main.coupling?.refresh?.(); } catch { } if (bridgeSig === before || before === undefined) queueMicrotask(() => emitCoupling('keyring')); };
-  main.keyringUnlock = keyring ? (password) => { keyring.unlock(password); rereadKey(); } : null;
-  main.keyringLock = keyring ? () => { keyring.lock(); rereadKey(); } : null;
+  offKeyring = keyring?.onChange?.(rereadKey) ?? null;
+  main.keyringUnlock = keyring ? (password) => { keyring.unlock(password); if (!offKeyring) rereadKey(); } : null;
+  main.keyringLock = keyring ? () => { keyring.lock(); if (!offKeyring) rereadKey(); } : null;
   main.backboneConflicts = () => {
     const bytes = backboneKeyBytes();
     if (!bytes) return [];

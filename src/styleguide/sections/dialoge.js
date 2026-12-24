@@ -13,7 +13,7 @@ import { askDeleteProject } from '../../shared/ui/project-delete-dialog.js';
 import { openUpdateDialog } from '../../shared/ui/update-dialog.js';
 import { openLicensesDialog } from '../../shared/ui/licenses-dialog.js';
 import { infoSections, infoTable, infoTitle, loadingBox } from '../../shared/ui/device-info.js';
-import { force, sample, frame, loginShot, CERT_SAMPLE, certificateShot, noticeShot, keyringShot, secureAccessShot, backboneKeyShot, certCamera, certNoCamera, row, writeValueShot, updateDemoState, updateDemoFixed } from './helfer.js';
+import { force, sample, frame, loginShot, CERT_SAMPLE, certificateShot, noticeShot, keyringShot, keyringUnlockShot, secureAccessShot, backboneKeyShot, certCamera, certNoCamera, row, writeValueShot, updateDemoState, updateDemoFixed } from './helfer.js';
 
 export const SECTIONS_DIALOGE = [
   { name: 'dialog', bereich: 'dialoge', doku: 'dialoge/knoepfe-rueckfragen.md', title: 'Dialog (Rückfrage/Hinweis, Dialogknöpfe)', css: 'src/shared/design/components/dialog.css', api: 'dialog.js: createDialog(host, { text, content, icon, kind, title, buttons, check: { label, checked }, onClose }) → { result ({ value, checked } mit check), element, update, destroy } · ask(text, opts) · messageBox(text, { title, kind }) · Knöpfe .msg-btn (.is-primary, .is-danger, .is-cancel)',
@@ -131,6 +131,7 @@ export const SECTIONS_DIALOGE = [
         sample('Schlüsselbund mit Passwort schützen (Größe M, einspaltig): Hinweis, Feld mit Schloss und Auge, „OK“ gesperrt (kein Passwort)', keyringShot()),
         sample('Schlüsselbund mit Passwort: Passwort eingetragen (verdeckt), „OK“ frei', keyringShot('Geheim-1!')),
         sample('Schlüsselbund des Projekts (Erweitert → Sicherheit): zusätzlich das Kästchen „Gerätezertifikate (FDSK) mitexportieren“', keyringShot('Geheim-1!', { withCertificates: true })),
+        sample('Schlüsselbund entsperren (Größe M) vor dem Zugangsdialog: Passwort, „Entsperren“ gesperrt (leer), „Zugang von Hand eingeben“, „Abbrechen“', keyringUnlockShot({ text: 'Für die gesicherte Schnittstelle KNX IP Secure Router (192.168.1.20:3671) ist kein passender Zugang bekannt. Der Schlüsselbund ist gesperrt, vielleicht steht er dort.', manualLabel: 'Zugang von Hand eingeben' })),
         sample('Zugang zur Secure-Schnittstelle (Größe M): Benutzer 2, Passwort, Authentifizierungscode; ohne Schlüsselbund-Angebot (Server meldet kein canRemember) kein Kästchen', secureAccessShot()),
         sample('Zugang mit „Im Schlüsselbund merken“ (Standard aus), Schlüsselbund entsperrt: kein weiteres Feld', secureAccessShot({ keyring: { exists: true, protected: true, locked: false } })),
         sample('Zugang, Kästchen angehakt, Schlüsselbund gesperrt: zusätzlich „Passwort des Schlüsselbunds“', secureAccessShot({ keyring: { exists: true, protected: true, locked: true }, remember: true })),

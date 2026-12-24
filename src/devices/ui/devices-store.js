@@ -3,9 +3,9 @@ import { withoutSamd } from '../catalog/model/variant.mjs';
 import { HOLD_MS } from './devices-found.js';
 
 export const RELEASE_MS = 500;
-export function createDevicesStore(api, { setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now, releaseMs = RELEASE_MS } = {}) {
+export function createDevicesStore(api, { setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now, releaseMs = RELEASE_MS, ensureRoutingKey = async () => 'ok' } = {}) {
   const state = { loaded: false, error: null, connection: 'connecting', discovered: new Map(), status: { running: false, interfaces: [], errors: [] }, managed: new Map(), storage: { source: 'new', locked: false, notice: null },
-    drives: new Map(), driveSeen: new Map(), driveStatus: null, serialPorts: new Map(), serialStatus: null, serialInfo: new Map(), flash: new Map(), chipInfo: new Map(), webChip: new Map(), consoles: new Map(), files: new Map(), reachability: new Map(), pingRuns: new Map(), busScan: null, assetLoads: new Map(), filesSupport: new Map(), knxActive: null, knxKeyMissing: false,
+    drives: new Map(), driveSeen: new Map(), driveStatus: null, serialPorts: new Map(), serialStatus: null, serialInfo: new Map(), flash: new Map(), chipInfo: new Map(), webChip: new Map(), consoles: new Map(), consoleNet: new Map(), netInfo: new Map(), files: new Map(), reachability: new Map(), pingRuns: new Map(), busScan: null, assetLoads: new Map(), filesSupport: new Map(), knxActive: null, knxKeyMissing: false, knxKeyLocked: false,
     project: { loaded: false, available: false, reason: null, projects: [], selected: null, remembered: null, rememberedEncrypted: false }, projectDevices: [],
     catalog: null, catalogModel: null, catalogError: null, imports: [], favorites: [], usb: new Map(), usbAvailable: false, localUsb: null, webSerial: false, sameHost: false, askLocked: false, espLocal: false };
   const listeners = new Set();
@@ -39,6 +39,8 @@ export function createDevicesStore(api, { setTimer = setTimeout, clearTimer = cl
     state.chipInfo = new Map((data.chipInfo ?? []).map((e) => [e.key, e]));
     state.flash = new Map((data.flash ?? []).map((e) => [e.id, e]));
     state.consoles = new Map((data.consoles ?? []).map((c) => [c.id, c]));
+    state.consoleNet = new Map((data.consoleNet ?? []).map((e) => [e.device, e]));
+    state.netInfo = new Map((data.netInfo ?? []).map((e) => [e.device, e]));
     state.files = new Map((data.files ?? []).map((e) => [e.target, e]));
     held.flash.clear();
     held.files.clear();
@@ -146,12 +148,14 @@ export function createDevicesStore(api, { setTimer = setTimeout, clearTimer = cl
     emit({ kind: 'busscan' });
   }
 
-  function setKnxEffective(key, { keyMissing = false } = {}) {
+  function setKnxEffective(key, { keyMissing = false, keyLocked = false } = {}) {
     const next = typeof key === 'string' && key ? key : null;
     const missing = next !== null && next.startsWith('routing:') && keyMissing === true;
-    if (next === state.knxActive && missing === state.knxKeyMissing) return;
+    const locked = missing && keyLocked === true;
+    if (next === state.knxActive && missing === state.knxKeyMissing && locked === state.knxKeyLocked) return;
     state.knxActive = next;
     state.knxKeyMissing = missing;
+    state.knxKeyLocked = locked;
     emit({ kind: 'knx' });
   }
 
@@ -173,11 +177,21 @@ export function createDevicesStore(api, { setTimer = setTimeout, clearTimer = cl
     if (!ev?.id) return;
     if (ev.type === 'status') {
       if (ev.state === 'closed') state.consoles.delete(ev.id);
-      else if (ev.state !== 'busy') state.consoles.set(ev.id, { id: ev.id, path: ev.path, state: ev.state });
+      else if (ev.state !== 'busy') state.consoles.set(ev.id, { id: ev.id, path: ev.path, state: ev.state, ...(ev.kind === 'net' && { kind: ev.kind, device: ev.device }) });
     }
     emit({ kind: 'console', event: ev });
   }
-  const consolePaths = () => new Set([...state.consoles.values()].map((c) => c.path));
+  function applyConsoleNet(ev) {
+    if (!ev?.device) return;
+    if (ev.forget) state.consoleNet.delete(ev.device); else state.consoleNet.set(ev.device, ev);
+    emit({ kind: 'consoleNet', event: ev });
+  }
+  function applyNetInfo(ev) {
+    if (!ev?.device) return;
+    if (ev.forget) state.netInfo.delete(ev.device); else state.netInfo.set(ev.device, ev);
+    emit({ kind: 'netinfo', event: ev });
+  }
+  const consolePaths = () => new Set([...state.consoles.values()].filter((c) => c.kind !== 'net').map((c) => c.path));
 
   async function catalogCall(call) {
     try { const c = await call(); applyCatalog(c); return c; } catch (e) { state.catalogError = e; emit({ kind: 'catalog' }); throw e; }
@@ -205,6 +219,8 @@ export function createDevicesStore(api, { setTimer = setTimeout, clearTimer = cl
       onFlash: (ev) => { applyFlash(ev); },
       onChipInfo: (entry) => { applyChipInfo(entry); },
       onConsole: (ev) => { applyConsole(ev); },
+      onConsoleNet: (ev) => { applyConsoleNet(ev); },
+      onNetInfo: (ev) => { applyNetInfo(ev); },
       onFiles: (ev) => { applyFiles(ev); },
       onPing: (ev) => { applyPing(ev); },
       onPingRun: (ev) => { applyPingRun(ev); },
@@ -417,7 +433,7 @@ export function createDevicesStore(api, { setTimer = setTimeout, clearTimer = cl
   const removeCall = async (id) => { const old = state.managed.get(id); await api.removeDevice(id); return old ?? { id }; };
 
   return {
-    state, get windowId() { return windowId(); }, resultOpen, jobVisible, ackFlash, setKnxEffective, ping, pingAll, busScan, cancelBusScan, loadProjects, followProjects, selectProject, setFlashing, flashActive, transferActive, setWorking, setBound, leaveBusy,
+    state, get windowId() { return windowId(); }, resultOpen, jobVisible, ackFlash, setKnxEffective, ensureRoutingKey, ping, pingAll, busScan, cancelBusScan, loadProjects, followProjects, selectProject, setFlashing, flashActive, transferActive, setWorking, setBound, leaveBusy,
     local: { roots: () => api.localRoots(), list: (p, hidden) => api.localList(p, hidden), mkdir: (p) => api.localMkdir(p), rename: (a, b) => api.localRename(a, b), remove: (p) => api.localDelete(p), info: (p, prefix) => api.localInfo(p, prefix) },
     files: {
       version: async (t) => {
@@ -435,7 +451,7 @@ export function createDevicesStore(api, { setTimer = setTimeout, clearTimer = cl
       remove: (t, p) => api.filesDelete(t, p), mkdir: (t, p) => api.filesMkdir(t, p), rmdir: (t, p) => api.filesRmdir(t, p), rmtree: (t, p) => api.filesRmtree(t, p), rename: (t, a, b) => api.filesRename(t, a, b),
       format: (t) => api.filesFormat(t), cancel: (t) => api.filesCancel(t), uploadLocal: (t, p, l, o) => api.filesUploadLocal(t, p, l, o), downloadLocal: (t, p, l, o) => api.filesDownloadLocal(t, p, l, o), uploadFile: (t, p, f, o) => api.filesUploadFile(t, p, f, o),fwupdate: (f, o) => api.filesFwupdate(f, o), firmware: (t, o) => api.filesFirmware(t, o), retryNow: (t) => api.filesRetryNow(t),
     },
-    on: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, start, stop, askSerial, consolePaths, consoleOpen: (path) => api.consoleOpen(path), consoleKeys: (id, data) => api.consoleKeys(id, data), consoleClose: (id, reason) => api.consoleClose(id, reason), loadCatalog, refreshCatalog, loadImports, importZip, removeImport, loadFavorites, setFavorites, toggleFavorite, flashInspect: (file, o) => api.flashInspect(file, o), flashRp: (file, o) => api.flashRp(file, o), flashOta: (file, o) => api.flashOta(file, o), flashCancel: (...a) => api.flashCancel(...a), flashLog: api.flashLog, reportEspWeb: (body) => api.flashEspReport(body), flashEspUsb: (file, o) => api.flashEspUsb(file, o), flashEspInfo: (o) => api.flashEspInfo(o), reportEspInfo: (info, path) => api.reportEspInfo(info, path), catalogAsset: (o) => api.catalogAsset(o), catalogAssetState: (url) => api.catalogAssetState(url), catalogAssetStates: (o) => api.catalogAssetStates(o), catalogAssetRemove: (url) => api.catalogAssetRemove(url), catalogDeviceImage: (id) => api.catalogDeviceImage(id), knxprodSign: () => api.catalogKnxprodSign(), knxprodExport: (o) => api.catalogKnxprod(o), catalogApplication: (ref) => api.catalogApplication(ref), zipExport: (o) => api.catalogZip(o), catalogAssetFile: (o) => api.catalogAssetFile(o), portOfUsb: (id) => usbWatch?.portOf?.(id) ?? null, setEspLocal, setLocalUsb, setWebSerial, setSameHost, setAskLocked, attachUsb, detachUsb, requestUsb, askUsb, releasedUsb, noteWebChip, hasServerPort,
+    on: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, start, stop, askSerial, consolePaths, consoleOpen: (path) => api.consoleOpen(path), consoleKeys: (id, data) => api.consoleKeys(id, data), consoleClose: (id, reason) => api.consoleClose(id, reason), consoleOpenNet: (device) => api.consoleOpenNet(device), consoleLine: (id, line) => api.consoleLine(id, line), consoleCheck: (device) => api.consoleCheck(device), askNet: (device) => api.consoleInfo(device), loadCatalog, refreshCatalog, loadImports, importZip, removeImport, loadFavorites, setFavorites, toggleFavorite, flashInspect: (file, o) => api.flashInspect(file, o), flashRp: (file, o) => api.flashRp(file, o), flashOta: (file, o) => api.flashOta(file, o), flashCancel: (...a) => api.flashCancel(...a), flashLog: api.flashLog, reportEspWeb: (body) => api.flashEspReport(body), flashEspUsb: (file, o) => api.flashEspUsb(file, o), flashEspInfo: (o) => api.flashEspInfo(o), reportEspInfo: (info, path) => api.reportEspInfo(info, path), catalogAsset: (o) => api.catalogAsset(o), catalogAssetState: (url) => api.catalogAssetState(url), catalogAssetStates: (o) => api.catalogAssetStates(o), catalogAssetRemove: (url) => api.catalogAssetRemove(url), catalogDeviceImage: (id) => api.catalogDeviceImage(id), knxprodSign: () => api.catalogKnxprodSign(), knxprodExport: (o) => api.catalogKnxprod(o), catalogApplication: (ref) => api.catalogApplication(ref), zipExport: (o) => api.catalogZip(o), catalogAssetFile: (o) => api.catalogAssetFile(o), portOfUsb: (id) => usbWatch?.portOf?.(id) ?? null, setEspLocal, setLocalUsb, setWebSerial, setSameHost, setAskLocked, attachUsb, detachUsb, requestUsb, askUsb, releasedUsb, noteWebChip, hasServerPort,
     create: act('added', (fields) => api.createDevice(fields)),
     adopt: act('added', (serial, extra) => api.adopt(serial, extra)),
     reloadManaged,

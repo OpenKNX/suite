@@ -14,16 +14,18 @@ export const FAMILIES = Object.freeze({
 
 export const formatFirmwareNumber = (n) => `$${n.toString(16).toUpperCase().padStart(4, '0')}`;
 
+export function knxIdentity(buf, off) {
+  const openKnxId = buf[off];
+  const applicationNumber = buf[off + 1];
+  return { openKnxId, applicationNumber, applicationVersion: buf[off + 2], firmwareRevision: buf[off + 3], firmwareNumber: openKnxId * 256 + applicationNumber };
+}
+
 function readTags(buf, payloadBytes) {
   let off = 32 + payloadBytes;
   while (off + 4 <= 508) {
     const size = buf[off];
     if (size < 4 || off + size > 508) break;
-    if (buf[off + 1] === 0x4B && buf[off + 2] === 0x4E && buf[off + 3] === 0x58 && size >= 8) {
-      const openKnxId = buf[off + 4];
-      const applicationNumber = buf[off + 5];
-      return { openKnxId, applicationNumber, applicationVersion: buf[off + 6], firmwareRevision: buf[off + 7], firmwareNumber: openKnxId * 256 + applicationNumber };
-    }
+    if (buf[off + 1] === 0x4B && buf[off + 2] === 0x4E && buf[off + 3] === 0x58 && size >= 8) return knxIdentity(buf, off + 4);
     off += Math.ceil(size / 4) * 4;
   }
   return null;
@@ -68,7 +70,11 @@ export function parseFirmwareNumber(v) {
 
 export function checkUf2ForDevice(info, device) {
   if (!info?.ok) return { result: 'unknown', expected: null, actual: null, reason: 'no-uf2' };
-  const expected = info.knx ? info.knx.firmwareNumber : null;
+  return checkKnxForDevice(info.knx, device);
+}
+
+export function checkKnxForDevice(knx, device) {
+  const expected = knx ? knx.firmwareNumber : null;
   const actual = parseFirmwareNumber(device?.firmwareNumber);
   if (expected === null) return { result: 'unknown', expected, actual, reason: 'no-knx-tag' };
   if (actual === null) return { result: 'unknown', expected, actual, reason: 'no-device-number' };

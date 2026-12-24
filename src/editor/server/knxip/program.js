@@ -469,6 +469,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
             throw new LoadRunError('differentProgramLoaded', { found: report.found?.id ?? null, expected: want.applicationId ?? want.appId4 ?? want.programVersion ?? null });
           }
           if (back?.reason === 'deviceAp2Mismatch') throw new LoadRunError('ap2ProgramMismatch', { found: report.found?.id ?? null, expected: spec.deviceCheck.applicationId2 ?? null });
+          if (report.silent && spec.plan.standardCheck === true) throw Object.assign(new LoadRunError('noReply'), { stepIndex: 0, op: 'Connect' });
           if (back?.reason === 'deviceCheckFailed' && spec.plan.standardCheck === true) { item.upToDate = true; return { upToDate: true }; }
           if (back) spec.plan = { ...spec.replanFull(), fallback: back };
           spec.deviceCheck = null;

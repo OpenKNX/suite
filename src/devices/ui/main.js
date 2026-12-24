@@ -19,7 +19,7 @@ import { createEditorHandoff } from './flash/editor-handoff.js';
 import { createDevicesTabs } from './devices-tabs.js';
 import { createCatalogView } from './catalog-view.js';
 import { createSettingsPage } from './settings-page.js';
-import { withSecureAccess } from './secure-retry.js';
+import { withSecureAccess, ensureRoutingKey } from './secure-retry.js';
 import { createAppContextMenu } from '../../shared/ui/app-context-menu.js';
 import { errorText } from './labels.js';
 import { createLogin } from '../../shared/ui/login.js';
@@ -73,7 +73,8 @@ const editorHandoff = createEditorHandoff({ headers: () => api.auth.header() });
 api.about().then((about) => { linkSuiteHome(about); setLogoTooltip(about, t('OpenKNX Gerätemanager')); editorHandoff.setSuite(about?.suite === true); aboutBoot = about?.boot ?? null; reloadWatch?.hello({ boot: aboutBoot }); }).catch(() => {});
 useViewStorage(await loadViewStorage(api, { win: window }));
 splashStep(N_('Oberfläche wird aufgebaut …'), 88);
-const store = createDevicesStore(withSecureAccess(api));
+const onUnlocked = () => { connectionSelect.refresh(); };
+const store = createDevicesStore(withSecureAccess(api, { onUnlocked }), { ensureRoutingKey: () => ensureRoutingKey(api, { onUnlocked }) });
 const views = document.getElementById('views');
 const viewTools = document.getElementById('view-tools');
 
@@ -135,7 +136,7 @@ const onList = (key) => {
   recordListPlace(nav, { current, sel: view?.selected() ?? null, list: key, restoring });
   drawPosition();
 };
-const viewProps = { host: views, store, onList, onSelect: (key) => { if (key && nav && !nav.applying()) nav.record({ tab: 'devices', sel: key, list: view?.list() }); drawPosition(); }, toolsHost: document.getElementById('devices-tools'), onOpenConsole: (node) => devs.openConsole(node), onOpenFiles: (node) => devs.openFiles(node), onOpenCatalog: (app) => { tabs.select('catalog'); showTab('catalog'); catalogView?.place({ app }, { main: 'releases' }); drawPosition(); }, onNote: showNote, deviceState: (node) => devs.stateOf(node), onBeforeFlash: (way) => devs.closeForFlash(way), editor: editorHandoff };
+const viewProps = { host: views, store, onList, onSelect: (key) => { if (key && nav && !nav.applying()) nav.record({ tab: 'devices', sel: key, list: view?.list() }); drawPosition(); }, toolsHost: document.getElementById('devices-tools'), onOpenConsole: (node, way) => devs.openConsole(node, way), onOpenFiles: (node) => devs.openFiles(node), onOpenCatalog: (app) => { tabs.select('catalog'); showTab('catalog'); catalogView?.place({ app }, { main: 'releases' }); drawPosition(); }, onNote: showNote, deviceState: (node) => devs.stateOf(node), onBeforeFlash: (way) => devs.closeForFlash(way), editor: editorHandoff };
 view = createDevicesView(viewProps);
 const navBack = document.getElementById('nav-back');
 const navForward = document.getElementById('nav-forward');

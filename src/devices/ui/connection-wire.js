@@ -5,7 +5,7 @@ import { changeInterfaceAddress } from '../../shared/ui/interface-address-dialog
 export function wireConnectionSelect({ host, api, showNote, onActive = () => {}, onManage = null }) {
   const toError = (e) => { throw new Error(errorText(e)); };
   return createConnectionSelect(host, {
-    api: { state: () => api.knxState().then((s) => { onActive(s?.active ?? null, { keyMissing: Array.isArray(s?.routingKeyMissing) && s.routingKeyMissing.includes(s?.active) }); return s; }, toError), setActive: (key) => api.setKnxActive(key).catch(toError) },
+    api: { state: () => api.knxState().then((s) => { onActive(s?.active ?? null, { keyMissing: Array.isArray(s?.routingKeyMissing) && s.routingKeyMissing.includes(s?.active), keyLocked: s?.routingKeyLocked === true }); return s; }, toError), setActive: (key) => api.setKnxActive(key).catch(toError) },
     onManage,
     onAddress: api.diagnostics?.interfaceAddress ? (entry) => changeInterfaceAddress({ api: api.diagnostics.interfaceAddress, ...entry, app: 'devices', report: showNote }) : null,
     onError: showNote,

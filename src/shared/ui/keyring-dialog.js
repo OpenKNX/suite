@@ -4,6 +4,23 @@ import { createDialogFrame } from './dialog-frame.js';
 
 export const keyringPasswordOk = (pw) => typeof pw === 'string' && pw.length >= 1;
 
+export function keyringPasswordField(fieldId, name, value = '') {
+  const inp = el('input', 'keyring-input', { id: fieldId, type: 'password', 'data-field': name, spellcheck: 'false', ...NO_AUTOFILL });
+  inp.value = value;
+  const eyeBtn = el('button', 'keyring-eye', { type: 'button', tabindex: '-1', title: t('Passwort anzeigen'), 'aria-label': t('Passwort anzeigen'), 'aria-pressed': 'false' }, el('span', 'mdi mdi-eye-outline'));
+  eyeBtn.addEventListener('click', () => {
+    const show = inp.type === 'password';
+    inp.type = show ? 'text' : 'password';
+    eyeBtn.setAttribute('aria-pressed', String(show));
+    const label = show ? t('Passwort verbergen') : t('Passwort anzeigen');
+    eyeBtn.title = label;
+    eyeBtn.setAttribute('aria-label', label);
+    eyeBtn.firstChild.className = `mdi ${show ? 'mdi-eye-off-outline' : 'mdi-eye-outline'}`;
+    inp.focus();
+  });
+  return { inp, box: el('div', 'keyring-field', {}, el('span', 'keyring-field-icon mdi mdi-lock-outline', { 'aria-hidden': 'true' }), inp, eyeBtn) };
+}
+
 const ids = { n: 0 };
 
 export function createKeyringDialog(host, { withCertificates = false, withCurrent = false, password: passwordStart = '', error: errorStart = '', onClose } = {}) {
@@ -13,23 +30,7 @@ export function createKeyringDialog(host, { withCertificates = false, withCurren
   const id = `keyring-${++ids.n}`;
   const frame = createDialogFrame({ kind: 'info', size: 'm', title: t('Schlüsselbund mit Passwort schützen'), icon: 'lock-outline', className: 'keyring-dialog', enterSubmits: false, onCancel: () => done(null) });
   const dlg = frame.dialog;
-  const makeField = (fieldId, name, value) => {
-    const inp = el('input', 'keyring-input', { id: fieldId, type: 'password', 'data-field': name, spellcheck: 'false', ...NO_AUTOFILL });
-    inp.value = value;
-    const eyeBtn = el('button', 'keyring-eye', { type: 'button', tabindex: '-1', title: t('Passwort anzeigen'), 'aria-label': t('Passwort anzeigen'), 'aria-pressed': 'false' }, el('span', 'mdi mdi-eye-outline'));
-    eyeBtn.addEventListener('click', () => {
-      const show = inp.type === 'password';
-      inp.type = show ? 'text' : 'password';
-      eyeBtn.setAttribute('aria-pressed', String(show));
-      const label = show ? t('Passwort verbergen') : t('Passwort anzeigen');
-      eyeBtn.title = label;
-      eyeBtn.setAttribute('aria-label', label);
-      eyeBtn.firstChild.className = `mdi ${show ? 'mdi-eye-off-outline' : 'mdi-eye-outline'}`;
-      inp.focus();
-    });
-    return { inp, box: el('div', 'keyring-field', {}, el('span', 'keyring-field-icon mdi mdi-lock-outline', { 'aria-hidden': 'true' }), inp, eyeBtn) };
-  };
-  const main = makeField(id, 'password', passwordStart);
+  const main = keyringPasswordField(id, 'password', passwordStart);
   const input = main.inp;
   const errorEl = el('div', 'form-error', { role: 'alert', text: errorStart });
   const certId = `${id}-cert`;

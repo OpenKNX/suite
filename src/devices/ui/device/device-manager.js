@@ -46,14 +46,14 @@ export function createDeviceManager({
     applyState(key, s);
   }
 
-  const titleOf = (kind, name, address) => {
+  const titleOf = (kind, name, address, net = false) => {
     const pa = address && addressProblem(address) === null ? address : null;
     const n = typeof name === 'string' && name.trim() && name.trim() !== pa ? name.trim() : null;
     const art = kind === 'console' ? t('Konsole') : t('Dateien');
     const title = [pa, n].filter(Boolean).join(' ') || art;
     const tip = pa && n ? t(kind === 'console' ? 'Konsole – {name} ({address})' : 'Dateien – {name} ({address})', { name: n, address: pa })
       : pa || n ? t(kind === 'console' ? 'Konsole – {name}' : 'Dateien – {name}', { name: pa ?? n }) : art;
-    return { title, tip };
+    return net ? { title: t('{title} (Netzwerk)', { title }), tip: t('{title} (Netzwerk)', { title: tip }) } : { title, tip };
   };
 
   function bring(key) {
@@ -63,17 +63,45 @@ export function createDeviceManager({
     return key;
   }
 
-  function openConsole(node) {
+  const consoleKey = (tabKey) => `console:${tabKey}`;
+  const choiceOf = (node) => consoleChoice(node, store.state, { portOfUsb: (id) => store.portOfUsb(id) });
+
+  function connOf(way, target) {
+    return {
+      way, name: way === 'net' ? t('Netzwerk') : t('USB'),
+      create: () => createSession({ kind: target.kind, store, path: target.path ?? null, port: target.usbId ? store.portOfUsb(target.usbId) : null, ident: target.ident ?? null, usbId: target.usbId ?? null, device: target.device ?? null, pairedPaths: target.pairedPaths ?? [], pairedWeb: target.pairedWeb === true }),
+    };
+  }
+
+  const consoleTitle = (node, way) => titleOf('console', node.label || node.standardName, addressChoice(node).address, way === 'net');
+
+  function switchWay(key, entry, node, way) {
+    const choice = choiceOf(node)[way];
+    if (way === entry.way || !choice.enabled) return;
+    entry.way = way;
+    entry.prev = entry.target;
+    entry.target = choice.target;
+    const { title, tip } = consoleTitle(node, way);
+    tabs.retitle?.(key, title, tip);
+    entry.view.switchTo(connOf(way, choice.target));
+  }
+
+  function openConsole(node, way = null) {
     const tabKey = tabKeyOf(node);
-    const key = `console:${tabKey}`;
-    if (entries.has(key)) return bring(key);
-    const choice = consoleChoice(node, store.state, { portOfUsb: (id) => store.portOfUsb(id) });
-    if (!choice.usb.enabled) return null;
-    const target = choice.usb.target;
-    const session = createSession({ kind: target.kind, store, path: target.path ?? null, port: target.usbId ? store.portOfUsb(target.usbId) : null, ident: target.ident ?? null, usbId: target.usbId ?? null, pairedPaths: target.pairedPaths ?? [], pairedWeb: target.pairedWeb === true });
-    const view = createConsole({ host, toolsHost, session, label: target.label, ...(setStatus ? { setStatus } : {}) });
-    entries.set(key, { kind: 'console', tabKey, view, target });
-    tabs.add({ key, icon: CONSOLE_ICON, ...titleOf('console', node.label || node.standardName, addressChoice(node).address) });
+    const key = consoleKey(tabKey);
+    const open = entries.get(key);
+    if (open) {
+      if (way) switchWay(key, open, node, way);
+      return bring(key);
+    }
+    const choice = choiceOf(node);
+    const use = way ?? (choice.usb.enabled ? 'usb' : 'net');
+    if (!choice[use].enabled) return null;
+    const target = choice[use].target;
+    const conn = connOf(use, target);
+    const view = createConsole({ host, toolsHost, session: conn.create(), label: target.label, conn, ...(setStatus ? { setStatus } : {}) });
+    entries.set(key, { kind: 'console', tabKey, way: use, target, prev: null, view });
+    tabs.add({ key, icon: CONSOLE_ICON, ...consoleTitle(node, use) });
     view.connect();
     return bring(key);
   }
@@ -111,14 +139,14 @@ export function createDeviceManager({
   async function closeForFlash(way) {
     if (!way) return;
     const keys = [...new Set([way.path, way.comName, way.portName].filter(Boolean).map((p) => `usb:${p}`)), ...(way.usbId ? [`web:${way.usbId}`] : [])];
-    await Promise.all([...entries.values()].filter((e) => e.kind === 'console' && keys.includes(e.target.key)).map((e) => e.view.closeForFlash()));
+    await Promise.all([...entries.values()].filter((e) => e.kind === 'console' && [e.target, e.prev].some((x) => x && keys.includes(x.key))).map((e) => e.view.closeForFlash()));
   }
 
   function refresh() {
     for (const [key, e] of entries) {
       const node = resolve(e.tabKey);
       if (!node) continue;
-      const { title, tip } = titleOf(e.kind, node.label || node.standardName, e.kind === 'files' ? (filesChoice(node, store.state).target?.address ?? e.target.address) : addressChoice(node).address);
+      const { title, tip } = titleOf(e.kind, node.label || node.standardName, e.kind === 'files' ? (filesChoice(node, store.state).target?.address ?? e.target.address) : addressChoice(node).address, e.way === 'net');
       tabs.retitle?.(key, title, tip);
     }
   }
@@ -128,7 +156,7 @@ export function createDeviceManager({
     openConsole, openFiles, close, closeForFlash, refresh, has: (key) => entries.has(key), get size() { return entries.size; },
     stateOf(node) {
       const tabKey = tabKeyOf(node);
-      const c = entries.has(`console:${tabKey}`);
+      const c = entries.has(consoleKey(tabKey));
       const f = entries.has(`files:${tabKey}`);
       return { open: c || f, console: c, files: f };
     },

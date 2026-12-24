@@ -128,6 +128,10 @@ export function createKeyringStore({ file, bak, lock: lockFile, damaged, rename 
   let cache = none;
   let memoryPassword = null;
 
+  const listeners = new Set();
+  const onChange = (fn) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
+  const changed = () => { for (const fn of [...listeners]) { try { fn(); } catch { } } };
+
   const readOpt = (f) => { try { return fs.readFileSync(f); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } };
 
   function decode(buf, candidate) {
@@ -231,6 +235,7 @@ export function createKeyringStore({ file, bak, lock: lockFile, damaged, rename 
       memoryPassword = password;
       cache = none;
     } finally { release(); }
+    changed();
     return state();
   }
 
@@ -256,6 +261,7 @@ export function createKeyringStore({ file, bak, lock: lockFile, damaged, rename 
       memoryPassword = pw;
       cache = keep(a);
     }
+    changed();
     return state();
   }
 
@@ -263,6 +269,7 @@ export function createKeyringStore({ file, bak, lock: lockFile, damaged, rename 
     memoryPassword = null;
     hashes = new Map(); trial.clear();
     cache = none;
+    changed();
     return state();
   }
 
@@ -430,8 +437,9 @@ export function createKeyringStore({ file, bak, lock: lockFile, damaged, rename 
       hashes = new Map(); trial.clear();
       cache = none;
     } finally { release(); }
+    changed();
     return state();
   }
 
-  return { state, unlock, lock, setPassword, addInterface, addManagement, setBackbone, remove, importKnxkeys, exportKnxkeys, findInterface, moveAddresses, backboneKey, reset };
+  return { onChange, state, unlock, lock, setPassword, addInterface, addManagement, setBackbone, remove, importKnxkeys, exportKnxkeys, findInterface, moveAddresses, backboneKey, reset };
 }

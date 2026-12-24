@@ -215,9 +215,11 @@ const toFlag = (v) => (v === undefined || v === true ? null : /^(1|true|yes)$/i.
 const text = (v) => (typeof v === 'string' && v !== '' ? v : null);
 
 export function txtToDevice(entries = {}) {
+  const loader = text(entries.loader);
+  const version = text(entries.version);
   return {
-    serial: text(entries.serial), firmware: text(entries.firmware), version: text(entries.version), address: text(entries.address),
+    serial: text(entries.serial), firmware: text(entries.firmware), version: loader ? null : version, address: text(entries.address),
     otaPort: toPort(entries.ota), configured: toFlag(entries.configured), product: text(entries.product),
-    loader: text(entries.loader), vendor: text(entries.vendor), hardware: text(entries.hardware) ?? text(entries.device), chip: text(entries.chip),
+    loader, loaderVersion: loader ? version : null, vendor: text(entries.vendor), hardware: text(entries.hardware) ?? text(entries.device), chip: text(entries.chip),
   };
 }

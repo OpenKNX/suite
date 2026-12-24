@@ -3,12 +3,12 @@ import { askDeviceFields, askRemove } from './devices-dialogs.js';
 import { foundSeen, reportedFields, nodeTitle } from './devices-found.js';
 import { normalizeKnxSerial } from '../core/identity.mjs';
 import { t } from '../../shared/ui/i18n.js';
-import { flashWays, flashJobFor, runningFirmware, presetFirmware, reportedChipsOf, runningVersion, placeOf, deviceIdOf, deviceSnOf } from './flash/flash-model.js';
+import { flashWays, flashJobFor, runningFirmware, presetFirmware, firmwareOnlyFromProject, reportedChipsOf, runningVersion, placeOf, deviceIdOf, deviceSnOf } from './flash/flash-model.js';
 import { createFlashDialog } from './flash/flash-dialog.js';
 import { projectOfNode } from './flash/editor-handoff.js';
 import { readChipInfo } from './flash/chip-read.js';
 import { chipReadChoice } from './chip-info-model.js';
-import { consoleBusy } from './console/console-model.js';
+import { consoleBusy, mdnsOf } from './console/console-model.js';
 import { filesChoice } from './files/files-model.js';
 import { pingChoice, pingTargets, pingKeys, ipOf } from './reachability.js';
 import { ApiError } from './api.js';
@@ -59,11 +59,12 @@ export function createDeviceActions({ store, onError, onNote = () => {}, onBefor
       if (!canAsk(node, store.state)) return undefined;
       if (port?.path) await guard(() => store.askSerial(port.path));
       else if (usb) await guard(async () => store.askUsb(usb.id));
+      else await guard(() => store.askNet(mdnsOf(node).id));
     } else if (action === 'flash') {
       const ways = flashWays(node, store.state, flashEnv());
       const job = flashJobFor(node, store.state, store.jobVisible);
       if (!ways.length && !job) return undefined;
-      const r = await guard(() => createFlashDialog({ store, beforeFlash: onBeforeFlash, deviceName: nodeTitle(node), ways, job, tile: node.key ?? null, firmware: runningFirmware(node), presetFirmware: presetFirmware(node), reportedChips: reportedChipsOf(node), runningVersion: runningVersion(node), place: placeOf(node), deviceId: deviceIdOf(node), deviceSn: deviceSnOf(node), ip: ipOf(node), editor, setStatus: onNote, project: projectOfNode(node) }).result);
+      const r = await guard(() => createFlashDialog({ store, beforeFlash: onBeforeFlash, deviceName: nodeTitle(node), ways, job, tile: node.key ?? null, firmware: runningFirmware(node), presetFirmware: presetFirmware(node), firmwareOnlyFromProject: firmwareOnlyFromProject(node), reportedChips: reportedChipsOf(node), runningVersion: runningVersion(node), place: placeOf(node), deviceId: deviceIdOf(node), deviceSn: deviceSnOf(node), ip: ipOf(node), editor, setStatus: onNote, project: projectOfNode(node) }).result);
       if (r?.ok && r.mode === 'esp' && alive()) {
         const port = portOf(node);
         const usb = usbOf(node);

@@ -4,7 +4,8 @@ import { t, pt, uiLang } from '../../shared/ui/i18n.js';
 import { collatorFor } from '../../shared/ui/collator.js';
 import { flashWays, flashHint } from './flash/flash-model.js';
 import { chipOf, chipRows, chipMismatchText, chipReadChoice } from './chip-info-model.js';
-import { MANUAL_ADD_ICON, MANUAL_REMOVE_ICON, updateFor, successorFor, successorRow, successorTitle, updateRow, updateTitle, UPDATE_ICON, mergeFound, enrichPorts, foundLabel, foundOwnName, firmwareOfProject, nodeTitle, noNameText, foundFields, sourcesText, driveRows, portRows, usbRows, USB_ICON, NET_ICON, PROJECT_ICON, BUS_ICON, busHits, reportedFields, scanOnly, isPresent, serialErrorText, serialKey, deviceKey, deviceLabel, chipName, mergeAddress } from './devices-found.js';
+import { MANUAL_ADD_ICON, MANUAL_REMOVE_ICON, updateFor, successorFor, successorRow, successorTitle, updateRow, updateTitle, UPDATE_ICON, mergeFound, enrichPorts, foundLabel, foundOwnName, firmwareOfProject, nodeTitle, noNameText, foundFields, sourcesText, driveRows, portRows, usbRows, USB_ICON, NET_ICON, PROJECT_ICON, BUS_ICON, busHits, reportedFields, scanOnly, isPresent, serialErrorText, serialKey, deviceKey, deviceLabel, chipName, mergeAddress, enrichDiscovered, firmwareInfo, netRows } from './devices-found.js';
+import { mdnsOf, netChoice, netConsoleOpen } from './console/net-choice.js';
 import { normalizeKnxSerial, reportedName, displayName } from '../core/identity.mjs';
 import { DEVICE_ICON } from '../../shared/ui/device-icon.js';
 import { spaceType } from '../../shared/core/space-types.js';
@@ -132,7 +133,7 @@ const firstIp = (list) => (list ?? []).find((a) => /^\d{1,3}(\.\d{1,3}){3}$/.tes
 const paOfFound = (f) => mergeAddress(f ? foundFields(f).address : null) ?? mergeAddress(f?.project?.address);
 const ipOfFound = (f) => firstIp(f?.mdns?.addresses);
 
-const reportedOf = (f) => reportedName(f?.port?.deviceName ?? f?.usb?.deviceName ?? f?.mdns?.instance ?? null);
+const reportedOf = (f) => reportedName(firmwareInfo(f, 'deviceName') ?? f?.mdns?.instance ?? null);
 
 function matchManaged(managedList, all, { projectByPa = true } = {}) {
   const claimed = new Set();
@@ -165,7 +166,7 @@ export function buildTree(state, tab = null, { descriptionInName = false } = {})
   const managedList = [...(state.managed ?? new Map()).values()];
   const inProject = projectActive(state);
   const projectByPa = tab !== 'found' && tab !== 'manual';
-  const all = mergeFound({ projectByPa, discovered: state.discovered, drives: state.drives, ports: enrichPorts(state.serialPorts, state.serialInfo), usb: state.usb ?? new Map(), bus: busHits(state.busScan, state.catalogModel), project: state.projectDevices ?? [], sameHost: state.sameHost === true && state.localUsb !== false, driveSeen: state.driveSeen ?? null });
+  const all = mergeFound({ projectByPa, discovered: enrichDiscovered(state.discovered, state.netInfo), drives: state.drives, ports: enrichPorts(state.serialPorts, state.serialInfo), usb: state.usb ?? new Map(), bus: busHits(state.busScan, state.catalogModel), project: state.projectDevices ?? [], sameHost: state.sameHost === true && state.localUsb !== false, driveSeen: state.driveSeen ?? null });
   const match = matchManaged(managedList, all, { projectByPa });
   const claimed = new Set([...match.values()].filter(Boolean));
   const topFound = all.filter((f) => !claimed.has(f) && !f.project).sort(byLabel(foundLabel));
@@ -182,7 +183,7 @@ export function buildTree(state, tab = null, { descriptionInName = false } = {})
   const standardOf = (f, m) => {
     const product = productNameOf(f?.project);
     if (product) return product;
-    const own = f?.port?.firmwareName ?? f?.usb?.firmwareName ?? null;
+    const own = firmwareInfo(f, 'firmwareName');
     if (own) return own;
     const fw = fwOf({ kind: 'device', found: f, managed: m }, state).firmware ?? firmwareOfProject(f?.project);
     return (fw && (({ app }) => app?.label ?? app?.key)(state.catalogModel?.appOf(fw) ?? {})) || null;
@@ -282,12 +283,16 @@ export const canAsk = (node, state = {}) => {
     return p.kind !== 'bootloader' && p.state !== 'asking';
   }
   const u = usbOf(node);
-  return Boolean(u) && u.state !== 'asking';
+  if (u) return u.state !== 'asking';
+  if (p) return false;
+  const net = netChoice(node, state);
+  return net.enabled && state.netInfo?.get(net.target.device)?.status !== 'asking' && !netConsoleOpen(node, state);
 };
+export const askHint = (node, state = {}) => (portOf(node) || usbOf(node) ? undefined : netChoice(node, state).hint ?? undefined);
 
 export function menuFor(node, state = {}, env = {}) {
   if (!node) return [];
-  const ask = portOf(node) || usbOf(node) ? [{ action: 'ask', icon: 'comment-question-outline', label: t('Firmware abfragen'), disabled: !canAsk(node, state) }] : [];
+  const ask = portOf(node) || usbOf(node) || mdnsOf(node) ? [{ action: 'ask', icon: 'comment-question-outline', label: t('Firmware abfragen'), disabled: !canAsk(node, state), ...(askHint(node, state) ? { title: askHint(node, state) } : {}) }] : [];
   const hint = flashHint(node, state);
   const flash = hint ? [{ action: 'flash', icon: 'flash-outline', label: t('Firmware aufspielen …'), disabled: true, title: hint }] : flashWays(node, { ...state, askLocked: false }, env).length ? [{ action: 'flash', icon: 'flash-outline', label: t('Firmware aufspielen …'), disabled: !flashWays(node, state, env).length, title: state.askLocked ? t('Ohne Passwort im Netzbetrieb nicht erlaubt (OPENKNX_PASSWORD setzen)') : undefined }] : [];
   const cc = chipReadChoice(node, state, env);
@@ -306,6 +311,10 @@ const yesNo = (v) => (v === true ? t('Ja') : v === false ? t('Nein') : null);
 
 const lastSeenOf = (live) => Math.max(live?.mdns?.lastSeen ?? 0, live?.bus?.at ?? 0) || null;
 
+const netInfoRows = (found) => (found?.mdns?.net && found.port?.state !== 'ok' && found.usb?.state !== 'ok' ? netRows(found.mdns.net) : []);
+
+const loaderRows = (d) => (d.loader ? [[t('Loader-Version'), d.loaderVersion]] : []);
+
 export function deviceRows(d, formatTime = (ms) => new Date(ms).toISOString(), lastSeen = d.lastSeen) {
   return [
     [t('Name'), d.instance],
@@ -315,6 +324,7 @@ export function deviceRows(d, formatTime = (ms) => new Date(ms).toISOString(), l
     [t('OpenKNX-SN'), d.serial],
     [t('Firmware-Nummer'), d.firmware],
     [t('Firmware-Version'), d.version],
+    ...loaderRows(d),
     [t('Physikalische Adresse'), paText(d.address)],
     [t('OTA-Port'), d.otaPort === null || d.otaPort === undefined ? null : String(d.otaPort)],
     [t('Von der ETS programmiert'), yesNo(d.configured)],
@@ -334,6 +344,7 @@ export function foundRows(found, formatTime, catalog = null) {
   if (found.port) rows.push(...portRows(found.port));
   if (found.usb) rows.push(...usbRows(found.usb, { identity: !found.port }));
   if (found.drive) rows.push(...driveRows(found.drive));
+  rows.push(...netInfoRows(found));
   const up = updateRow(updateFor(catalog, f.firmware, f.version));
   if (up) rows.splice(rows.findIndex((r) => r[0] === t('Erkannt über')), 0, up);
   return rows;
@@ -367,12 +378,13 @@ export function managedRows(m, live = null, formatTime = (v) => new Date(v).toIS
   if (up) rows.splice(rows.findIndex((r) => r[0] === t('Physikalische Adresse')) + 1, 0, up);
   if (found?.mdns) {
     const d = found.mdns;
-    rows.push([t('Netzwerkschnittstelle'), d.interface], [t('OTA-Port'), d.otaPort === null || d.otaPort === undefined ? null : String(d.otaPort)],
+    rows.push(...loaderRows(d), [t('Netzwerkschnittstelle'), d.interface], [t('OTA-Port'), d.otaPort === null || d.otaPort === undefined ? null : String(d.otaPort)],
       [t('Von der ETS programmiert'), yesNo(d.configured)], [t('Zuletzt gesehen'), lastSeenOf(found) ? formatTime(lastSeenOf(found)) : null]);
   }
   if (found?.port) rows.push(...portRows(found.port));
   if (found?.usb) rows.push(...usbRows(found.usb, { identity: !found.port }));
   if (found?.drive) rows.push(...driveRows(found.drive));
+  rows.push(...netInfoRows(found));
   if (found?.project) rows.push(...projectRows(found.project, reportedFields(found).address));
   rows.push([t('Angelegt'), m.created ? formatTime(m.created) : null], [t('Geändert'), m.modified ? formatTime(m.modified) : null]);
   return rows;
@@ -390,7 +402,7 @@ export const nodeForTab = (tree, tabKey) => [...tree.byKey.values()].find((n) =>
 export function connectionsOf(node) {
   const live = node.found ?? node.live ?? null;
   const m = node.managed ?? null;
-  const mask = String(live?.port?.mask ?? live?.usb?.mask ?? '').toUpperCase();
+  const mask = String(firmwareInfo(live, 'mask') ?? '').toUpperCase();
   const lan = mask === '57B0' || mask === '091A' || Boolean(live?.mdns || (live && foundFields(live).addresses?.length) || m?.addresses?.length || m?.ip);
   const tp = mask !== '57B0' && (mask === '07B0' || mask === '091A' || Boolean(addressChoice(node).address));
   return { tp, lan };
@@ -405,7 +417,7 @@ export function tileInfo(node, state = {}) {
   const boot = live?.port?.kind === 'bootloader' || live?.drive?.kind === 'bootloader';
   const fwNumber = firmware ?? (projectOnly ? firmwareOfProject(live.project) : null);
   const fwHit = fwNumber && state.catalogModel ? state.catalogModel.appOf(fwNumber) : null;
-  const art = boot ? t('Bootloader') : live?.mdns?.loader ? live.mdns.hardware ?? null : live?.port?.firmwareName ?? live?.usb?.firmwareName ?? live?.drive?.firmwareName ?? fwHit?.app?.label ?? fwHit?.app?.key ?? live?.mdns?.product ?? null;
+  const art = boot ? t('Bootloader') : live?.mdns?.loader ? live.mdns.hardware ?? null : firmwareInfo(live, 'firmwareName') ?? live?.drive?.firmwareName ?? fwHit?.app?.label ?? fwHit?.app?.key ?? live?.mdns?.product ?? null;
   const ip = (now?.addresses?.length ? now.addresses : m?.addresses)?.[0] ?? m?.ip ?? null;
   return {
     name: node.shownName ?? nodeTitle(node), ownName: nodeTitle(node),
@@ -473,7 +485,7 @@ export function propsSections(node, formatTime = (v) => new Date(v).toISOString(
   const hit = firmware && catalog ? catalog.appOf(firmware) : null;
   const chipSrc = live?.port ?? live?.usb ?? null;
   const chipText = chipSrc ? chipName(chipSrc) : m?.chip ? (m.chip === 'esp32' ? 'ESP32' : m.chip === 'rp2040' ? 'RP2040' : String(m.chip).toUpperCase()) : null;
-  const app = live?.port?.firmwareName ?? live?.usb?.firmwareName ?? hit?.app?.label ?? hit?.app?.key ?? live?.project?.app ?? null;
+  const app = firmwareInfo(live, 'firmwareName') ?? hit?.app?.label ?? hit?.app?.key ?? live?.project?.app ?? null;
   const vendor = node.chip?.info?.mac ?? m?.vendorSerial ?? (live?.port?.usbSerialOf === 'chip' ? live.port.manufacturerSerialCandidate : null) ?? null;
   const reachable = m ? isPresent(live) : live?.sources?.some((s) => s !== 'project');
   const up = updateRow(updateFor(catalog, firmware, version));
@@ -487,8 +499,8 @@ export function propsSections(node, formatTime = (v) => new Date(v).toISOString(
     [t('Zuletzt gesehen'), lastSeen ? formatTime(lastSeen) : null],
     ...take(['Netzwerkschnittstelle', 'Anschluss', 'USB-Kennung', 'Anbindung', 'Produkt', 'USB-Hersteller']),
   ];
-  const fwRows = [[t('Applikation'), app], ...take(['Firmware-Name']), [t('Firmware-Nummer'), firmware], [t('Firmware-Version'), version], ...take(['Gerätename']), ...(up ? [up] : []), ...(succ ? [succ] : [])];
-  const progRows = take(['Maske', 'KNX-Typ', 'Applikationsnummer', 'Applikationsversion', 'Von der ETS programmiert', 'OTA-Port', 'Zustand der USB-Abfrage', 'Zustand', 'Bootloader-Version', 'Modell', 'Board-ID', 'Board', 'Prozessormodus']);
+  const fwRows = [[t('Applikation'), app], ...take(['Firmware-Name']), [t('Firmware-Nummer'), firmware], [t('Firmware-Version'), version], ...take(['Loader-Version', 'Gerätename']), ...(up ? [up] : []), ...(succ ? [succ] : [])];
+  const progRows = take(['Maske', 'KNX-Typ', 'Applikationsnummer', 'Applikationsversion', 'Von der ETS programmiert', 'OTA-Port', 'Zustand der USB-Abfrage', 'Zustand der Netzwerkabfrage', 'Zustand', 'Bootloader-Version', 'Modell', 'Board-ID', 'Board', 'Prozessormodus']);
   const sections = [
     { id: 'device', tab: 'general', title: t('Gerät'), rows: device },
     { id: 'addresses', tab: 'general', title: t('Adressen'), rows: [[t('Physikalische Adresse'), choice.address ? paText(choice.address) : null], [t('IP-Adresse'), ips.length ? ips.join(', ') : null], [t('Rechnername'), now?.hostname ?? m?.hostname ?? null]] },

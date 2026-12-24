@@ -154,12 +154,13 @@ async function waitProgDevice(ctx, { target, occupied, onState, rf = null, multi
   for (let round = 1; ; round++) {
     if (rf && round > 1 && Date.now() >= reopenAt) { await reopenCoupler(rf); reopenAt += ctx.T.rfReopenMs; }
     if (!many) onState({ phase: 'waitProgMode', round });
-    const ias = await ctx.bc.iaRead({ waitMs: rf ? ctx.T.snWaitMs : ctx.T.loopMs });
+    const hops = new Map();
+    const ias = await ctx.bc.iaRead({ waitMs: rf ? ctx.T.snWaitMs : ctx.T.loopMs, ...(maskCheck && { onAnswer: (ia, info) => hops.set(ia, info?.hops) }) });
     many = ias.length > 1;
     if (expect !== null && !many && ias.length === 1 && ias[0] !== expect) onState({ phase: 'foreignProgMode', round, count: 1 });
     else if (many) onState({ phase: 'multipleProgMode', round, count: ias.length, ias });
     else if (ias.length === 1) {
-      if (maskCheck) await checkProgMask(ctx, { target, found: ias[0], maskCheck });
+      if (maskCheck) await checkProgMask(ctx, { target, found: ias[0], hops: hops.get(ias[0]), maskCheck });
       if (occupied && ias[0] !== target) throw new IaProgramError('iaOccupied', { ia: target, progModeIa: ias[0] });
       return ias[0];
     }
@@ -170,14 +171,16 @@ async function waitProgDevice(ctx, { target, occupied, onState, rf = null, multi
   }
 }
 
-async function checkProgMask(ctx, { target, found, maskCheck }) {
+async function checkProgMask(ctx, { target, found, hops, maskCheck }) {
   const s = ctx.session(found);
   let mask = null;
   let conflict = false;
+  let ddHops = null;
   try {
-    try { await s.open(); mask = await s.deviceDescriptor(); conflict = s.hasConflict?.() === true; } catch (e) { if (e instanceof ProgModeError) return; throw e; }
+    try { await s.open(); mask = await s.deviceDescriptor(); conflict = s.hasConflict?.() === true; ddHops = s.descriptorHops?.(); } catch (e) { if (e instanceof ProgModeError) return; throw e; }
   } finally { await s.close().catch(() => {}); }
   if (!Number.isInteger(mask) || conflict) return;
+  if (found !== target && Number.isInteger(hops) && Number.isInteger(ddHops) && hops !== ddHops) return;
   maskCheck.judged = true;
   if (!maskCheck.accepts(mask)) throw maskError(maskCheck, mask, { ia: target, progModeIa: found });
 }

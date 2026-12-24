@@ -49,7 +49,7 @@ export const repoManifest = () => path.resolve(path.dirname(fileURLToPath(import
 
 const refuse = (e, port) => (e?.code === 'EADDRINUSE' ? new Error(`Port ${port} of the management UI is in use (is OpenKNX Virtual already running?)`) : e);
 
-export async function main(argv, { out = (t) => console.log(t), err = (t) => console.error(t), input = process.stdin.isTTY ? process.stdin : null, signals = true, defaultManifest, networkInterfaces, env = process.env, password, desktop = false, standalone = false, now, defaultUiPort = UI_PORT, simExtra = null, args: extra = {}, settingsFile: settingsOpt, languageFile: languageOpt, staticRoot, uiDir = null, host: hostOpt = '127.0.0.1', suite = false, about = null, knxprodWorker = null, masterDir: masterDirOpt, masterFetch: masterFetchOpt, keyring: keyringOpt, gateway = null, baseDir = process.cwd(), onStartReleased = null } = {}) {
+export async function main(argv, { out = (t) => console.log(t), err = (t) => console.error(t), input = process.stdin.isTTY ? process.stdin : null, signals = true, defaultManifest, networkInterfaces, env = process.env, password, desktop = false, standalone = false, now, defaultUiPort = UI_PORT, simExtra = null, args: extra = {}, settingsFile: settingsOpt, languageFile: languageOpt, staticRoot, uiDir = null, host: hostOpt = '127.0.0.1', suite = false, about = null, knxprodWorker = null, masterDir: masterDirOpt, masterFetch: masterFetchOpt, keyring: keyringOpt, sharedKeyring = null, gateway = null, baseDir = process.cwd(), onStartReleased = null } = {}) {
   const inSuite = Boolean(gateway);
   if (inSuite) { input = null; signals = false; }
   if (argv.includes('--help') || argv.includes('-h')) { out(HILFE); return { code: 0 }; }
@@ -127,7 +127,7 @@ export async function main(argv, { out = (t) => console.log(t), err = (t) => con
     const masterFetch = masterFetchOpt !== undefined ? masterFetchOpt : env.OPENKNX_MASTER_FETCH === 'off' || blockedBy(env) ? null : globalThis.fetch;
     const masterSource = createMasterSource({ dir: masterDirOpt !== undefined ? masterDirOpt : settingsOpt === undefined ? data.shared.master : null, fetch: masterFetch });
     const keyring = keyringOpt !== undefined ? keyringOpt : settingsOpt === undefined && !args.isolated && !blockedBy(env)
-      ? createKeyringStore({ file: data.shared.keyring, bak: data.shared.keyringBak, lock: data.shared.keyringLock, damaged: data.shared.keyringDamaged }) : null;
+      ? sharedKeyring ?? createKeyringStore({ file: data.shared.keyring, bak: data.shared.keyringBak, lock: data.shared.keyringLock, damaged: data.shared.keyringDamaged }) : null;
     const hostGiven = args.host !== undefined;
     const chosen = settings.get().network;
     const cards = listInterfaces({ networkInterfaces });

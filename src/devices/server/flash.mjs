@@ -6,7 +6,7 @@ import { uf2ToBin, gzipBinAsync } from '../flash/uf2-bin.mjs';
 import { flashEspLocal as defaultFlashEspLocal, readEspInfoLocal as defaultReadEspInfoLocal, canFlashLocally } from '../flash/esp-flash-node.mjs';
 import { inspectFirmware } from '../flash/inspect.mjs';
 import { otaAppSlice } from '../flash/esp-image.mjs';
-import { parseUf2, checkUf2ForDevice, formatFirmwareNumber } from '../flash/uf2.mjs';
+import { parseUf2, checkKnxForDevice, formatFirmwareNumber } from '../flash/uf2.mjs';
 import { sanitizeChipInfo } from '../core/chip-info.mjs';
 import { normalizeKnxSerial } from '../core/identity.mjs';
 import { waitRestart, targetOfKnx, RESTART_TIMEOUT_MS, RESTART_POLL_MS } from './restart-wait.mjs';
@@ -103,13 +103,16 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
     return { file: info.buffer, variantInfo: info };
   }
 
+  const inspectFor = (q, file, deviceFirmware) => {
+    const fi = inspect(file, nameOf(q), deviceFirmware);
+    return q.get('source') === 'catalog' && fi.kind !== 'uf2' ? { ...fi, knx: null, check: null } : fi;
+  };
+
   const confirmed = (confirm, what) => String(confirm ?? '').split(',').includes(what);
 
-  function checkMismatch(file, deviceFirmware, confirm) {
-    if (confirmed(confirm, 'mismatch') || !deviceFirmware) return;
-    const info = parseUf2(file);
-    if (!info.ok) return;
-    const c = checkUf2ForDevice(info, { firmwareNumber: deviceFirmware });
+  function checkMismatch(knx, deviceFirmware, confirm) {
+    if (confirmed(confirm, 'mismatch') || !deviceFirmware || !knx) return;
+    const c = checkKnxForDevice(knx, { firmwareNumber: deviceFirmware });
     if (c.result === 'mismatch') throw new ManagedError(409, 'mismatch', N_('Die Firmware-Nummer der Datei ({expected}) passt nicht zum Gerät ({actual})'), { expected: formatFirmwareNumber(c.expected), actual: formatFirmwareNumber(c.actual) });
   }
 
@@ -239,7 +242,7 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
       probe: async () => {
         try { discovery.query?.(); } catch { }
         const d = discovery.list().find(same);
-        if (!d || !(d.lastSeen > t0 + restartSettleMs)) return null;
+        if (!d || d.loader || !(d.lastSeen > t0 + restartSettleMs)) return null;
         return { present: true, version: d.version ?? null, firmware: d.firmware ?? null, fresh: true };
       },
     });
@@ -300,7 +303,8 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
         const now = drives?.list().find((x) => x.mount === drive && x.kind === 'bootloader');
         if (!now || driveIdentityOf(now) !== q.get('ident')) throw new ManagedError(409, 'deviceChanged', N_('Am Anschluss hängt inzwischen ein anderes Gerät'));
       }
-      checkMismatch(file, firmware, q.get('confirm'));
+      const rpFile = parseUf2(file);
+      checkMismatch(rpFile.ok ? rpFile.knx : null, firmware, q.get('confirm'));
       checkVariant(variantInfo, path ? deviceIdOfPort(path) : null, q.get('confirm'));
       const seen = rebootSeen(path);
       const u = parseUf2(file);
@@ -329,7 +333,7 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
     const hostAddress = discovery.status().interfaces?.find((i) => i.name === device.interface)?.address;
     if (!hostAddress) throw new ManagedError(409, 'noInterface', N_('Die Netzwerkkarte, auf der das Gerät erkannt wurde, ist nicht mehr beigetreten'));
     return {
-      key: device.id, host, port: device.otaPort, hostAddress, serial: device.serial, firmware: device.firmware ?? null, version: device.version ?? null,
+      key: device.id, host, port: device.otaPort, hostAddress, serial: device.serial, firmware: device.firmware ?? null, version: device.version ?? null, loader: device.loader ?? null, loaderVersion: device.loaderVersion ?? null,
       name: device.hostname || device.instance || null, seen: device,
     };
   }
@@ -383,17 +387,17 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
     try {
       const { file, variantInfo } = await getFile(req, q);
       const name = nameOf(q);
-      const fi = inspect(file, name);
+      const fi = inspectFor(q, file);
       if (fi.kind === 'esp-complete' && !fi.otaApp) throw new ManagedError(409, 'completeForOta', N_('Dieses Factory-Image lässt sich nicht per Netzwerk aufspielen (keine Partition ota_0 ohne factory-Partition) – es geht nur über USB'));
       const fileChip = fi.kind === 'esp-app' || fi.kind === 'esp-complete' ? 'esp' : fi.kind === 'uf2' ? fi.chip : fi.kind === 'bin' || fi.kind === 'gzip' ? 'rp' : null;
       if (!chipsFit(fileChip, target)) throw new ManagedError(409, 'chipMismatch', N_('Die Datei ({file}) passt nicht zum Chip des Geräts ({device})'), { file: fileChip.toUpperCase(), device: target.toUpperCase() });
       if (!target && !fileChip) throw new ManagedError(409, 'unknownFile', N_('Diese Datei ist keine Firmware, die Devices kennt (erwartet: .uf2, .bin oder .bin.gz).'));
-      if (fi.kind === 'uf2') checkMismatch(file, dest.firmware, q.get('confirm'));
+      checkMismatch(fi.knx, dest.firmware, q.get('confirm'));
       checkVariant(variantInfo, deviceIdOfSerial(dest.serial), q.get('confirm'));
       const chip = target && target !== 'rp' ? target : fileChip;
       const rpChip = chip === 'esp' ? '' : RP_CHIPS.has(chip) ? chip : fi.chip ?? 'rp2040';
       const port = dest.port ?? (rpChip ? OTA_DEFAULT_PORT_RP : OTA_DEFAULT_PORT);
-      job.meta = { ...fileMeta(q, file), device: q.get('deviceName') || dest.name, sn: q.get('deviceSn') || dest.serial || null, target: `${host}:${port}`, deviceFirmware: dest.firmware, deviceVersion: dest.version, chip: target ?? fileChip };
+      job.meta = { ...fileMeta(q, file), device: q.get('deviceName') || dest.name, sn: q.get('deviceSn') || dest.serial || null, target: `${host}:${port}`, deviceFirmware: dest.firmware, ...(dest.loader ? { loaderVersion: dest.loaderVersion } : { deviceVersion: dest.version }), chip: target ?? fileChip };
       job.ac = new AbortController();
       start(job, async () => {
         let firmware = fi.kind === 'esp-complete' ? otaAppSlice(file, fi.otaApp) : file;
@@ -463,9 +467,10 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
       const now = serialList.list().find((d) => d.path === path);
       if (!now || identityOf(now) !== q.get('ident')) throw new ManagedError(409, 'deviceChanged', N_('Am Anschluss hängt inzwischen ein anderes Gerät'));
       checkVariant(variantInfo, deviceIdOfPort(path), q.get('confirm'));
-      const fi = inspect(file, nameOf(q));
+      const fi = inspectFor(q, file);
       const kind = fi.kind === 'esp-app' ? 'app' : fi.kind === 'esp-complete' ? 'factory' : null;
       if (!kind) throw new ManagedError(409, 'wrongImage', N_('Das ist kein ESP32-Image (erwartet: firmware.bin oder *.factory.bin)'));
+      checkMismatch(fi.knx, firmwareOfPort(path), q.get('confirm'));
       job.ac = new AbortController();
       job.meta = { ...fileMeta(q, file), device: q.get('deviceName') || null, sn: q.get('deviceSn') || null, target: `port:${path}`, deviceId: deviceIdOfPort(path), kind };
       start(job, async () => {
@@ -476,7 +481,7 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
         });
         takeInfo(r?.info, path);
         return { ok: true, error: null, message: r?.md5 ?? null, bytes: r?.bytes ?? null, trace: r?.trace ?? null, rebooted: r?.rebooted };
-      }, { verify: usbVerify(q.get('ident'), { version: versionOfPort(path), firmware: firmwareOfPort(path) }, targetOf(q, null)) });
+      }, { verify: usbVerify(q.get('ident'), { version: versionOfPort(path), firmware: firmwareOfPort(path) }, targetOf(q, fi.knx)) });
     } catch (e) { release(job); paths.delete(path); throw e; }
     return json(res, 202, { id: job.id, run: job.run });
   }
@@ -510,7 +515,7 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
       }
       if (m[1] === 'inspect') {
         const { file } = await getFile(req, q);
-        return json(res, 200, inspect(file, nameOf(q), q.get('firmware')));
+        return json(res, 200, inspectFor(q, file, q.get('firmware')));
       }
       if (m[1] === 'esp-usb') return espRoute(req, res, q);
       if (m[1] === 'esp-info') return espInfoRoute(req, res, q);

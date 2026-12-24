@@ -259,12 +259,14 @@ export function routingSecuredBySearch(result, i, group = null) {
     && ((d.found ?? []).includes(i?.address) || (d.via ?? []).some((v) => v.address === i?.address || v.name === i?.name)));
 }
 
-export function routingInterfaces(result) {
+export function routingInterfaces(result, { routerOnly = false } = {}) {
   const devices = result?.devices ?? [];
   return (result?.interfaces ?? []).filter((i) => {
     if (!i.usable) return false;
-    if (typeof i.routers === 'number') return i.routers > 0;
-    return devices.some((d) => hasRouting(d) && ((d.found ?? []).includes(i.address) || (d.via ?? []).some((v) => v.address === i.address || v.name === i.name)));
+    const onCard = (d) => (d.found ?? []).includes(i.address) || (d.via ?? []).some((v) => v.address === i.address || v.name === i.name);
+    const router = typeof i.routers === 'number' ? i.routers > 0 : devices.some((d) => hasRouting(d) && onCard(d));
+    if (router || routerOnly) return router;
+    return typeof i.count === 'number' ? i.count > 0 : devices.some(onCard);
   });
 }
 
@@ -277,6 +279,8 @@ function splitIa(ia) {
   const m = /^(\d{1,2})\.(\d{1,2})\.(\d{1,3})$/.exec(typeof ia === 'string' ? ia.trim() : '');
   return m ? { b: Number(m[1]), l: Number(m[2]), d: Number(m[3]) } : null;
 }
+
+const isIpBackbone = (t) => !!t && t.b === 0 && t.l === 0;
 
 export const isRfTunnel = (d) => String(d?.medium ?? d?.device?.medium ?? '').toUpperCase() === 'RF';
 
@@ -304,9 +308,13 @@ export function rankConnections(result, { target = null, fixed = null, avoid = [
     }
     list.push({ key: keyOf(d), stage, tie: 1, n: i });
   });
+  const routed = new Set(routingInterfaces(result, { routerOnly: true }).map((i) => i.name));
+  const lone = new Set();
   routingInterfaces(result).forEach((iface, i) => {
     const key = `routing:${iface.name}`;
     if (ban.has(key)) return;
+    if (isIpBackbone(t)) { list.push({ key, stage: -1, tie: routed.has(iface.name) ? 0 : 1, n: i }); return; }
+    if (!routed.has(iface.name)) { lone.add(key); return; }
     list.push({ key, stage: t ? couplersFromBackbone(t) : 1, tie: 0, n: i });
   });
   list.sort((a, b) => a.stage - b.stage || a.tie - b.tie || a.n - b.n);
@@ -316,7 +324,17 @@ export function rankConnections(result, { target = null, fixed = null, avoid = [
   out.push(...ranked.filter((k) => !skip.has(k)));
   if (fixedOk && skip.has(fixed)) out.push(fixed);
   out.push(...ranked.filter((k) => skip.has(k)));
+  const wired = new Set(list.filter((x) => x.stage < LAST && (x.tie === 1 || !skip.has(x.key))).map((x) => x.key));
+  const at = out.reduce((last, k, i) => (wired.has(k) ? i + 1 : last), fixedOk && !skip.has(fixed) ? 1 : 0);
+  const alone = [...lone].filter((k) => !(fixedOk && k === fixed));
+  out.splice(at, 0, ...alone.filter((k) => !skip.has(k)), ...alone.filter((k) => skip.has(k)));
   return [...new Set(out)];
+}
+
+export function switchCandidates(result, keys, { target = null } = {}) {
+  const routed = new Set(routingInterfaces(result, { routerOnly: true }).map((i) => `routing:${i.name}`));
+  if (isIpBackbone(splitIa(target)) && keys[0]?.startsWith('routing:') && !routed.has(keys[0])) return keys.filter((k) => k.startsWith('routing:'));
+  return keys.filter((k, i) => i === 0 || !k.startsWith('routing:') || routed.has(k) || !keys.slice(0, i).some((x) => x.startsWith('tunnel:')));
 }
 
 export function pickConnection(result, opts = {}) {
@@ -334,7 +352,9 @@ export const foundSerial = (d) => String(d?.serial ?? '').replace(/[^0-9a-f]/gi,
 export function pickOwn(devices, interfaces, { target = null, avoid = [], exclude = [] } = {}) {
   const t = splitIa(target);
   const line = (d) => { const a = splitIa(d.individualAddress); return !!a && !!t && a.b === t.b && a.l === t.l; };
-  return pickConnection({ devices: devices.filter((d) => !isRfTunnel(d) || line(d)), interfaces: (interfaces ?? []).map(({ routers: _r, ...i }) => i) }, { target, avoid, exclude });
+  const own = devices.filter((d) => !isRfTunnel(d) || line(d));
+  const cards = routingInterfaces({ devices: own, interfaces: (interfaces ?? []).map(({ routers: _r, count: _c, ...i }) => i) }, { routerOnly: true });
+  return pickConnection({ devices: own, interfaces: cards }, { target, avoid, exclude });
 }
 
 export function pickCloud(list, target = null) {

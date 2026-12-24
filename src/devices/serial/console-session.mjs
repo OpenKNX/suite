@@ -1,10 +1,15 @@
 import { N_ } from '../../shared/core/i18n.js';
 import { ManagedError } from '../store/managed-store.mjs';
 import { openConsoleLink } from './console-link.mjs';
+import { openNetLink, isDeviceAddress, netAddressOf } from './console-net-link.mjs';
 import { checkKeys, MAX_KEYS } from '../usb/console-text.mjs';
 import { posixResetRisk } from '../usb/usb-ids.mjs';
 
 export const CHUNK = 16 * 1024;
+export const MAX_LINE = 255;
+
+const LINE = /^[ -~]*$/;
+const pathOf = (deviceId) => `net:${deviceId}`;
 
 export { MAX_KEYS };
 
@@ -17,16 +22,20 @@ export function consoleBytes(data) {
 }
 
 export function createConsoleHub({
-  serialList, send = () => {}, openLink = openConsoleLink, platform = process.platform, conflict = () => null, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout,
+  serialList, send = () => {}, openLink = openConsoleLink, platform = process.platform, conflict = () => null, discovery = null, openNet = openNetLink, netOptions = {}, beforeNet = () => {}, addressOk = netOptions.addressOk ?? isDeviceAddress, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout,
   flushMs = 50, maxBytesPerSec = 256 * 1024, maxKeysPerSec = 1024, reconnectMs = 30000, retryMs = 1000, newId = () => `con-${Math.random().toString(36).slice(2, 10)}`,
 } = {}) {
   const sessions = new Map();
   let alive = true;
+  const shutdown = new AbortController();
 
   const byPath = (path) => [...sessions.values()].find((s) => s.path === path) ?? null;
   const portOf = (s) => serialList?.list().find((d) => d.path === s.path) ?? null;
+  const deviceOf = (id) => discovery?.list().find((d) => d.id === id && netAddressOf(d, addressOk)) ?? null;
+  const targetOf = (s) => (s.net ? deviceOf(s.net.device) : portOf(s));
+  const emit = (s, data) => send('console', { id: s.id, path: s.path, ...s.net, ...data });
   const timer = (fn, ms) => { const h = setTimer(fn, ms); h?.unref?.(); return h; };
-  const status = (s, state, extra = {}) => { if (state !== 'busy') s.state = state; send('console', { id: s.id, path: s.path, type: 'status', state, ...extra }); };
+  const status = (s, state, extra = {}) => { if (state !== 'busy') s.state = state; emit(s, { type: 'status', state, ...extra }); };
 
   function flush(s) {
     clearTimer(s.flushTimer);
@@ -36,9 +45,9 @@ export function createConsoleHub({
     const dropped = s.dropped;
     s.pending = '';
     s.dropped = 0;
-    if (!text) { send('console', { id: s.id, path: s.path, type: 'data', text: '', dropped }); return; }
+    if (!text) { emit(s, { type: 'data', text: '', dropped }); return; }
     for (let i = 0; i < text.length; i += CHUNK) {
-      send('console', { id: s.id, path: s.path, type: 'data', text: text.slice(i, i + CHUNK), ...(i === 0 && dropped ? { dropped } : {}) });
+      emit(s, { type: 'data', text: text.slice(i, i + CHUNK), ...(i === 0 && dropped ? { dropped } : {}) });
     }
   }
 
@@ -53,13 +62,15 @@ export function createConsoleHub({
     else if (!s.flushTimer) s.flushTimer = timer(() => flush(s), flushMs);
   }
 
-  async function connect(s, port) {
+  async function connect(s, target) {
     const holder = { opened: null, link: null, early: [], endedWith: null };
-    holder.opened = await openLink({
-      path: s.path, chip: port.chip ?? null, kind: port.kind ?? null, platform,
+    const on = {
       onData: (bytes) => { if (!holder.link) holder.early.push(bytes); else if (s.link === holder.link) push(s, bytes); },
       onEnd: (reason) => { if (!holder.link) holder.endedWith = reason; else if (s.link === holder.link) lose(s, reason); },
-    });
+    };
+    holder.opened = s.net
+      ? await openNet({ ...netOptions, address: netAddressOf(target, addressOk), signal: shutdown.signal, ...on })
+      : await openLink({ path: s.path, chip: target.chip ?? null, kind: target.kind ?? null, platform, ...on });
     return holder;
   }
   function adopt(s, holder) {
@@ -83,7 +94,7 @@ export function createConsoleHub({
     Promise.resolve().then(() => link?.close()).catch(() => {});
     flush(s);
     status(s, 'lost', { reason: String(reason ?? '') });
-    s.giveUpTimer = timer(() => finish(s, s.busyShown && portOf(s) ? 'busy' : 'unplugged'), reconnectMs);
+    s.giveUpTimer = timer(() => finish(s, s.net ? 'unreachable' : s.busyShown && portOf(s) ? 'busy' : 'unplugged'), reconnectMs);
     s.retryTimer = timer(() => retry(s), retryMs);
   }
 
@@ -91,12 +102,12 @@ export function createConsoleHub({
     clearTimer(s.retryTimer);
     s.retryTimer = null;
     if (!alive || !sessions.has(s.id) || s.state !== 'lost' || s.reopening) return;
-    const port = portOf(s);
-    if (port && identityOf(port) !== s.identity) { finish(s, 'changed'); return; }
-    if (port && !conflict(s.path)) {
+    const target = targetOf(s);
+    if (target && !s.net && identityOf(target) !== s.identity) { finish(s, 'changed'); return; }
+    if (target && (s.net || !conflict(s.path))) {
       s.reopening = true;
       try {
-        const holder = await connect(s, port);
+        const holder = await connect(s, target);
         if (!alive || !sessions.has(s.id)) { holder.opened.close(); return; }
         stopRecovery(s);
         status(s, 'open', { reconnected: true });
@@ -115,7 +126,7 @@ export function createConsoleHub({
     const link = s.link;
     s.link = null;
     flush(s);
-    send('console', { id: s.id, path: s.path, type: 'status', state: 'closed', reason });
+    emit(s, { type: 'status', state: 'closed', reason });
     s.state = 'closed';
     return Promise.resolve().then(() => link?.close()).catch(() => {});
   }
@@ -128,9 +139,52 @@ export function createConsoleHub({
     if (s.state === 'lost') retry(s);
   }) : () => {};
 
+  const newSession = (path, extra) => ({ id: newId(), path, net: null, identity: null, state: 'opening', link: null, decoder: new TextDecoder(), pending: '', dropped: 0, flushTimer: null, windowStart: 0, windowBytes: 0, keyStart: 0, keyBytes: 0, retryTimer: null, giveUpTimer: null, reopening: false, busyShown: false, ...extra });
+
+  function spend(s, size) {
+    const t = now();
+    if (t - s.keyStart >= 1000) { s.keyStart = t; s.keyBytes = 0; }
+    if (s.keyBytes + size > maxKeysPerSec) throw new ManagedError(429, 'rateLimited', N_('Zu viele Eingaben auf einmal'));
+    s.keyBytes += size;
+  }
+
+  async function write(s, data) {
+    try { await s.link.write(data); } catch (e) { lose(s, e?.code ?? 'write'); throw new ManagedError(409, 'notConnected', N_('Die Konsole ist gerade nicht verbunden')); }
+  }
+
+  const sessionOf = (id) => {
+    const s = sessions.get(id);
+    if (!s) throw new ManagedError(404, 'unknownSession', N_('Diese Konsole ist nicht geöffnet'));
+    return s;
+  };
+
   return {
     has: (path) => Boolean(byPath(path)),
-    snapshot: () => [...sessions.values()].map((s) => ({ id: s.id, path: s.path, state: s.state })),
+    hasDevice: (deviceId) => Boolean(byPath(pathOf(deviceId))),
+    snapshot: () => [...sessions.values()].map((s) => ({ id: s.id, path: s.path, state: s.state, ...s.net })),
+
+    async openDevice(deviceId) {
+      if (!alive) throw new ManagedError(409, 'shutdown', N_('Devices wird beendet'));
+      const device = deviceId ? deviceOf(deviceId) : null;
+      if (!device) throw new ManagedError(404, 'unknownDevice', N_('Dieses Gerät wird im Netzwerk nicht erkannt'));
+      const path = pathOf(device.id);
+      if (byPath(path)) throw new ManagedError(409, 'consoleOpen', N_('Die Konsole dieses Geräts ist schon geöffnet'));
+      const s = newSession(path, { net: { kind: 'net', device: device.id } });
+      sessions.set(s.id, s);
+      const undo = beforeNet(device.id);
+      let holder;
+      try {
+        holder = await connect(s, device);
+      } catch {
+        sessions.delete(s.id);
+        undo?.();
+        throw new ManagedError(409, 'openFailed', N_('Die Konsole des Geräts ließ sich über das Netzwerk nicht öffnen'));
+      }
+      if (!alive || !sessions.has(s.id)) { holder.opened.close(); throw new ManagedError(409, 'shutdown', N_('Devices wird beendet')); }
+      status(s, 'open');
+      adopt(s, holder);
+      return { id: s.id, path, ...s.net };
+    },
 
     async open(path) {
       if (!alive) throw new ManagedError(409, 'shutdown', N_('Devices wird beendet'));
@@ -140,7 +194,7 @@ export function createConsoleHub({
       if (byPath(path)) throw new ManagedError(409, 'consoleOpen', N_('Die Konsole dieses Geräts ist schon geöffnet'));
       const c = conflict(path);
       if (c) throw new ManagedError(409, c.code ?? 'busy', c.text);
-      const s = { id: newId(), path, identity: identityOf(port), state: 'opening', link: null, decoder: new TextDecoder(), pending: '', dropped: 0, flushTimer: null, windowStart: 0, windowBytes: 0, keyStart: 0, keyBytes: 0, retryTimer: null, giveUpTimer: null, reopening: false, busyShown: false };
+      const s = newSession(path, { identity: identityOf(port) });
       sessions.set(s.id, s);
       let holder;
       try {
@@ -159,27 +213,29 @@ export function createConsoleHub({
     },
 
     async keys(id, data) {
-      const s = sessions.get(id);
-      if (!s) throw new ManagedError(404, 'unknownSession', N_('Diese Konsole ist nicht geöffnet'));
+      const s = sessionOf(id);
+      if (s.net) throw new ManagedError(400, 'netSession', N_('Die Konsole über das Netzwerk nimmt nur ganze Zeilen an'));
       const bytes = consoleBytes(data);
       if (!s.link) throw new ManagedError(409, 'notConnected', N_('Die Konsole ist gerade nicht verbunden'));
-      const t = now();
-      if (t - s.keyStart >= 1000) { s.keyStart = t; s.keyBytes = 0; }
-      if (s.keyBytes + bytes.length > maxKeysPerSec) throw new ManagedError(429, 'rateLimited', N_('Zu viele Eingaben auf einmal'));
-      s.keyBytes += bytes.length;
-      try { await s.link.write(bytes); } catch (e) { lose(s, e?.code ?? 'write'); throw new ManagedError(409, 'notConnected', N_('Die Konsole ist gerade nicht verbunden')); }
+      spend(s, bytes.length);
+      await write(s, bytes);
     },
 
-    async close(id, reason = 'client') {
-      const s = sessions.get(id);
-      if (!s) throw new ManagedError(404, 'unknownSession', N_('Diese Konsole ist nicht geöffnet'));
-      await finish(s, reason);
+    async line(id, text) {
+      const s = sessionOf(id);
+      if (!s.net) throw new ManagedError(400, 'notNet', N_('Ganze Zeilen nimmt nur die Konsole über das Netzwerk an'));
+      if (typeof text !== 'string' || text.length > MAX_LINE || !LINE.test(text)) throw new ManagedError(400, 'badLine', N_('Die Zeile ist zu lang oder enthält nicht erlaubte Zeichen'));
+      if (!s.link) throw new ManagedError(409, 'notConnected', N_('Die Konsole ist gerade nicht verbunden'));
+      spend(s, text.length + 1);
+      await write(s, text);
     },
+
+    async close(id, reason = 'client') { await finish(sessionOf(id), reason); },
 
     async closeByPath(path, reason = 'flash') { const s = byPath(path); if (s) await finish(s, reason); },
 
     async closeAll(reason = 'shutdown') { await Promise.all([...sessions.values()].map((s) => finish(s, reason))); },
 
-    destroy() { alive = false; off(); for (const s of [...sessions.values()]) finish(s, 'shutdown'); },
+    destroy() { alive = false; shutdown.abort(); off(); for (const s of [...sessions.values()]) finish(s, 'shutdown'); },
   };
 }

@@ -1,5 +1,6 @@
 
 import { createHash } from 'node:crypto';
+import { knxIdentity } from './uf2.mjs';
 
 export const ESP_IMAGE_MAGIC = 0xe9;
 export const PARTITION_MAGIC = [0xaa, 0x50];
@@ -92,6 +93,18 @@ function hashFits(buf, offset, size) {
   const end = offset + size;
   const digest = createHash('sha256').update(buf.subarray(offset, end - ESP_IMAGE_HASH_SIZE)).digest();
   return digest.equals(buf.subarray(end - ESP_IMAGE_HASH_SIZE, end));
+}
+
+const APP_DESC_OFFSET = 32;
+const APP_DESC_MAGIC = 0xabcd5432;
+const IDENTITY_OFFSET = 40;
+
+export function espIdentity(buffer, offset = 0) {
+  const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || []);
+  const at = offset + IDENTITY_OFFSET;
+  if (buf.length < at + 4 || buf[offset] !== ESP_IMAGE_MAGIC || buf.readUInt32LE(offset + APP_DESC_OFFSET) !== APP_DESC_MAGIC) return null;
+  const raw = buf.readUInt32LE(at);
+  return raw === 0 || raw === 0xffffffff ? null : knxIdentity(buf, at);
 }
 
 export const otaAppSlice = (buffer, otaApp) => buffer.subarray(otaApp.offset, otaApp.offset + otaApp.size);

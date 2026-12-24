@@ -78,6 +78,7 @@ body[data-tab]:not([data-tab="catalog"]) #catalog-tools { display: none; }
 .console-output { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 6px 12px; background: var(--color-console-bg); color: var(--color-console-fg); color-scheme: dark; font-family: var(--font-family-mono); white-space: pre; line-height: 1.35; }
 .console-output ::selection, .console-output::selection { background: var(--color-console-selection); color: var(--color-console-fg); }
 .console-line { min-height: 1.35em; }
+.console-input { white-space: pre-wrap; word-break: break-all; }
 .console-line.is-note { color: var(--color-console-muted); font-style: italic; }
 .console-bold { font-weight: var(--font-weight-semibold); }
 .console-fg-1 { color: var(--color-console-1); } .console-fg-2 { color: var(--color-console-2); } .console-fg-3 { color: var(--color-console-3); } .console-fg-4 { color: var(--color-console-4); }

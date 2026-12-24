@@ -9,6 +9,7 @@ import { createLoginScreen } from '../../shared/ui/login-screen.js';
 import { createCertificateDialog } from '../../shared/ui/certificate-dialog.js';
 import { createSecurityNotice } from '../../shared/ui/security-notice-dialog.js';
 import { createKeyringDialog } from '../../shared/ui/keyring-dialog.js';
+import { createKeyringUnlockDialog } from '../../shared/ui/keyring-unlock-dialog.js';
 import { createSecureAccessDialog } from '../../shared/ui/secure-access-dialog.js';
 import { createBackboneKeyDialog } from '../../shared/ui/backbone-key-dialog.js';
 import { createProjectBuildings } from '../../shared/ui/project-buildings.js';
@@ -70,6 +71,13 @@ export function keyringShot(password = '', opts = {}) {
   const copy = d.element.cloneNode(true);
   d.destroy();
   if (password) { copy.querySelector('.keyring-input').setAttribute('value', password); copy.querySelector('.dlg-foot .is-primary').removeAttribute('disabled'); }
+  copy.setAttribute('open', '');
+  return frame('sg-scrim', '', copy);
+}
+export function keyringUnlockShot(opts) {
+  const d = createKeyringUnlockDialog(document.body, { unlock: async () => {}, ...opts });
+  const copy = d.element.cloneNode(true);
+  d.destroy();
   copy.setAttribute('open', '');
   return frame('sg-scrim', '', copy);
 }

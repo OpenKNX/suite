@@ -66,6 +66,7 @@ export async function checkDeviceForPartial({ session, check, signal = null, rep
     return null;
   } catch (e) {
     if (signal?.aborted || e?.name === 'AbortError') throw e;
+    if (report && session.heard?.() === false) report.silent = true;
     return rollback('deviceCheckFailed');
   }
 }

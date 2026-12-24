@@ -3,6 +3,7 @@ import { abortError, defaultSleep } from './abort.js';
 import { hex } from './hex.js';
 import { readLimits, writeLimits, normalizeApdu, APDU_STD, SECURE_APDU_OVERHEAD } from './apdu.js';
 import { createSendQueue, createTlConnection } from './scan-transport.js';
+import { hopCount } from './scan-frames.js';
 import { mgmtFrames, APCI, parseMgmt, crc16Ccitt, returnCodeName, functionPropertyExtStateRead, functionPropertyExtCommand, individualFrame } from './mgmt-frames.js';
 import { propBlocks } from './prop-blocks.js';
 
@@ -71,6 +72,8 @@ export function createDeviceSession({ link, ia, own = link?.ia, timing = {}, max
   const refused = (detail, extra = {}) => withApdu(new ProgModeError('refused', detail), sentApdu, extra);
   const seen = new Map();
   let conflict = false;
+  let heard = false;
+  let ddHops = null;
 
   function conflictKey(f, c) {
     const a = f.apdu;
@@ -100,8 +103,10 @@ export function createDeviceSession({ link, ia, own = link?.ia, timing = {}, max
     const c = classify(f);
     if (f.kind === 'con' && ownNow === null && f.dst === ia && f.tpci === 0x80 && f.src) ownNow = f.src;
     if (f.kind === 'ind' && !f.group && ownNow !== null && f.dst !== ownNow) return;
+    if (f.kind === 'ind' && !f.group && f.src === ia) heard = true;
     if (f.kind === 'ind' && !f.group && f.src === ia && c.type === 'data') {
       const key = conflictKey(f, c);
+      if (key === 'dd') ddHops ??= hopCount(cemi);
       if (key !== null) {
         const body = [...f.apdu].join(',');
         const list = seen.get(key) ?? [];
@@ -602,6 +607,8 @@ export function createDeviceSession({ link, ia, own = link?.ia, timing = {}, max
     canReconnect,
     expectLinkLoss: () => announceRestart(),
     hasConflict: () => conflict,
+    heard: () => heard,
+    descriptorHops: () => ddHops,
     resetConflict() { seen.clear(); conflict = false; },
     setMaxApdu(v) { apdu = normalizeApdu(v) ?? APDU_STD; limits = readLimits(usable(v)); wlimits = writeLimits(usable(v)); capped(); },
     limitMemoryServices(n) { memCap = Number.isInteger(n) && n > 1 ? n : null; limits = readLimits(usable(apdu)); wlimits = writeLimits(usable(apdu)); capped(); },

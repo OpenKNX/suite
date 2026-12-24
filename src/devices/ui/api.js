@@ -72,7 +72,7 @@ const signErrorOf = (value) => {
   } catch { return null; }
 };
 
-const HANDLERS = { snapshot: 'onSnapshot', change: 'onChange', status: 'onStatus', managed: 'onManaged', drive: 'onDrive', drivestatus: 'onDriveStatus', serial: 'onSerial', serialstatus: 'onSerialStatus', serialinfo: 'onSerialInfo', flash: 'onFlash', chipinfo: 'onChipInfo', assetload: 'onAssetLoad', catalog: 'onCatalog', console: 'onConsole', files: 'onFiles', ping: 'onPing', pingrun: 'onPingRun', busscan: 'onBusScan', project: 'onProject', projects: 'onProjects', view: 'onView', hello: 'onHello', reload: 'onReload' };
+const HANDLERS = { snapshot: 'onSnapshot', change: 'onChange', status: 'onStatus', managed: 'onManaged', drive: 'onDrive', drivestatus: 'onDriveStatus', serial: 'onSerial', serialstatus: 'onSerialStatus', serialinfo: 'onSerialInfo', consoleNet: 'onConsoleNet', netinfo: 'onNetInfo', flash: 'onFlash', chipinfo: 'onChipInfo', assetload: 'onAssetLoad', catalog: 'onCatalog', console: 'onConsole', files: 'onFiles', ping: 'onPing', pingrun: 'onPingRun', busscan: 'onBusScan', project: 'onProject', projects: 'onProjects', view: 'onView', hello: 'onHello', reload: 'onReload' };
 
 export async function readEvents(body, onEvent) {
   const reader = body.getReader();
@@ -94,9 +94,9 @@ export async function readEvents(body, onEvent) {
   }
 }
 
-const BACKGROUND = /(?:^|\/)(?:events|diagnostics\/state|console\/keys)(?:[?#]|$)/;
+const BACKGROUND = /(?:^|\/)(?:events|diagnostics\/state|console\/(?:keys|line|check))(?:[?#]|$)/;
 
-const READ_POST = /(?:^|\/)(?:ping(?:\/all)?|busscan(?:\/cancel)?|files\/(?:list|version|exists|info)|serial\/ask|console\/open|local\/(?:roots|list|info)|flash\/esp-info)(?:[?#]|$)/;
+const READ_POST = /(?:^|\/)(?:ping(?:\/all)?|busscan(?:\/cancel)?|files\/(?:list|version|exists|info)|serial\/ask|console\/(?:open|info)|local\/(?:roots|list|info)|flash\/esp-info)(?:[?#]|$)/;
 
 export function createApi({ fetchImpl: rawFetchImpl = (...a) => fetch(...a), auth = createAuth(), retryMs = RETRY_MS, XMLHttpRequest: XHR = globalThis.XMLHttpRequest, identity = pageIdentity() } = {}) {
   const withWindow = (init = {}) => ({ ...init, headers: { ...identity.headers(), ...init.headers } });
@@ -318,6 +318,10 @@ export function createApi({ fetchImpl: rawFetchImpl = (...a) => fetch(...a), aut
     flashAck: (id, run) => call(`${API}flash/ack`, 'POST', { id, run }),
     consoleOpen: (path) => call(`${API}console/open`, 'POST', { path }),
     consoleKeys: (id, data) => call(`${API}console/keys`, 'POST', { id, data }),
+    consoleOpenNet: (device) => call(`${API}console/open`, 'POST', { device }),
+    consoleInfo: (device) => call(`${API}console/info`, 'POST', { device }),
+    consoleLine: (id, line) => call(`${API}console/line`, 'POST', { id, line }),
+    consoleCheck: (device) => call(`${API}console/check`, 'POST', { device }),
     consoleClose: (id, reason) => call(`${API}console/close`, 'POST', reason ? { id, reason } : { id }),
     ping: ({ address, ip }) => call(`${API}ping`, 'POST', { ...(address ? { address } : {}), ...(ip ? { ip } : {}) }),
     busScan: (line) => call(`${API}busscan`, 'POST', { line }),

@@ -3,6 +3,7 @@ import { fmtBytes } from '../../../shared/core/format.js';
 const portOf = (node) => node?.found?.port ?? node?.live?.port ?? null;
 const usbOf = (node) => node?.found?.usb ?? node?.live?.usb ?? null;
 import { foundFields, firmwareOfProject } from '../devices-found.js';
+import { knxVersionText } from '../../core/identity.mjs';
 import { knxWay, progressView as filesProgress, estimateText } from '../files/files-model.js';
 
 export const WAY_IDS = ['rp-drive', 'rp-usb', 'ota', 'esp-usb', 'knx'];
@@ -68,6 +69,10 @@ export const deviceIdOf = (node) => { const f = node?.found ?? node?.live ?? nul
 export const runningFirmware = (node) => { const found = node?.found ?? node?.live ?? null; return found ? foundFields(found).firmware : null; };
 
 export const presetFirmware = (node) => runningFirmware(node) ?? node?.managed?.firmware ?? firmwareOfProject((node?.found ?? node?.live ?? null)?.project) ?? null;
+export const firmwareOnlyFromProject = (node) => {
+  const live = node?.found ?? node?.live ?? null;
+  return Boolean(live?.mdns?.loader) && !runningFirmware(node) && !node?.managed?.firmware && Boolean(firmwareOfProject(live.project));
+};
 
 export const deviceSnOf = (node) => { const found = node?.found ?? node?.live ?? null; return (found ? foundFields(found).serial : null) ?? node?.managed?.serial ?? null; };
 export function flashJobFor(node, state, visible = () => true) {
@@ -103,9 +108,11 @@ export const sizeText = (n) => fmtBytes(n, locale());
 
 export const kindText = (analysis) => (KIND_TEXT[analysis?.kind] ?? KIND_TEXT.unknown)(analysis ?? {});
 
-export const knxText = (analysis) => (analysis?.knx
-  ? t('OpenKNX-Kennzeichnung: Firmware {number}, Applikationsversion {version}, Revision {revision}', { number: analysis.knx.firmwareNumberText, version: analysis.knx.applicationVersion, revision: analysis.knx.firmwareRevision })
-  : null);
+export const detectedText = (analysis) => {
+  const kind = kindText(analysis);
+  const version = knxVersionText(analysis?.knx);
+  return version ? t('Erkannt: {kind} – Firmware {number}, Version {version}', { kind, number: analysis.knx.firmwareNumberText, version }) : t('Erkannt: {kind}', { kind });
+};
 
 const reject = (code, text) => ({ ok: false, reject: { code, text }, warn: null, notes: [], plan: null });
 
@@ -148,9 +155,9 @@ function judgeFile(way, analysis) {
   }
 
   if (way.id === 'ota') {
-    if (k === 'esp-complete' && analysis.otaApp) return { ok: true, reject: null, warn: null, notes: [t('Per Netzwerk wird nur die Applikation aus dem Factory-Image aufgespielt (Partition ota_0). Bootloader und Partitionstabelle bleiben unverändert.')], plan: { mode: 'ota', chip: 'esp' } };
+    if (k === 'esp-complete' && analysis.otaApp) return { ok: true, reject: null, warn: mismatchWarn(analysis), notes: [t('Per Netzwerk wird nur die Applikation aus dem Factory-Image aufgespielt (Partition ota_0). Bootloader und Partitionstabelle bleiben unverändert.')], plan: { mode: 'ota', chip: 'esp' } };
     if (k === 'esp-complete') return reject('complete-for-ota', t('Ein komplettes ESP32-Image (*.factory.bin) lässt sich nicht per OTA aufspielen – nur das Applikations-Image (firmware.bin). Das komplette Image geht per USB.'));
-    if (k === 'esp-app') return { ok: true, reject: null, warn: null, notes, plan: { mode: 'ota', chip: 'esp' } };
+    if (k === 'esp-app') return { ok: true, reject: null, warn: mismatchWarn(analysis), notes, plan: { mode: 'ota', chip: 'esp' } };
     if (k === 'uf2') {
       notes.push(t('Die UF2 wird in das OTA-Image (.bin, gzip) umgewandelt und hochgeladen; das Gerät muss ein RP2040/RP2350 sein.'));
       return { ok: true, reject: null, warn: mismatchWarn(analysis), notes, plan: { mode: 'ota', chip: analysis.chip } };
@@ -159,8 +166,8 @@ function judgeFile(way, analysis) {
   }
 
   if (k === 'uf2') return reject('uf2-for-esp', t('Das ist eine UF2-Datei für einen RP2040/RP2350, keine Firmware für einen ESP32. Wähle eine .bin.'));
-  if (k === 'esp-app') return { ok: true, reject: null, warn: null, notes, plan: { mode: 'esp', kind: 'app' } };
-  if (k === 'esp-complete') return { ok: true, reject: null, warn: null, notes: [t('Das komplette Image wird ab Adresse 0x0 geschrieben und ersetzt Bootloader, Partitionstabelle und Applikation.')], plan: { mode: 'esp', kind: 'factory' } };
+  if (k === 'esp-app') return { ok: true, reject: null, warn: mismatchWarn(analysis), notes, plan: { mode: 'esp', kind: 'app' } };
+  if (k === 'esp-complete') return { ok: true, reject: null, warn: mismatchWarn(analysis), notes: [t('Das komplette Image wird ab Adresse 0x0 geschrieben und ersetzt Bootloader, Partitionstabelle und Applikation.')], plan: { mode: 'esp', kind: 'factory' } };
   return reject('not-esp', t('Das ist kein ESP32-Image (erwartet: firmware.bin oder *.factory.bin).'));
 }
 

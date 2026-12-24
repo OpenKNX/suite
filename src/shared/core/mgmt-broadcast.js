@@ -1,5 +1,6 @@
 import { parseLData, classify } from './line-scan.js';
 import { createSendQueue } from './scan-transport.js';
+import { hopCount } from './scan-frames.js';
 import { mgmtFrames, parseMgmt, asSystemBroadcast, doaBytes, serialBytes, APCI } from './mgmt-frames.js';
 import { hexText } from './hex.js';
 import { defaultSleep as pause } from './abort.js';
@@ -31,7 +32,7 @@ export function createBroadcast({ link, timing = {}, signal = null, queue = null
       const x = m ? pick(m, f) : null;
       if (x !== null && x !== undefined) {
         got.push(x);
-        if (onAnswer) { try { onAnswer(x); } catch { } }
+        if (onAnswer) { try { onAnswer(x, { hops: hopCount(cemi) }); } catch { } }
       }
     });
     try {

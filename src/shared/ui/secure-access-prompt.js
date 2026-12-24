@@ -1,4 +1,5 @@
 import { createSecureAccessDialog } from './secure-access-dialog.js';
+import { createKeyringUnlockDialog, keyringNeedsUnlock } from './keyring-unlock-dialog.js';
 import { t } from './i18n.js';
 import { asksForTunnelAccess } from '../core/bus-status-text.js';
 import { ROUTING_KEY_MISSING, handleBackboneKeyError } from './backbone-key-prompt.js';
@@ -10,7 +11,24 @@ export const isSecureAccessError = (err) => isSecureAccessCode(err?.code) || ask
 
 const shared = { running: null };
 
+async function offerUnlock({ api, host }) {
+  const session = api?.diagnostics?.secureSession;
+  const keyring = api?.keyring;
+  if (!session || typeof keyring?.unlock !== 'function') return null;
+  let pending = null;
+  try { pending = await session.pending(); } catch { return null; }
+  const ownWrong = pending?.wrong === true && (pending.source ?? 'entered') === 'entered';
+  if (!pending?.key || ownWrong || !(pending.serial || pending.canRemember) || !keyringNeedsUnlock(pending.keyring)) return null;
+  const text = pending.busy
+    ? t('Die bekannten Zugänge zur gesicherten Schnittstelle {interface} sind belegt. Der Schlüsselbund ist gesperrt, vielleicht steht dort ein weiterer.', { interface: interfaceTextOf(pending) })
+    : t('Für die gesicherte Schnittstelle {interface} ist kein passender Zugang bekannt. Der Schlüsselbund ist gesperrt, vielleicht steht er dort.', { interface: interfaceTextOf(pending) });
+  return createKeyringUnlockDialog(host ?? document.body, { text, manualLabel: t('Zugang von Hand eingeben'), unlock: (pw) => keyring.unlock(pw) }).result;
+}
+const interfaceTextOf = (p) => (p.name ? `„${p.name}“ (${p.ip}:${p.port})` : `${p.ip}:${p.port}`);
+
 async function ask({ api, host, forceWrong }) {
+  const unlock = await offerUnlock({ api, host });
+  if (unlock === 'unlocked' || unlock === 'cancelled') return unlock;
   let notice = {};
   for (;;) {
     const r = await askOnce({ api, host, forceWrong, ...notice });
@@ -25,8 +43,8 @@ async function askOnce({ api, host, forceWrong, keyringWrong = false, keyringNot
   let pending = null;
   try { pending = await session.pending(); } catch { return 'none'; }
   if (!pending?.key) return 'none';
-  const interfaceText = pending.name ? `„${pending.name}“ (${pending.ip}:${pending.port})` : `${pending.ip}:${pending.port}`;
-  const dlg = createSecureAccessDialog(host ?? document.body, { interfaceText, purpose: pending.purpose, wrong: forceWrong || pending.wrong === true, busy: pending.busy ?? null, keyring: pending.canRemember === true ? (pending.keyring ?? null) : null, keyringWrong, keyringNotice });
+  const wrong = pending.source ? pending.wrong === true : forceWrong || pending.wrong === true;
+  const dlg = createSecureAccessDialog(host ?? document.body, { interfaceText: interfaceTextOf(pending), purpose: pending.purpose, wrong, source: pending.source ?? null, busy: pending.busy ?? null, keyring: pending.canRemember === true ? (pending.keyring ?? null) : null, keyringWrong, keyringNotice });
   const got = await dlg.result;
   if (!got) return 'cancelled';
   try {
@@ -41,17 +59,18 @@ async function askOnce({ api, host, forceWrong, keyringWrong = false, keyringNot
   return 'saved';
 }
 
-export async function handleSecureError({ api, code, detail = '', params = null, retry, host = null, unlockProject = null, project = '' } = {}) {
+export async function handleSecureError({ api, code, detail = '', params = null, retry, host = null, unlockProject = null, project = '', onUnlocked = null } = {}) {
   if (!isSecureAccessError({ code, detail, params })) return false;
   if (isCloudTokenCode(code)) {
     const outcome = await askCloudToken({ api, project, code, host });
     if (outcome === 'saved') await retry?.();
     return outcome === 'saved';
   }
-  if (code === ROUTING_KEY_MISSING) return handleBackboneKeyError({ api, retry, host, unlockProject });
+  if (code === ROUTING_KEY_MISSING) return handleBackboneKeyError({ api, retry, host, unlockProject, onUnlocked });
   if (!shared.running) shared.running = ask({ api, host, forceWrong: code === 'secureLogin' }).finally(() => { shared.running = null; });
   let outcome = 'none';
   try { outcome = await shared.running; } catch { outcome = 'none'; }
-  if (outcome === 'saved') await retry?.();
+  if (outcome === 'unlocked') onUnlocked?.();
+  if (outcome === 'saved' || outcome === 'unlocked') await retry?.();
   return outcome !== 'none';
 }

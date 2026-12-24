@@ -6,6 +6,8 @@ import { parseAllowedHosts } from '../../shared/server/access/host-guard.js';
 import { dataLayout } from '../../shared/repo/data-layout.mjs';
 import { ensureDataFormat } from '../../shared/server/data-version.js';
 import { raiseConnectAttemptTimeout } from '../../shared/server/connect-timeout.js';
+import { createKeyringStore } from '../../shared/server/knx-secure/keyring-store.js';
+import { renameRetrySync } from '../../shared/server/rename-retry.mjs';
 import { createEditorHandler } from '../../editor/server/handler.js';
 import { createDevicesHandler } from '../../devices/bin/handler.mjs';
 import { createVirtualHandler } from '../../virtual/bin/handler.mjs';
@@ -53,11 +55,15 @@ export async function startSuite({
   const closeTools = (ms) => closeAll(Object.values(tools), ms);
   const aborted = () => { if (signal?.aborted) throw Object.assign(new Error('startSuite: Start abgebrochen'), { code: 'ABORTED' }); };
 
+  const { keyring: file, keyringBak: bak, keyringLock: lock, keyringDamaged: damaged } = dataLayout(data).shared;
+  const keyring = createKeyringStore({ file, bak, lock, damaged, rename: renameRetrySync() });
+  const keyringExtra = { editor: { keyring }, devices: { keyring }, virtual: { sharedKeyring: keyring } };
+
   try {
     aborted();
     for (const [i, app] of cfg.apps.entries()) {
       const opts = { ...toolOptions(cfg, { name: app.name, data, secret: entries[i].secret, paths, sources, version, buildTime, shownVersion, env, log: prefixed(app.name, out) }), ...(options[app.name] ?? {}) };
-      const extraOpts = { ...(opts.extra ?? {}), ...(extra[app.name] ?? {}) };
+      const extraOpts = { ...keyringExtra[app.name], ...(opts.extra ?? {}), ...(extra[app.name] ?? {}) };
       tools[app.name] = factories[app.name]({ ...opts, ...(app.name === 'editor' ? {} : { out: prefixed(app.name, out), err: prefixed(app.name, err) }), extra: extraOpts });
       aborted();
     }

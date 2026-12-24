@@ -1,33 +1,37 @@
 ## What's new
 
+**All tools**
+- One keyring for the whole suite: unlock it once and it is open in the Editor, Device Manager and Virtual.
+- If the keyring is locked, the program first offers to unlock it and then continues automatically. If a stored login is rejected, it now says whether it came from the project or the keyring.
+
 **Editor**
-- New "Restore Device": brings back a single device from a checkpoint or backup without resetting the whole project.
-- "Symbols" tab now also for the MDT push button Smart 55/63.
-- Switching off device security no longer fails if the device does not respond to the reset.
-- Device info: the card under operations shows connection and progress even without an open window.
-- Tables: the selected row is kept while the view is still loading.
-- Online buttons in the parameters work again when the suite runs with a password (e.g. Docker).
+- Connections: multicast can now be selected even without a KNX IP router, as soon as a KNX IP device responds on that network card.
+- "Automatic" picks the better route: devices in 0.0.x via multicast, all others preferably via a tunnel if there is no router.
+- Assigning the address with the programming button no longer aborts with an incompatible device message when a different device responds under the old address.
+- Partial download: a device that does not respond is now reported as "no response" instead of "up to date".
 
 **Device Manager**
-- Product databases (.knxprod) can be added from the catalog directly to the editor catalog.
-- After a firmware update, "Load into the editor" is now always offered if the application needs an update. If the matching device in the project is known, it is updated and opened as well.
-- Imported release zips bring their own details, such as version and device names. Older zips with an extra top-level folder also work.
-- Firmware update: the program warns if the firmware is meant for a different device. Firmware for the unsupported SAMD chips is hidden.
-- Firmware update: clicking "Continue in background" is no longer lost.
+- New: console over the network, without a USB cable, for devices whose firmware includes a web console.
+- Device details are now also read over the network automatically for these devices.
+- Firmware update: ESP32 files now also show application and version, if included. The program warns if the firmware is meant for a different device and checks the version after the restart.
+- After a firmware update, "Load into the editor" always opens the device if it is known in the project. A note appears if the project contains a different application.
+- Devices in the bootloader: the loader version is no longer shown as the firmware version.
 
 ## Neu in dieser Version
 
+**Alle Werkzeuge**
+- Ein Schlüsselbund für die ganze Suite: einmal entsperrt, ist er in Editor, Gerätemanager und Virtual offen.
+- Ist der Schlüsselbund gesperrt, bietet das Programm zuerst das Entsperren an und macht danach von selbst weiter. Wird ein gespeicherter Zugang abgelehnt, steht jetzt dabei, ob er aus dem Projekt oder dem Schlüsselbund stammt.
+
 **Editor**
-- Neu „Gerät zurückholen“: holt ein einzelnes Gerät aus einem Checkpoint oder einer Sicherung zurück, ohne das ganze Projekt zurückzusetzen.
-- Reiter „Symbole“ jetzt auch für den MDT Taster Smart 55/63.
-- Gerätesicherheit ausschalten scheitert nicht mehr, wenn das Gerät nicht auf das Zurücksetzen antwortet.
-- Geräteinfo: Die Karte in den Operationen zeigt Verbindung und Fortschritt auch ohne geöffnetes Fenster.
-- Tabellen: Die gewählte Zeile bleibt erhalten, während die Ansicht noch lädt.
-- Online-Schaltflächen in den Parametern funktionieren wieder, wenn die Suite mit Passwort läuft (z. B. Docker).
+- Verbindungen: Multicast ist auch ohne KNX-IP-Router wählbar, sobald ein KNX-IP-Gerät an der Netzwerkkarte antwortet.
+- „Automatisch“ wählt den besseren Weg: Geräte in 0.0.x über Multicast, alle anderen ohne Router bevorzugt über einen Tunnel.
+- Adresse per Programmiertaste vergeben: kein Abbruch mehr wegen eines nicht kompatiblen Geräts, wenn unter der alten Adresse ein anderes Gerät antwortet.
+- Partielles Programmieren: Ein Gerät, das nicht antwortet, wird jetzt als „keine Antwort“ gemeldet statt als „aktuell“.
 
 **Gerätemanager**
-- Produktdatenbanken (.knxprod) lassen sich aus dem Katalog direkt in den Katalog des Editors übernehmen.
-- Nach dem Aufspielen einer Firmware gibt es „In den Editor laden“ jetzt immer, wenn die Applikation ein Update braucht. Ist das passende Gerät im Projekt bekannt, wird es gleich mit aktualisiert und geöffnet.
-- Importierte Release-Zips bringen ihre Angaben selbst mit, z. B. Version und Gerätenamen. Auch ältere Zips mit zusätzlichem Oberordner funktionieren.
-- Firmware aufspielen: Das Programm warnt, wenn die Firmware für ein anderes Gerät ist. Firmware für die nicht unterstützten SAMD-Chips wird ausgeblendet.
-- Firmware aufspielen: Der Klick auf „Im Hintergrund weiter“ geht nicht mehr verloren.
+- Neu: Konsole über das Netzwerk, ohne USB-Kabel, für Geräte mit Webkonsole in der Firmware.
+- Gerätedetails werden bei diesen Geräten jetzt auch von selbst über das Netzwerk gelesen.
+- Firmware aufspielen: Auch ESP32-Dateien zeigen jetzt Applikation und Version, sofern enthalten. Das Programm warnt, wenn die Firmware für ein anderes Gerät ist, und prüft nach dem Neustart die Version.
+- Nach dem Aufspielen öffnet „In den Editor laden“ immer das Gerät, wenn es im Projekt bekannt ist. Steht im Projekt eine andere Applikation, erscheint ein Hinweis.
+- Geräte im Bootloader: Die Version des Loaders wird nicht mehr als Firmware-Version angezeigt.

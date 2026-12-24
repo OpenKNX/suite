@@ -69,6 +69,8 @@ export function parseLData(bytes) {
     extended: !(b[o] & 0x80), repeated: kind === 'ind' && !(b[o] & 0x20), tpci: b[o + 7], apdu: b.subarray(o + 8, o + 8 + len) };
 }
 
+export const hopCount = (cemi) => (cemi[2 + cemi[1] + 1] >> 4) & 7;
+
 export function classify(f) {
   const { tpci, apdu } = f;
   if (tpci & 0x80) {
