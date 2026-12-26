@@ -21,9 +21,9 @@ function table(elements) {
   return { elements, bytes, count: elements.length };
 }
 
-export function secureTablesOfDevice({ links = [], gas = [], groupObjectCount = 0, secureIn = () => false, keyOf, sendersOf = () => [], proxyGas = [] } = {}) {
+export function secureTablesOfDevice({ links = [], gas = [], goFlagCount = 0, secureIn = () => false, keyOf, sendersOf = () => [], proxyGas = [] } = {}) {
   const issues = [];
-  const flags = new Uint8Array(Math.max(0, groupObjectCount));
+  const flags = new Uint8Array(Math.max(0, goFlagCount));
   const secureGas = new Set();
   for (const l of links) {
     const keyed = l.gas.filter((g) => secureIn(g));

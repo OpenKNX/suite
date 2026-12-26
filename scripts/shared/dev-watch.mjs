@@ -1,14 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { isMain } from '../../src/shared/repo/main.mjs';
 import { repoRoot } from '../../src/shared/repo/root.mjs';
+import { scanne, vergleiche } from '../../src/shared/server/file-state.js';
 
-const IGNORIERT = new Set(['node_modules', '.git']);
+export { scanne, vergleiche };
+
 const BUENDELN_MS = 200;
 const STOPP_FRIST_MS = 5000;
-const UNSICHER_MS = 2000;
 export const STOPP_NACHRICHT = { type: 'dev-watch:stop' };
 
 const mitIpc = (stdio) => (typeof stdio === 'string' ? [stdio, stdio, stdio, 'ipc'] : [...stdio, 'ipc']);
@@ -20,49 +20,6 @@ export function parseArgs(argv) {
   let i = 0;
   for (; i < argv.length && argv[i].startsWith('--watch-path='); i++) pfade.push(argv[i].slice('--watch-path='.length));
   return { pfade, kind: argv.slice(i) };
-}
-
-export function scanne(cwd, pfad, alt = new Map()) {
-  const stand = new Map();
-  const gehe = (rel) => {
-    let st;
-    try { st = fs.statSync(path.join(cwd, rel)); } catch { return; }
-    if (st.isDirectory()) {
-      let namen;
-      try { namen = fs.readdirSync(path.join(cwd, rel)); } catch { return; }
-      for (const n of namen) if (!IGNORIERT.has(n)) gehe(`${rel}/${n}`);
-    } else if (st.isFile()) {
-      const vorher = alt.get(rel);
-      const sicher = vorher && vorher.gelesenMs - vorher.mtimeMs > UNSICHER_MS;
-      if (sicher && vorher.size === st.size && vorher.mtimeMs === st.mtimeMs) { stand.set(rel, vorher); return; }
-      const gelesenMs = Date.now();
-      let hash;
-      try { hash = crypto.createHash('sha1').update(fs.readFileSync(path.join(cwd, rel))).digest('hex'); } catch { return; }
-      stand.set(rel, { size: st.size, mtimeMs: st.mtimeMs, hash, gelesenMs });
-    }
-  };
-  gehe(norm(pfad).replace(/\/+$/, ''));
-  return stand;
-}
-
-export function vergleiche(alt, teilstand, pfad) {
-  const wurzel = norm(pfad).replace(/\/+$/, '');
-  const darunter = (k) => k === wurzel || k.startsWith(`${wurzel}/`);
-  const geaendert = [];
-  const stand = new Map();
-  for (const [k, v] of alt) {
-    if (!darunter(k)) { stand.set(k, v); continue; }
-    const n = teilstand.get(k);
-    if (!n) geaendert.push(k);
-    else {
-      if (n.size !== v.size || n.hash !== v.hash) geaendert.push(k);
-      stand.set(k, n);
-    }
-  }
-  for (const [k, n] of teilstand) {
-    if (!alt.has(k)) { geaendert.push(k); stand.set(k, n); }
-  }
-  return { geaendert: geaendert.sort(), stand };
 }
 
 export function starteBeobachter({ cwd = process.cwd(), pfade, kind, buendelnMs = BUENDELN_MS, stoppFristMs = STOPP_FRIST_MS, log = (m) => console.log(m), env = process.env, stdio = 'inherit', onStart = null, onExit = null, vorStart = null, onAbbruch = null }) {

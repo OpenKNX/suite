@@ -4,6 +4,7 @@ import { setTip } from './tooltip.js';
 import { mod, isDeleteKey, isRenameKey, formatShortcut } from './keys.js';
 import { createContextMenu } from './context-menu.js';
 import { wireRefTarget } from './object-ref-drag.js';
+import { koDirIcon } from './ko-dir-icon.js';
 import { DEVICE_ICON, DEVICE_ICON_CLS } from './device-icon.js';
 import { TODO_TEXT_MAX } from '../core/todo-edit.js';
 
@@ -14,9 +15,14 @@ export const KIND_ICON = {
   device: [DEVICE_ICON, DEVICE_ICON_CLS], comObject: ['swap-horizontal-bold', 'is-ko'], space: ['door', 'is-space-floor'],
   ga: ['view-grid-outline', 'is-ga'], gaRange: ['view-grid-outline', 'is-ga-middle'],
 };
+export function refIcon(ref, fallback = KIND_ICON.comObject) {
+  if (ref.kind === 'comObject' && ref.dir) return koDirIcon(ref.dir, 'is-ko', { 'aria-hidden': 'true' });
+  const [icon, cls] = KIND_ICON[ref.kind] ?? fallback;
+  return el('span', `mdi mdi-${icon} ${cls}`.trim(), { 'aria-hidden': 'true' });
+}
 const norm = (s) => String(s ?? '').replace(/\r\n?/g, '\n');
 
-export const todoPanelProps = (info) => ({ todos: info.todos, refOf: info.refOf, onCreate: info.create, onUpdate: info.update, onRemove: info.remove, onRemoveDone: info.removeDone, tab: info.tab?.(), onTab: info.setTab,
+export const todoPanelProps = (info) => ({ todos: info.todos, refOf: info.refOf, batch: info.batch, onCreate: info.create, onUpdate: info.update, onRemove: info.remove, onRemoveDone: info.removeDone, tab: info.tab?.(), onTab: info.setTab,
   readonly: !!info.readonly, onDuplicate: info.duplicate, onOpen: info.open, linkDrag: info.linkDrag, onClearRef: info.clearRef, onNoRef: info.noRef, onDropRef: info.canRef ? info.setRef : undefined, onDraft: info.draft });
 
 export function createTodoPanel(host, props) {
@@ -287,9 +293,8 @@ export function createTodoPanel(host, props) {
       node.append(toggleMore);
     }
     if (ref) {
-      const [icon, cls] = KIND_ICON[ref.kind] ?? KIND_ICON.comObject;
       node.append(el('div', 'todo-foot', {}, el('span', 'object-ref', { title: ref.raw ?? ref.label },
-        el('span', `mdi mdi-${icon} ${cls}`, { 'aria-hidden': 'true' }), el('span', 'object-ref-label', { text: ref.label }))));
+        refIcon(ref), el('span', 'object-ref-label', { text: ref.label }))));
     }
     node.addEventListener('click', () => { if (selectedId !== todo.id) choose(todo.id); list.focus(); });
     if ((p.onDropRef || p.onNoRef) && !editing && !p.readonly) wireRefTarget(node, { linkDrag: p.linkDrag, onDrop: p.onDropRef ? (r) => setRef(todo.id, r) : undefined, onNone: () => p.onNoRef?.() });
@@ -331,7 +336,8 @@ export function createTodoPanel(host, props) {
     if (before) p.onDraft?.(before, false);
     if (now) p.onDraft?.(now, true);
   }
-  function render(force = false) {
+  const render = (force = false) => (p.batch ?? ((fn) => fn()))(() => renderNow(force));
+  function renderNow(force) {
     if (!alive) return;
     if (selectedId && !isOpen(selectedId)) selectedId = null;
     if (editingId && !isOpen(editingId)) { editingId = null; freshId = null; }

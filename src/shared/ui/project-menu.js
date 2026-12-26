@@ -52,6 +52,7 @@ export function createProjectMenu(sh) {
   const linkDialog = (...a) => sh.linkDialog(...a);
   const markedDeviceIds = (...a) => sh.markedDeviceIds(...a);
   const markedGaIds = (...a) => sh.markedGaIds(...a);
+  const createFunctionHere = (...a) => sh.createFunctionHere(...a);
   const onFunctionMenu = (...a) => sh.onFunctionMenu(...a);
   const onGaMenu = (...a) => sh.onGaMenu(...a);
   const onSpaceMenu = (...a) => sh.onSpaceMenu(...a);
@@ -88,8 +89,8 @@ export function createProjectMenu(sh) {
     const off = devs.length ? '' : t('Kein Gerät in der Auswahl');
     const lead = (node && devs.find((v) => node.key === `dev:${v.id}`)) || devs[0];
     const remove = { action: removeAction, icon: 'close', label: one ? t('Löschen') : t('Geräte löschen'), ...(off && { disabled: true, title: off }) };
-    const items = [...(one ? [openItem()] : []), ...programMenu(d, devs, lead), ...(one && !RO ? [duplicateItem()] : []), ...clipItems('device', off), ...(one && node ? devicePasteItems(d, node) : []),
-      ...(one ? [...infoItem(d, one.id), ...filterItem(d, one.id), renameItem()] : []), remove,
+    const items = [...(one ? [openItem()] : []), ...programMenu(d, devs, lead, one ? infoItem(d, one.id) : []), ...(one && !RO ? [duplicateItem()] : []), ...clipItems('device', off), ...(one && node ? devicePasteItems(d, node) : []),
+      ...(one ? [...filterItem(d, one.id), renameItem()] : []), remove,
       ...(one && node.trade ? [{ action: 'untrade', icon: 'tools', label: t('Aus Gewerk entfernen') }] : [])];
     return keys ? items : noShortcut(items);
   }
@@ -122,12 +123,16 @@ export function createProjectMenu(sh) {
     if (node && ids.length === 1) {
       const m = G.menu(d, node);
       const range = G.find(d, G.selOf(node.key)?.ga)?.level !== 'ga';
-      return m ? [...gaProgramItems(d, ids, node), ...withPaste(d, node, m), ...gaTransferItems(d, { imp: range })] : [];
+      if (!m) return [];
+      const own = withPaste(d, node, m);
+      const at = own.findIndex((it) => it.action === 'remove');
+      if (at >= 0) own.splice(at, 0, ...F.createItems(rootOf(d), ids));
+      return [...gaProgramItems(d, ids, node), ...own, ...gaTransferItems(d, { imp: range })];
     }
     if (G.legacyFree(d)) return [];
     const off = ids.length ? '' : t('Keine Gruppenadresse in der Auswahl');
     const lock = (it) => (off ? { ...it, disabled: true, title: off } : it);
-    const items = [...gaProgramItems(d, ids, node), ...gaClipItems(d, off), ...(ids.length > 1 ? [lock({ action: 'ga-rename-many', icon: 'find-replace', label: t('Mehrfach umbenennen …') })] : []), lock({ action: removeAction, icon: 'close', label: t('Gruppenadressen löschen') }), ...(G.readItems(d).length ? [{ separator: true }] : []), ...G.readItems(d).map(lock), ...G.writeItems(d, ids).map(lock), ...gaTransferItems(d, { off })];
+    const items = [...gaProgramItems(d, ids, node), ...gaClipItems(d, off), ...(ids.length > 1 ? [lock({ action: 'ga-rename-many', icon: 'find-replace', label: t('Mehrfach umbenennen …') })] : []), ...F.createItems(rootOf(d), ids), lock({ action: removeAction, icon: 'close', label: t('Gruppenadressen löschen') }), ...(G.readItems(d).length ? [{ separator: true }] : []), ...G.readItems(d).map(lock), ...G.writeItems(d, ids).map(lock), ...gaTransferItems(d, { off })];
     return keys ? items : noShortcut(items);
   }
   function gaProgramSelection(d, ids, node = null) {
@@ -215,15 +220,15 @@ export function createProjectMenu(sh) {
     return withPaste(d, n, [...(k === 'area' && canAddChild(parent, 'line') ? [add('add-line')] : []), ...segments, add('add'), rename, { ...remove(hint), disabled: count > 0 }]);
   }
 
-  function programMenu(d, devs, lead = devs[0]) {
-    if (!ctx.programOps) return [];
+  function programMenu(d, devs, lead = devs[0], afterUnload = []) {
+    if (!ctx.programOps) return afterUnload;
     const root = rootOf(d);
     const real = devs.filter((x) => !dummyApp(root, x));
     if (lead && dummyApp(root, lead)) lead = real[0] ?? lead;
     const app = lead ? entryOf(root, lead)?.apps?.find((a) => a.id === lead.appId) : null;
     const plugin = real.some((x) => pluginApp(root, x));
     const off = !devs.length ? t('Kein Gerät in der Auswahl') : !real.length ? t('Nichts zu programmieren') : real.some((x) => x.address) ? '' : real.length > 1 ? t('Kein Gerät hat eine physikalische Adresse.') : t('Das Gerät hat keine physikalische Adresse.');
-    return [...programItems({ disabled: off, mask: maskNumber(app?.mask), plugin }), { separator: true }];
+    return [...programItems({ disabled: off, mask: maskNumber(app?.mask), plugin, afterUnload }), { separator: true }];
   }
   const FIXED_FOLDERS = { topology: ['none', 'dlreq'], buildings: ['noroom', 'bdlreq'], groups: ['gunassigned'] };
   function topoSel(key) {
@@ -259,6 +264,7 @@ export function createProjectMenu(sh) {
     if (isProgramAction(action)) await runGaProgram(d, action, () => gaProgramSelection(d, ft.ids));
     else if (action === 'copy-ga' || action === 'cut-ga') copyGas(d, ft.ids, action === 'cut-ga');
     else if (action === 'ga-rename-many') await renameGasHere(d, ft.ids);
+    else if (action === 'create-function') await createFunctionHere(d, ft.ids);
     else if (action === 'readvalue') await readGaValues(d, ft.ids);
     else if (action.startsWith('writevalue:')) await writeGaValues(d, ft.ids, action.slice('writevalue:'.length));
     else if (action === 'remove-targets') { if (ft.ids.length > 1) await removeGasHere(d, ft.ids); else if (ft.ids.length) await removeGaHere(d, ft.ids[0]); }
@@ -267,11 +273,13 @@ export function createProjectMenu(sh) {
   }
   const pluginApp = (root, dv) => !!dv && entryOf(root, dv)?.apps?.find((a) => a.id === dv.appId)?.downloadPlugin === true;
   const dummyApp = (root, dv) => !!dv && isDummyApp(entryOf(root, dv)?.apps?.find((a) => a.id === dv.appId));
+  function deviceTargetIds(d, devId, key = false) {
+    const tm = treeMarkedIds(d);
+    return tm?.includes(devId) ? tm : key ? [devId] : markedDeviceIds(d, devId);
+  }
   function programTargets(d, devId, key = false) {
     const root = rootOf(d);
-    const tm = treeMarkedIds(d);
-    const ids = tm?.includes(devId) ? tm : key ? [devId] : markedDeviceIds(d, devId);
-    return ids.map((id) => root.project.devices.find((v) => v.id === id)).filter(Boolean);
+    return deviceTargetIds(d, devId, key).map((id) => root.project.devices.find((v) => v.id === id)).filter(Boolean);
   }
   async function runProgram(d, devId, action, o, devs = null) {
     const root = rootOf(d);
@@ -535,7 +543,7 @@ export function createProjectMenu(sh) {
       return;
     }
     if (action === 'remove') {
-      if (kind === 'dev') await removeDevices(d, o?.key ? [a] : markedDeviceIds(d, a)); else if (kind === 'segment') await removeSegment(d, a, segNo); else await removeLine(d, a);
+      if (kind === 'dev') await removeDevices(d, deviceTargetIds(d, a, !!o?.key)); else if (kind === 'segment') await removeSegment(d, a, segNo); else await removeLine(d, a);
     }
   }
 

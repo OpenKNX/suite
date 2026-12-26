@@ -1,7 +1,7 @@
 import { el } from './dom.js';
 import { t } from './i18n.js';
 import { createColumnTable } from './column-table.js';
-import { KIND_ICON } from './todo-panel.js';
+import { refIcon } from './todo-panel.js';
 import { TODO_TEXT_MAX } from '../core/todo-edit.js';
 import { isDeleteKey, isRenameKey, inField } from './keys.js';
 import { createTableSelection } from './table-select.js';
@@ -45,7 +45,7 @@ export function createTasksPage(info, { scope = '' } = {}) {
     const r = todo.id === NEW ? null : cur.refOf?.(todo);
     return {
       description: todo.id === editing ? editor(todo) : text,
-      object: r ? el('span', 'project-adv-ref', { title: r.raw ?? '' }, el('span', `mdi mdi-${(KIND_ICON[r.kind] ?? ['help-circle-outline', ''])[0]} ${(KIND_ICON[r.kind] ?? ['', ''])[1]}`.trim(), { 'aria-hidden': 'true' }), el('span', '', { text: r.label })) : '',
+      object: r ? el('span', 'project-adv-ref', { title: r.raw ?? '' }, refIcon(r, ['help-circle-outline', '']), el('span', '', { text: r.label })) : '',
     };
   };
   function editor(todo) {
@@ -94,7 +94,12 @@ export function createTasksPage(info, { scope = '' } = {}) {
       return { tr, cells: cellsOf(todo), lead: check(todo) };
     },
   });
-  function redraw() {
+  const batch = (fn) => (cur.batch ?? ((f) => f()))(fn);
+  const refsOf = () => JSON.stringify(cur.todos.map((x) => cur.refOf?.(x) ?? null));
+  let drawnRefs = '';
+  const redraw = () => batch(draw);
+  function draw() {
+    drawnRefs = refsOf();
     const done = cur.todos.some((x) => x.status === DONE);
     clean.disabled = !done || !!cur.readonly;
     add.disabled = !!cur.readonly;
@@ -159,6 +164,10 @@ export function createTasksPage(info, { scope = '' } = {}) {
       cur = next;
       sel.prune(cur.todos.map((x) => x.id));
       redraw();
+    },
+    follow(next) {
+      cur = next;
+      if (!editing) batch(() => { if (refsOf() !== drawnRefs) redraw(); });
     },
     destroy() { commitEdit?.(); toolFit.destroy(); sel.destroy(); menu.destroy(); table?.destroy(); table = null; element.remove(); },
   };

@@ -1,5 +1,6 @@
 import { buildCatalog } from '../../shared/core/openknx-catalog-model.js';
-import { withoutSamd } from '../catalog/model/variant.mjs';
+import { withoutSamd, normalizeVariant } from '../catalog/model/variant.mjs';
+import { normalizeKnxSerial } from '../core/identity.mjs';
 import { HOLD_MS } from './devices-found.js';
 
 export const RELEASE_MS = 500;
@@ -7,7 +8,7 @@ export function createDevicesStore(api, { setTimer = setTimeout, clearTimer = cl
   const state = { loaded: false, error: null, connection: 'connecting', discovered: new Map(), status: { running: false, interfaces: [], errors: [] }, managed: new Map(), storage: { source: 'new', locked: false, notice: null },
     drives: new Map(), driveSeen: new Map(), driveStatus: null, serialPorts: new Map(), serialStatus: null, serialInfo: new Map(), flash: new Map(), chipInfo: new Map(), webChip: new Map(), consoles: new Map(), consoleNet: new Map(), netInfo: new Map(), files: new Map(), reachability: new Map(), pingRuns: new Map(), busScan: null, assetLoads: new Map(), filesSupport: new Map(), knxActive: null, knxKeyMissing: false, knxKeyLocked: false,
     project: { loaded: false, available: false, reason: null, projects: [], selected: null, remembered: null, rememberedEncrypted: false }, projectDevices: [],
-    catalog: null, catalogModel: null, catalogError: null, imports: [], favorites: [], usb: new Map(), usbAvailable: false, localUsb: null, webSerial: false, sameHost: false, askLocked: false, espLocal: false };
+    catalog: null, catalogModel: null, catalogError: null, imports: [], favorites: [], usb: new Map(), usbAvailable: false, localUsb: null, webSerial: false, sameHost: false, askLocked: false, espLocal: false, hardware: new Map() };
   const listeners = new Set();
   let events = null;
   const emit = (ev) => { for (const fn of [...listeners]) fn(ev); };
@@ -30,6 +31,7 @@ export function createDevicesStore(api, { setTimer = setTimeout, clearTimer = cl
     state.status = data.status ?? state.status;
     if (data.managed) state.managed = new Map(data.managed.map((d) => [d.id, d]));
     if (data.storage) state.storage = data.storage;
+    state.hardware = new Map((data.hardware ?? []).map((e) => [e.serial, e.deviceId]));
     if (data.drives) state.drives = new Map(data.drives.map((d) => [d.id, d]));
     for (const id of [...state.driveSeen.keys()]) if (!state.drives.has(id)) state.driveSeen.delete(id);
     if (data.driveStatus) state.driveStatus = data.driveStatus;
@@ -211,6 +213,7 @@ export function createDevicesStore(api, { setTimer = setTimeout, clearTimer = cl
       onSnapshot: applySnapshot,
       onChange: applyChange,
       onManaged: applyManaged,
+      onHardware: (ev) => { state.hardware.set(ev.serial, ev.deviceId); emit({ kind: 'hardware' }); },
       onDrive: applyDrive,
       onSerial: applySerial,
       onSerialStatus: (st) => { state.serialStatus = st; emit({ kind: 'serial' }); },
@@ -278,6 +281,16 @@ export function createDevicesStore(api, { setTimer = setTimeout, clearTimer = cl
 
   let usbOff = null;
   let usbWatch = null;
+  const reporting = new Set();
+  function reportHardware(device) {
+    const serial = normalizeKnxSerial(device?.serial);
+    const deviceId = typeof device?.deviceId === 'string' ? device.deviceId.trim() : '';
+    const wanted = normalizeVariant(deviceId);
+    const key = `${serial}|${wanted}`;
+    if (!serial || !wanted || deviceId.length > 120 || normalizeVariant(state.hardware.get(serial)) === wanted || reporting.has(key)) return;
+    reporting.add(key);
+    Promise.resolve().then(() => api.reportHardware({ serial, deviceId })).catch(() => {}).finally(() => reporting.delete(key));
+  }
   function attachUsb(watch) {
     detachUsb();
     usbWatch = watch;
@@ -286,10 +299,11 @@ export function createDevicesStore(api, { setTimer = setTimeout, clearTimer = cl
     usbOff = watch.on('change', ({ type, device }) => {
       const was = state.usb.get(device.id)?.state;
       if (type === 'removed') { state.usb.delete(device.id); state.webChip.delete(device.id); }
-      else state.usb.set(device.id, device);
+      else { state.usb.set(device.id, device); reportHardware(device); }
       if (type === 'updated' && was === 'asking' && device.state !== 'asking') releasedUsb(device.id);
       emit({ kind: 'usb', type, device });
     });
+    for (const d of state.usb.values()) reportHardware(d);
     emit({ kind: 'usb' });
     Promise.resolve(watch.start()).catch(() => {});
   }

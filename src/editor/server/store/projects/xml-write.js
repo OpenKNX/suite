@@ -41,6 +41,13 @@ export function stageView(p, devId, view, opts = {}) {
   p[VIEWS].set(devId, { view, opts });
 }
 
+const LANGS = Symbol('xmlStagedLangs');
+export function stageLang(p, devId, lang) {
+  if (!lang) return;
+  if (!Object.hasOwn(p, LANGS)) Object.defineProperty(p, LANGS, { value: new Map(), enumerable: false });
+  p[LANGS].set(devId, lang);
+}
+
 const SECURE = Symbol('xmlStagedSecure');
 const SECURE_MAPS = ['deviceKeys', 'devicePasswords', 'tunnelPasswords'];
 export function stageSecure(p, patch) {
@@ -151,7 +158,7 @@ export const REJECT_TEXTS = {
 
 export function createXmlWrite(ctx) {
   const { factsChecked, openProjects, rawCache, infoCache, xmlFiles } = ctx;
-  const { parAffected, historyLoadedReset, segmentCouplerIdsOf, adoptDerived, boxOf, dirOf, writeSummaryFast, factsRefOf, factsKeysByRef, factsTextsOf, localizedTemplate, pidOfApp, appStamp, primeXmlFiles, readXmlProject, stateFile, xmlDeviceState, xmlFilesEntry, xmlModelOf, xmlParts, productView } = late(ctx, 'parAffected', 'historyLoadedReset', 'factsRefOf', 'factsKeysByRef', 'factsTextsOf', 'segmentCouplerIdsOf', 'adoptDerived', 'boxOf', 'dirOf', 'localizedTemplate', 'pidOfApp', 'appStamp', 'primeXmlFiles', 'readXmlProject', 'stateFile', 'xmlDeviceState', 'xmlFilesEntry', 'xmlModelOf', 'writeSummaryFast', 'xmlParts', 'productView');
+  const { parAffected, historyLoadedReset, segmentCouplerIdsOf, adoptDerived, boxOf, dirOf, writeSummaryFast, factsRefOf, factsKeysByRef, factsTextsOf, localizedTemplate, pidOfApp, appStamp, resolveLang, primeXmlFiles, readXmlProject, stateFile, xmlDeviceState, xmlFilesEntry, xmlModelOf, xmlParts, productView } = late(ctx, 'parAffected', 'historyLoadedReset', 'factsRefOf', 'factsKeysByRef', 'factsTextsOf', 'segmentCouplerIdsOf', 'adoptDerived', 'boxOf', 'dirOf', 'localizedTemplate', 'pidOfApp', 'appStamp', 'resolveLang', 'primeXmlFiles', 'readXmlProject', 'stateFile', 'xmlDeviceState', 'xmlFilesEntry', 'xmlModelOf', 'writeSummaryFast', 'xmlParts', 'productView');
 
   onDropMemory((prj) => { idMarks.delete(prj); spaceUsagesMemo.delete(prj); });
   const idMarks = new Map();
@@ -406,7 +413,7 @@ export function createXmlWrite(ctx) {
     else fs.rmSync(file, { force: true });
   }
 
-  function writerInputs(prj, box) {
+  function writerInputs(prj, box, p) {
     const hardware = new Map();
     const hardwareRefsOf = (pid) => {
       if (!hardware.has(pid)) {
@@ -433,6 +440,12 @@ export function createXmlWrite(ctx) {
       }
       return models.get(key);
     };
+    const textTemplate = (dev) => {
+      const pid = pidOfApp(prj, dev.appId, dev.pid) ?? dev.pid;
+      if (!pid) return null;
+      const saved = p[VIEWS]?.get(dev.id)?.view?.lang ?? readJson(stateFile(prj, dev.id), box)?.lang;
+      return localizedTemplate(prj, pid, dev.appId, resolveLang(prj, { pid, appId: dev.appId }, saved, p[LANGS]?.get(dev.id)));
+    };
     const spaceUsages = (() => {
       try {
         const file = rawPath(box, 'outer/knx_master.xml');
@@ -447,7 +460,7 @@ export function createXmlWrite(ctx) {
         return set;
       } catch { return null; }
     })();
-    return { model, productRefs: (dev) => (dev.pid ? chooseProductRef(hardwareRefsOf(dev.pid), dev) : null), spaceUsages };
+    return { model, textTemplate, productRefs: (dev) => (dev.pid ? chooseProductRef(hardwareRefsOf(dev.pid), dev) : null), spaceUsages };
   }
 
   const saveXmlProject = (p, opts) => runSteps(saveXmlSteps(p, opts));
@@ -520,12 +533,12 @@ export function createXmlWrite(ctx) {
       topology: before.topology, buildings: before.buildings, trades: before.trades, groupAddresses: before.groupAddresses, devices: before.devices, values: baseValues,
     });
     const marksBefore = mergeMarks(idMarks.get(prj));
-    const { model, productRefs, spaceUsages } = writerInputs(prj, box);
+    const { model, textTemplate, productRefs, spaceUsages } = writerInputs(prj, box, p);
     const project = { ...p, deviceCertificates: [], devicePasswords: {}, tunnelPasswords: {}, deviceKeys: {}, groupKeys: {}, groupKeysRetired: [], installationKeys: {}, ...securedOf(p) };
     const raw = ctx.xmlWriteMode === 'full' ? { ...parts.files, held: undefined } : ctx.xmlWriteMode === 'verify' ? { ...parts.files, verify: true } : parts.files;
     const continuing = ctx.historyContinues?.(prj) ?? false;
     const writeWith = (st, more = {}) => writeKnxprojXml({
-      project, states: st, changedAt, raw, baseline, model, keepObjectPaths: true, keepProjectModified: !touch, minIds: marksBefore, productRefs, ...(t && { t }), userFiles, addinData, ids: idsFromSeed(`${PROJECT_ID_SEED}${prj}`),
+      project, states: st, changedAt, raw, baseline, model, textTemplate, keepObjectPaths: true, keepProjectModified: !touch, minIds: marksBefore, productRefs, ...(t && { t }), userFiles, addinData, ids: idsFromSeed(`${PROJECT_ID_SEED}${prj}`),
       now: at, tool: { createdBy: 'OpenKNX Editor' }, passwordHash: (pw) => userPasswordHash(nodeCodec.pbkdf2, pw), spaceUsages,
       schema: schemaOfXml(parts.files.installations[0]?.text) ?? p.etsSchema, ets6Schema: ETS6_SCHEMA, stats: ctx.spliceStats ?? null, linkHints, dropDefaultValues: continuing, instanceCache: ctx.xmlWriteMode === 'full' ? null : writerInstanceCache, valuesPath: ctx.xmlWriteMode === 'full' ? 'full' : 'overlay', ...more,
     });
@@ -562,6 +575,7 @@ export function createXmlWrite(ctx) {
       if (!box.cipher) { try { fs.rmSync(path.join(box.dir, 'summary.json'), { force: true }); } catch { } }
     }
     if (Object.hasOwn(p, STAGED)) p[STAGED].clear();
+    p[LANGS]?.clear();
     if (Object.hasOwn(p, SECURE)) p[SECURE] = {};
     if (viewError) throw viewError;
     return p;
@@ -663,5 +677,5 @@ export function createXmlWrite(ctx) {
     return stamps;
   }
 
-  return { restoreRawFiles, snapshotRawFiles, rollbackRawFiles, dropRawCaches, saveXmlProject, saveXmlSteps, writeView, xmlStageValues: stageValues, xmlStageSecure: stageSecure, xmlStageView: stageView };
+  return { restoreRawFiles, snapshotRawFiles, rollbackRawFiles, dropRawCaches, saveXmlProject, saveXmlSteps, writeView, xmlStageValues: stageValues, xmlStageSecure: stageSecure, xmlStageView: stageView, xmlStageLang: stageLang };
 }

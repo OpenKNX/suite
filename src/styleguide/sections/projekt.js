@@ -1,4 +1,5 @@
 import { el } from '../../shared/ui/dom.js';
+import { koDirIcon } from '../../shared/ui/ko-dir-icon.js';
 import { createProjectPrepare } from '../../shared/ui/project-prepare.js';
 import { DEVICE_ICON, DEVICE_ICON_PROPS } from '../../shared/ui/device-icon.js';
 import { slotName, slotIconProps } from '../../shared/ui/tunnel-slot.js';
@@ -221,8 +222,8 @@ export const SECTIONS_PROJEKT = [
   { name: 'link', bereich: 'projekt', doku: 'projekt/verknuepfen.md', title: 'Verknüpfen', css: 'src/shared/design/components/link.css', api: 'link-drag.js: createLinkDrag(doc) → { start(e, { type, data, icon, iconCls }), accept(e, { selected, map, text }) → bool, active(), destroy() }, ADORNER_OFFSET · link-dialog.js: linkMessage({ kind, title, sub, text }) → Promise<bool>, createLinkDialog(host, { device, coms, gas, target | layout, placeholder, suggestions, size, tip, onClose }) → { result, element, update, destroy }, openLinkDialog(props)',
     intro: 'Kommunikationsobjekt ↔ Gruppenadresse verknüpfen wie die ETS6: graue Fahne beim Ziehen (26 px, nur Symbol, breite Fahne mit Text nur bei Alt, Zuordnungsdialog oder Verschieben/Objektreferenz), Ziel-Zeile ganz hellblau, Rückfrage und Fehlermeldung (Gerüst, Größe M, die Überschrift ist der Titel im Kopf) und der Dialog „Mit Gruppenadresse verbinden“ (Gerüst, Größe L, weiße Fläche, Felder 24 px, einzeilige Kopfzeile mit Gerät, Objekt, Funktion und Größe; Spalte „Anzahl“, Zauberstab und Namensquelle). Nur Editor (Projekte).',
     build(body) {
-      const adorner = (icon, iconCls, text) => {
-        const a = el('div', `link-adorner${text ? ' is-target' : ''}`, {}, el('span', `link-adorner-icon mdi mdi-${icon} ${iconCls}`.trim()), el('span', 'link-adorner-text', { text: text ?? '' }));
+      const adorner = (icon, iconCls, text, dir = null) => {
+        const a = el('div', `link-adorner${text ? ' is-target' : ''}`, {}, dir ? koDirIcon(dir, `link-adorner-icon ${iconCls}`) : el('span', `link-adorner-icon mdi mdi-${icon} ${iconCls}`.trim()), el('span', 'link-adorner-text', { text: text ?? '' }));
         a.style.position = 'static';
         return a;
       };
@@ -276,9 +277,9 @@ export const SECTIONS_PROJEKT = [
       };
       body.append(el('div', 'sg-col', {},
         row(
-          sample('Fahne ohne Ziel: nur das Symbol', frame('sg-pad', '', adorner('swap-horizontal-bold', 'is-com', ''))),
+          sample('Fahne ohne Ziel: nur das Symbol', frame('sg-pad', '', adorner('swap-horizontal-bold', 'is-com', '', 'out'))),
           sample('Fahne über einem Ziel: nur das Symbol (Gruppenadresse), kein Text', frame('sg-pad', '', adorner('view-grid-outline', 'is-ga', ''))),
-          sample('Fahne mit Text (Alt): „Mit ausgewählten Objekten verbinden“', frame('sg-pad', '', adorner('swap-horizontal-bold', 'is-com', 'Mit ausgewählten Objekten verbinden'))),
+          sample('Fahne mit Text (Alt): „Mit ausgewählten Objekten verbinden“', frame('sg-pad', '', adorner('swap-horizontal-bold', 'is-com', 'Mit ausgewählten Objekten verbinden', 'in'))),
           sample('Fahne mit Zuordnungsdialog: „Mehrere zuordnen – öffnet den Zuordnungsdialog“', frame('sg-pad', '', adorner('swap-horizontal', 'is-com', 'Mehrere zuordnen – öffnet den Zuordnungsdialog')))),
         row(
           sample('Ziel-Zeile in der Tabelle: ganz hellblau, ohne Rahmen', frame('', 'width:520px;overflow:auto', tbl)),

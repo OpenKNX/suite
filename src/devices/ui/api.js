@@ -1,4 +1,5 @@
 import { createAuth, AUTH_HEADER } from '../../shared/core/auth-session.js';
+import { createWriteTracker } from '../../shared/core/write-tracker.js';
 import { t } from '../../shared/ui/i18n.js';
 import { fileNameFromHeader } from '../../shared/core/download.js';
 import { createKeyringClient } from '../../shared/core/keyring-client.js';
@@ -72,7 +73,7 @@ const signErrorOf = (value) => {
   } catch { return null; }
 };
 
-const HANDLERS = { snapshot: 'onSnapshot', change: 'onChange', status: 'onStatus', managed: 'onManaged', drive: 'onDrive', drivestatus: 'onDriveStatus', serial: 'onSerial', serialstatus: 'onSerialStatus', serialinfo: 'onSerialInfo', consoleNet: 'onConsoleNet', netinfo: 'onNetInfo', flash: 'onFlash', chipinfo: 'onChipInfo', assetload: 'onAssetLoad', catalog: 'onCatalog', console: 'onConsole', files: 'onFiles', ping: 'onPing', pingrun: 'onPingRun', busscan: 'onBusScan', project: 'onProject', projects: 'onProjects', view: 'onView', hello: 'onHello', reload: 'onReload' };
+const HANDLERS = { snapshot: 'onSnapshot', change: 'onChange', status: 'onStatus', managed: 'onManaged', hardware: 'onHardware', drive: 'onDrive', drivestatus: 'onDriveStatus', serial: 'onSerial', serialstatus: 'onSerialStatus', serialinfo: 'onSerialInfo', consoleNet: 'onConsoleNet', netinfo: 'onNetInfo', flash: 'onFlash', chipinfo: 'onChipInfo', assetload: 'onAssetLoad', catalog: 'onCatalog', console: 'onConsole', files: 'onFiles', ping: 'onPing', pingrun: 'onPingRun', busscan: 'onBusScan', project: 'onProject', projects: 'onProjects', view: 'onView', hello: 'onHello', reload: 'onReload' };
 
 export async function readEvents(body, onEvent) {
   const reader = body.getReader();
@@ -103,11 +104,14 @@ export function createApi({ fetchImpl: rawFetchImpl = (...a) => fetch(...a), aut
   const xhr = (url, o) => xhrPost(XHR, url, { ...o, headers: { ...identity.headers(), ...o.headers } });
   const busy = createBusy();
   const rawFetch = (path, init) => rawFetchImpl(path, withWindow(init));
+  const writes = createWriteTracker();
   const fetchImpl = (path, init = {}) => {
     if (BACKGROUND.test(String(path))) return rawFetch(path, init);
     const method = String(init.method ?? 'GET').toUpperCase();
     const done = busy.begin(undefined, method === 'GET' || method === 'HEAD' || (method === 'POST' && READ_POST.test(String(path))) ? 'read' : 'write');
-    return Promise.resolve(rawFetch(path, init)).then((r) => { busy.reached(![502, 503, 504].includes(r?.status)); return r; }, (e) => { if (e instanceof TypeError) busy.reached(false); throw e; }).finally(done);
+    const sending = rawFetch(path, init);
+    if (method !== 'GET' && method !== 'HEAD' && !(method === 'POST' && READ_POST.test(String(path)))) writes.track(sending);
+    return Promise.resolve(sending).then((r) => { busy.reached(![502, 503, 504].includes(r?.status)); return r; }, (e) => { if (e instanceof TypeError) busy.reached(false); throw e; }).finally(done);
   };
   async function read(res, sent) {
     let data = null;
@@ -232,6 +236,7 @@ export function createApi({ fetchImpl: rawFetchImpl = (...a) => fetch(...a), aut
   const get = (path) => call(path);
   const update = createUpdateClient((method, sub) => fetchImpl(`../_update${sub}`, { method, cache: 'no-store', credentials: 'same-origin', headers: { ...auth.header() } }));
   return {
+    watchWrites: () => writes.watch(),
     auth: {
       status: authStatus,
       set: (password) => auth.set(password),
@@ -263,6 +268,7 @@ export function createApi({ fetchImpl: rawFetchImpl = (...a) => fetch(...a), aut
       actionFile: (id) => downloadGet(`flash/log/actions/${enc(id)}/file`, 'flash.log'),
       actionText: async (id) => (await downloadGet(`flash/log/actions/${enc(id)}/file`, 'flash.log')).blob.text(),
     },
+    reportHardware: (body) => call(`${API}hardware-report`, 'POST', body),
     reportEspInfo: (info, path) => call(`${API}flash/esp-info-report`, 'POST', { info, ...(path ? { path } : {}) }),
     catalogAsset: ({ url, sha256, import: imported, cachedOnly } = {}) => get(`${API}catalog/asset?${query(imported ? { import: imported } : { url, sha256, ...(cachedOnly ? { cachedOnly: '1' } : {}) })}`),
     catalogAssetFile: async ({ url, sha256, file, import: imported }) => {

@@ -132,6 +132,7 @@ const ERROR_TEXT = {
   connectionClosed: N_('Die Verbindung zum Gerät wurde beendet, bevor die Programmierung abgeschlossen war.'),
   busError: N_('Beim Zugriff auf den Bus ist ein Fehler aufgetreten.'),
   compareMismatch: N_('Eine Prüfung im Ladeablauf ist fehlgeschlagen: Der Wert im Gerät weicht vom erwarteten ab.'),
+  partialCheckFailed: N_('Die im Gerät geladene Applikation ließ sich nicht lesen – es wurde nichts geändert. Bitte das Gerät vollständig programmieren.'),
   authorizeDenied: N_('Das Gerät gewährt keine ausreichende Zugriffsstufe zum Programmieren (Stufe {level}).'),
   resourceNotFound: N_('Das Gerät kennt ein Objekt oder eine Eigenschaft nicht, die der Ladeablauf braucht.'),
   blockTooLong: N_('Ein Datenblock ist länger als die ausgehandelte APDU-Länge erlaubt – dieser Block wurde nicht gesendet.'),
@@ -229,7 +230,8 @@ export function errorText(err) {
             : code === 'unsupportedStep' && raw.reason === 'family' ? ERROR_TEXT.unsupported : ERROR_TEXT[code];
   const unique = uniqueErrorText({ code, detail: params.detail, params: raw }, t);
   const autoNone = autoNoneText({ code, params: raw }, t);
-  let text = unique ?? autoNone ?? busyText({ code, detail: params.detail, params: raw }, t) ?? (msg ? t(msg, params) : t(GENERIC, params));
+  const appCheck = code === 'compareMismatch' ? appMessageOf(err) : '';
+  let text = appCheck || (unique ?? autoNone ?? busyText({ code, detail: params.detail, params: raw }, t) ?? (msg ? t(msg, params) : t(GENERIC, params)));
   if (code === 'secureUnsupported' && raw.written === true) text += ` ${t('Das Gerät hat jetzt die {ia}.', params)}`;
   if (code === 'secureUnsupported' && raw.secureOff === true) text += ` ${t('Um die Gerätesicherheit auszuschalten, nur die Applikation programmieren.')}`;
   if (raw.reset === 'noReply') text += ` ${t('Das Gerät hat auf den Neustart nicht geantwortet.')}`;

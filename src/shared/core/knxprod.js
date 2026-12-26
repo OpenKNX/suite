@@ -565,6 +565,8 @@ function collectStatic(st, target, seq, { order = false, lockInit = false } = {}
   }
 }
 
+const highestNumber = (list) => list.reduce((top, x) => { const n = Number(x.number ?? x.Number); return Number.isInteger(n) && n > top ? n : top; }, 0);
+
 const FLAG_ATTRS = [['CommunicationFlag', 'c'], ['ReadFlag', 'r'], ['WriteFlag', 'w'], ['TransmitFlag', 't'], ['UpdateFlag', 'u'], ['ReadOnInitFlag', 'i']];
 
 export function parseApplication(ap, tr, { release = false } = {}) {
@@ -618,6 +620,8 @@ export function parseApplication(ap, tr, { release = false } = {}) {
   const seq = { union: 0 };
   const lockInit = maskLocksReadOnInit(a.MaskVersion);
   collectStatic(st, raw, seq, { order: preEts4, lockInit });
+  const comTop = highestNumber(['ComObjectTable', 'ComObjects'].flatMap((tag) => kids(child(st, tag), 'ComObject').map((o) => o.attrs)));
+  if (comTop > highestNumber(Object.values(raw.coms))) raw.comTop = comTop;
   raw.calcs = parseCalculations(st);
   const tables = {};
   for (const [key, tag] of [['address', 'AddressTable'], ['association', 'AssociationTable'], ['comObject', 'ComObjectTable']]) {
@@ -729,6 +733,12 @@ function appLang(app, want) {
   const langs = app.languages ?? [];
   const base = w.split('-')[0];
   return langs.find((l) => l.toLowerCase() === w) ?? langs.find((l) => l.split('-')[0].toLowerCase() === base) ?? app.defaultLanguage;
+}
+
+function deviceAppLang(app, saved, want) {
+  const has = (l) => [app.defaultLanguage, ...(app.languages ?? [])].some((x) => x?.toLowerCase() === l.toLowerCase());
+  const pick = (l) => (typeof l === 'string' && l ? l : '');
+  return appLang(app, (pick(saved) && has(saved) ? saved : '') || pick(want) || 'de-DE');
 }
 
 function localize(raw, lang) {
@@ -845,4 +855,4 @@ function localize(raw, lang) {
   };
 }
 
-export { zipDirectory, isAppEntry, readBaggages, withAssets, withoutAssets, assetRefs, assetFiles, readKnxprod, knxprodProducts, localize, appLang, iconOf, parseEntry, scriptScanner, scriptText, zipEntry, mime, importErrorText, importErrorMessage, maskLocksReadOnInit, checkProductFileName };
+export { zipDirectory, isAppEntry, readBaggages, withAssets, withoutAssets, assetRefs, assetFiles, readKnxprod, knxprodProducts, localize, appLang, deviceAppLang, iconOf, parseEntry, scriptScanner, scriptText, zipEntry, mime, importErrorText, importErrorMessage, maskLocksReadOnInit, checkProductFileName };

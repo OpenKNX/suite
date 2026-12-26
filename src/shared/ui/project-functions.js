@@ -8,11 +8,12 @@ import { renderSettings as renderSettingsPlain } from './project-props.js';
 import { functionTypeLock } from './schema-lock.js';
 import { dsec, emptyNote } from './props-panel.js';
 import { openFunctionChannelDialog } from './function-channel-dialog.js';
+import { openFunctionCreateDialog } from './function-create-dialog.js';
 import {
   ADDABLE_FUNCTION_TYPES, functionType, functionTypeLabel, findFunction, canHoldFunctions, walkTrades, findTrade, tradeSubtreeIds, tradeOfDevice,
-  functionsOfChannel, channelsOfFunction,
+  functionsOfChannel, channelsOfFunction, functionRoles, functionPoint, roleId,
 } from '../core/functions.js';
-import { findSpace, spaceLabel } from '../core/buildings.js';
+import { findSpace, spaceLabel, walk } from '../core/buildings.js';
 import { COMPLETION_STATUS, COMPLETION_DEFAULT } from '../core/project-info.js';
 import { lineOf, lineLabel } from '../core/topology.js';
 import { gaStyleOf } from '../core/group-addresses.js';
@@ -54,6 +55,7 @@ const STEP_FUNC_CHANNEL = N_('Funktion „{name}“ mit Kanal verbunden');
 const STEP_FUNC_CHANNEL_OFF = N_('Verbindung der Funktion „{name}“ mit Kanal gelöst');
 const STEP_FUNC_RENAMED = N_('Funktion „{name}“ umbenannt');
 const STEP_FUNC_CHANGED = N_('Funktion „{name}“ geändert');
+const STEP_FUNC_ROLE = N_('Rolle von {ga} in Funktion „{name}“ geändert');
 const STEP_FUNC_DELETED = N_('Funktion „{name}“ gelöscht');
 const STEP_FUNC_REF_REMOVED = N_('Zuordnung von {ga} zur Funktion „{name}“ entfernt');
 const STEP_FUNC_MOVED = N_('Funktion „{name}“ nach „{space}“ verschoben');
@@ -70,9 +72,10 @@ const byLabel = NATURAL_BASE.compare;
 const statusOptions = () => COMPLETION_STATUS.map((o) => ({ value: o.value, label: t(o.label) }));
 
 export function createProjectFunctions(deps) {
-  const { api, setStatus, ask, askForm, askAdd, openLinkDialog, refresh, YES_NO_SAFE, deviceNode, deviceLabel, treeLabel = deviceLabel, gaFind, gaTarget, gaRow, gaChoices, gaRefused, gaChain, gaTwoLevel, readonly = false } = deps;
+  const { api, setStatus, ask, askForm, askAdd, openLinkDialog, refresh, YES_NO_SAFE, deviceNode, deviceLabel, treeLabel = deviceLabel, gaFind, gaTarget, gaRow, gaDptText, gaChoices, gaRefused, gaChain, gaTwoLevel, readonly = false } = deps;
   const renderSettings = deps.renderSettings ?? renderSettingsPlain;
   const openChannelDialog = deps.openChannelDialog ?? openFunctionChannelDialog;
+  const openCreateDialog = deps.openCreateDialog ?? openFunctionCreateDialog;
 
   const buildings = (d) => d.project.buildings ?? { spaces: [] };
   const trades = (d) => d.project.trades ?? { trades: [] };
@@ -157,7 +160,74 @@ export function createProjectFunctions(deps) {
   }
   function gaRows(d) {
     const f = d.sel.kind === 'func' ? funcOf(d, d.sel.func)?.func : null;
-    return (f?.groupAddresses ?? []).map((r) => gaRow(d, r.ga)).filter(Boolean);
+    return (f?.groupAddresses ?? []).map((r) => {
+      const row = gaRow(d, r.ga);
+      if (!row) return null;
+      const point = functionPoint(f.type, r.role);
+      return { ...row, role: point ? t(point.label) : '', roleId: point?.role ?? '' };
+    }).filter(Boolean);
+  }
+  function roleOptions(d, fnId, ga) {
+    const f = funcOf(d, fnId)?.func;
+    const points = functionRoles(f?.type);
+    if (!points.length) return [];
+    const taken = new Set((f.groupAddresses ?? []).filter((r) => r.ga !== ga).map((r) => roleId(r.role)));
+    return [{ value: '', label: t('(keine)') }, ...points.map((p) => ({ value: p.role, label: t(p.label),
+      ...(taken.has(p.role) && { disabled: true, title: t('Schon an eine andere Gruppenadresse der Funktion vergeben') }) }))];
+  }
+  async function setRole(d, fnId, ga, role) {
+    const hit = funcOf(d, fnId);
+    if (!hit) return false;
+    const p = { ga: gaText(d, ga) ?? ga, name: fname(hit.func) };
+    try {
+      await projectOp(api, { label: L(STEP_FUNC_ROLE, p), object: { kind: 'function', id: fnId, text: p.name } }, () => api.projects.functions.updateGroupAddress(d.id, fnId, ga, { role: role || null }));
+      const late = await reload(d);
+      setStatus(t('Gespeichert.'));
+      reportLate(late);
+      return true;
+    } catch (e) { setStatus(e.message, e); return false; }
+  }
+
+  function functionPlaces(d) {
+    const out = [];
+    const paths = new Map();
+    walk(buildings(d), (s, parent) => {
+      const path = [...(parent ? paths.get(parent) : []), sname(s)];
+      paths.set(s, path);
+      if (canHoldFunctions(s.type)) out.push({ value: s.id, label: path.join(' / ') });
+    });
+    return out;
+  }
+  function createItems(d, ids) {
+    if (readonly || !ids.length || !ids.every((id) => gaFind(d, id)?.level === 'ga')) return [];
+    return [{ action: 'create-function', icon: functionIcon(null).icon, label: t('Funktion erzeugen…'),
+      ...(!functionPlaces(d).length && { disabled: true, title: t('Im Projekt gibt es keinen Ort für Funktionen (Gebäude, Gebäudeteil, Etage, Raum, Treppenhaus oder Flur).') }) }];
+  }
+  async function createFunction(d, ids) {
+    const gas = ids.map((id) => {
+      const g = gaFind(d, id);
+      return g?.level === 'ga' ? { id, address: g.text, name: g.node.name ?? '', dpt: g.node.dpt ?? '', dptText: g.node.dpt ? gaDptText(d, g.node.dpt) : '' } : null;
+    }).filter(Boolean);
+    const places = functionPlaces(d);
+    if (!gas.length || !places.length) return null;
+    const v = await openCreateDialog({
+      gas, places, types: ADDABLE_FUNCTION_TYPES.map((ft) => ({ value: ft, label: t(functionType(ft).label), ...functionTypeLock(d.project, ft) })),
+    });
+    if (!v) return null;
+    const sp = findSpace(buildings(d), v.space)?.space;
+    if (!sp) return null;
+    let f;
+    try {
+      f = await projectOp(api, {
+        label: v.name ? L(N_('Funktion „{name}“ angelegt'), { name: v.name }) : L(STEP_FUNC_ADDED, { type: t(functionType(v.type).label) }),
+        jump: created('func', { view: 'buildings', parent: stepSel.space(v.space) }),
+      }, () => api.projects.functions.add(d.id, v.space, { type: v.type, ...(v.name && { name: v.name }), groupAddresses: v.groupAddresses }));
+    } catch (e) { setStatus(e.message, e); return null; }
+    const late = await reload(d);
+    d.expanded.add(`space:${v.space}`);
+    setStatus(t('Neue Funktion in „{target}“ eingefügt.', { target: sname(sp) }));
+    reportLate(late);
+    return f.id;
   }
   function tradeRows(d) {
     const list = d.sel.kind === 'trade' ? tradeOf(d, d.sel.trade)?.trade.trades ?? [] : trades(d).trades;
@@ -568,6 +638,7 @@ export function createProjectFunctions(deps) {
     functionNodes, tradeRoot, selOf, keyOf, owns, valid, reveal, crumbs, centerTabs, funcRows, gaRows, tradeRows, devices, addFunctionsItem, menu,
     funcProps, tradeProps, funcOf, tradeOf, fname, tname, gaText, deviceTrade,
     addFunctions, addGroupAddresses, linkDialog, linkChannel, unlinkChannel, channelFunctionNames, assignGroupAddresses, renameFunction, patchFunction, removeFunction, removeRef, moveFunction,
+    roleOptions, setRole, createItems, createFunction,
     addTrades, renameTrade, patchTrade, removeTrade, setDeviceTrade, removeDeviceTrade,
   };
 }

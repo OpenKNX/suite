@@ -2,7 +2,7 @@ import { isTrue } from './xsd-boolean.js';
 import { parseXml, child, kids, decode } from './xml.js';
 import { writeZip } from './zip-write.js';
 import { isCp437Name, recoverZipName } from './knxproj-container.js';
-import { isPeiProgramXml, primaryAppId } from './meta.js';
+import { dict, isPeiProgramXml, primaryAppId, readTranslations, textI18n } from './meta.js';
 import { slotCountOfText, tunnelSlotCount } from './tunnels.js';
 import { refIndexOf, resolveBaggageRef } from './baggage-ref.js';
 
@@ -50,7 +50,7 @@ function deviceAppOf({ products, h2p, names }, D, built, busOf) {
   const hp = h2p.get(D.hardware2ProgramRefId);
   const ids = hp?.appIds ?? [];
   const appId = ids.includes(D.appId) ? D.appId : hp?.primary ?? ids[0] ?? D.appId ?? null;
-  if (!appId) return { product: info, reason: 'noApplication' };
+  if (!appId) return { product: product?.i18n ? { ...info, i18n: product.i18n } : info, reason: 'noApplication' };
   const b = built.get(appId);
   if (!b) return { product: info, reason: 'appMissing' };
   const hw = product?.hardware ?? hp?.hardware;
@@ -78,11 +78,21 @@ export function readProductData(container) {
     }
     const hwFile = `${m.id}/Hardware.xml`;
     if (has(hwFile)) {
-      for (const hw of kids(child(manufacturerOf(parseXml(container.text(hwFile))), 'Hardware'), 'Hardware')) {
+      const manu = manufacturerOf(parseXml(container.text(hwFile)));
+      let translations = null;
+      for (const hw of kids(child(manu, 'Hardware'), 'Hardware')) {
         const withRef = kids(child(hw, 'Hardware2Programs'), 'Hardware2Program').some((hp) => kids(hp, 'ApplicationProgramRef').length > 0);
         const hardware = { id: hw.attrs.Id ?? '', name: hw.attrs.Name ?? '', hasApplication: withRef, ...(isTrue(hw.attrs.HasApplicationProgram2) ? { hasAp2: true } : {}), ...(isTrue(hw.attrs.IsIPEnabled) ? { ip: true } : {}) };
+        const programs = kids(child(hw, 'Hardware2Programs'), 'Hardware2Program');
+        const bare = !programs.length || programs.some((hp) => !kids(hp, 'ApplicationProgramRef').length);
         for (const p of kids(child(hw, 'Products'), 'Product')) {
-          products.set(p.attrs.Id, { id: p.attrs.Id, manufacturer: m.id, text: p.attrs.Text ?? '', orderNumber: p.attrs.OrderNumber ?? '', hardware });
+          const product = { id: p.attrs.Id, manufacturer: m.id, text: p.attrs.Text ?? '', orderNumber: p.attrs.OrderNumber ?? '', hardware };
+          if (bare) {
+            translations ??= readTranslations(child(manu, 'Languages'), dict());
+            const tr = translations[p.attrs.Id]?.Text;
+            if (tr) product.i18n = textI18n(p.attrs.DefaultLanguage, tr);
+          }
+          products.set(p.attrs.Id, product);
         }
         for (const hp of kids(child(hw, 'Hardware2Programs'), 'Hardware2Program')) {
           const appIds = kids(hp, 'ApplicationProgramRef').map((r) => r.attrs.RefId).filter(Boolean);

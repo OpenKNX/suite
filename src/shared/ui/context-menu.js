@@ -97,7 +97,7 @@ export function createContextMenu({ classes = CLASSES, subOffset = 3 } = {}) {
         if (it.separator) { m.append(el('div', 'topology-menu-sep', { role: 'separator' })); continue; }
         if (it.header) { m.append(el('div', 'topology-menu-header', { role: 'presentation' }, el('span', `topology-menu-icon mdi mdi-${it.icon} ${it.iconCls ?? ''}`.trim()), el('span', 'topology-menu-label', { text: it.label, title: it.label }))); continue; }
         const row = el('div', classes.item + (it.disabled ? ' is-disabled' : '') + (it.items ? ' has-sub' : ''),
-          { role: 'menuitem', ...(it.action && { 'data-action': it.action }), title: it.title ?? '', ...((it.disabled || classes === CLASSES) && { 'aria-disabled': String(!!it.disabled) }), ...(it.items && { 'aria-haspopup': 'menu' }), ...(it.shortcut && { 'aria-keyshortcuts': ariaShortcut(it.shortcut) }) },
+          { role: it.selected === undefined ? 'menuitem' : 'menuitemradio', ...(it.selected !== undefined && { 'aria-checked': String(!!it.selected) }), ...(it.action && { 'data-action': it.action }), title: it.title ?? '', ...((it.disabled || classes === CLASSES) && { 'aria-disabled': String(!!it.disabled) }), ...(it.items && { 'aria-haspopup': 'menu' }), ...(it.shortcut && { 'aria-keyshortcuts': ariaShortcut(it.shortcut) }) },
           el('span', `${classes.icon} mdi mdi-${it.icon} ${it.iconCls ?? ''}`.trim()), el('span', classes.label, { text: it.label }),
           ...(it.shortcut || it.gesture ? [operationCell(it, classes.key)] : []),
           ...(it.items ? [el('span', `${classes.arrow} mdi mdi-chevron-right`)] : it.badge ? [el('span', `topology-menu-badge mdi mdi-${it.badge}`)] : []));

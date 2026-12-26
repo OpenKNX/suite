@@ -411,13 +411,14 @@ export function buildDeviceTables({ mask, links, ia = null, groupObjects = null,
   };
   const linked = new Set(norm.map((l) => l.asap));
   const goMax = placement?.groupObject?.max ?? 0;
+  const visibleTop = (groupObjects ?? []).reduce((top, o) => Math.max(top, o.number), 0);
   if (style === 'mapped' && groupObjects) {
     const go = buildComObjectTable(groupObjects, { mask, linked, count: groupObjectCount, max: goMax, template: groupObjectTemplate, definitions: groupObjectDefinitions });
-    out.groupObject = { bytes: go, size: go.length, count: go[0], base: placement?.groupObject?.base ?? null, object: null, max: goMax };
+    out.groupObject = { bytes: go, size: go.length, count: go[0], base: placement?.groupObject?.base ?? null, object: null, max: goMax, visibleTop };
   } else if (style === 'objects' && groupObjects) {
     const objs = groupObjects.map((o) => (o.flags?.c && !linked.has(o.number) ? { ...o, flags: { ...o.flags, c: false } } : o));
     const go = buildGroupObjectTable(objs, { initFlag: initFlag ?? !maskLocksReadOnInit(`MV-${hex4(mask)}`), max: goMax, count: groupObjectCount });
-    out.groupObject = { bytes: go, size: go.length, count: (go[0] << 8) | go[1], base: null, object: placement?.groupObject?.object ?? 3, max: goMax };
+    out.groupObject = { bytes: go, size: go.length, count: (go[0] << 8) | go[1], base: null, object: placement?.groupObject?.object ?? 3, max: goMax, visibleTop };
   }
   return out;
 }
@@ -459,7 +460,7 @@ export function buildTablesOfDevice({ model, device, tree, values, mask, gaNumbe
   const numbers = Object.values(model.coms ?? {}).map((c) => c.number).filter(Number.isInteger);
   const top = groupObjectTop(model, groupObjects);
   const coData = coSeg?.data ? base64Bytes(coSeg.data).subarray(co.offset ?? 0) : null;
-  const build = (f) => buildDeviceTables({ mask: m, links, ia: device?.address ?? null, groupObjects, groupObjectCount: top, groupObjectTemplate: coData, groupObjectDefinitions: definitionsOfHidden(model, groupObjects), asapCount: numbers.length ? top + 1 : 0, placement, format: f, layout, initFlag });
+  const build = (f) => buildDeviceTables({ mask: m, links, ia: device?.address ?? null, groupObjects, groupObjectCount: top, groupObjectTemplate: coData, groupObjectDefinitions: definitionsOfHidden(model, groupObjects), asapCount: numbers.length || model.comTop ? top + 1 : 0, placement, format: f, layout, initFlag });
   let t;
   if (format === undefined && objects) {
     let t0 = null;

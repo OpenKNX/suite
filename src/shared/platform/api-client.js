@@ -2,6 +2,7 @@ import { fileNameFromHeader } from '../core/download.js';
 import { decodeWarnings } from '../core/openknx-warnings.js';
 import { createKeyringClient } from '../core/keyring-client.js';
 import { createBusy } from '../core/busy.js';
+import { createWriteTracker } from '../core/write-tracker.js';
 import { createUpdateClient } from '../core/update-client.js';
 import { authSession, AUTH_HEADER } from './auth.js';
 
@@ -199,6 +200,7 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
     throw e;
   };
   const busy = createBusy({ enabled: () => transport.kind === 'http' });
+  const writes = createWriteTracker();
   const lockedSubs = new Set();
   const PRJ_PATH = /^\/?(?:api\/)?projects\/([^/?#]+)/;
   const noteLocked = (path, r, sentAt) => {
@@ -304,6 +306,7 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
       return r;
     });
     if (writing) p = p.finally(() => { writeGen++; });
+    if (writing) writes.track(p);
     if (!counted) return p;
     return p.then((r) => { busy.reached(![502, 503, 504].includes(r.status)); return r; }, (e) => { if (e instanceof TypeError) busy.reached(false); throw e; }).finally(done);
   };
@@ -708,6 +711,7 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
     transport: transport.kind,
     operations,
     busy,
+    watchWrites: () => writes.watch(),
     writeGeneration: () => writeGen,
     onLocked(fn) { lockedSubs.add(fn); return () => lockedSubs.delete(fn); },
     onUnreachable(fn) { unreachableSubs.add(fn); return () => unreachableSubs.delete(fn); },
@@ -897,6 +901,7 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
         return s;
       },
       set: (password) => auth.set(password),
+      get active() { return auth.active; },
       clear: () => auth.clear(),
       stash: () => auth.stash(),
       restore: () => auth.restore(),
@@ -1441,6 +1446,7 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
         remove: (prj, id) => call('DELETE', prjPath(prj, `/functions/${enc(id)}`)),
         copy: (prj, id, data = {}) => call('POST', prjPath(prj, `/functions/${enc(id)}/copy`), data),
         addGroupAddress: (prj, id, data) => call('POST', prjPath(prj, `/functions/${enc(id)}/group-addresses`), data),
+        updateGroupAddress: (prj, id, ga, data) => call('PATCH', prjPath(prj, `/functions/${enc(id)}/group-addresses/${enc(ga)}`), data),
         removeGroupAddress: (prj, id, ga) => call('DELETE', prjPath(prj, `/functions/${enc(id)}/group-addresses/${enc(ga)}`)),
         addChannel: (prj, id, data) => call('POST', prjPath(prj, `/functions/${enc(id)}/channels`), data),
         removeChannel: (prj, id, dev, channel) => call('DELETE', prjPath(prj, `/functions/${enc(id)}/channels/${enc(dev)}/${enc(channel)}`)),

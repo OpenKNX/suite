@@ -7,8 +7,8 @@ import { createContextMenu } from '../../shared/ui/context-menu.js';
 import { MANUAL_ICON, MANUAL_ADD_ICON } from './devices-found.js';
 import { createSplitter } from '../../shared/ui/splitter.js';
 import { createDeviceProps } from './device/device-props.js';
-import { usbOf, portOf, buildTree, searchValues, menuFor, searchInfo, tileInfo, connectionsOf, nodeForTab, canAsk, askHint, managedKey } from './devices-model.js';
-import { unknownDrawing } from './device-drawing.js';
+import { usbOf, portOf, buildTree, searchValues, menuFor, searchInfo, tileInfo, connectionsOf, hardwareOf, nodeForTab, canAsk, askHint, managedKey } from './devices-model.js';
+import { deviceDrawing, unknownDrawing } from './device-drawing.js';
 import { createDevicesReiter, FOUND, MANUAL } from './devices-reiter.js';
 import { createDevicesFilter } from './devices-filter.js';
 import { descriptionMode } from './description-mode.js';
@@ -272,6 +272,7 @@ export function createDevicesView({ host, store, contextHost = null, contextSep 
 
   function tile(node) {
     const info = tileInfo(node, store.state);
+    const hardware = hardwareOf(node, store.state);
     const st = deviceState(node) ?? NO_STATE;
     const ways = wayStates(node, store.state);
     const marks = [
@@ -288,7 +289,7 @@ export function createDevicesView({ host, store, contextHost = null, contextSep 
     const whereNodes = parts.flatMap(([dot, text], i) => [...(i ? [document.createTextNode(' · ')] : []), ...(dot ? [dot, document.createTextNode(' ')] : []), document.createTextNode(text)]);
     const origins = (reiter.mode() === MANUAL || (reiter.mode() === FOUND && info.origins.includes('man'))) ? ['man'] : [];
     const image = el('div', 'tile-image is-placeholder', {},
-      el('span', 'devices-glyph', {}, el('span', 'tile-placeholder has-drawing', { 'aria-hidden': 'true' }, unknownDrawing(connectionsOf(node)))),
+      el('span', 'devices-glyph', {}, el('span', 'tile-placeholder has-drawing', { 'aria-hidden': 'true' }, hardware ? deviceDrawing(hardware) : unknownDrawing(connectionsOf(node)))),
       ...(origins.length ? [el('span', 'devices-ribbon', { title: t('Gemerkt (von Hand angelegt oder übernommen)'), 'aria-label': t('Gemerkt (von Hand angelegt oder übernommen)'), role: 'img' }, icon('check'))] : []),
       ...(info.ways.length ? [el('span', 'devices-ways', {}, ...info.ways.map((w) => el('span', `devices-way is-${w.id}`, { title: w.title, text: w.label })))] : []),
       ...(marks.length ? [el('span', 'devices-marks', {}, ...marks)] : []));

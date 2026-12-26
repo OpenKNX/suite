@@ -3,6 +3,9 @@
 .data-table th, .data-table td { height: 26px; padding: 0 8px; border-bottom: 1px solid var(--color-row-line); text-align: left; white-space: nowrap; }
 .data-table thead th { position: sticky; top: 0; z-index: 1; height: 30px; background: var(--color-surface); border-bottom: 1px solid var(--color-line); font-weight: var(--font-weight-semibold); }
 .data-table td.nr .mdi { color: var(--color-accent); margin-right: 6px; }
+.ko-dir { display: inline-block; width: 1em; height: 1em; line-height: 1; vertical-align: -2px; }
+.ko-dir > svg { display: block; width: 1em; height: 1em; fill: currentColor; }
+.ko-dir .is-off { fill: var(--color-text-disabled); opacity: .45; }
 .data-table .flag { width: 24px; text-align: center; padding-left: var(--space-col-icon-pad); padding-right: var(--space-col-icon-pad-r); }
 .data-table tbody tr:hover td { background: var(--color-surface-panel); }
 .data-table tr.selected td, .data-table tbody tr.selected:hover td { background: var(--color-selection); }
@@ -69,5 +72,6 @@ thead th.drop-after { box-shadow: inset -2px 0 var(--color-accent); }
 .col-table tbody td:has(.cell-select) > .cv { overflow: visible; }
 .col-table td .cell-select { box-sizing: border-box; display: block; width: calc(100% + var(--space-col-cell-pad-x) + var(--space-col-cell-pad-r)); min-width: 0; height: 18px; margin: 0 calc(-1 * var(--space-col-cell-pad-r)) 0 calc(-1 * var(--space-col-cell-pad-x)); padding: 0 4px; border: 1px solid var(--color-accent); background: var(--color-field-bg); color: var(--color-text); font: inherit; }
 .col-table td .cell-select:focus { outline: none; }
+.col-table td .cell-select { isolation: isolate; }
 
 .col-table-host:focus { outline: none; }

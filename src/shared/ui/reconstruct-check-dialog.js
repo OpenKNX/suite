@@ -1,3 +1,5 @@
+import { effectiveCom, comRef, comDirection } from '../core/com-settings.js';
+import { koDirIcon } from './ko-dir-icon.js';
 import { el } from './dom.js';
 import { createDialogFrame } from './dialog-frame.js';
 import { createColumnTable } from './column-table.js';
@@ -78,7 +80,7 @@ export function checkHead({ result: r, error }) {
   return top;
 }
 
-export function openReconstructCheckDialog({ result, error = '', model = null, values = null, title = '', details = null }) {
+export function openReconstructCheckDialog({ result, error = '', model = null, values = null, title = '', details = null, coms = null, appId = null }) {
   let resolve;
   const done = new Promise((r) => { resolve = r; });
   let closed = false;
@@ -188,7 +190,9 @@ export function openReconstructCheckDialog({ result, error = '', model = null, v
     const dvalue = (z, k) => ({ ziel: z.art === 'ko' ? `\uffff${String(z.number).padStart(6, '0')}` : [...zielPath(z), ziel(z)].join(SEP), bei: beiText(z) })[k];
     const drow = (z) => ({
       tr: el('tr', '', { 'data-ref': z.id, 'data-art': z.art }),
-      lead: el('span', `mdi ${z.art === 'ko' ? 'mdi-swap-horizontal-bold' : 'mdi-playlist-edit'}`, { role: 'img', title: z.art === 'ko' ? t('Kommunikationsobjekt') : t('Gespeicherter Parameter'), 'aria-label': z.art === 'ko' ? t('Kommunikationsobjekt') : t('Gespeicherter Parameter') }),
+      lead: z.art === 'ko'
+        ? koDirIcon(comDirection(effectiveCom(model?.coms?.[z.id], coms?.[comRef(appId, z.id)])?.flags), '', { role: 'img', title: t('Kommunikationsobjekt'), 'aria-label': t('Kommunikationsobjekt') })
+        : el('span', 'mdi mdi-playlist-edit', { role: 'img', title: t('Gespeicherter Parameter'), 'aria-label': t('Gespeicherter Parameter') }),
       cells: {
         ziel: crumbsOf(zielPath(z), ziel(z), { tip: zielTitle(z), hidden: z.unsichtbar }),
         bei: el('span', 'mem-check-clipbox', { text: beiText(z), title: beiText(z) }),

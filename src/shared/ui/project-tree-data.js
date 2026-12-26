@@ -8,6 +8,7 @@ import { treeDeviceLabel } from '../platform/description-in-name.js';
 import { ask, YES_NO_SAFE } from './dialog.js';
 import { askForm } from './form-dialog.js';
 import { openLinkDialog } from './link-dialog.js';
+import { effectiveCom, comDirection } from '../core/com-settings.js';
 import { gaLabel as gaLabelOf, comLabel } from '../core/link-rules.js';
 import { koEntriesOf as gemeinsameKoEntries, unpackKoEntries } from '../core/ko-tree.js';
 import { walkGa, gaStyleOf } from '../core/group-addresses.js';
@@ -112,11 +113,16 @@ export function createProjectTreeData(sh) {
       iconNode: st === ctx.S && pg.icon ? ctx.iconEl(pg.icon, 'topology-icon') : null,
     }));
   }
-  const koEntriesFrom = (st) => gemeinsameKoEntries(st.model, st.values, st.appId);
-  const koSignature = (entries) => {
+  const koEntriesFrom = (st) => {
+    const out = gemeinsameKoEntries(st.model, st.values, st.appId);
+    for (const e of out) e.flags = st.model.coms?.[e.id]?.flags;
+    return out;
+  };
+  const koFlags = (dv, e) => (e.flags ? effectiveCom({ flags: e.flags }, dv?.coms?.[e.ref]).flags : null);
+  const koSignature = (entries, dv) => {
     if (!entries) return '';
     const lv = (entries.levels ?? []).map((l, i) => `${entries.levelOrd?.[i] ?? ''}#${l.map((p) => `${p.key}:${p.title}`).join('/')}`);
-    const ko = entries.map((e) => `${e.ord ?? ''}#${(e.path ?? []).map((p) => p.key).join('/')}|${e.id}|${e.number}|${e.name}|${e.fn}`);
+    const ko = entries.map((e) => `${e.ord ?? ''}#${(e.path ?? []).map((p) => p.key).join('/')}|${e.id}|${e.number}|${e.name}|${e.fn}|${comDirection(koFlags(dv, e))}`);
     return [...lv, ...ko].join('\n');
   };
   let koMemo = null;
@@ -201,6 +207,7 @@ export function createProjectTreeData(sh) {
     if (transient) { (d.koFailed ??= new Map()).set(dv.id, Date.now()); return; }
     d.koFailed?.delete(dv.id);
     d.koCache.set(dv.id, { appId, entries });
+    if (P.data.get(P.active) === d) followTodos(d);
     if (P.data.get(P.active) === d && panesOf(d).some((x) => hasDeviceTree(x) && x.expanded.has(`dev:${dv.id}`))) renderPanes(d, (x) => hasDeviceTree(x));
   }
   function warmKos(x) {
@@ -212,15 +219,19 @@ export function createProjectTreeData(sh) {
       if (dv?.appId && !koLoaded(d, dv)) loadKoEntries(d, dv);
     }
   }
+  function followTodos(d) {
+    withKoMemo(() => { ctx.followTodos?.(); sh.advancedChanged?.(d.id, { follow: true }); });
+  }
   ctx.onDeviceValuesChanged = (st) => {
     const d = P.data.get(P.active);
     if (!st?.prj || !d || d.id !== st.prj) return;
     const dv = d.project?.devices?.find((v) => v.id === st.dev);
     if (!dv) return;
     const key = `dev:${dv.id}`;
-    if (!panesOf(d).some((x) => hasDeviceTree(x) && x.expanded.has(key))) return;
     withKoMemo(() => {
-      if (d.koSigs?.get(dv.id) === koSignature(koEntriesOf(d, dv))) return;
+      followTodos(d);
+      if (!panesOf(d).some((x) => hasDeviceTree(x) && x.expanded.has(key))) return;
+      if (d.koSigs?.get(dv.id) === koSignature(koEntriesOf(d, dv), dv)) return;
       renderPanes(d, (x) => hasDeviceTree(x) && x.expanded.has(key));
     });
   };
@@ -250,7 +261,7 @@ export function createProjectTreeData(sh) {
       const dv = d.project.devices.find((x) => x.id === v.dev);
       return koEntriesFrom(v).map((e) => {
         const gas = (dv?.links?.[e.com] ?? []).map((id) => G.find(d, id)).filter((g) => g?.level === 'ga').map((g) => ({ text: g.text, name: g.node.name ?? '' }));
-        return { id: `${v.dev}:${e.id}`, dev: dv ? deviceLabel(dv) : v.dev, devNr: dv?.address ?? '', number: e.number, name: e.name, fn: e.fn, gas };
+        return { id: `${v.dev}:${e.id}`, dev: dv ? deviceLabel(dv) : v.dev, devNr: dv?.address ?? '', number: e.number, name: e.name, fn: e.fn, gas, flags: koFlags(dv, e) };
       });
     });
   }
@@ -268,9 +279,10 @@ export function createProjectTreeData(sh) {
       const fn = e.fn;
       const label = comLabel({ number: e.number, text: name, fn });
       const gas = (dv.links?.[e.com] ?? []).map((id) => ({ id, f: G.find(d, id) })).filter((g) => g.f?.level === 'ga');
-      const info = { com: e.com, number: e.number, label, name, fn, bits: e.bits, gas: gas.length };
+      const flags = koFlags(dv, e);
+      const info = { com: e.com, number: e.number, label, name, fn, bits: e.bits, gas: gas.length, ...(flags && { flags }) };
       return {
-        key: `co:${dv.id}:${e.id}`, label, icon: 'swap-horizontal-bold', iconCls: 'is-com', dropKo: true,
+        key: `co:${dv.id}:${e.id}`, label, icon: 'swap-horizontal-bold', iconCls: 'is-com', koDir: comDirection(flags), dropKo: true,
         dragCom: { prj: d.id, dev: dv.id, com: e.com, number: e.number, coms: [info] },
         sendGa: gas[0]?.id ?? null,
         ...(koRef(dv, e.ref) && { dragRef: koRef(dv, e.ref) }),
@@ -337,7 +349,7 @@ export function createProjectTreeData(sh) {
   const treeLabel = (dv) => treeDeviceLabel(dv);
   const deviceNode = (dv) => {
     const d = P.data.get(P.active);
-    if (d) (d.koSigs ??= new Map()).set(dv.id, koSignature(koEntriesOf(d, dv)));
+    if (d) (d.koSigs ??= new Map()).set(dv.id, koSignature(koEntriesOf(d, dv), dv));
     const label = treeLabel(dv), title = deviceTreeTitle(dv, label);
     return { key: `dev:${dv.id}`, label, ...(title && { title }), ...deviceTreeIconFor(dv, appSecureOf(d, dv)), drag: dv.id, kids: [...tunnelNodes(dv, appSecureOf(d, dv)), ...comNodes(dv)] };
   };
@@ -412,7 +424,7 @@ export function createProjectTreeData(sh) {
     renderSettings: sh.renderSettings,
     api, setStatus, ask, askForm, askAdd, openLinkDialog, YES_NO_SAFE: YES_NO_SAFE(), readonly: RO,
     deviceNode, deviceLabel, treeLabel,
-    gaFind: (d, id) => G.find(d, id), gaTarget: (d, id) => { const h = (id ? G.holderOf(d, id) : null) ?? G.firstHolder(d); return h ? G.targetOf(d, h) : null; }, gaRow: (d, id) => G.rowOf(d, id), gaChoices: (d, accept) => G.choices(d, accept), gaRefused: (d, info) => G.refused(d, info), gaChain: (d, create) => G.addChain(d, create), gaTwoLevel: (d) => G.twoLevel(d),
+    gaFind: (d, id) => G.find(d, id), gaTarget: (d, id) => { const h = (id ? G.holderOf(d, id) : null) ?? G.firstHolder(d); return h ? G.targetOf(d, h) : null; }, gaRow: (d, id) => G.rowOf(d, id), gaChoices: (d, accept) => G.choices(d, accept), gaRefused: (d, info) => G.refused(d, info), gaChain: (d, create) => G.addChain(d, create), gaTwoLevel: (d) => G.twoLevel(d), gaDptText: (d, dpt) => G.dptText(d, dpt),
     refresh: (d) => refresh(d),
   });
   const assocGa = (d) => (d.sel.kind === 'ga' && inGroups(d) ? d.sel.ga : d.sel.kind === 'fga' && d.panel === 'buildings' ? d.sel.ga : null);

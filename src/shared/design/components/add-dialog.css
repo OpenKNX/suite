@@ -65,3 +65,12 @@ dialog.dlg.topology-add { width: min(480px, calc(100vw - 32px)); }
 .catalog-add-dialog .form-note { margin-top: 8px; }
 .catalog-add-dialog .catalog-add-select { height: var(--size-text-h); }
 .catalog-add-dialog .project-select-chevron { top: 5px; }
+
+.function-create-dialog .dlg-body { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.function-create-dialog .form-main { display: flex; flex-direction: column; flex: 0 1 auto; gap: 12px; min-height: 0; }
+.function-create-dialog .form-fields { flex: none; }
+.function-create-dialog .function-create-select { height: var(--size-text-h); }
+.function-create-dialog .project-select-chevron { top: 5px; }
+.function-create-table { flex: 0 1 auto; min-height: 0; overflow: auto; border: 1px solid var(--color-line); background: var(--color-surface); }
+.function-create-grid.col-table td .cell-select { border-color: var(--color-line); }
+.function-create-grid.col-table td .cell-select:is(:focus, .is-open) { border-color: var(--color-accent); }

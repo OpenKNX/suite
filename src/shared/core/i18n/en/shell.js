@@ -48,6 +48,10 @@ export default {
   'Über': 'About',
   'Entwicklerversion': 'Developer version',
   'Version kopieren': 'Copy version',
+  'Abmelden': 'Log out',
+  'Nicht abgemeldet: Es laufen noch Vorgänge.': 'Not logged out: operations are still running.',
+  'Nicht abgemeldet: Nicht alle Änderungen konnten gespeichert werden.': 'Not logged out: not all changes could be saved.',
+  'Abmelden nicht möglich: Der Server hat die Sitzung nicht beendet.': 'Logout not possible: the server did not end the session.',
   'Zeichensatz für die Übertragung': 'Character Set for Download',
   'Bestimmt die Bytes von Text-Parametern im Speicherabbild und später bei der Übertragung. Gibt die Produktdatei einen Zeichensatz vor, gilt dieser. Eingaben erfolgen in UTF-8 und werden umgesetzt.':
     'Determines the bytes of text parameters in the memory image and later during download. If the product file specifies a character set, that one applies. Input is UTF-8 and is converted.',

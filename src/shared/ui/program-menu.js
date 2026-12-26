@@ -29,7 +29,7 @@ const ICONS = {
   'unload-app': 'delete-outline', 'unload-all': 'delete-sweep-outline', factory: 'factory',
 };
 
-export function programItems({ disabled = '', mask = null, plugin = false } = {}) {
+export function programItems({ disabled = '', mask = null, plugin = false, afterUnload = [] } = {}) {
   const off = disabled ? { disabled: true, title: disabled } : {};
   const item = (action) => {
     const shortcut = programShortcut(action);
@@ -44,6 +44,7 @@ export function programItems({ disabled = '', mask = null, plugin = false } = {}
   return [
     { icon: 'download-network-outline', label: t('Programmieren'), items: [item('prog-partial'), { separator: true }, ...['prog-ia-full', 'prog-ia', 'prog-overwrite', 'prog-app'].map(item)] },
     { icon: 'delete-sweep-outline', label: t('Entladen'), items: unload },
+    ...afterUnload,
     { action: 'restart', icon: 'restart', label: t('Gerät neu starten'), ...off, ...(programShortcut('restart') && { shortcut: programShortcut('restart') }) },
   ];
 }

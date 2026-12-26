@@ -8,6 +8,7 @@ import { isWrapped } from './outer-files.js';
 import { folderTimes } from './product-store.js';
 
 const FILE = 'device-app.json';
+export const MEMO_VERSION = 5;
 const sha1 = (x) => crypto.createHash('sha1').update(x).digest('hex');
 let count = 0;
 
@@ -45,7 +46,7 @@ const held = new Map();
 onCachesRenewed((prj) => { held.delete(prj); });
 onDropMemory((prj) => { held.delete(prj); outerSeen.clear(); outerHashes.clear(); });
 
-const keyOf = (at) => ({ kind: 'device-app', v: 4, reader: READER_VERSION, cat: sha1(`${at.indexMark}#${outerSource(at.outerDir, !at.index.length)}`) });
+const keyOf = (at) => ({ kind: 'device-app', v: MEMO_VERSION, reader: READER_VERSION, cat: sha1(`${MEMO_VERSION}#${at.indexMark}#${outerSource(at.outerDir, !at.index.length)}`) });
 const sameKey = (a, b) => a.cat === b.cat;
 const filesOf = (at) => Object.fromEntries(at.index.map((e) => [e.id, at.stampOf(e.id) ?? null]));
 const appAt = (at, k) => { const i = k.indexOf('/'); return at.appOf(k.slice(0, i), k.slice(i + 1)) ?? null; };

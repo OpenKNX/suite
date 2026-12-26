@@ -714,6 +714,14 @@ function localizeProjectDevices(project, entries, want = 'de-DE') {
   const devices = project.devices.map((dv) => {
     const raw = dv?.product?.text;
     if (dv?.name || !raw) return dv;
+    const direct = dv.product.i18n;
+    if (direct) {
+      const base = direct.text ?? raw;
+      const text = pickText(base, direct, want);
+      if (!text || text === raw) return dv;
+      changed = true;
+      return { ...dv, product: { ...dv.product, text, i18n: { ...direct, text: base } } };
+    }
     const list = entries.filter((e) => e?.id === dv.pid);
     for (const e of list.length ? list : entries) {
       const tr = e?.i18n?.items;
@@ -742,4 +750,5 @@ function localizeProjectDevices(project, entries, want = 'de-DE') {
 export {
   META_VERSION, readMeta, metaFields, realCounts, findSameVersion, sameAppId, chosenProduct, holdsProduct, hardwareItemFor, shownItem, deviceProduct, globalEntryOf, planVersionCleanup, applyVersionCleanup, latestStateIndex, movedAt, stateAt, fassungenOf, pickFassung, fassungAllowed, mapAppId, fassungSummary, entryName, entrySummary, conflictSummary, supersededBy, supersedesFor, remapState,
   metaStale, ownAppsOnly, rebuiltEntry, pickText, localizeCatalog, localizeProjectDevices, itemName, replacesInZip, hardwareOf, appNameTr, appName, schemaInZip, hasSchema, manufacturerName, openKnxMaker, displayManufacturer, displayManufacturerOf, makerSymbol, makerIconId, compareMakers, MAKER_OPENKNX, MAKER_PRIVATE, catalogItemRefs, hardwareProducts, hardwareHasAp2, hardware2Programs, pickHardware2Program, hardware2ProgramOf, isPeiProgramXml, primaryAppId, peiInZip, hardwareCouplerCapabilities, hardwareNoDownloadWithoutPlugin, hardwareNoPluginAppIds, hardwareFlagsOfProduct, hardware2ProgramMedia,
+  dict, readTranslations, textI18n,
 };

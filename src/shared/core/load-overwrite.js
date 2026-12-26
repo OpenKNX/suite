@@ -24,7 +24,7 @@ export function comObjectTemplate(template, family) {
 }
 
 export function groupObjectTop(model, groupObjects) {
-  let top = 0;
+  let top = model?.comTop ?? 0;
   for (const c of Object.values(model?.coms ?? {})) if (c.toid === undefined && Number.isInteger(c.number) && c.number > top) top = c.number;
   for (const o of groupObjects ?? []) if (Number.isInteger(o.number) && o.number > top) top = o.number;
   return top;

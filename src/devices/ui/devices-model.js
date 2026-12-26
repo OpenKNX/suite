@@ -10,6 +10,7 @@ import { normalizeKnxSerial, reportedName, displayName } from '../core/identity.
 import { DEVICE_ICON } from '../../shared/ui/device-icon.js';
 import { spaceType } from '../../shared/core/space-types.js';
 import { deviceDescriptionText } from '../../shared/core/device-label.js';
+import { normalizeVariant } from '../catalog/model/variant.mjs';
 
 export { deviceKey, deviceLabel };
 export const GROUP_AUTO = 'group:auto';
@@ -398,6 +399,20 @@ export function tabKeyOf(node) {
 }
 
 export const nodeForTab = (tree, tabKey) => [...tree.byKey.values()].find((n) => n.kind === 'device' && tabKeyOf(n) === tabKey) ?? null;
+
+export function hardwareOf(node, state = {}) {
+  const live = node.found ?? node.live ?? null;
+  const reported = firmwareInfo(live, 'deviceId') ?? (live?.drive?.kind === 'openknx' ? live.drive.board : null);
+  const serials = [live ? foundFields(live).serial : null, node.managed?.serial].map(normalizeKnxSerial).filter(Boolean);
+  const id = normalizeVariant(reported) ? reported : serials.map((s) => state.hardware?.get(s)).find(Boolean) ?? null;
+  const wanted = normalizeVariant(id);
+  const catalog = state.catalogModel;
+  if (!wanted || !catalog) return null;
+  const exact = catalog.deviceOf(id);
+  if (exact) return exact;
+  const hits = catalog.devices.filter((d) => normalizeVariant(d.id) === wanted);
+  return hits.length === 1 ? hits[0] : null;
+}
 
 export function connectionsOf(node) {
   const live = node.found ?? node.live ?? null;

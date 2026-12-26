@@ -5,7 +5,7 @@ import { createDeviceSession, PROGRAM_SESSION_TIMING, PROGRAM_RECONNECT_MS, swit
 import { createSecureSession, etsSequence } from '../../../shared/server/knx-secure/session.js';
 import { withSecureIa } from './ia-secure.js';
 import { runProcedure, LoadRunError, maskHasLongApdu, stepsUnsupported, maskAccepted } from '../../core/load-run.js';
-import { checkDeviceForPartial } from '../../core/partial-check.js';
+import { checkDeviceForPartial, runDeviceCompare } from '../../core/partial-check.js';
 import { readCurrentIp } from '../../core/ip-read.js';
 import { askUser as askUserNow, askView, answerPending } from './program-ask.js';
 import { createApduCache, effectiveApdu, normalizeApdu, etsInterfaceApdu, etsFallbackApdu, wayCap, ETS_MAX_COMMUNICATION_APDU, APDU_STD } from '../../../shared/core/apdu.js';
@@ -448,6 +448,59 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
         const fastMode = rfOn && (rfOn.multi || rfOn.wait) ? async () => {
           if (!rfProbed) { rfProbed = true; await rfOn.connect({ strict: true, secure: !!(spec?.secure || spec?.plan?.expect?.secure), onPress: (on) => { if (on) phase('pressButton'); else if (item.phase === 'pressButton') phase(null); } }); } else await rfOn.beforeConnect();
         } : null;
+        const secureRunOf = (rl, ss, keys, onSecure) => ({ commissioning: 'toolKey', own: rl.ia, ia, ss, hook: ss.bind({ src: rl.ia, key: new Uint8Array(16) }), keys, onSecure, syncMs: T.secureSyncMs, syncGapMs: T.secureSyncGapMs, toJSON: () => '[secure]' });
+        const wayApduOf = (rl) => Math.min(etsInterfaceApdu(rl.maxApdu, rl.routing === true) ?? APDU_STD, wayCapNow());
+        const openSecured = async (rl, run) => {
+          const rs = createDeviceSession({ link: rl, ia, own: rl.ia, timing: sessionTiming, maxApdu: T.apdu ?? APDU_STD, repeats: 3, secure: run.hook });
+          const wayApdu = wayApduOf(rl);
+          try {
+            await secureGap(run);
+            await rs.open();
+            await attachSecure({ session: rs, sec: run, wayApdu, issues: [] }, {
+              fail: (code, params) => { throw new LoadRunError(code, params); },
+              order: 'toolKey',
+              negotiate: async (mask) => {
+                const device = await readDeviceApdu(rs, mask);
+                const w = normalizeApdu(wayApdu);
+                if (device !== null && w !== null) rs.setMaxApdu(Math.min(device, w));
+                else if (w !== null) rs.setMaxApdu(w);
+              },
+            });
+          } catch (e) { await rs.close().catch(() => {}); throw e; }
+          return rs;
+        };
+        const keepSequence = (run) => { try { run.onSecure({ kind: 'sequence', sequence: Math.max(run.ss.seq, run.hook.remote() ?? 0) }); } catch { } };
+        const noSyncOnly = (e) => { if (signal?.aborted || !(e instanceof LoadRunError && e.code === 'secureNoSync')) throw e; return e; };
+        const toolKeysOnly = () => ({ ...secureLoad.keys(), fdsk: null });
+        const readDevice = async (check) => {
+          await fastMode?.();
+          const read = async (session) => {
+            const report = {};
+            try {
+              const back = await checkDeviceForPartial({ session, check, signal, report });
+              if (session.hasConflict?.() === true) throw new LoadRunError('addressConflict');
+              return { back, report };
+            } finally { await session.close().catch(() => {}); }
+          };
+          let noSync = null;
+          if (secureLoad) {
+            const run = secureRunOf(link, ssOf(), toolKeysOnly, secureLoad.onSecure);
+            let session = null;
+            try { session = await openSecured(link, run); } catch (e) { noSync = noSyncOnly(e); }
+            if (session) {
+              try { return { ...(await read(session)), secured: true, noSync }; } finally { keepSequence(run); }
+            }
+          }
+          return { ...(await read(createDeviceSession({ link, ia, own: link.ia, timing: sessionTiming, maxApdu: T.apdu ?? APDU_STD, repeats: 3 }))), secured: false, noSync };
+        };
+        const answersFdsk = async () => {
+          const run = secureRunOf(link, ssOf(), () => ({ fdsk: secureLoad.keys().fdsk, toolKey: null, loaded: null, writing: null }), secureLoad.onSecure);
+          let session = null;
+          try { session = await openSecured(link, run); } catch (e) { noSyncOnly(e); return false; }
+          await session.close().catch(() => {});
+          keepSequence(run);
+          return true;
+        };
         try {
         if (Number.isInteger(spec.ia) && !spec.plan.upToDate) {
           if (ctx.gate.pending(ctx.tag).length) item.phase = 'waitCoupler';
@@ -456,15 +509,20 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
           if (waited.length) item.couplerWait = waited;
         }
         if (spec.deviceCheck && spec.replanFull && !spec.plan.upToDate) {
-          await fastMode?.();
-          const chk = createDeviceSession({ link, ia, own: link.ia, timing: sessionTiming, maxApdu: T.apdu ?? APDU_STD, repeats: 3 });
-          const report = {};
-          let back;
-          try {
-            back = await checkDeviceForPartial({ session: chk, check: spec.deviceCheck, signal, report });
-            if (chk.hasConflict?.() === true) throw new LoadRunError('addressConflict');
-          } finally { await chk.close().catch(() => {}); }
+          const { back, report, secured, noSync } = await readDevice(spec.deviceCheck);
+          if (secureLoad && back?.reason === 'deviceCheckFailed' && spec.plan.standardCheck !== true) {
+            if (secured) throw Object.assign(new LoadRunError('partialCheckFailed'), { stepIndex: 0, op: 'Connect' });
+            if (noSync && !(await answersFdsk())) throw Object.assign(noSync, { stepIndex: 0, op: 'Connect' });
+          }
           if (back?.reason === 'deviceAppMismatch') {
+            const run = secured ? secureRunOf(link, ssOf(), toolKeysOnly, secureLoad.onSecure) : null;
+            const session = createDeviceSession({ link, ia, own: link.ia, timing: sessionTiming, maxApdu: T.apdu ?? APDU_STD, repeats: 3, ...(run ? { secure: run.hook } : {}) });
+            try {
+              await runDeviceCompare({ plan: spec.plan, replanFull: spec.replanFull, session, secureRun: run, signal, timing: T.run, ...(fastMode ? { beforeConnect: fastMode } : {}), ...(run ? { wayApdu: wayApduOf(link) } : {}) });
+            } finally {
+              await session.close().catch(() => {});
+              if (run) keepSequence(run);
+            }
             const want = spec.deviceCheck;
             throw new LoadRunError('differentProgramLoaded', { found: report.found?.id ?? null, expected: want.applicationId ?? want.appId4 ?? want.programVersion ?? null });
           }
@@ -483,14 +541,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
         if (spec.promptCheck) {
           const check = spec.promptCheck;
           spec.promptCheck = null;
-          await fastMode?.();
-          const chk = createDeviceSession({ link, ia, own: link.ia, timing: sessionTiming, maxApdu: T.apdu ?? APDU_STD, repeats: 3 });
-          const report = {};
-          let back;
-          try {
-            back = await checkDeviceForPartial({ session: chk, check, signal, report });
-            if (chk.hasConflict?.() === true) throw new LoadRunError('addressConflict');
-          } finally { await chk.close().catch(() => {}); }
+          const { back, report } = await readDevice(check);
           if (back && (back.reason === 'deviceNotLoaded' || back.reason === 'deviceAppMismatch')) {
             if (!(await askUser(meta, item, { kind: 'fullDownload', reason: back.reason, found: report.found ?? null, project: spec.promptApp ?? null }, signal))) throw Object.assign(new Error('Abgebrochen'), { name: 'AbortError' });
           }
@@ -514,26 +565,9 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
             await rs.open();
             return rs;
           }
-          const nh = ss.bind({ src: rl.ia, key: new Uint8Array(16) });
-          hooksUsed.push(nh);
-          const rs = createDeviceSession({ link: rl, ia, own: rl.ia, timing: sessionTiming, maxApdu: T.apdu ?? APDU_STD, repeats: 3, secure: nh });
-          const run = { commissioning: 'toolKey', own: rl.ia, ia, ss, hook: nh, keys: secure.keys, syncMs: T.secureSyncMs, syncGapMs: T.secureSyncGapMs, toJSON: () => '[secure]' };
-          const wayApdu = Math.min(etsInterfaceApdu(rl.maxApdu, rl.routing === true) ?? APDU_STD, wayCapNow());
-          try {
-            await secureGap(run);
-            await rs.open();
-            await attachSecure({ session: rs, sec: run, wayApdu, issues: [] }, {
-              fail: (code, params) => { throw new LoadRunError(code, params); },
-              order: 'toolKey',
-              negotiate: async (mask) => {
-                const device = await readDeviceApdu(rs, mask);
-                const w = normalizeApdu(wayApdu);
-                if (device !== null && w !== null) rs.setMaxApdu(Math.min(device, w));
-                else if (w !== null) rs.setMaxApdu(w);
-              },
-            });
-          } catch (e) { await rs.close().catch(() => {}); throw e; }
-          return rs;
+          const run = secureRunOf(rl, ss, secure.keys, secure.onSecure);
+          hooksUsed.push(run.hook);
+          return openSecured(rl, run);
         };
         let fullPlan = null;
         const fullOf = () => (fullPlan ??= { ...spec.replanFull(), fallback: { requested: 'partial', used: 'all', reason: 'stampMismatch' } });

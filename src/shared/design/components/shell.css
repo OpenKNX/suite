@@ -14,19 +14,23 @@
 .shell-logo[hidden] { display: none; }
 .shell-tabs { flex: 1; display: flex; gap: var(--size-shell-tab-gap); height: var(--size-shell-tabs-h); min-width: 0; overflow: hidden; }
 .shell-tab {
-  position: relative; display: flex; align-items: center; gap: 8px; width: var(--size-shell-tab-w); min-width: 120px; height: var(--size-shell-tabs-h); padding: 0 27px 0 10px;
+  position: relative; display: flex; align-items: center; gap: 8px; width: var(--size-shell-tab-w); min-width: 120px; height: var(--size-shell-tabs-h); padding: 1px 33px 1px 12px;
   background: var(--color-openknx-green-light); color: var(--color-text-inverse); cursor: pointer; flex-shrink: 1;
 }
 .shell-tab:hover:not(.active) { background: var(--color-openknx-green-hover); }
 .shell-tab.active { background: var(--color-surface-chrome); color: var(--color-text); box-shadow: var(--shadow-shell-tab); }
+.shell-tab::after { content: ''; position: absolute; inset: 0; border: 0 solid var(--color-shell-tab-line); border-bottom-width: 1px; pointer-events: none; }
+.shell-tab.active::after { border-width: 1px 1px 0; }
+.shell-title { box-shadow: inset 0 -1px var(--color-shell-tab-line); }
+.shell-tabs-scroll-btn { box-shadow: inset 0 -1px var(--color-shell-tab-line); }
 .shell-tab { outline: none; }
 .shell-tab:focus-visible, .shell-tab-close:focus-visible { outline: 1px dotted currentColor; outline-offset: -3px; }
 .shell-tab-icon { font-size: var(--size-icon-l); flex: none; }
 .shell-tab-text { display: flex; min-width: 0; }
 .shell-tab-title { font-size: var(--font-size-tab); line-height: 18px; font-weight: var(--font-weight-semibold); white-space: pre; overflow: hidden; text-overflow: ellipsis; }
-.shell-tab-close { position: absolute; right: 7px; top: 9px; width: 15px; height: 15px; border: 0; padding: 0; background: transparent; color: inherit; cursor: pointer; display: block; }
+.shell-tab-close { position: absolute; right: 10px; top: 11px; width: 15px; height: 15px; border: 0; padding: 0; background: transparent; color: inherit; cursor: pointer; display: block; }
 .shell-tab { width: auto; max-width: var(--size-shell-tab-w); flex: none; min-width: 0; }
-.shell-tab:not(:has(.shell-tab-close)) { padding-right: 12px; }
+.shell-tab:not(:has(.shell-tab-close)) { padding-right: 14px; }
 .shell-tab-text { display: grid; grid-template-columns: minmax(0, auto); }
 .shell-tab-title { grid-area: 1 / 1; min-width: 0; }
 .shell-tab-text::after { content: attr(data-title); grid-area: 1 / 1; min-width: 0; height: 0; overflow: hidden; visibility: hidden;
@@ -43,10 +47,10 @@
 .shell-tabs.is-icons-right > .shell-tab.is-fixed-right .shell-tab-text,
 .shell-tabs.is-icons-left > .shell-tab.is-fixed-left .shell-tab-text { display: none; }
 .shell-tabs.is-icons-right > .shell-tab.is-fixed-right,
-.shell-tabs.is-icons-left > .shell-tab.is-fixed-left { padding: 0 10px; }
+.shell-tabs.is-icons-left > .shell-tab.is-fixed-left { padding: 1px 12px; }
 .shell-tabs-scroll { flex: none; display: flex; gap: var(--size-shell-scroll-btn-gap); margin-left: calc(var(--size-shell-scroll-gap) - var(--size-shell-tab-gap)); }
 .shell-tabs-scroll-btn {
-  flex: none; display: flex; align-items: flex-start; padding-top: 2px; justify-content: center; width: var(--size-shell-scroll-btn); height: var(--size-shell-tabs-h);
+  flex: none; display: flex; align-items: flex-start; padding-top: 3px; justify-content: center; width: var(--size-shell-scroll-btn); height: var(--size-shell-tabs-h);
   border: 0; background: var(--color-openknx-green-light); color: var(--color-text-inverse); cursor: pointer;
 }
 .shell-tabs-scroll-btn .mdi { display: block; width: var(--size-shell-scroll-icon); height: var(--size-shell-scroll-icon); font-size: var(--size-shell-scroll-icon); line-height: var(--size-shell-scroll-icon); }

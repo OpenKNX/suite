@@ -5,7 +5,7 @@ import { ETS5_SCHEMA } from '../../../shared/core/schema-caps.js';
 import { functionTypeMinSchema } from '../../../shared/core/schema-need.js';
 import {
   isFunctionType, functionTypeInSchema, functionType, newFunction, findFunction, listFunctions, functionView, canHoldFunctions, findTrade, walkTrades,
-  tradeSubtreeIds, ROLE_MAX, DATAPOINT_ROLES,
+  tradeSubtreeIds, ROLE_MAX, DATAPOINT_ROLES, roleId, roleName, functionPoint,
 } from '../../../shared/core/functions.js';
 import { allocateGroupAddresses, ALLOCATE_MODES, GA_LEVELS, gaStyleOf, gaSubMax } from '../../../shared/core/group-addresses.js';
 
@@ -70,13 +70,22 @@ export function createFunctionStore({ readProject, saveProject, newId, isId, gaO
       if (p.etsSchema <= ETS5_SCHEMA || need === null) throw new StoreError(409, N_('Diesen Funktionstyp gibt es nur in ETS6-Projekten. Projekt auf ETS6 anheben, um ihn zu verwenden.'), { code: 'functionTypeSchema' });
       throw new StoreError(409, N_('Diesen Funktionstyp gibt es erst ab Schema {schema}. Projekt mit „Schema anheben …“ anheben, um ihn zu verwenden.'), { code: 'functionTypeSchema' }, { schema: need });
     }
-    if (groupAddresses !== undefined && typeof groupAddresses !== 'boolean') throw new StoreError(400, 'groupAddresses muss ja oder nein sein.');
+    const assign = Array.isArray(groupAddresses);
+    if (groupAddresses !== undefined && !assign && typeof groupAddresses !== 'boolean') throw new StoreError(400, 'groupAddresses muss ja, nein oder eine Liste sein.');
     const n = typeof name === 'string' && !name.trim() ? undefined : check.name(name, false);
     const f = { number: check.number(number), description: check.text(description), comment: check.comment(comment), status: check.status(status) };
     const func = newFunction(freshId(usedIds(p)), type, { name: n ?? t(functionType(type).label) });
     for (const [k, v] of Object.entries(f)) if (v !== undefined && v !== '') func[k] = v;
     let created = null;
-    if (groupAddresses) {
+    if (assign) {
+      for (const entry of groupAddresses) {
+        const ga = entry?.ga;
+        assertGa(p, ga);
+        const role = assignedRole(func, ga, entry.role);
+        assertUnassigned(func, ga);
+        func.groupAddresses.push(role ? { ga, role } : { ga });
+      }
+    } else if (groupAddresses) {
       const points = [...functionType(type).points].sort((a, b) => roleNumber(a.role) - roleNumber(b.role));
       created = allocate(p, points.length, { names: points.map((x) => t(x.label)), dpts: points.map((x) => x.dpt) }, t);
       func.groupAddresses = created.map((c, i) => ({ ga: c.node.id, role: DATAPOINT_ROLES[points[i].role][0] }));
@@ -121,15 +130,44 @@ export function createFunctionStore({ readProject, saveProject, newId, isId, gaO
     }
     const p = readProject(prj);
     const { func } = findFunctionOr404(p, id);
+    assertGa(p, ga);
+    const r = { ga };
+    if (role !== undefined && role !== null && role !== '') r.role = checkRefText(role, N_('Ungültige Rolle.'));
+    if (name !== undefined && name !== null && name !== '') r.name = checkRefText(name, N_('Ungültiger Name.'));
+    assertUnassigned(func, ga);
+    func.groupAddresses.push(r);
+    saveProject(p);
+    return view(prj, p, id);
+  }
+  function assertGa(p, ga) {
     if (!isId(ga)) throw new StoreError(400, 'Ungültige Kennung der Gruppenadresse.');
     const g = gaOf(p.groupAddresses, ga);
     if (!g) throw new StoreError(404, 'Gruppenadresse nicht gefunden.');
     if (g.level !== 'ga') throw new StoreError(400, 'Nur Gruppenadressen (nicht Haupt- oder Mittelgruppen) können einer Funktion zugeordnet werden.');
-    const r = { ga };
-    if (role !== undefined && role !== null && role !== '') r.role = checkRefText(role, N_('Ungültige Rolle.'));
-    if (name !== undefined && name !== null && name !== '') r.name = checkRefText(name, N_('Ungültiger Name.'));
+  }
+  function assertUnassigned(func, ga) {
     if (func.groupAddresses.some((x) => x.ga === ga)) throw new StoreError(409, 'Die Gruppenadresse ist der Funktion schon zugeordnet.');
-    func.groupAddresses.push(r);
+  }
+  function assignedRole(func, ga, role) {
+    if (role === undefined || role === null || role === '') return null;
+    const text = checkRefText(role, N_('Ungültige Rolle.'));
+    if (!functionPoint(func.type, text)) throw new StoreError(400, 'Diese Rolle gibt es bei diesem Funktionstyp nicht.');
+    const dr = roleId(text);
+    if (func.groupAddresses.some((x) => x.ga !== ga && roleId(x.role) === dr)) throw new StoreError(409, 'Die Rolle ist schon einer anderen Gruppenadresse der Funktion zugeordnet.');
+    return Object.hasOwn(DATAPOINT_ROLES, text) ? roleName(text) : text;
+  }
+  function updateFunctionGroupAddress(prj, id, ga, { role } = {}) {
+    const p = readProject(prj);
+    const { func } = findFunctionOr404(p, id);
+    if (!isId(ga)) throw new StoreError(400, 'Ungültige Kennung der Gruppenadresse.');
+    const ref = func.groupAddresses.find((x) => x.ga === ga);
+    if (!ref) throw new StoreError(404, 'Die Gruppenadresse ist der Funktion nicht zugeordnet.');
+    if (role === undefined) throw new StoreError(400, 'Ungültige Rolle.');
+    if (roleId(role) !== null && roleId(role) === roleId(ref.role) && functionPoint(func.type, role)) return view(prj, p, id);
+    const next = assignedRole(func, ga, role);
+    if (next === null && roleId(ref.role) === null) return view(prj, p, id);
+    if (next === null) delete ref.role;
+    else ref.role = next;
     saveProject(p);
     return view(prj, p, id);
   }
@@ -385,7 +423,7 @@ export function createFunctionStore({ readProject, saveProject, newId, isId, gaO
 
   return {
     copyFunction, copySpace, copyTrade,
-    listFunctions: listProjectFunctions, getFunction, addFunction, updateFunction, removeFunction, addFunctionGroupAddress, removeFunctionGroupAddress,
+    listFunctions: listProjectFunctions, getFunction, addFunction, updateFunction, removeFunction, addFunctionGroupAddress, updateFunctionGroupAddress, removeFunctionGroupAddress,
     addFunctionChannel, removeFunctionChannel,
     getTrades, getTrade, addTrade, updateTrade, removeTrade, setDeviceTrade, removeDeviceTrade,
   };

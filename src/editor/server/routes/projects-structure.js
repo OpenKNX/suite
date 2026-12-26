@@ -37,6 +37,7 @@ export function structureRoutes({ app, json, P, projects, busyGuard, guardDevice
   app.patch(`${F}/:fn`, json, handle((req, res) => res.json(projects.updateFunction(req.params.prj, req.params.fn, req.body ?? {}))));
   app.delete(`${F}/:fn`, handle((req, res) => res.json(projects.removeFunction(req.params.prj, req.params.fn))));
   app.post(`${F}/:fn/group-addresses`, json, handle((req, res) => res.status(201).json(projects.addFunctionGroupAddress(req.params.prj, req.params.fn, req.body ?? {}, { t: req.t }))));
+  app.patch(`${F}/:fn/group-addresses/:ga`, json, handle((req, res) => res.json(projects.updateFunctionGroupAddress(req.params.prj, req.params.fn, req.params.ga, req.body ?? {}))));
   app.delete(`${F}/:fn/group-addresses/:ga`, handle((req, res) => res.json(projects.removeFunctionGroupAddress(req.params.prj, req.params.fn, req.params.ga))));
   app.post(`${F}/:fn/channels`, json, handle((req, res) => res.status(201).json(projects.addFunctionChannel(req.params.prj, req.params.fn, req.body ?? {}))));
   app.delete(`${F}/:fn/channels/:dev/:channel`, handle((req, res) => res.json(projects.removeFunctionChannel(req.params.prj, req.params.fn, req.params.dev, req.params.channel))));

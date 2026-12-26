@@ -1,4 +1,6 @@
 import { el } from '../../../ui/dom.js';
+import { koDirIcon } from '../../../ui/ko-dir-icon.js';
+import { comDirection } from '../../../core/com-settings.js';
 import { linkEffect } from '../../../ui/drag-effect.js';
 import { t, tn, uiLang } from '../../../ui/i18n.js';
 import { createSearchBox } from '../../../ui/search-box.js';
@@ -742,7 +744,7 @@ export function mountLogic(host, context) {
         node = n.kind === 'ga'
           ? el('div', 'logic-node is-ga', {}, el('span', 'logic-small-title', {}, icon('view-grid-outline', 'is-ga'), el('span', 'logic-ga-addr', { text: n.address }), ...(gv?.available ? [valueEl(n)] : n.dpt ? [el('span', 'logic-small-dpt', { text: n.dpt })] : [])),
             el('span', 'logic-small-sub logic-ga-name', {}, el('span', 'logic-ga-name-text', { text: n.name })), ...ports)
-          : el('div', 'logic-node is-ko', {}, el('span', 'logic-small-title', {}, icon('swap-horizontal-bold', 'is-com'), el('span', 'logic-small-no', { text: String(n.number) }), el('span', 'logic-ko-func', { text: n.func })), el('span', 'logic-small-sub', { text: n.name }), ...ports);
+          : el('div', 'logic-node is-ko', {}, el('span', 'logic-small-title', {}, koDirIcon(comDirection(n.flags, !n.off), 'is-com', { 'aria-hidden': 'true' }), el('span', 'logic-small-no', { text: String(n.number) }), el('span', 'logic-ko-func', { text: n.func })), el('span', 'logic-small-sub', { text: n.name }), ...ports);
       }
       if (n.kind === 'ko') setTip(node, () => koTip(n), { label: koTitle(n) });
       if (n.kind === 'ga') setTip(node, () => gaTip(n), { label: `${t('Gruppenadresse')} ${n.address} ${n.name}`.trim() });

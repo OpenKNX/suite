@@ -1,3 +1,5 @@
+import { comDirection } from '../core/com-settings.js';
+import { koDirIcon } from './ko-dir-icon.js';
 import { el } from './dom.js';
 import { t } from './i18n.js';
 import { LINK_ALLOWED, linkEffect } from './drag-effect.js';
@@ -117,7 +119,7 @@ export function openLinkMapDialog(host, { sources = [], targets = [], sourceTitl
         : text);
     };
     const columns = (kind) => (kind === 'com'
-      ? [{ key: 'nr', col: 'link-map-col-nr', title: t('Nr.'), cell: (it) => el('td', 'nr', {}, el('span', 'mdi mdi-swap-horizontal-bold'), String(it.number ?? '')) },
+      ? [{ key: 'nr', col: 'link-map-col-nr', title: t('Nr.'), cell: (it) => el('td', 'nr', {}, koDirIcon(comDirection(it.flags)), String(it.number ?? '')) },
         { key: 'name', col: '', title: t('Name'), cell: (it) => fitted(it.texts?.[0] ?? '') },
         { key: 'function', col: '', title: t('Funktion'), cell: (it) => fitted(it.texts?.[1] ?? '') },
         { key: 'dpt', col: 'link-map-col-dpt', title: t('DPT'), cell: (it) => plain('link-map-dpt', dptText(it)) },

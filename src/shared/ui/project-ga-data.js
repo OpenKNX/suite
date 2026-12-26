@@ -204,7 +204,7 @@ export function createProjectGaData(sh) {
         };
       }
       return {
-        key: `${a.device}:${a.com}`, dev: a.device, com: a.com, number: a.number, ga: gaId, hidden: a.visible === false,
+        key: `${a.device}:${a.com}`, dev: a.device, com: a.com, number: a.number, ga: gaId, hidden: a.visible === false, flags: a.flags,
         object: ((o) => (a.visible === false ? t('{object} (ausgeblendet)', { object: o }) : o))(a.number != null ? `${a.number}: ${[a.text, a.fn].filter(Boolean).join(' - ')}` : a.com),
         sortObject: assocSortKey(dv?.address, a.number),
         device: dv ? deviceLabel(dv) : a.device, devName: row.name ?? '', address: dv ? deviceAddressText(dv) : '', send: a.send ? 'S' : '', dpt: a.dpt ? dptText(d.dpts, a.dpt) : '',

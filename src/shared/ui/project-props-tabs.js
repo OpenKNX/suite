@@ -20,6 +20,9 @@ import { busCurrentSum } from '../core/bus-current.js';
 import { shownItem } from '../core/meta.js';
 import { t, tn, pt, locale } from './i18n.js';
 import { resolveObjectPath, objectPathFor } from '../core/todo-path.js';
+import { effectiveCom, comDirection } from '../core/com-settings.js';
+import { withModuleInstance } from '../core/knxproj-write-helpers.js';
+import { unpadIds } from '../core/id-zeros.js';
 import { insertTodos, moveAccomplishedTodo } from '../core/todo-edit.js';
 import { BUILDING_SELS, fmtDate, lineKind, rootOf, topoLabel } from './project-kit.js';
 import { projectOp, stepLabel as L, created } from './project-step.js';
@@ -109,6 +112,18 @@ export function createProjectPropsTabs(sh) {
     nav(from && panes.includes(from) ? from : d, sel);
     return true;
   }
+  function todoKoDir(d, { device, ref }) {
+    const entries = sh.koEntriesOf(d, device);
+    if (!entries?.length) return null;
+    const want = unpadIds(ref);
+    const hit = entries.find((e) => {
+      if (!e.ref) return false;
+      const id = withModuleInstance(e.ref);
+      return want === id || want === `${unpadIds(device.appId)}_${id}` || want === `${device.appId}_${id}`;
+    });
+    if (!hit) return comDirection(null, false);
+    return hit.flags ? comDirection(effectiveCom({ flags: hit.flags }, device.coms?.[hit.ref]).flags) : null;
+  }
   function todoApiOf(d) {
     const id = d.id;
     const fail = (e, quiet = false) => {
@@ -138,6 +153,7 @@ export function createProjectPropsTabs(sh) {
       id,
       ...(sh.frozen(d) && { readonly: true }),
       todos: d.project.todos,
+      batch: (fn) => sh.withKoMemo(fn),
       openCount: () => d.project.todos.filter((x) => x.status !== 'Accomplished' && !drafts.has(x.id)).length,
       draft: (todoId, on) => {
         if (on === drafts.has(todoId)) return;
@@ -147,7 +163,9 @@ export function createProjectPropsTabs(sh) {
       refOf: (todo) => {
         if (!todo.objectPath) return null;
         const r = resolveObjectPath(todo.objectPath, d.project);
-        return r.ok ? { label: r.label, kind: r.kind } : { label: t('Unbekannt verknüpft'), kind: 'unknown', raw: todo.objectPath };
+        if (!r.ok) return { label: t('Unbekannt verknüpft'), kind: 'unknown', raw: todo.objectPath };
+        const dir = r.kind === 'comObject' ? todoKoDir(d, r.target) : null;
+        return { label: r.label, kind: r.kind, ...(dir && { dir }) };
       },
       open: (todo, from) => openTodoTarget(d, todo, from),
       linkDrag,

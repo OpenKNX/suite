@@ -266,6 +266,30 @@ function findAllocator(st, ctx, id) {
 
 const alignUp = (v, align) => (align > 1 ? Math.ceil(v / align) * align : v);
 
+function instArgs(n, def, argById) {
+  const list = n.args.filter((a) => def.args[a.ref]);
+  const texts = list.filter((a) => a.id);
+  return {
+    args: list.map((a) => ({ ref: a.ref, value: String(argById[a.ref] ?? ''), ...(a.allocator && { allocator: true }) })),
+    ...(texts.length && { textArgs: Object.fromEntries(texts.map((a) => [a.ref, a.id])) }),
+  };
+}
+
+export function textArgValues(tpl) {
+  const out = new Map();
+  const nodes = (list) => {
+    for (const n of list ?? []) {
+      if (n.t === 'module') for (const a of n.args) { if (a.tvalue !== undefined) out.set(a.id, a.tvalue); }
+      nodes(n.children);
+      for (const w of n.whens ?? []) nodes(w.children);
+    }
+  };
+  const defs = (all) => { for (const d of Object.values(all ?? {})) { nodes(d.dynamic); defs(d.subDefs); } };
+  nodes(tpl.dynamic);
+  defs(tpl.moduleDefs);
+  return out;
+}
+
 function moduleNode(st, n, ctx, lv, chain, out) {
   const def = st.pre.defs[n.def];
   if (!def) { st.warnings.add(N_('Module (Definition fehlt)')); return; }
@@ -339,13 +363,13 @@ function moduleNode(st, n, ctx, lv, chain, out) {
   if (!ctx) {
     st.modules.push({
       id: inst, module: id, k, repeatIndex: ri.join(' '),
-      args: n.args.filter((a) => def.args[a.ref]).map((a) => ({ ref: a.ref, value: String(argById[a.ref] ?? ''), ...(a.allocator && { allocator: true }) })),
+      ...instArgs(n, def, argById),
     });
   }
   if (ctx) {
     st.subModules.push({
       id: inst, fileId: fid, module: ctx.top, topDef: ctx.topDef, repeatIndex: ri.join(' '),
-      args: n.args.filter((a) => def.args[a.ref]).map((a) => ({ ref: a.ref, value: String(argById[a.ref] ?? ''), ...(a.allocator && { allocator: true }) })),
+      ...instArgs(n, def, argById),
     });
   }
   const self = { inst, defId: def.id, topDef: ctx ? ctx.topDef : def.id, top: ctx ? ctx.top : id, fid, cnt, ri, remap, args, argById, argTr, argsT, parent: ctx };

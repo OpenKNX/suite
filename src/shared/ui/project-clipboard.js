@@ -254,10 +254,12 @@ export function createProjectClipboard(sh) {
       trade: cut ? t('Gewerk „{name}“ ausgeschnitten.', { name }) : t('Gewerk „{name}“ kopiert.', { name }),
     }[kind]);
   }
+  const tableGaIds = (x) => (x.isLower ? P.win?.lower : P.win?.upper)?.markedGas?.()
+    ?? [...(P.winHost?.querySelectorAll(`.project-pane.is-${x.isLower ? 'lower' : 'upper'} tr.selected[data-ga]`) ?? [])].map((r) => r.dataset.ga);
   function markedGaIds(x, id = null) {
     const tm = treeMarkedGaTree(x);
     if (tm && (!id || tm.includes(id))) { const pos = new Map(G.allRows(rootOf(x)).map((r, i) => [r.id, i])); return [...tm].sort((a, b) => (pos.get(a) ?? -1) - (pos.get(b) ?? -1)); }
-    const ids = [...(P.winHost?.querySelectorAll(`.project-pane.is-${x.isLower ? 'lower' : 'upper'} tr.selected[data-ga]`) ?? [])].map((r) => r.dataset.ga);
+    const ids = tableGaIds(x);
     return id ? (ids.includes(id) ? ids : [id]) : ids;
   }
   function takeAssoc(x, row, cut) {

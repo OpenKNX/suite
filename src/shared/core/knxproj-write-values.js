@@ -1,6 +1,7 @@
 import { deviceLabel as label } from './device-label.js';
 import { buildGroupObjectTree, groupObjectTreeEl, normalizedTree } from './group-object-tree.js';
 import { N_ } from './i18n.js';
+import { textArgValues } from './instances.js';
 import { colorRepair } from './format.js';
 import { unpadIds, resolveModelKey } from './id-zeros.js';
 import { splitParameterRef } from './knxproj-read.js';
@@ -86,10 +87,18 @@ const localId = (m, id) => id.slice(m.id.length + 1);
 const subModulesOf = (m) => (Array.isArray(m?.subModules) ? m.subModules : []);
 const instanceId = (m, x) => (x.fileId ? unpadIds(localId(m, x.fileId)) : `${unpadIds(localId(m, x.module))}_MI-${x.k}`);
 const argRefOf = (m, x, a) => (x.fileId ? unpadIds(a.ref.slice(x.topDef.length + 1)) : unpadIds(localId(m, a.ref)));
-function moduleEl(m, x) {
+function argTexts(ctx, dev, list) {
+  if (!ctx.textTemplate || !list.some((x) => x.textArgs)) return null;
+  const tpl = ctx.textTemplate(dev);
+  if (!tpl) return null;
+  let texts = ctx.argTextsOf.get(tpl);
+  if (!texts) ctx.argTextsOf.set(tpl, (texts = textArgValues(tpl)));
+  return texts;
+}
+function moduleEl(m, x, texts) {
   const ref = unpadIds(localId(m, x.module));
   return el('ModuleInstance', { Id: instanceId(m, x), RefId: ref, RepeatIndex: x.repeatIndex },
-    x.args.length ? [el('Arguments', {}, x.args.map((a) => el('Argument', { RefId: argRefOf(m, x, a), Value: a.value })))] : []);
+    x.args.length ? [el('Arguments', {}, x.args.map((a) => el('Argument', { RefId: argRefOf(m, x, a), Value: texts?.get(x.textArgs?.[a.ref]) ?? a.value })))] : []);
 }
 function cmpModules(a, b) {
   return cmpModuleOrder(moduleOrder(a.attrs.Id), moduleOrder(b.attrs.Id));
@@ -121,7 +130,9 @@ export function writeAllModules(ctx, dev, dEl, stored) {
   const m = dev.appId ? modelOf(dev, stored ?? {}) : null;
   const list = m ? activeModules(m, () => sharedValues(ctx, m, stored)) : null;
   if (!list?.length) return !!old;
-  insertChild(dEl, el('ModuleInstances', {}, sortModules([...list, ...subModulesOf(m)].map((x) => moduleEl(m, x)))));
+  const all = [...list, ...subModulesOf(m)];
+  const texts = argTexts(ctx, dev, all);
+  insertChild(dEl, el('ModuleInstances', {}, sortModules(all.map((x) => moduleEl(m, x, texts)))));
   return true;
 }
 
@@ -156,9 +167,10 @@ export function mergeModules(ctx, dev, dEl, stored, base) {
   const have = new Set(mis.children.map((c) => unpadIds(c.attrs.Id)));
   mis.children = mis.children.filter((c) => !(c.name === 'ModuleInstance' && drop.has(unpadIds(c.attrs.Id))));
   for (const [a, value] of rewrite) a.attrs.Value = value;
-  for (const x of add) {
-    if (have.has(idOf(x))) continue;
-    const n = moduleEl(mNew, x);
+  const fresh = add.filter((x) => !have.has(idOf(x)));
+  const texts = argTexts(ctx, dev, fresh);
+  for (const x of fresh) {
+    const n = moduleEl(mNew, x, texts);
     const key = moduleOrder(n.attrs.Id);
     let at = -1;
     let last = -1;

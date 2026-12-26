@@ -1,4 +1,5 @@
 import { el } from '../../shared/ui/dom.js';
+import { koDirIcon } from '../../shared/ui/ko-dir-icon.js';
 import { createSearchBuilder } from '../../shared/ui/search-builder.js';
 import { emptyNote } from '../../shared/ui/props-panel.js';
 import { createHistoryPanel } from '../../shared/ui/history-panel.js';
@@ -77,7 +78,11 @@ export const SECTIONS_PROJEKT_SEITENLEISTE = [
       target.append(html('<div class="drop-hint"><span class="mdi mdi-link-plus"></span>Loslassen zum Setzen der Objektreferenz</div>'));
       const four = wrap(() => todoList([]), 'height:420px', '0');
       const kinds = { device: ['chip', 'is-device', '1.1.12 Taster Flur Ost'], comObject: ['swap-horizontal-bold', 'is-ko', 'Schalten – Licht Decke'], ga: ['view-grid-outline', 'is-ga', '1/2/14 Licht Büro'], gaRange: ['view-grid-outline', 'is-ga-middle', '4 Beschattung Süd'], space: ['door', 'is-space-floor', 'Erdgeschoss › Gäste-WC'] };
-      const chips = Object.values(kinds).map(([icon, cls, text]) => html(`<span class="object-ref"><span class="mdi mdi-${icon} ${cls}"></span><span class="object-ref-label">${text}</span></span>`));
+      const chips = Object.values(kinds).map(([icon, cls, text]) => {
+        const chip = html(`<span class="object-ref"><span class="mdi mdi-${icon} ${cls}"></span><span class="object-ref-label">${text}</span></span>`);
+        if (cls === 'is-ko') chip.firstElementChild.replaceWith(koDirIcon('out', cls, { 'aria-hidden': 'true' }));
+        return chip;
+      });
       chips.push(html('<span class="object-ref" title="P-12/Is/I-1/Xyz/3"><span class="mdi mdi-help-circle-outline"></span><span class="object-ref-label">Unbekannt verknüpft</span></span>'));
       chips.push(html('<span class="object-ref is-empty"><span class="mdi mdi-link-plus"></span><span class="object-ref-label">Objektreferenz hier ablegen</span></span>'));
       body.append(row(

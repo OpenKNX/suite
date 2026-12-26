@@ -3,7 +3,7 @@ import { LD_OPS } from '../../shared/core/load-steps.js';
 import { propertyLocation, findPropertySegment, inlineForSize, propertyData, propertySegmentsOf, mergeLoadedProperty, sameObject, loadImageRange, propertyWriteData, COUNT_OFFSET } from './prop-image.js';
 import { tablePlaceholder } from './device-tables.js';
 import { TABLE_OF_INDEX, PROP_PLACEHOLDER_DATA, absSegmentWritesImage } from '../../shared/core/load-placeholders.js';
-import { withRealSecureSteps, secureConnect, writeSecureTable, secureGap } from './load-secure.js';
+import { withRealSecureSteps, secureConnect, writeSecureTable, extWriteFailed, secureGap } from './load-secure.js';
 import { segmentKnownWhole } from './param-octets.js';
 import { readDeviceApdu } from '../../shared/core/apdu-discover.js';
 import { normalizeApdu, etsFallbackApdu, APDU_STD, SECURE_APDU_OVERHEAD } from '../../shared/core/apdu.js';
@@ -1871,7 +1871,7 @@ async function writePropExt(c, e, ext) {
     const n = Math.min(perRequest, total - from);
     const part = total > perRequest ? data.subarray(from * each, (from + n) * each) : data;
     const r = await c.session.writePropExt(ext.type, ext.instance, s.PropId, part, { count: n, start: start0 + from, confirmed: s.Verify === true });
-    if (s.Verify === true && !r.count) fail('resourceNotFound', { objectType: ext.type, instance: ext.instance, pid: s.PropId, returnCode: r.returnCode });
+    if (s.Verify === true && extWriteFailed(r)) fail('resourceNotFound', { objectType: ext.type, instance: ext.instance, pid: s.PropId, returnCode: r.returnCode });
   }
 }
 

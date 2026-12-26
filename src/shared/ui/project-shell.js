@@ -123,6 +123,7 @@ export function createProjectShell(ctx) {
   const { projectShown, restoreProjectTabs, projectTabs, moveProjectTab, act, fullHash, openProjectFiles, openProjectDeviceAt, pageLinkFor, extensionLinkFor, pickInput, unlockFor, focusPane, centerOf, renderWindow, syncTakeButton, catalogWhere, syncLayout, lowerDevOf, deviceAreas, tunnelOf, renderTunnelAssocs, routeProjects, addDevices, projectChannelFunctions, projectLinks, jumpServer, afterServerUndo, adoptLoaded, linkGuard, markedDeviceIds, projectTodos, todoUndoApi, projectPropsTabs, extPropsView, projectProps } = sh;
 
   return {
+    flushProjectViews: () => sh.flushViewsNow(), holdEditSessions: () => sh.holdEditSessions(),
     navKeyStep: () => { const k = !!P.keyNavHash && location.hash === P.keyNavHash; P.keyNavHash = null; return k; },
     navFocus: () => { const d = projectShown(); return d?.lowerOpen && d.focus === 'lower' ? 'lower' : undefined; },
     navTakeLeave: () => sh.navTakeLeave(), navSnapshot: () => sh.navSnapshot(), navPlace: (place, hash) => sh.navPlace(place, hash, undefined, { soft: true }), navPlaceDone: () => sh.navPlaceDone(), navMarks: (place) => sh.navMarks(place),

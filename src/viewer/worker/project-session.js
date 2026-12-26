@@ -7,7 +7,7 @@ import { checkProductData, hasProjectSignature } from '../../shared/core/product
 import { UNSUPPORTED_MEDIUM, unsupportedMedia, unsupportedMediaList } from '../../shared/core/topology-media.js';
 import { mapKnxprojStructure } from '../../shared/core/knxproj-import.js';
 import { importDeviceValues, importDeviceLinks } from '../../shared/core/knxproj-values.js';
-import { readKnxprod, localize, appLang } from '../../shared/core/knxprod.js';
+import { readKnxprod, localize, appLang, deviceAppLang } from '../../shared/core/knxprod.js';
 import { createInstanceCache } from '../../shared/core/instances.js';
 import { writeZip } from '../../shared/core/zip-write.js';
 import { linkedComs } from './linked-coms.js';
@@ -780,6 +780,7 @@ export async function openProjectSession(bytes, { password, fileName = 'projekt.
       project, deviceIds: ids, name, codec, now, anonymize, t,
       values: (id) => states.get(id)?.values ?? {},
       model: (dev) => templateOf(app(dev.pid, dev.appId), null),
+      textTemplate: (dev) => { const hit = app(dev.pid, dev.appId); return hit ? templateOf(hit, deviceAppLang(hit.app, states.get(dev.id)?.lang)) : null; },
       productRefs: (dev) => chooseProductRef(refsOf(dev.appId), dev),
       productFiles: [...files].map((f) => ({ name: f, raw: container.raw(f), text: () => container.text(f), ...(f === 'knx_master.xml' && { head: container.text(f).slice(0, 6000) }) })),
     });

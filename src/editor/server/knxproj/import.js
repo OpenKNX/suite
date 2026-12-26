@@ -27,7 +27,7 @@ import { rewriteProjectId } from '../../../shared/core/knxproj-write.js';
 import { colorBytesMatch, colorCandidatesByDevice, repairColorBytesByDevice } from './color-repair.js';
 import { dropHistoryEntries } from '../../core/knxproj-history.js';
 import { checkProductData, hasProjectSignature } from '../../../shared/core/product-check.js';
-import { checkModuleInstances } from '../../core/module-instances.js';
+import { checkModuleInstances, textArgTranslations } from '../../core/module-instances.js';
 import { fullValues } from '../../../shared/core/upgrade.js';
 import { isCp437Name } from '../../../shared/core/knxproj-container.js';
 import { FIXED_NAMES, namesInXml, renamesInXml, unnamedNote } from '../store/projects/project-names.js';
@@ -299,6 +299,7 @@ async function prepareFrom({ projects, buffer: given, source, password, fileName
       const withFacts = factsGuard ? !!factsGuard({ appId, coms: nComs }) : process.memoryUsage().heapUsed + nComs * 20_000 < v8.getHeapStatistics().heap_size_limit * 0.4;
       if (!withFacts) mf = null;
       const stamp = stage.appStamp(b.pid, appId);
+      const argTexts = textArgTranslations(parsed.tr);
       parsed = null;
       for (const { device, ets } of devs) {
         let dm = deviceModelOf(m, ets, cacheM);
@@ -368,7 +369,7 @@ async function prepareFrom({ projects, buffer: given, source, password, fileName
             : N_('Gerät „{device}“: {count} Farbwerte in einer Schreibweise, die die ETS beim Speichern ablehnt, wurden ins Format der ETS gebracht („RRGGBB“).'),
           params: { device: label, count: colorFixed.length } });
         }
-        const mc = checkModuleInstances(dm, ets);
+        const mc = checkModuleInstances(dm, ets, argTexts);
         if (mc.repacked.length) {
           const count = new Set(mc.repacked.map((x) => x.id)).size;
           infos.push({ code: 'moduleArgumentsRepacked', text: count === 1

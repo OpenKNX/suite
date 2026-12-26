@@ -1,4 +1,5 @@
 import { el } from '../../shared/ui/dom.js';
+import { koDirIcon } from '../../shared/ui/ko-dir-icon.js';
 import { DEVICE_ICON_PROPS } from '../../shared/ui/device-icon.js';
 import { createDeviceTabBar } from '../../shared/ui/device-tab-bar.js';
 import { createSearchBox } from '../../shared/ui/search-box.js';
@@ -360,7 +361,7 @@ export function writeValueShot(opts, pressed) {
 export const KO_DEMO_COLUMNS = [{ key: 'nr', title: 'Nummer', cls: 'nr' }, { key: 'name', title: 'Name' }, { key: 'k', title: 'K', cls: 'flag' }, { key: 'l', title: 'L', cls: 'flag' }, { key: 'dpt', title: 'Datentyp' }];
 export const koDemoRow = (r) => ({
   tr: el('tr', [r.selected && 'selected', r.cls].filter(Boolean).join(' '), r.hover ? { 'data-force': 'hover' } : {}),
-  cells: { nr: el('span', '', {}, el('span', 'mdi mdi-swap-horizontal-bold'), r.nr), name: r.name, k: r.k ?? '', l: r.l ?? '', dpt: r.dpt },
+  cells: { nr: el('span', '', {}, koDirIcon(r.dir === undefined ? 'in' : r.dir), r.nr), name: r.name, k: r.k ?? '', l: r.l ?? '', dpt: r.dpt },
   changed: new Set(r.changed ?? []),
 });
 

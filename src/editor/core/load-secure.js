@@ -190,6 +190,8 @@ async function initDevice(c, run, fail, apduUnknown = () => null) {
   if (!t.count || t.returnCode) fail('secureInit', { step: 'sequence', returnCode: t.returnCode });
 }
 
+export const extWriteFailed = (r) => !Number.isInteger(r?.returnCode) || r.returnCode >= 0x80;
+
 export async function writeSecureTable(c, e, fail) {
   const s = e.step;
   const start0 = s.StartElement ?? 1;
@@ -201,6 +203,6 @@ export async function writeSecureTable(c, e, fail) {
   for (let from = 0; from < total; from += perRequest) {
     const n = Math.min(perRequest, total - from);
     const r = await c.session.writePropExt(SECURITY_OBJECT_TYPE, 1, s.PropId, e.data.subarray(from * each, (from + n) * each), { count: n, start: start0 + from, confirmed: true });
-    if (!r.count) fail('resourceNotFound', { objectType: SECURITY_OBJECT_TYPE, instance: 1, pid: s.PropId, returnCode: r.returnCode });
+    if (extWriteFailed(r)) fail('resourceNotFound', { objectType: SECURITY_OBJECT_TYPE, instance: 1, pid: s.PropId, returnCode: r.returnCode });
   }
 }

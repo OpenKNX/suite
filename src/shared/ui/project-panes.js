@@ -101,11 +101,17 @@ export function createProjectPanes(sh) {
     try { return Promise.resolve(sh.api.projects.view.put(id, entry, { keepalive: ka })).then(() => trimLocal(id), failed); } catch { failed(); return Promise.resolve(); }
   }
   const flushAllViews = (o) => {
+    const sent = [];
     const ids = new Set(viewPending.keys());
     for (const [id, st] of viewState) if (st === 'ok' && P.data?.get(id)?.project) ids.add(id);
     const first = ids.has(P.active) ? P.active : [...ids][0];
     const pool = { left: KEEPALIVE_BUDGET, first };
-    for (const id of [first, ...[...ids].filter((x) => x !== first)]) if (id !== undefined) flushView(id, { ...o, pool });
+    for (const id of [first, ...[...ids].filter((x) => x !== first)]) if (id !== undefined) sent.push(flushView(id, { ...o, pool }));
+    return Promise.all(sent);
+  };
+  const flushViewsNow = async () => {
+    await flushAllViews();
+    return ![...viewPending.keys()].some((id) => viewState.get(id) === 'ok');
   };
   if (!RO && typeof window !== 'undefined') {
     window.addEventListener('pagehide', () => flushAllViews({ keepalive: true }));
@@ -513,5 +519,5 @@ export function createProjectPanes(sh) {
     return other;
   }
 
-  return { act, panesOf, savePanes, paneEntry, applyPaneEntry, flushView, forgetPanes, selValid, restorePanes, hasNodeKey, hasDeviceTree, deviceViewOf, revealDeviceLine, showDevice, koOf, applySel, settleTreePick, revealSel, nav, devShown, foldersChanged, moveLineSteps, dropGoneSteps, stepTarget, nearest, nodeGone, retarget, moveLineMarks, followHistory, toggleSplit, setSplitMode, setLower, setPanel };
+  return { act, panesOf, savePanes, paneEntry, applyPaneEntry, flushView, flushViewsNow, forgetPanes, selValid, restorePanes, hasNodeKey, hasDeviceTree, deviceViewOf, revealDeviceLine, showDevice, koOf, applySel, settleTreePick, revealSel, nav, devShown, foldersChanged, moveLineSteps, dropGoneSteps, stepTarget, nearest, nodeGone, retarget, moveLineMarks, followHistory, toggleSplit, setSplitMode, setLower, setPanel };
 }

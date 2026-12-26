@@ -1,4 +1,4 @@
-import { createAuth, AUTH_HEADER, t, createUpdateClient } from './bridge/editor-ui.mjs';
+import { createAuth, AUTH_HEADER, t, createUpdateClient, createWriteTracker } from './bridge/editor-ui.mjs';
 
 export class ApiError extends Error {
   constructor(status, error = {}) {
@@ -42,16 +42,19 @@ function failure(res, data) {
 
 export function createApi({ auth = createAuth() } = {}) {
   const dev = (sn) => `${API}devices/${enc(sn)}`;
+  const writes = createWriteTracker();
 
   async function send(method, path, body, headers = {}, { raw = false } = {}) {
     const sent = auth.header()[AUTH_HEADER] ?? null;
     let res;
     try {
-      res = await fetch(path, {
+      const sending = fetch(path, {
         method, credentials: 'same-origin', cache: 'no-store',
         headers: { ...auth.header(), ...headers, ...(body !== undefined && !raw ? { 'Content-Type': 'application/json' } : {}) },
         ...(body !== undefined && { body: raw ? body : JSON.stringify(body) }),
       });
+      if (method !== 'GET') writes.track(sending);
+      res = await sending;
     } catch {
       throw new ApiError(0, { code: 'network' });
     }
@@ -79,6 +82,7 @@ export function createApi({ auth = createAuth() } = {}) {
   }
 
   return {
+    watchWrites: () => writes.watch(),
     auth: {
       async status({ password } = {}) {
         const headers = password !== undefined ? { [AUTH_HEADER]: enc(String(password)) } : {};

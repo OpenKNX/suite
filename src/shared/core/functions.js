@@ -1,5 +1,7 @@
 import { N_ } from './i18n.js';
 import { etsCaps } from './schema-caps.js';
+import { dptParse } from './dpt-spec.js';
+import { tokenize } from './link-map-text.js';
 
 const P = (role, label, dpt, extra = {}) => ({ role, label, dpt, ...extra });
 const C = { central: true };
@@ -51,6 +53,77 @@ export function roleId(role) {
 export function functionPoint(type, role) {
   const id = roleId(role);
   return id ? functionType(type)?.points.find((p) => p.role === id) ?? null : null;
+}
+
+export const functionRoles = (type) => functionType(type)?.points ?? [];
+export const roleName = (id) => (Object.hasOwn(DATAPOINT_ROLES, id) ? DATAPOINT_ROLES[id][0] : null);
+
+const ROLE_WORDS = {
+  'DR-1': ['switch'], 'DR-2': ['switch'], 'DR-3': ['dim', 'dimRel'], 'DR-4': ['value'], 'DR-5': ['upDown'], 'DR-6': ['step'], 'DR-7': ['wind'],
+  'DR-8': ['rain'], 'DR-9': ['measure'], 'DR-10': ['setpoint'], 'DR-11': ['actuating'], 'DR-12': ['mode'], 'DR-13': ['contact'],
+  'DR-14': ['value'], 'DR-15': ['position'], 'DR-16': ['step'], 'DR-17': ['actuating'],
+};
+const COMMAND_ROLES = new Set(['DR-1', 'DR-3', 'DR-5', 'DR-6', 'DR-10', 'DR-12', 'DR-14']);
+const STATUS_ROLES = new Set(['DR-2', 'DR-4']);
+const FEEDBACK_ROLES = new Set(['DR-15', 'DR-16']);
+const WORD_NEEDED = new Set(['DR-5', 'DR-6', 'DR-7', 'DR-8', 'DR-12', 'DR-13', 'DR-17']);
+const BINDING_WORDS = { setpoint: 'DR-10', wind: 'DR-7', rain: 'DR-8', contact: 'DR-13' };
+const FOREIGN_WORDS = ['lock', 'force', 'scene', 'reset', 'time', 'date', 'presence', 'fault', 'energy', 'power', 'lux', 'humidity'];
+
+function wordsOf(name) {
+  const out = new Set();
+  for (const { t, c, c2 } of tokenize(name)) {
+    if (c) out.add(c);
+    if (c2) out.add(c2);
+    if (/^beweg(e|en)?$/.test(t)) out.add('upDown');
+  }
+  return out;
+}
+function bestRole(points, { name, dpt }) {
+  const words = wordsOf(name);
+  if (FOREIGN_WORDS.some((w) => words.has(w))) return null;
+  const status = words.has('status') || words.has('statusWeak');
+  const dpts = String(dpt ?? '').split(/\s+/).map(dptParse).filter(Boolean);
+  const fits = (p, sub) => dpts.some(([m, s]) => { const [pm, ps] = dptParse(p.dpt); return m === pm && (!sub || s === ps); });
+  let tier = points;
+  let exact = false;
+  if (dpts.length) {
+    tier = points.filter((p) => fits(p, true));
+    exact = tier.length > 0;
+    if (!exact) tier = points.filter((p) => fits(p, false));
+  }
+  let list = tier.filter((p) => !(status ? COMMAND_ROLES : STATUS_ROLES).has(p.role));
+  for (const [word, role] of Object.entries(BINDING_WORDS)) if (words.has(word) && points.some((p) => p.role === role)) list = list.filter((p) => p.role === role);
+  if (words.has('step')) list = list.filter((p) => p.role !== 'DR-15');
+  if (words.has('measure') && !words.has('actuating')) list = list.filter((p) => p.role !== 'DR-10');
+  const score = (p) => (ROLE_WORDS[p.role].some((w) => words.has(w)) ? 2 : p.role === 'DR-2' && words.has('status') ? 1 : 0);
+  const top = Math.max(0, ...list.map(score));
+  if (top) list = list.filter((p) => score(p) === top);
+  else if (!dpts.length) return null;
+  else if (!exact) list = list.filter((p) => !WORD_NEEDED.has(p.role));
+  return list.length === 1 ? { role: list[0].role, score: top + (exact ? 0.5 : 0), status } : null;
+}
+export function suggestRoles(type, gas) {
+  const points = functionRoles(type);
+  const hits = gas.map((g) => bestRole(points, g));
+  return hits.map((h) => {
+    if (!h) return null;
+    const rivals = hits.filter((o) => o?.role === h.role);
+    const top = Math.max(...rivals.map((o) => o.score));
+    let best = rivals.filter((o) => o.score === top);
+    if (FEEDBACK_ROLES.has(h.role) && best.some((o) => o.status)) best = best.filter((o) => o.status);
+    return best.length === 1 && best[0] === h ? h.role : null;
+  });
+}
+
+export function suggestFunctionType(gas, types = ADDABLE_FUNCTION_TYPES) {
+  let best = 'FT-0';
+  let most = 0;
+  for (const type of ADDABLE_FUNCTION_TYPES.filter((id) => types.includes(id))) {
+    const n = suggestRoles(type, gas).filter(Boolean).length;
+    if (n > most) { best = type; most = n; }
+  }
+  return best;
 }
 
 function normalizeRef(r) {

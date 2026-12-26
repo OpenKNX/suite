@@ -21,6 +21,8 @@ import { createCatalogView } from './catalog-view.js';
 import { createSettingsPage } from './settings-page.js';
 import { withSecureAccess, ensureRoutingKey } from './secure-retry.js';
 import { createAppContextMenu } from '../../shared/ui/app-context-menu.js';
+import { createLogoMenu } from '../../shared/ui/logo-menu.js';
+import { createLogout } from '../../shared/ui/logout.js';
 import { errorText } from './labels.js';
 import { createLogin } from '../../shared/ui/login.js';
 import { loadViewStorage, useViewStorage, viewStorage } from '../../shared/platform/view-storage.js';
@@ -70,7 +72,18 @@ splashStep(N_('Übersetzungen …'), 84);
 let reloadWatch = null;
 let aboutBoot = null;
 const editorHandoff = createEditorHandoff({ headers: () => api.auth.header() });
-api.about().then((about) => { linkSuiteHome(about); setLogoTooltip(about, t('OpenKNX Gerätemanager')); editorHandoff.setSuite(about?.suite === true); aboutBoot = about?.boot ?? null; reloadWatch?.hello({ boot: aboutBoot }); }).catch(() => {});
+const logoStatus = (msg, err) => notify.setStatus(msg, err);
+const logout = createLogout({
+  api, onStatus: logoStatus,
+  busy: () => store.leaveBusy() || store.transferActive() || Boolean(catalogView?.busy?.()),
+  settle: async () => {
+    const written = api.watchWrites();
+    await viewStorage().flush?.();
+    return !viewStorage().unsaved && (await written());
+  },
+});
+const logoMenu = createLogoMenu(document.body, { onStatus: logoStatus, logout });
+api.about().then((about) => { logoMenu.update({ about }); linkSuiteHome(about); setLogoTooltip(about, t('OpenKNX Gerätemanager')); editorHandoff.setSuite(about?.suite === true); aboutBoot = about?.boot ?? null; reloadWatch?.hello({ boot: aboutBoot }); }).catch(() => {});
 useViewStorage(await loadViewStorage(api, { win: window }));
 splashStep(N_('Oberfläche wird aufgebaut …'), 88);
 const onUnlocked = () => { connectionSelect.refresh(); };

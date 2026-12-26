@@ -55,6 +55,7 @@ No folder and no file in the data folder starts with a dot. Extensions such as `
 │       └── window.json, view.json   window; view.json = old state of the view (adopted once into editor/view.json, never changed)
 ├── devices/
 │   ├── devices.json            managed devices (+ devices.bak.json)
+│   ├── hardware.json           last reported hardware ID per device (+ hardware.bak.json)
 │   ├── catalog/                toolbox catalog from go.openknx.de (applications.json, releases.json, each with .bak.json; assets/)
 │   ├── files/                  shared folder of the file manager in network mode (local files)
 │   ├── settings.json           settings including the chosen Editor project (field editorProject; + settings.bak.json)
@@ -62,7 +63,8 @@ No folder and no file in the data folder starts with a dot. Extensions such as `
 │   ├── logs/                   devices.log (desktop)
 │   └── desktop/                desktop program only: browser/, window.json; view.json = old state of the view (adopted once, never changed)
 ├── suite/                      OpenKNX Suite (the program itself)
-│   └── update-check.json       cache of the update notice (time of the last check, ETag of the release feed, tags found, last error code; UPD-1; can be reloaded)
+│   ├── update-check.json       cache of the update notice (time of the last check, ETag of the release feed, tags found, last error code; UPD-1; can be reloaded)
+│   └── sessions.json           sign-in sessions, only with a fixed password (ARB-63)
 └── virtual/
     ├── states/                 installations including state, one XML file per installation
     │   ├── default.xml         default installation
@@ -85,6 +87,7 @@ Viewer examples (`build/viewer-examples/`).
 | `shared/catalog/online/` | `markets.json`, `state.json`, `index-<market>.json` | online catalog, can be reloaded at any time | Editor |
 | `shared/master/` | `project-<v>.xml` (+ `.json`) | official master data per schema, loaded on demand, never changed; can be placed by hand (see "Without internet") | Editor, Virtual |
 | `suite/` | `update-check.json` | cache of the update notice (UPD-1): time of the last successful check and of the last attempt, ETag of the release feed, the feed tags, confirmed releases (`found`), unfinished tags (`absent`), last error code; only in the delivered program, can be deleted at any time (a new check follows) | Suite |
+| `suite/` | `sessions.json` | sign-in sessions so that they survive a restart (ARB-63), only with a fixed password: identifier (HMAC of the session token with the password), time of sign-in and of last use, `keep: true` for "Stay signed in"; neither password nor token; mode 0600; can be deleted at any time (sign in again) | Suite |
 | `shared/icons/vendor/` | `M<nnnn>.png` | manufacturer icons of ETS6 | Editor |
 | `shared/` | `connections.json` | manual KNXnet/IP connections, active choice, own choice per monitor, maximum APDU length `apduMax` (GEB-16: 0 = unlimited, 15–254, default 239; if missing, `apduLimit239` from `editor/settings.json` applies) | Editor, Devices |
 | `shared/` | `keyring.knxkeys` | shared keyring in the ETS6 format: tunnel accesses of third-party secure interfaces, backbone key; optionally with password; empty password = no password (+ `keyring.bak.knxkeys` with the same password, briefly `keyring.lock`, a damaged file is set aside as `keyring.damaged-<YYYYMMDD-HHMMSS>.knxkeys`; writing as with `connections.json`, reading anew after a change) | Editor, Devices |
@@ -94,6 +97,7 @@ Viewer examples (`build/viewer-examples/`).
 | `editor/cache/models/` | `<hash>.<stamp>.mdl` (briefly `….mdl.<process>-<random>.tmp`) | derived application models (v8 serialization, gzip) of the product files from projects **without a password** (from projects with a password nothing is read or stored); `<hash>` = SHA-1 of the product file, `<stamp>` = format, V8 version, checksum of the parser sources and `READER_VERSION` – files of a different stamp do not count and disappear after one day without use. Upper limit 512 MiB for all files together (`OPENKNX_MODEL_DISK_MB`; other stamps first, then oldest first), can be recreated at any time; Settings → General → "Cache" empties them (ARB-40) | Editor |
 | `editor/logs/` | `telegram.log` (+ `.1`), `editor.log` | telegram log; program log of the desktop program | Editor |
 | `devices/` | `devices.json` | managed devices; if the file is damaged, it is set aside and the backup is loaded | Devices |
+| `devices/` | `hardware.json` | last reported hardware ID (`deviceId`) per OpenKNX serial number, for the tile drawings; damaged → set aside and backup loaded | Devices |
 | `editor/`, `devices/` | `view.json` | view of the user interface on the server (ARB-41): `{ format: 1, entries: { "openknx.…": text }, adopted? }`, `adopted` = the one-time adoption from the browser or from `desktop/view.json` has taken place; backup `view.json.bak`, unreadable file → `view.json.defekt` | Editor, Devices |
 | `devices/` | `settings.json` | settings; the chosen Editor project (the id only) | Devices |
 | `devices/catalog/` | `applications.json`, `releases.json`, `assets/` | cache of the toolbox catalog | Devices |

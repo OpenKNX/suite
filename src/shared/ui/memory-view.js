@@ -95,7 +95,8 @@ export function memoryCheck(ctx) {
   if (!developerModeOn(ctx)) return null;
   const app = ctx.S?.template ?? ctx.S?.model;
   const entry = (ctx.S?.meta?.apps ?? []).find((a) => a?.id === ctx.S?.appId);
-  return app ? { app, hasAp2: typeof entry?.hasAp2 === 'boolean' ? entry.hasAp2 : null } : null;
+  const coms = ctx.projectLinks?.()?.coms;
+  return app ? { app, hasAp2: typeof entry?.hasAp2 === 'boolean' ? entry.hasAp2 : null, ...(coms && { coms, appId: ctx.S.appId }) } : null;
 }
 
 function checkTools(state, check, rerender, model, values) {
@@ -114,7 +115,7 @@ function checkTools(state, check, rerender, model, values) {
       try { result = reconstructCheck(check.app, { hasAp2: check.hasAp2 ?? null }); } catch (e) { error = String(e?.message ?? e); }
       state.check = null;
       rerender();
-      openReconstructCheckDialog({ result, error, model, values, title: checkTitle(model?.name), details: (u) => reconstructCheckDetails(check.app, u, { hasAp2: check.hasAp2 ?? null }) });
+      openReconstructCheckDialog({ result, error, model, values, coms: check.coms, appId: check.appId, title: checkTitle(model?.name), details: (u) => reconstructCheckDetails(check.app, u, { hasAp2: check.hasAp2 ?? null }) });
     }, 0);
   });
   return [btn];

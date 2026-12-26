@@ -34,6 +34,7 @@ import { projectRoot } from '../../../../shared/server/product-places.js';
 import { accessChain } from '../../../../shared/server/knx-secure/secure-attempts.js';
 import { META_VERSION, deviceProduct } from '../../../../shared/core/meta.js';
 import { derivedFresh } from './derive.js';
+import { MEMO_VERSION } from './device-app-memo.js';
 
 export function createSecurity(ctx) {
   const { cloudConnectOf, associationModels, updateDevice, updateDeviceTunnel, xmlStageSecure, snapshotRawFiles, rollbackRawFiles, dirOf, findDevice, couplerCapabilitiesOf, listProjects, rawExtras, rawInfo, rawTree, xmlTree, readIndexShared, readProject, readProjectShared, requireSchemaFeature, saveProject, boxOf, warmProducts, xmlDevices, xmlProjectBare } = late(ctx, 'cloudConnectOf', 'associationModels', 'updateDevice', 'updateDeviceTunnel', 'xmlStageSecure', 'snapshotRawFiles', 'rollbackRawFiles', 'dirOf', 'findDevice', 'couplerCapabilitiesOf', 'listProjects', 'rawExtras', 'rawInfo', 'rawTree', 'xmlTree', 'readIndexShared', 'readProject', 'readProjectShared', 'requireSchemaFeature', 'saveProject', 'boxOf', 'warmProducts', 'xmlDevices', 'xmlProjectBare');
@@ -136,7 +137,7 @@ export function createSecurity(ctx) {
   }
   function derivedCurrent(info) {
     const box = boxOf(info.id);
-    return derivedFresh(box, 'structure.json') && derivedFresh(box, 'device-app.json') && derivedFresh({ dir: box.dir, cipher: null }, 'catalog.json', { meta: META_VERSION });
+    return derivedFresh(box, 'structure.json') && derivedFresh(box, 'device-app.json', { v: MEMO_VERSION }) && derivedFresh({ dir: box.dir, cipher: null }, 'catalog.json', { meta: META_VERSION });
   }
   async function interfaceAccessOfAsync(serial, { purpose = null } = {}) {
     const want = wantedSerial(serial);
@@ -514,7 +515,7 @@ export function createSecurity(ctx) {
       const num = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : 0; };
       return num(rawTool().sequenceNumber);
     };
-    function tables({ model, values, gas, groupObjectCount, visible }) {
+    function tables({ model, values, gas, goFlagCount, visible }) {
       const p = readProject(prj);
       const d = findDevice(p, devId);
       const f = securityFacts(prj, p);
@@ -529,7 +530,7 @@ export function createSecurity(ctx) {
       const proxyGas = proxyFacts(prj, p, d).entries.map((e) => e.ga);
       const placeByAddress = new Map(p.devices.filter((x) => x.address).map((x) => [x.address, placeOf(x)]));
       return secureTablesOfDevice({
-        links, gas, groupObjectCount, proxyGas,
+        links, gas, goFlagCount, proxyGas,
         secureIn: (num) => me?.secure === true && !!fact(num) && gaSecureIn(fact(num), line, f.devices, domains),
         keyOf: (num) => { const x = fact(num); return x ? (x.node.ets?.id ? raw.get(x.node.ets.id) : null) ?? null : null; },
         sendersOf: (num) => {

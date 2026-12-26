@@ -133,8 +133,9 @@
   --size-shell-logo-img-dy: 0px;
   --size-shell-logo-text-dy: -1px;
   --shadow-shell-tab: 2px 0 6px rgba(0,0,0,.32);
+  --color-shell-tab-line: transparent;
   --size-shell-tab-gap: 6px;
-  --size-shell-tabs-h: 30px;
+  --size-shell-tabs-h: 34px;
   --size-shell-tab-w: 196px;
   --size-shell-tab-sub-dy: -1px;
   --size-shell-scroll-btn: 32px;
@@ -298,6 +299,7 @@
   --size-split-w: 440px;
   --size-split-min-w: 300px;
   --size-splitter: 5px;
+  --size-splitter-touch: 32px;
   --size-highlight-band-trim: 3px;
   --size-highlight-ring: 5px;
   --size-highlight-band-x: 7px;

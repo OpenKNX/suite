@@ -32,7 +32,7 @@ export function idsFromSeed(seed) {
 
 export const shareSeed = (projectId, name, now) => `openknx-share:${projectId ?? ''}:${name ?? ''}:${now}`;
 
-export function writeShareKnxproj({ project, deviceIds = [], name, deflateRaw = null, values = () => ({}), model = () => null, productRefs = () => null, productFiles = [], codec, now = new Date().toISOString(), seed, anonymize, t } = {}) {
+export function writeShareKnxproj({ project, deviceIds = [], name, deflateRaw = null, values = () => ({}), model = () => null, productRefs = () => null, productFiles = [], codec, now = new Date().toISOString(), seed, anonymize, t, textTemplate = null } = {}) {
   const target = Number.isInteger(project?.etsSchema) && project.etsSchema >= SCHEMA_MIN ? project.etsSchema : ETS6_SCHEMA;
   const isEts5 = target <= ETS5_SCHEMA;
   const ets6Schema = target;
@@ -42,7 +42,7 @@ export function writeShareKnxproj({ project, deviceIds = [], name, deflateRaw = 
   const masked = maskShareStates(p.devices, new Map(p.devices.map((d) => [d.id, values(d.id) ?? {}])), model);
   const states = masked.states;
   const ids = idsFromSeed(seed ?? shareSeed(project?.id, p.name, now));
-  const xml = writeKnxprojXml({ project: p, states, model, productRefs, ids, now: SHARE_TIME, tool: { createdBy: 'OpenKNX Editor' }, schema: target, ets6Schema, t });
+  const xml = writeKnxprojXml({ project: p, states, model, productRefs, ids, now: SHARE_TIME, tool: { createdBy: 'OpenKNX Editor' }, schema: target, ets6Schema, t, textTemplate });
 
   const outer = [];
   const shareApps = new Set(productFiles.map((f) => appIdOfPath(f.name)).filter(Boolean));

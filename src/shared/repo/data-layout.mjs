@@ -113,6 +113,7 @@ export function dataLayout(root) {
       dir: suiteDir,
       logs: verbinden(suiteDir, 'logs'),
       updateCheck: verbinden(suiteDir, 'update-check.json'),
+      sessions: verbinden(suiteDir, 'sessions.json'),
       desktop: desktop(suiteDir, false),
     },
   };

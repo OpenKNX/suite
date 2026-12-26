@@ -12,15 +12,18 @@ export function aboutLabel(about) {
   return about ? versionLabel(t, { ...about, version: about.version ? plainVersion(about.version) : about.version }) : t('nicht verfügbar');
 }
 
+const PRODUCT = 'OpenKNX Suite';
+export const versionCopyText = (about) => `${PRODUCT} ${aboutLabel(about)}`;
+
 export function renderAboutSection(ctx, { sectionHead }) {
-  const name = 'OpenKNX Suite';
   const version = el('div', 'about-version', { 'data-key': 'version-big', text: t('wird ermittelt …') });
   const WEB = 'https://go.openknx.de/suite-home';
   const logo = el('a', 'about-logo', { href: WEB, target: '_blank', rel: 'noopener noreferrer' },
     el('img', '', { src: 'src/shared/assets/openknx-logo-on-light.svg', alt: 'OpenKNX', width: '84', height: '50' }));
   const copy = el('button', 'tool-btn icon-only about-copy', { type: 'button', 'data-action': 'copy-version', title: t('Version kopieren'), 'aria-label': t('Version kopieren'), disabled: true },
     el('span', 'mdi mdi-content-copy', { 'aria-hidden': 'true' }));
-  copy.addEventListener('click', () => { writeClipboard(`${name} ${version.textContent}`); });
+  let info = null;
+  copy.addEventListener('click', () => { writeClipboard(versionCopyText(info)); });
   const tag = el('span', 'about-tag', { 'data-key': 'version-tag', title: t('Vorabversion (Test-Release)'), text: t('Vorabversion'), hidden: true });
   const link = (text, href, icon) => el('a', 'about-link', { href, target: '_blank', rel: 'noopener noreferrer' },
     el('span', `mdi mdi-${icon}`, { 'aria-hidden': 'true' }), el('span', '', { text }));
@@ -47,12 +50,13 @@ export function renderAboutSection(ctx, { sectionHead }) {
   }
   ctx.config.api.about().then((about) => about, () => null)
     .then((about) => {
+      info = about;
       version.textContent = aboutLabel(about);
       copy.disabled = !about;
       if (/^test\//.test(String(about?.version ?? ''))) { tag.dataset.pre = '1'; tag.hidden = false; }
     });
   const section = el('section', 'settings-section settings-about', { 'data-section': 'about' },
-    sectionHead('information-outline', name),
+    sectionHead('information-outline', PRODUCT),
     el('div', 'about-top', {}, links, logo),
     foot);
   const quiet = [...section.querySelectorAll('a.about-link, a.about-logo')].map(quietLink);

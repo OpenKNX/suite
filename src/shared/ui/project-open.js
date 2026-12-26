@@ -75,6 +75,11 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
   };
   const editSession = RO || !api.projects?.editSession ? null : createEditSession({ api, choose: chooseEditLock, openDevice, onClosed: (prj) => { onProjectClosed({ prj }); } });
   const editReadOnly = (prj) => !!editSession?.readOnly(prj);
+  const holdEditSessions = async () => {
+    const ids = editSession?.holderIds() ?? [];
+    await Promise.all(ids.map((id) => editSession.release(id)));
+    return () => Promise.all(ids.map((id) => editSession.open(id).catch(() => { })));
+  };
   if (editSession) {
     releaseOnPageHide({ target: globalThis, ids: () => editSession.holderIds(), release: (id, opts) => editSession.release(id, opts) });
     api.onEditLocked?.((prj) => editSession.lost(prj));
@@ -891,5 +896,5 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
     }
   }
 
-  return { projectPending, onProjectReady, ensurePrepared, prepareRestored, takeProject, onProjectIdleLock, onProjectClosed, onProjectUpgrade, onProjectPrepare, prepFront, preparing: () => preps.size > 0, releasePrepare, editSession, editReadOnly, frozen, refuseBusyDevices, refuseBusyGroup, deviceBusy, deviceFrozen, refuseBusy, syncDeviceBusy, syncLockBar, takeOverEdit, openIds, saveOpen, restoreProjectTabs, isActive, projectTabs, syncTabIcons, moveProjectTab, flushProject, flushFailedText, forgetHistory, dropDeviceTabs, closeProject, refresh, ensureProject };
+  return { projectPending, onProjectReady, ensurePrepared, prepareRestored, takeProject, onProjectIdleLock, onProjectClosed, onProjectUpgrade, onProjectPrepare, prepFront, preparing: () => preps.size > 0, releasePrepare, editSession, editReadOnly, holdEditSessions, frozen, refuseBusyDevices, refuseBusyGroup, deviceBusy, deviceFrozen, refuseBusy, syncDeviceBusy, syncLockBar, takeOverEdit, openIds, saveOpen, restoreProjectTabs, isActive, projectTabs, syncTabIcons, moveProjectTab, flushProject, flushFailedText, forgetHistory, dropDeviceTabs, closeProject, refresh, ensureProject };
 }

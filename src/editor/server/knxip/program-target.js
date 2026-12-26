@@ -214,7 +214,7 @@ export async function buildProgramTargets({ projects, project, devices, kind, mo
           base.secure = {
             commissioning: base.plan.expect.secure.commissioning, keys: access.keys, sequence: access.sequence(), onSecure: access.persist, ipSecure: access.ipSecure,
             proxyKeys: access.proxyKeys,
-            tables: () => access.tables({ model: x.model, values: x.values, visible: x.visible, gas: base.plan.tables?.gas ?? [], groupObjectCount: base.plan.tables?.groupObject?.count ?? 0 }),
+            tables: () => access.tables({ model: x.model, values: x.values, visible: x.visible, gas: base.plan.tables?.gas ?? [], goFlagCount: base.plan.tables?.groupObject?.visibleTop ?? 0 }),
           };
         }
         if (base.plan.preferPartial) base.preferCheck = partialDeviceCheck(x.model, base.plan.mask, { plan: base.plan, downloadCounter: x.downloadCounter, lean: true });

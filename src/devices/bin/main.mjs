@@ -11,6 +11,7 @@ import { GATEWAY_TRUST_PROXY } from '../../shared/server/access/gateway.js';
 import { REPO_ROOT } from '../server/static.mjs';
 import { resolvePassword, passwordLines, throttleOf } from '../../shared/server/access/password-source.js';
 import { createManagedStore, renameRetrySync } from '../store/managed-store.mjs';
+import { createHardwareStore } from '../store/hardware-store.mjs';
 import { createMasterSource } from '../../shared/server/knx-master/master-source.js';
 import { createCatalogSource } from '../../shared/server/openknx-catalog/catalog-source.mjs';
 import { createKnxprodSigner } from '../../shared/server/openknx-catalog/knxprod-sign.mjs';
@@ -74,7 +75,7 @@ const keyringNote = (info) => { const n = KEYRING_NOTES[info?.code]; return type
 const refuse = (e, port) => (e?.code === 'EADDRINUSE' ? new Error(`Port ${port} of the user interface is in use (is OpenKNX Devices already running?)`) : e);
 
 const DEV_STOP_MESSAGE = 'dev-watch:stop';
-export async function main(argv, { out = (t) => console.log(t), err = (t) => console.error(t), signals = true, defaultPort = UI_PORT, env = {}, staticRoot, about = null, dataRoot = null, managed = null, knx, keyring, language, view, catalog, catalogDeps = null, projects, drives, serialList, serialSpawn = null, netConsole, kpsPath = null, password: passwordOpt = '', standalone = false, remote: remoteOpt = false, uiDir = null, discovery = null, discoveryOptions = {}, gateway = null } = {}) {
+export async function main(argv, { out = (t) => console.log(t), err = (t) => console.error(t), signals = true, defaultPort = UI_PORT, env = {}, staticRoot, about = null, dataRoot = null, managed = null, hardware, knx, keyring, language, view, catalog, catalogDeps = null, projects, drives, serialList, serialSpawn = null, netConsole, kpsPath = null, password: passwordOpt = '', standalone = false, remote: remoteOpt = false, uiDir = null, discovery = null, discoveryOptions = {}, gateway = null } = {}) {
   if (argv.includes('--help') || argv.includes('-h')) { out(HILFE); return { code: 0 }; }
   if (argv.includes('--version') || argv.includes('-v')) {
     out(typeof OPENKNX_VERSION === 'string' && OPENKNX_VERSION ? OPENKNX_VERSION : JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
@@ -119,6 +120,7 @@ export async function main(argv, { out = (t) => console.log(t), err = (t) => con
   const dataDir = layout.devices.dir;
   const browser = discovery ?? createMdnsBrowser(discoveryOptions);
   const store = managed ?? createManagedStore({ dir: dataDir, log: (line) => out(`Note: ${line}`) });
+  const hardwareStore = hardware === undefined ? createHardwareStore({ dir: dataDir, log: (line) => out(`Note: ${line}`) }) : hardware;
   const driveWatch = drives === undefined ? (discovery ? null : createDriveWatch()) : drives;
   const serials = serialList === undefined ? (discovery ? null : createSerialList()) : serialList;
   const netConsoles = netConsole === undefined ? (discovery ? null : {}) : netConsole;
@@ -151,9 +153,9 @@ export async function main(argv, { out = (t) => console.log(t), err = (t) => con
   try {
     if (inSuite) {
       const access = createAccess({ password, throttle, allowedHosts: gateway.allowedHosts ?? [], trustProxy: GATEWAY_TRUST_PROXY, ...(gateway.publicPort ? { ownPort: gateway.publicPort } : {}), gatewaySecret: gateway.secret, passwordByGateway: gateway.passwordByGateway !== false });
-      http = await startServer({ listen: false, network: !insecure, access, discovery: browser, knx: knxip, keyring: keyringStore, language: languageStore, view: viewStore, secureAccess, catalog: catalogSource, masterOf, knxprodSigner: createKnxprodSigner({ kpsPath }), projects: editorProjects, managed: store, drives: driveWatch, serialList: serials, serialSpawn, netConsole: netConsoles, dataDir, ...(staticRoot ? { staticRoot } : {}), ...(uiDir ? { uiDir } : {}), dev, about: { ...(about ?? {}), localUsb: !remote, suite: true }, behindGateway: true, log: (e) => err(`Error: ${e?.message ?? e}`) });
+      http = await startServer({ listen: false, network: !insecure, access, discovery: browser, knx: knxip, keyring: keyringStore, language: languageStore, view: viewStore, secureAccess, catalog: catalogSource, masterOf, knxprodSigner: createKnxprodSigner({ kpsPath }), projects: editorProjects, managed: store, hardware: hardwareStore, drives: driveWatch, serialList: serials, serialSpawn, netConsole: netConsoles, dataDir, ...(staticRoot ? { staticRoot } : {}), ...(uiDir ? { uiDir } : {}), dev, about: { ...(about ?? {}), localUsb: !remote, suite: true }, behindGateway: true, log: (e) => err(`Error: ${e?.message ?? e}`) });
     } else
-    http = await startServer({ ...(mode.network ? { host: mode.host, network: !insecure, access: createAccess({ password, throttle, allowedHosts: mode.allowedHosts, trustProxy: mode.trustProxy, ...(mode.behindGateway ? { ownPort: mode.publicPort, gatewaySecret: mode.gatewaySecret } : {}) }) } : { password, throttle }), discovery: browser, knx: knxip, keyring: keyringStore, language: languageStore, view: viewStore, secureAccess, catalog: catalogSource, masterOf, knxprodSigner: createKnxprodSigner({ kpsPath }), projects: editorProjects, managed: store, drives: driveWatch, serialList: serials, serialSpawn, netConsole: netConsoles, dataDir, port, ...(staticRoot ? { staticRoot } : {}), ...(uiDir ? { uiDir } : {}), dev, about: { ...(about ?? {}), localUsb: !remote, suite: Boolean(mode.behindGateway) }, behindGateway: Boolean(mode.behindGateway), log: (e) => err(`Error: ${e?.message ?? e}`) });
+    http = await startServer({ ...(mode.network ? { host: mode.host, network: !insecure, access: createAccess({ password, throttle, allowedHosts: mode.allowedHosts, trustProxy: mode.trustProxy, ...(mode.behindGateway ? { ownPort: mode.publicPort, gatewaySecret: mode.gatewaySecret } : {}) }) } : { password, throttle }), discovery: browser, knx: knxip, keyring: keyringStore, language: languageStore, view: viewStore, secureAccess, catalog: catalogSource, masterOf, knxprodSigner: createKnxprodSigner({ kpsPath }), projects: editorProjects, managed: store, hardware: hardwareStore, drives: driveWatch, serialList: serials, serialSpawn, netConsole: netConsoles, dataDir, port, ...(staticRoot ? { staticRoot } : {}), ...(uiDir ? { uiDir } : {}), dev, about: { ...(about ?? {}), localUsb: !remote, suite: Boolean(mode.behindGateway) }, behindGateway: Boolean(mode.behindGateway), log: (e) => err(`Error: ${e?.message ?? e}`) });
   } catch (e) {
     err(`Error: ${refuse(e, port).message}`);
     return { code: 1 };

@@ -1,4 +1,5 @@
 import { el } from '../../shared/ui/dom.js';
+import { koDirIcon } from '../../shared/ui/ko-dir-icon.js';
 import { renderAboutSection } from '../../shared/ui/about-section.js';
 import { createUpdateAction } from '../../shared/ui/update-action.js';
 import { sectionHead } from '../../shared/ui/settings-card.js';
@@ -534,7 +535,7 @@ export const SECTIONS_ANSICHTEN = [
         el('span', 'logic-small-title', {}, el('span', 'mdi mdi-transit-connection-variant', { 'aria-hidden': 'true' }), el('span', 'logic-ga-addr', { text: '1/2/3' }), el('span', 'logic-small-dpt', { text: '1.001' })),
         el('span', 'logic-small-sub logic-ga-name', {}, el('span', 'logic-ga-name-text', { text: 'Flur Bewegung' })), anchor('out', 22, 'is-ok'));
       const ko = () => el('div', 'logic-node is-ko', {},
-        el('span', 'logic-small-title', {}, el('span', 'mdi mdi-swap-horizontal-bold is-com', { 'aria-hidden': 'true' }), el('span', 'logic-small-no', { text: '12' }), el('span', 'logic-ko-func', { text: 'Schalten' }), el('span', 'logic-small-dpt', { text: '1.001' })),
+        el('span', 'logic-small-title', {}, koDirIcon('in', 'is-com', { 'aria-hidden': 'true' }), el('span', 'logic-small-no', { text: '12' }), el('span', 'logic-ko-func', { text: 'Schalten' }), el('span', 'logic-small-dpt', { text: '1.001' })),
         el('span', 'logic-small-sub', { text: 'Flur Licht' }), anchor('in', 22, 'is-ok'));
       const stage = (chosen) => {
         const lines = document.createElementNS(ns, 'svg');

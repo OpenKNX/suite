@@ -231,6 +231,7 @@ export function createViewStorage({ api, entries = {}, loaded: loadedAtStart = t
     kind: 'server',
     get loaded() { return loaded; },
     sourceId,
+    get unsaved() { return pending.set.size > 0 || pending.remove.size > 0; },
     getItem: (k) => (map.has(k) ? map.get(k) : null),
     setItem(k, v) {
       const key = String(k);

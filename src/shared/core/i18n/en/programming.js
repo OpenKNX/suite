@@ -220,6 +220,7 @@ export default {
   'Beim Zugriff auf den Bus ist ein Fehler aufgetreten: {message}': 'An error occurred while accessing the bus: {message}',
   'Meldung der Applikation: {message}': 'Message of the application: {message}',
   'Eine Prüfung im Ladeablauf ist fehlgeschlagen: Der Wert im Gerät weicht vom erwarteten ab.':'A check during the load procedure failed: The value in the device differs from the expected one.',
+  'Die im Gerät geladene Applikation ließ sich nicht lesen – es wurde nichts geändert. Bitte das Gerät vollständig programmieren.': 'The application loaded in the device could not be read – nothing was changed. Please program the device fully.',
   'Das Gerät gewährt keine ausreichende Zugriffsstufe zum Programmieren (Stufe {level}).': 'The device does not grant a sufficient access level for programming (level {level}).',
   'Das Gerät kennt ein Objekt oder eine Eigenschaft nicht, die der Ladeablauf braucht.': 'The device does not know an object or property that the load procedure requires.',
   'Ein Datenblock ist länger als die ausgehandelte APDU-Länge erlaubt – dieser Block wurde nicht gesendet.': 'A data block is longer than the negotiated APDU length allows – this block was not sent.',

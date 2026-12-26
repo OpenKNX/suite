@@ -364,6 +364,11 @@ export function createPropsPanel(ctx) {
     $('#props-close')?.addEventListener('click', () => { ctx.P.open = false; renderProps(); });
   }
 
+  ctx.followTodos = () => {
+    if (!ctx.P.open || !todoPanel) return;
+    const info = ctx.projectTodos?.() ?? null;
+    if (info && activeSection(info) === 'todos') SECTIONS.todos.render(info);
+  };
   ctx.showOps = () => { ctx.P.opsShown = true; ctx.P.open = true; renderProps(); };
   return { paramDetails, comDetails, appInfo, appStats, renderProps, refreshProps, wirePropsToggles };
 }

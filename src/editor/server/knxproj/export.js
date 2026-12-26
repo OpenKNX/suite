@@ -10,7 +10,7 @@ import { productsUnreadable } from '../store/projects/product-folder.js';
 import { writeZip } from './zip-write.js';
 import { bufferSource, directoryOf, rawEntry, hashEntry, writeZipStreaming, verifyArchive } from './zip-stream.js';
 import { withFolderEntries } from '../../../shared/core/zip-write.js';
-import { readKnxprod, localize } from '../../../shared/core/knxprod.js';
+import { readKnxprod, localize, deviceAppLang } from '../../../shared/core/knxprod.js';
 import { parseXml, child, mergeXmlTree } from '../../../shared/core/xml.js';
 import { dropHistoryEntries } from '../../core/knxproj-history.js';
 import { randomKey, writeKnxprojXml, writeXml, baselineFromSnapshot, chooseProductRef, hardwareRefs } from '../../../shared/core/knxproj-write.js';
@@ -224,6 +224,7 @@ async function exportKnxprojRun({ xmlOnly = false, projects, catalog = null, prj
   const projectSchema = Number.isInteger(project.etsSchema) ? project.etsSchema : null;
   const rawMasterBytes = raw ? paths.readRaw('outer/knx_master.xml') : null;
   let states = new Map();
+  const langs = new Map();
   const changedAt = new Map();
   progress({ step: 'read', done: 0, total: project.devices.length });
   let devicesDone = 0;
@@ -231,6 +232,7 @@ async function exportKnxprojRun({ xmlOnly = false, projects, catalog = null, prj
     await maybePause();
     const st = projects.getDeviceState(prj, d.id, { project: storedProject });
     states.set(d.id, st?.values ?? {});
+    if (st?.lang) langs.set(d.id, st.lang);
     if (!shared && st?.changedAt) changedAt.set(d.id, st.changedAt);
     progress({ step: 'read', done: ++devicesDone });
   }
@@ -286,6 +288,7 @@ async function exportKnxprojRun({ xmlOnly = false, projects, catalog = null, prj
     if (!pids.has(k)) pids.set(k, paths.pidOfApp(dev.appId, dev.pid) ?? dev.pid);
     return pids.get(k);
   };
+  const heads = new Map();
   const model = (dev) => {
     const pid = pidFor(dev);
     const key = `${pid}/${dev.appId}`;
@@ -295,10 +298,26 @@ async function exportKnxprojRun({ xmlOnly = false, projects, catalog = null, prj
       const buf = productBuf(pid, dev.appId);
       const a = buf && readKnxprod(buf, { appId: dev.appId, assets: false }).find((x) => x.id === dev.appId);
       m = a ? localize(a, a.defaultLanguage) : null;
+      if (a) heads.set(key, { defaultLanguage: a.defaultLanguage, languages: a.languages });
     } catch (e) { orThrowBusy(e); log(`Export: Applikation ${dev.appId} nicht lesbar: ${e?.message ?? e}`); }
     models.set(key, m);
     while (models.size > MODELS_MAX) models.delete(models.keys().next().value);
     return m;
+  };
+  let translated = null;
+  const textTemplate = (dev) => {
+    const pid = pidFor(dev);
+    const base = model(dev);
+    const head = heads.get(`${pid}/${dev.appId}`);
+    if (!head) return null;
+    const lang = deviceAppLang(head, langs.get(dev.id));
+    if (lang === head.defaultLanguage) return base;
+    const key = `${pid}/${dev.appId}/${lang}`;
+    if (translated?.key !== key) {
+      const a = readKnxprod(productBuf(pid, dev.appId), { appId: dev.appId, assets: false }).find((x) => x.id === dev.appId);
+      translated = { key, tpl: a ? localize(a, lang) : null };
+    }
+    return translated.tpl;
   };
   const hardware = new Map();
   const hardwareRefsOf = (pid) => {
@@ -350,7 +369,7 @@ async function exportKnxprojRun({ xmlOnly = false, projects, catalog = null, prj
   const fresh = { devices: {}, groups: {} };
   const toolKey = (dev) => (fresh.devices[dev.id] ??= randomKey());
   const gaKey = (n) => (fresh.groups[n.id] ??= randomKey());
-  const xml = direct ? directXml(raw, project, ids, xmlSnapshot) : writeKnxprojXml({ toolKey, gaKey, project, states, changedAt, raw: raw?.xml ?? null, baseline, model, productRefs, ids, now: shared ? SHARE_TIME : now, tool: { createdBy: 'OpenKNX Editor' }, passwordHash: (pw) => userPasswordHash(nodeCodec.pbkdf2, pw), spaceUsages: raw ? spaceUsagesOf(paths) : null, schema: outSchema, ets6Schema: ets6, t });
+  const xml = direct ? directXml(raw, project, ids, xmlSnapshot) : writeKnxprojXml({ toolKey, gaKey, project, states, changedAt, raw: raw?.xml ?? null, baseline, model, productRefs, ids, now: shared ? SHARE_TIME : now, tool: { createdBy: 'OpenKNX Editor' }, passwordHash: (pw) => userPasswordHash(nodeCodec.pbkdf2, pw), spaceUsages: raw ? spaceUsagesOf(paths) : null, schema: outSchema, ets6Schema: ets6, t, ...(shared && { textTemplate }) });
   warnings.push(...xml.report.warnings);
   if (xmlOnly) return { files: xml.files, model, project };
   const projectId = xml.projectId;

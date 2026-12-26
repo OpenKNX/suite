@@ -6,7 +6,8 @@ import { allObjs, hasCoTreeFlag, countComs } from '../core/model.js';
 import { highlightOn } from './highlight-layer.js';
 import { comKey } from '../core/group-addresses.js';
 import { mapComKey, mapGaKey } from '../core/link-map-ops.js';
-import { effectiveCom, comRef, changedComFields, comName, comFunctionText } from '../core/com-settings.js';
+import { effectiveCom, comRef, changedComFields, comName, comFunctionText, comDirection, commonComDirection } from '../core/com-settings.js';
+import { koDirIcon } from './ko-dir-icon.js';
 import { columnState, createColumnTable, hostScope } from './column-table.js';
 import { createContextMenu } from './context-menu.js';
 import { setRefDrag } from './object-ref-drag.js';
@@ -148,7 +149,7 @@ export function createKoTable(ctx) {
       const own = info();
       const map = coms.length >= 2 && pl.mapDrop ? mapSources() : [];
       pl.drag.start(e, { type: COM_DRAG_TYPE, data: JSON.stringify({ prj: pl.prj, dev: pl.dev, com: own.com, number: own.number, coms, ...(map.length >= 2 && { map }) }),
-        icon: 'swap-horizontal-bold', iconCls: 'is-com' });
+        icon: 'swap-horizontal-bold', iconCls: 'is-com', dir: commonComDirection(coms.map((c) => c.flags)) });
       if (map.length >= 2) e.dataTransfer.setData(MULTI_DRAG_TYPE, JSON.stringify({ title: pl.devTitle ?? '', head: pl.devHead }));
     });
     tr.addEventListener('dragover', (e) => {
@@ -384,7 +385,7 @@ export function createKoTable(ctx) {
         ctx.renderProps?.();
       }
     };
-    const infoOf = (x) => ({ com: keyOf(x), number: x.number, label: comLabel({ number: x.number, text: nameOf(x), fn: fnOf(x) }), name: nameOf(x), fn: fnOf(x), bits: objectSizeBits(x.size), gas: gasOf(x).length });
+    const infoOf = (x) => ({ com: keyOf(x), number: x.number, label: comLabel({ number: x.number, text: nameOf(x), fn: fnOf(x) }), name: nameOf(x), fn: fnOf(x), bits: objectSizeBits(x.size), gas: gasOf(x).length, flags: x.flags });
     const mapItem = ({ o, group }) => ({
       key: mapComKey(pl.dev, keyOf(o)), kind: 'com', number: o.number, texts: [nameOf(o), fnOf(o)], context: [group, pl.devName].filter(Boolean),
       dpt: o.dpt || '', bits: objectSizeBits(o.size), flags: { ...o.flags }, linked: gasOf(o).map((g) => g.text), linkedKeys: gasOf(o).map((g) => mapGaKey(g.id)), app: st.appId,
@@ -590,7 +591,7 @@ export function createKoTable(ctx) {
               e.stopPropagation();
               const info = infoOf(own());
               pl.drag.start(e, { type: COM_DRAG_TYPE, data: JSON.stringify({ prj: pl.prj, dev: pl.dev, com: info.com, number: info.number, coms: [info] }),
-                icon: 'swap-horizontal-bold', iconCls: 'is-com' });
+                icon: 'swap-horizontal-bold', iconCls: 'is-com', dir: comDirection(info.flags) });
               refDrag(e, own());
             });
           }
@@ -630,7 +631,7 @@ export function createKoTable(ctx) {
         return {
           tr,
           changed: new Set(view.changed),
-          lead: el('span', 'mdi mdi-swap-horizontal-bold'),
+          lead: koDirIcon(comDirection(view.flags)),
           cells: {
             nr: view.number, secure: view.secure ? assocSecureCell() : '',
             name: view.name, fn: view.fn, desc: view.desc, size: view.size,
@@ -763,11 +764,11 @@ export function createKoTable(ctx) {
     const gaText = (o) => o.gas.map((g) => g.text).join(', ');
     tables.set(slot, createColumnTable(art, {
       scope: hostScope(host), storeKey: 'openknx.cols.multicoms', cls: 'data-table', columns, items: rowsOf(many), lead: true, defaultSort: { key: 'dev', dir: 1 },
-      rowKey: (o) => o.id, rowSig: (o) => JSON.stringify([o.dev, o.number, o.name, o.fn, gaText(o), firstLinkedName(o.gas)]),
+      rowKey: (o) => o.id, rowSig: (o) => JSON.stringify([o.dev, o.number, o.name, o.fn, gaText(o), firstLinkedName(o.gas), comDirection(o.flags)]),
       search: q ? { query: q, fields: { nr: 'nr', name: 'name', fn: 'funktion', ga: 'ga', linked: 'verbunden' } } : null,
       value: (o, k) => (k === 'nr' ? o.number : k === 'dev' ? `${o.devNr || 'zzz'} ${o.dev}` : k === 'ga' ? gaText(o) : k === 'linked' ? firstLinkedName(o.gas) : o[k] ?? ''),
       onChange: () => ctx.render(true),
-      row: (o) => ({ tr: el('tr', '', { 'data-ref': o.id, 'data-name': o.name }), lead: el('span', 'mdi mdi-swap-horizontal-bold'), cells: { dev: o.dev, nr: o.number, name: o.name, fn: o.fn, ga: gaText(o), linked: firstLinkedName(o.gas) } }),
+      row: (o) => ({ tr: el('tr', '', { 'data-ref': o.id, 'data-name': o.name }), lead: koDirIcon(comDirection(o.flags)), cells: { dev: o.dev, nr: o.number, name: o.name, fn: o.fn, ga: gaText(o), linked: firstLinkedName(o.gas) } }),
     }));
     host.replaceChildren(art);
     const [st, lang] = [ctx.S, uiLang()];

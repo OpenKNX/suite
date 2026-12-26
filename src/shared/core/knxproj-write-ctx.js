@@ -172,6 +172,6 @@ export function createWriteContext(env) {
 
   return {
     ...env,
-    schemaNo, fileSchema, connectorStyle, caps, ets5, schemaLabel, byId, parent, maxId, idsAtStart, usedPuids, issued, newId, reuseId, newPuid, puidFor, puid12, rel, full, existing, insertChild, detach, ensureChild, setAttr, setReq, arrange, used, removed, sweepRemoved, skipSecure, secureSkipped, gaElId, devEls, lineEls, lineIds, segEls, segDrops, deletedDevIds, counts, modelOf, fileModelOf, templateOf, dropped, visibleOf, valuesOf, noValues, firstRefOf, createdComs, startPuid, puidNow: () => puid,
+    schemaNo, fileSchema, connectorStyle, caps, ets5, schemaLabel, byId, parent, maxId, idsAtStart, usedPuids, issued, newId, reuseId, newPuid, puidFor, puid12, rel, full, existing, insertChild, detach, ensureChild, setAttr, setReq, arrange, used, removed, sweepRemoved, skipSecure, secureSkipped, gaElId, devEls, lineEls, lineIds, segEls, segDrops, deletedDevIds, counts, modelOf, fileModelOf, templateOf, dropped, visibleOf, valuesOf, noValues, firstRefOf, createdComs, argTextsOf: new WeakMap(), startPuid, puidNow: () => puid,
   };
 }

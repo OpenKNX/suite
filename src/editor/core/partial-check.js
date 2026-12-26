@@ -1,4 +1,4 @@
-import { applicationIdOf, familyOfMask, findObjectIndex, newObjectCache } from './load-run.js';
+import { applicationIdOf, familyOfMask, findObjectIndex, newObjectCache, runProcedure } from './load-run.js';
 
 const ROUTER_OBJECT_TYPE = 6;
 
@@ -144,5 +144,39 @@ async function checkMemoryFamily(session, check, report = null) {
   } catch (e) {
     if (e?.name === 'AbortError') throw e;
     return rollback('deviceCheckFailed');
+  }
+}
+
+const COMPARE_OPS = new Set(['CompareProp', 'CompareMem', 'CompareRelMem']);
+const PASSIVE_OPS = new Set([...COMPARE_OPS, 'Connect', 'Disconnect', 'Delay', 'SetControlVariable', 'MapError', 'ProgressText', 'DeclarePropDesc', 'ClearCachedObjectTypes', 'LoadImageProp', 'LoadImageMem', 'LoadImageRelMem', 'ReadFunctionProp']);
+const KEPT_OPS = new Set(['Connect', 'MapError', 'SetControlVariable']);
+
+export function deviceCompareSteps(steps) {
+  const out = [];
+  let found = false;
+  for (const s of steps ?? []) {
+    if (!PASSIVE_OPS.has(s.op)) break;
+    const check = COMPARE_OPS.has(s.op) && s.placeholder?.kind !== 'savedValue' && (s.onError ?? []).some((r) => r.cause === 'CompareMismatch' && !r.ignore && r.message);
+    if (check) found = true;
+    if (check || KEPT_OPS.has(s.op)) out.push(s);
+  }
+  return found ? [...out, { op: 'Disconnect' }] : null;
+}
+
+export async function runDeviceCompare({ plan, replanFull, session, secureRun = null, wayApdu = null, timing = null, signal = null, beforeConnect = null } = {}) {
+  try {
+    let from = plan;
+    let steps = deviceCompareSteps(from?.steps);
+    if (!steps) {
+      from = replanFull?.();
+      steps = deviceCompareSteps(from?.steps);
+    }
+    if (!steps) return;
+    const { manufacturer, manufacturerCompatible, hardwareType, patchManufacturer, memoryReads, ...expect } = from.expect ?? {};
+    if (!secureRun) delete expect.secure;
+    const r = await runProcedure(steps, session, { image: from.image, values: from.runValues, expect, secureRun, wayApdu, signal, beforeConnect, ...(timing ? { timing } : {}) });
+    if (r.aborted) throw Object.assign(new Error('Abgebrochen'), { name: 'AbortError' });
+  } catch (e) {
+    if (signal?.aborted || e?.name === 'AbortError' || (e?.code === 'compareMismatch' && e.params?.message)) throw e;
   }
 }

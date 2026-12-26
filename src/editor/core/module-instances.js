@@ -2,7 +2,17 @@ import { subInstanceState } from '../../shared/core/knxproj-write-helpers.js';
 
 const SYMBOLIC = /^L-\d+$/;
 
-export function checkModuleInstances(model, device) {
+export function textArgTranslations(tr) {
+  const out = new Map();
+  for (const map of Object.values(tr ?? {})) {
+    for (const [id, e] of Object.entries(map)) {
+      if (e.Value !== undefined) (out.get(id) ?? out.set(id, new Set()).get(id)).add(e.Value);
+    }
+  }
+  return out;
+}
+
+export function checkModuleInstances(model, device, argTexts) {
   const file = device?.moduleInstances ?? [];
   const out = { instances: file.length, symbolic: 0, repacked: [], mismatched: [] };
   if (!file.length || !model?.modules?.length) return out;
@@ -21,7 +31,7 @@ export function checkModuleInstances(model, device) {
     if (mi.arguments.some((a) => SYMBOLIC.test(a.value))) out.symbolic++;
     for (const a of mi.arguments) {
       const m = mine.get(a.refId);
-      if (SYMBOLIC.test(a.value) || !m || m.value === a.value) continue;
+      if (SYMBOLIC.test(a.value) || !m || m.value === a.value || argTexts?.get(x.textArgs?.[m.ref])?.has(a.value)) continue;
       if (m.allocator) out.repacked.push({ id: mi.id, ref: a.refId, file: a.value, calc: m.value });
       else out.mismatched.push({ id: mi.id, kind: 'value', ref: a.refId, file: a.value, calc: m.value });
     }

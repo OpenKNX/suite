@@ -1,3 +1,5 @@
+import { comDirection } from '../core/com-settings.js';
+import { koDirIcon } from './ko-dir-icon.js';
 import { el, NO_AUTOFILL, onDoubleClick, sameData, cloneData } from './dom.js';
 import { uiSelect } from './ui-select.js';
 import { createColumnTable } from './column-table.js';
@@ -32,6 +34,8 @@ import { bindLinkItemClick, linkOpenItems, runLinkOpen } from './link-item-click
 import { BUS_CURRENT_GUESS, busCurrentText } from '../core/bus-current.js';
 import { viewStorage } from '../platform/view-storage.js';
 import { createToolbarFit } from './toolbar-fit.js';
+
+const assocDir = (d) => (d.flags ? comDirection(d.flags, !d.hidden) : null);
 
 const SEGMENT_COLUMNS = [
   { key: 'name', title: N_('Name') },
@@ -68,6 +72,7 @@ export const GA_COLUMNS = [
   { key: 'func', title: N_('Gebäudefunktion'), hidden: true },
   { key: 'part', title: N_('Gebäudeteil'), hidden: true },
 ];
+const GA_ROLE_COLUMNS = GA_COLUMNS.flatMap((c) => (c.key === 'name' ? [c, { key: 'role', title: N_('Rolle') }] : [c]));
 export const ASSOC_COLUMNS = [
   SECURE_COLUMN,
   { key: 'object', title: N_('Objekt') },
@@ -205,6 +210,8 @@ export function createProjectPane(host, props) {
   let gaSortRaw = null;
   let gaSortKey = null;
   let gaDptEdit = null;
+  let gaRoleEdit = null;
+  const roleEditable = (id) => !p.readonly && !!p.onGaRole && !!p.gaRoleOptions?.(id).length;
   let assocTable = null;
   let entryTable = null;
   const assocMenuCtl = createContextMenu();
@@ -222,6 +229,10 @@ export function createProjectPane(host, props) {
     const openRow = opener && p[opener] && !(kind === 'gas' && gaSel.ids().length > 1) ? () => p[opener](id) : null;
     if (openRow && !items.some((x) => x.action === 'open')) items = [{ action: 'open', icon: 'folder-open-outline', label: t('Öffnen'), shortcut: 'open', gesture: 'dblclick' }, ...(items.length ? [{ separator: true }] : []), ...items];
     else items = items.map((x) => (x.action === 'open' && !x.gesture && id != null ? { ...x, gesture: 'dblclick' } : x));
+    if (kind === 'gas' && id != null && roleEditable(id) && gaSel.ids().length <= 1 && gaList.querySelector('tbody td.c-role')) {
+      const onCell = !!e.target.closest?.('td.c-role');
+      items = [{ action: 'edit-role', icon: 'pencil', label: t('Rolle bearbeiten'), ...(onCell && { gesture: 'dblclick' }) }, ...(items.length ? [{ separator: true }] : []), ...items];
+    }
     if (kind === 'gas' && id != null && !p.readonly && p.onGaDpt && e.target.closest?.('td.c-dpt') && gaSel.ids().length <= 1) {
       items = [{ action: 'edit-dpt', icon: 'pencil', label: t('Datentyp bearbeiten'), gesture: 'dblclick' }, ...(items.length ? [{ separator: true }] : []), ...items];
     }
@@ -237,6 +248,7 @@ export function createProjectPane(host, props) {
     tableMenuCtl.open(items, e.clientX, e.clientY, (action) => {
       if (!alive) return;
       if (action === 'edit-dpt') { gaDptEdit = id; renderGas(); }
+      else if (action === 'edit-role') { gaRoleEdit = id; renderGas(); }
       else if (action === 'open' && openRow) openRow();
       else if (action === 'to-global') { const fresh = removeIds().filter((i) => !p.entries.find((x) => x.id === i)?.inGlobal); if (fresh.length) p.onToGlobal?.(fresh); }
       else if (action === 'remove-entry') { const ids = removeIds(); if (ids.length > 1 && p.onRemoveEntries) p.onRemoveEntries(ids); else p.onRemoveEntry?.(id); }
@@ -514,7 +526,12 @@ export function createProjectPane(host, props) {
   const gaSel = makeSel(gaList, {
     attr: 'data-ga', selKey: 'gaSel', notify: 'onGaSelect', onChanged: reportGaMarks, kind: 'gas', plain: p.readonly,
     order: gaOrder,
-    onOpen: (id, e) => { if (!alive) return; if (!p.readonly && p.onGaDpt && e.target.closest?.('td.c-dpt')) { gaDptEdit = id; renderGas(); } else p.onGaOpen?.(id); },
+    onOpen: (id, e) => {
+      if (!alive) return;
+      if (!p.readonly && p.onGaDpt && e.target.closest?.('td.c-dpt')) { gaDptEdit = id; renderGas(); }
+      else if (roleEditable(id) && e.target.closest?.('td.c-role')) { gaRoleEdit = id; renderGas(); }
+      else p.onGaOpen?.(id);
+    },
     keyHandlers: {
       virtual: () => gaTable?.virt ?? null,
       onOpen: (tr) => (alive ? (p.onGaOpen?.(tr.dataset.ga), true) : false),
@@ -797,6 +814,25 @@ export function createProjectPane(host, props) {
     return sel;
   }
 
+  function gaRoleSelect(d) {
+    const cur = d.roleId ?? '';
+    const sel = uiSelect('cell-select', { 'aria-label': t('Rolle') }, p.gaRoleOptions(d.id).map((o) => ({ ...o, selected: o.value === cur })));
+    const done = async (commit, refocus) => {
+      if (gaRoleEdit !== d.id) return;
+      gaRoleEdit = null;
+      if (commit && sel.value !== cur) await p.onGaRole?.(d.id, sel.value);
+      if (!alive) return;
+      renderGas();
+      if (refocus) [...gaList.querySelectorAll('tbody tr[data-ga]')].find((r) => r.dataset.ga === d.id)?.focus();
+    };
+    sel.addEventListener('change', () => done(true, true));
+    sel.addEventListener('blur', () => { if (sel.isOpen()) return; if (sel.isConnected) done(false, false); else if (gaRoleEdit === d.id) gaRoleEdit = null; });
+    sel.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); done(false, true); } });
+    for (const ev of ['click', 'dblclick']) sel.addEventListener(ev, (e) => e.stopPropagation());
+    queueMicrotask(() => { if (sel.isConnected) sel.focus(); });
+    return sel;
+  }
+
   function gaCountCell(d) {
     const sp = el('span', 'ga-count', { text: String(d.count) });
     const redraw = () => refreshTip(sp);
@@ -816,11 +852,12 @@ export function createProjectPane(host, props) {
     if (unseen(gaList)) return;
     syncSel(gaSel, p.gaSel, p.gas.map((g) => g.id));
     const rows = filtered('gas', p.gas);
-    const key = inputKey('openknx.cols.prjgas', filter, gaDptEdit, !!p.onGaDpt, !!p.gaDptOptions, !!p.linkDrag);
+    const columns = p.gaRole ? GA_ROLE_COLUMNS : GA_COLUMNS;
+    const key = inputKey('openknx.cols.prjgas', filter, gaDptEdit, !!p.onGaDpt, !!p.gaDptOptions, !!p.linkDrag, !!p.gaRole, gaRoleEdit, !!p.onGaRole);
     const same = stands('gas', gaTable, rows, key);
     const swapped = !same && swapGaRows(rows, key);
     const tprops = same || swapped ? null : {
-      scope: p.tableScope, storeKey: 'openknx.cols.prjgas', cls: 'data-table project-devices-table project-gas-table', columns: tcols(GA_COLUMNS), items: rows, lead: true, fitCells: true, virtual: true, search: searchOf('gas'),
+      scope: p.tableScope, storeKey: 'openknx.cols.prjgas', cls: 'data-table project-devices-table project-gas-table', columns: tcols(columns), items: rows, lead: true, fitCells: true, virtual: true, search: searchOf('gas'),
       value: (d, k) => (k === 'address' ? gaKey(d.address) : k === 'secure' ? (d.secure ? 1 : 0) : k === 'count' ? Number(d.count) : (d[k] ?? '').toLocaleLowerCase('de')),
       defaultSort: { key: 'address', dir: 1 },
       onChange: renderGas,
@@ -829,9 +866,10 @@ export function createProjectPane(host, props) {
         if (!p.readonly) wireGaLinks(tr, d);
         wireRef(tr, 'ga', d.id);
         const cells = {};
-        for (const c of GA_COLUMNS) cells[c.key] = String(d[c.key] ?? '');
+        for (const c of columns) cells[c.key] = String(d[c.key] ?? '');
         cells.secure = d.secure ? assocSecureCell() : '';
         if (gaDptEdit === d.id && p.onGaDpt) cells.dpt = gaDptSelect(d);
+        if (gaRoleEdit === d.id && roleEditable(d.id)) cells.role = gaRoleSelect(d);
         if (Number(d.count) > 0 && p.gaTip) cells.count = gaCountCell(d);
         if (p.gaLastTip) cells.last = gaLastCell(d);
         return { tr, cells, lead: el('span', `mdi mdi-${d.icon ?? 'view-grid-outline'} ${d.iconCls ?? 'is-ga'}`) };
@@ -862,7 +900,7 @@ export function createProjectPane(host, props) {
 
   function swapGaRows(rows, key) {
     const b = built.get('gas');
-    if (!alive || !gaTable || !gaTable.measured || !b || b.key !== key || b.rows.length !== rows.length || gaDptEdit || filterOf('gas')) return false;
+    if (!alive || !gaTable || !gaTable.measured || !b || b.key !== key || b.rows.length !== rows.length || gaDptEdit || gaRoleEdit || filterOf('gas')) return false;
     if (gaList.querySelector('tbody input, tbody select, tbody textarea')) return false;
     const sort = gaTable.sort?.key ?? null;
     const changed = [];
@@ -900,7 +938,7 @@ export function createProjectPane(host, props) {
   }
 
   function patchGaLast(rows) {
-    if (!alive || !gaTable || gaDptEdit || !p.centerTabs.some((x) => x.key === 'gas') || filterOf('gas')) return false;
+    if (!alive || !gaTable || gaDptEdit || gaRoleEdit || !p.centerTabs.some((x) => x.key === 'gas') || filterOf('gas')) return false;
     if (gaSortKeyNow() === 'last') return false;
     const old = built.get('gas')?.rows;
     if (!old || rows.length !== old.length) return false;
@@ -946,7 +984,7 @@ export function createProjectPane(host, props) {
         if (!p.readonly && p.linkDrag && !d.bus && d.com) {
           tr.draggable = true;
           tr.addEventListener('dragstart', (e) => {
-            p.linkDrag.start(e, { type: COM_DRAG_TYPE, icon: 'swap-horizontal-bold', iconCls: 'is-com',
+            p.linkDrag.start(e, { type: COM_DRAG_TYPE, icon: 'swap-horizontal-bold', iconCls: 'is-com', dir: assocDir(d),
               data: JSON.stringify({ dev: d.dev, com: d.com, number: d.number, fromGa: d.ga, coms: [{ com: d.com, number: d.number, label: d.object, name: d.object }] }) });
             e.dataTransfer.setData(ASSOC_DRAG_TYPE, '1');
           });
@@ -969,7 +1007,7 @@ export function createProjectPane(host, props) {
           });
           cells.device = sp;
         }
-        return { tr, cells, lead: el('span', `mdi mdi-${d.send === 'S' ? 'arrow-right-bold-box-outline' : 'swap-horizontal-bold'} is-ko`) };
+        return { tr, cells, lead: koDirIcon(d.bus ? null : assocDir(d), 'is-ko') };
       },
     };
     if (assocTable) assocTable.update(tprops); else assocTable = createColumnTable(assocList, tprops);
@@ -1213,6 +1251,7 @@ export function createProjectPane(host, props) {
     extShown() { if (alive && extInst) extInst.inst?.update?.({ ...p.extProps }); },
     dropExt(prj) { if (extInst && (prj === undefined || extInst.project === prj)) { dropExt(); p = { ...p, ext: null }; } },
     patchGaLast,
+    markedGas: () => (!alive || p.mode !== 'table' || gaList.hidden ? null : gaInOrder()),
     tableMarks() {
       if (!alive || p.mode !== 'table') return null;
       const [table, inst, box] = !list.hidden ? ['dev', devSel, list] : !gaList.hidden ? ['ga', gaSel, gaList] : [];

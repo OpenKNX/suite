@@ -41,7 +41,10 @@ export function packKoEntries(entries) {
 
 export function unpackKoEntries(p) {
   const levels = p?.levels ?? [];
-  const out = (p?.items ?? []).map(([id, number, com, ref, name, fn, bits, level, ord]) => ({ id, number, com, ref, name, fn, bits, path: level >= 0 ? levels[level] ?? [] : [], ord }));
+  const out = (p?.items ?? []).map(([id, number, com, ref, name, fn, bits, level, ord]) => ({
+    id, number, com, ref, name, fn, bits, path: level >= 0 ? levels[level] ?? [] : [], ord,
+    ...(p.flags?.[com] && { flags: p.flags[com] }),
+  }));
   out.levels = levels;
   out.levelOrd = p?.levelOrd ?? [];
   return out;

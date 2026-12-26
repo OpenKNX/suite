@@ -1,5 +1,6 @@
 import { el } from './dom.js';
 import { t } from './i18n.js';
+import { koDirIcon } from './ko-dir-icon.js';
 import { LINK_ALLOWED, linkEffect } from './drag-effect.js';
 
 const EMPTY_GIF = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
@@ -16,8 +17,9 @@ export function createLinkDrag(doc = document) {
   let flag = null;
   let ctl = null;
   let accepted = null;
-  let baseIcon = '';
-  const setIcon = (cls) => { const i = flag?.querySelector('.link-adorner-icon'); if (i) i.className = cls; };
+  let baseIcon = null;
+  const mapIcon = el('span', `link-adorner-icon mdi mdi-${MAP_ICON}`);
+  const setIcon = (node) => { const i = flag?.querySelector('.link-adorner-icon'); if (i && i !== node) i.replaceWith(node); };
 
   function end() {
     ctl?.abort();
@@ -27,15 +29,15 @@ export function createLinkDrag(doc = document) {
     accepted = null;
   }
 
-  function start(e, { type, data, icon, iconCls = '' }) {
+  function start(e, { type, data, icon, iconCls = '', dir = null }) {
     end();
     const dt = e.dataTransfer;
     dt.setData(type, data);
     dt.effectAllowed = LINK_ALLOWED;
     if (img && typeof dt.setDragImage === 'function') dt.setDragImage(img, 0, 0);
-    baseIcon = `link-adorner-icon mdi mdi-${icon} ${iconCls}`.trim();
+    baseIcon = dir ? koDirIcon(dir, `link-adorner-icon ${iconCls}`.trim()) : el('span', `link-adorner-icon mdi mdi-${icon} ${iconCls}`.trim());
     flag = el('div', 'link-adorner', { 'aria-hidden': 'true', hidden: '' },
-      el('span', baseIcon), el('span', 'link-adorner-text'));
+      baseIcon, el('span', 'link-adorner-text'));
     doc.body.append(flag);
     ctl = new AbortController();
     const { signal } = ctl;
@@ -62,7 +64,7 @@ export function createLinkDrag(doc = document) {
     if (flag) {
       flag.querySelector('.link-adorner-text').textContent = text;
       flag.classList.toggle('is-target', !!text);
-      setIcon(map && !e.altKey ? `link-adorner-icon mdi mdi-${MAP_ICON}` : baseIcon);
+      setIcon(map && !e.altKey ? mapIcon : baseIcon);
     }
     return true;
   }

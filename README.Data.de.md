@@ -55,6 +55,7 @@ Kein Ordner und keine Datei im Datenordner beginnt mit einem Punkt. Endungen wie
 │       └── window.json, view.json   Fenster; view.json = alter Stand der Ansicht (einmal nach editor/view.json übernommen, nie verändert)
 ├── devices/
 │   ├── devices.json            verwaltete Geräte (+ devices.bak.json)
+│   ├── hardware.json           zuletzt gemeldete Hardware-Kennung je Gerät (+ hardware.bak.json)
 │   ├── catalog/                Toolbox-Katalog von go.openknx.de (applications.json, releases.json, jeweils mit .bak.json; assets/)
 │   ├── files/                  freigegebener Ordner des Dateimanagers im Netzbetrieb (lokale Dateien)
 │   ├── settings.json           Einstellungen samt gewähltem Editor-Projekt (Feld editorProject; + settings.bak.json)
@@ -62,7 +63,8 @@ Kein Ordner und keine Datei im Datenordner beginnt mit einem Punkt. Endungen wie
 │   ├── logs/                   devices.log (Desktop)
 │   └── desktop/                nur Desktop-Programm: browser/, window.json; view.json = alter Stand der Ansicht (einmal übernommen, nie verändert)
 ├── suite/                      OpenKNX Suite (Programm selbst)
-│   └── update-check.json       Zwischenspeicher des Update-Hinweises (Zeitpunkt der letzten Prüfung, ETag des Release-Feeds, gefundene Tags, letzter Fehlercode; UPD-1; neu ladbar)
+│   ├── update-check.json       Zwischenspeicher des Update-Hinweises (Zeitpunkt der letzten Prüfung, ETag des Release-Feeds, gefundene Tags, letzter Fehlercode; UPD-1; neu ladbar)
+│   └── sessions.json           Sitzungen der Anmeldung, nur bei festem Passwort (ARB-63)
 └── virtual/
     ├── states/                 Anlagen samt Zustand, eine XML-Datei je Anlage
     │   ├── default.xml         Standard-Anlage
@@ -85,6 +87,7 @@ Beispiele des Viewers (`build/viewer-examples/`).
 | `shared/catalog/online/` | `markets.json`, `state.json`, `index-<Markt>.json` | Online-Katalog, jederzeit neu ladbar | Editor |
 | `shared/master/` | `project-<v>.xml` (+ `.json`) | offizielle Stammdaten je Schema, bei Bedarf geladen, nie verändert; von Hand ablegbar (siehe „Ohne Internet“) | Editor, Virtual |
 | `suite/` | `update-check.json` | Zwischenspeicher des Update-Hinweises (UPD-1): Zeitpunkt der letzten erfolgreichen Prüfung und des letzten Versuchs, ETag des Release-Feeds, die Tags des Feeds, bestätigte Releases (`found`), nicht fertige Tags (`absent`), letzter Fehlercode; nur im ausgelieferten Programm, jederzeit löschbar (dann wird neu geprüft) | Suite |
+| `suite/` | `sessions.json` | Sitzungen der Anmeldung, damit sie den Neustart überstehen (ARB-63), nur bei festem Passwort: Kennung (HMAC des Sitzungs-Tokens mit dem Passwort), Zeitpunkt der Anmeldung und der letzten Nutzung, `keep: true` bei „Angemeldet bleiben“; weder Passwort noch Token; Rechte 0600; jederzeit löschbar (dann neu anmelden) | Suite |
 | `shared/icons/vendor/` | `M<nnnn>.png` | Herstellersymbole der ETS6 | Editor |
 | `shared/` | `connections.json` | manuelle KNXnet/IP-Verbindungen, aktive Wahl, eigene Wahl je Monitor, Maximale APDU-Länge `apduMax` (GEB-16: 0 = unbegrenzt, 15–254, Vorgabe 239; fehlt sie, gilt `apduLimit239` aus `editor/settings.json`) | Editor, Devices |
 | `shared/` | `keyring.knxkeys` | gemeinsamer Schlüsselbund im Format der ETS6: Tunnel-Zugänge fremder Secure-Schnittstellen, Backbone Key; optional mit Passwort; leeres Passwort = ohne Passwort (+ `keyring.bak.knxkeys` mit demselben Passwort, kurzzeitig `keyring.lock`, beschädigte Datei wird als `keyring.damaged-<YYYYMMDD-HHMMSS>.knxkeys` beiseitegelegt; Schreiben wie bei `connections.json`, Lesen nach Änderung neu) | Editor, Devices |
@@ -94,6 +97,7 @@ Beispiele des Viewers (`build/viewer-examples/`).
 | `editor/cache/models/` | `<Hash>.<Marke>.mdl` (kurzzeitig `….mdl.<Prozess>-<Zufall>.tmp`) | abgeleitete Applikationsmodelle (v8-Serialisierung, gzip) der Produktdateien aus Projekten **ohne Passwort** (aus Projekten mit Passwort wird weder gelesen noch abgelegt); `<Hash>` = SHA-1 der Produktdatei, `<Marke>` = Format, V8-Version, Prüfsumme der Parser-Quellen und `READER_VERSION` – Dateien einer anderen Marke gelten nicht und verschwinden nach einem Tag ohne Nutzung. Obergrenze 512 MiB für alle Dateien zusammen (`OPENKNX_MODEL_DISK_MB`; andere Marken zuerst, dann ältester zuerst), jederzeit neu erzeugbar; Einstellungen → Allgemein → „Zwischenspeicher“ leert sie (ARB-40) | Editor |
 | `editor/logs/` | `telegram.log` (+ `.1`), `editor.log` | Telegramm-Protokoll; Programm-Log des Desktop-Programms | Editor |
 | `devices/` | `devices.json` | verwaltete Geräte; ist die Datei beschädigt, wird sie beiseitegelegt und die Sicherung geladen | Devices |
+| `devices/` | `hardware.json` | zuletzt gemeldete Hardware-Kennung (`deviceId`) je OpenKNX-SN, für die Zeichnung der Kacheln; beschädigt → beiseitegelegt und Sicherung geladen | Devices |
 | `editor/`, `devices/` | `view.json` | Ansicht der Oberfläche auf dem Server (ARB-41): `{ format: 1, entries: { "openknx.…": Text }, adopted? }`, `adopted` = die einmalige Übernahme aus dem Browser bzw. aus `desktop/view.json` ist erfolgt; Sicherung `view.json.bak`, unlesbare Datei → `view.json.defekt` | Editor, Devices |
 | `devices/` | `settings.json` | Einstellungen; das gewählte Editor-Projekt (nur die Id) | Devices |
 | `devices/catalog/` | `applications.json`, `releases.json`, `assets/` | Zwischenspeicher des Toolbox-Katalogs | Devices |

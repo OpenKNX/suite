@@ -32,7 +32,7 @@ import { runInUnit, unitOf } from './unit-scope.js';
 export function createDevices(ctx) {
   const { tunnelAppCache } = ctx;
   const { residentTemplate } = late(ctx, 'residentTemplate');
-  const { appStamp, parAffected, koTreeOf, activeFor, activeOf, activeRekey, storeActive, localizedTemplate, xmlDeviceState, fastAckAround, fastAckRelease, fastAckSlots, deviceModels, loadDeviceModel, xmlStageValues, xmlStageView, writeView, appSecure, applyAssignedIp, checkAppId, checkComKey, checkPid, checkProductCapabilities, checkProductSchema, checkpoint, currentPasswords, entrySchema, findSpaceOr404, getCatalogEntry, getProduct, appLanguages, requireApp, publicIndex, ipCapable, listDpts, pidOfApp, productView, rawExtras, readIndex, readProject, readProjectShared, readState, requireSchemaFeature, saveProject, backboneAfterDeviceSecurity, autoGroupKeys, gasAffected, proxyFacts, stateFile, tunnelPasswordOf, writePasswordOverrides, writeTunnelPassword } = late(ctx, 'appStamp', 'parAffected', 'koTreeOf', 'activeFor', 'activeOf', 'activeRekey', 'storeActive', 'localizedTemplate', 'xmlDeviceState', 'fastAckAround', 'fastAckRelease', 'fastAckSlots', 'deviceModels', 'loadDeviceModel', 'xmlStageValues', 'xmlStageView', 'writeView', 'appSecure', 'applyAssignedIp', 'checkAppId', 'checkComKey', 'checkPid', 'checkProductCapabilities', 'checkProductSchema', 'checkpoint', 'currentPasswords', 'entrySchema', 'findSpaceOr404', 'getCatalogEntry', 'getProduct', 'appLanguages', 'requireApp', 'publicIndex', 'ipCapable', 'listDpts', 'pidOfApp', 'productView', 'rawExtras', 'readIndex', 'readProject', 'readProjectShared', 'readState', 'requireSchemaFeature', 'saveProject', 'backboneAfterDeviceSecurity', 'autoGroupKeys', 'gasAffected', 'proxyFacts', 'stateFile', 'tunnelPasswordOf', 'writePasswordOverrides', 'writeTunnelPassword');
+  const { appStamp, parAffected, koTreeOf, activeFor, activeOf, activeRekey, storeActive, localizedTemplate, xmlDeviceState, fastAckAround, fastAckRelease, fastAckSlots, deviceModels, loadDeviceModel, xmlStageValues, xmlStageView, xmlStageLang, writeView, appSecure, applyAssignedIp, checkAppId, checkComKey, checkPid, checkProductCapabilities, checkProductSchema, checkpoint, currentPasswords, entrySchema, findSpaceOr404, getCatalogEntry, getProduct, appLanguages, requireApp, publicIndex, ipCapable, listDpts, pidOfApp, productView, rawExtras, readIndex, readProject, readProjectShared, readState, requireSchemaFeature, saveProject, backboneAfterDeviceSecurity, autoGroupKeys, gasAffected, proxyFacts, stateFile, tunnelPasswordOf, writePasswordOverrides, writeTunnelPassword } = late(ctx, 'appStamp', 'parAffected', 'koTreeOf', 'activeFor', 'activeOf', 'activeRekey', 'storeActive', 'localizedTemplate', 'xmlDeviceState', 'fastAckAround', 'fastAckRelease', 'fastAckSlots', 'deviceModels', 'loadDeviceModel', 'xmlStageValues', 'xmlStageView', 'xmlStageLang', 'writeView', 'appSecure', 'applyAssignedIp', 'checkAppId', 'checkComKey', 'checkPid', 'checkProductCapabilities', 'checkProductSchema', 'checkpoint', 'currentPasswords', 'entrySchema', 'findSpaceOr404', 'getCatalogEntry', 'getProduct', 'appLanguages', 'requireApp', 'publicIndex', 'ipCapable', 'listDpts', 'pidOfApp', 'productView', 'rawExtras', 'readIndex', 'readProject', 'readProjectShared', 'readState', 'requireSchemaFeature', 'saveProject', 'backboneAfterDeviceSecurity', 'autoGroupKeys', 'gasAffected', 'proxyFacts', 'stateFile', 'tunnelPasswordOf', 'writePasswordOverrides', 'writeTunnelPassword');
 
   function findDevice(p, dev) {
     if (!isId(dev)) throw new StoreError(400, 'Ungültige Gerätekennung.');
@@ -245,7 +245,7 @@ export function createDevices(ctx) {
     if (text) d.description = text;
     do d.id = newId(); while (p.devices.some((x) => x.id === d.id) || fs.existsSync(stateFile(prj, d.id)));
     checkIndex(index, p.devices.length);
-    if (!noApp) stageStartValues(prj, p, d, lang);
+    if (!noApp) { stageStartValues(prj, p, d, lang); xmlStageLang(p, d.id, lang); }
     if (!noApp) {
       const slots = appTunnelSlots(prj, d);
       if (slots?.length) { d.tunnels = slots; syncTunnelFields(d); assignTunnelAddresses(p.devices, d, p.etsSchema); }
@@ -649,6 +649,7 @@ export function createDevices(ctx) {
   function placeCopy(prj, p, copy, state, { index, facts }) {
     do copy.id = newId(); while (p.devices.some((x) => x.id === copy.id) || fs.existsSync(stateFile(prj, copy.id)));
     if (state) xmlStageValues(p, copy.id, { values: structuredClone(state.values ?? {}) });
+    xmlStageLang(p, copy.id, state?.lang);
     p.devices.splice(index, 0, copy);
     const base = copy.links ? deviceModels(prj, p) : null;
     if (copy.links) fastAckSlots(prj, p, { facts: (x, keys) => (x === copy ? facts(keys, base) : base.facts(x, keys)) }, [...new Set(Object.values(copy.links).flat())].map((ga) => ({ device: copy.id, ga, add: true })));

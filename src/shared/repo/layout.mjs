@@ -241,6 +241,7 @@ export const LAYOUT = {
     staticFile: 'src/shared/server/static-files.js',
     staticCompanions: ['src/shared/server/csp.js'],
     reloadFile: 'src/shared/server/dev-reload.js',
+    reloadCompanions: ['src/shared/server/file-state.js'],
     durableFile: 'src/shared/server/durable-write.js',
     dataLayoutFile: 'src/shared/repo/data-layout.mjs',
     secureDir: 'src/shared/server/knx-secure/',

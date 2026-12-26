@@ -17,6 +17,8 @@ export const SESSION_COOKIE_PREFIX = 'openknx_suite_session';
 export const sessionCookieName = (port) => `${SESSION_COOKIE_PREFIX}_${port}`;
 export const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 export const SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+export const SESSION_KEEP_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+export const SESSION_RENEW_MS = 24 * 60 * 60 * 1000;
 export const MAX_SESSIONS = 10_000;
 export const SESSIONS_PER_ADDRESS = 20;
 export const SESSION_WINDOW_MS = 10 * 60 * 1000;
@@ -59,6 +61,23 @@ export function wantsHtml(req) {
   if (types.includes('text/html')) return true;
   if (types.includes('application/json') || types.includes('text/event-stream')) return false;
   return types.some((x) => x === '*/*' || x === 'text/*' || x === 'application/xhtml+xml');
+}
+function renewsCookie(req) {
+  const p = String(req.url ?? '').split(/[?#]/)[0].replace(/\/{2,}/g, '/');
+  return API_PATH.test(p) || p === UPDATE_PATH || p.startsWith(`${UPDATE_PATH}/`) || /text\/html/i.test(String(req.headers.accept ?? ''));
+}
+function addSetCookie(res, headers, cookie) {
+  const isCookie = (k) => String(k).toLowerCase() === 'set-cookie';
+  if (Array.isArray(headers)) {
+    const flat = Array.isArray(headers[0]) ? headers.flat() : headers;
+    if (flat.some((k, i) => i % 2 === 0 && isCookie(k))) return [...flat, 'Set-Cookie', cookie];
+    res.appendHeader('Set-Cookie', cookie);
+    return flat;
+  }
+  const key = headers && Object.keys(headers).find(isCookie);
+  if (key) return { ...headers, [key]: [].concat(headers[key], cookie) };
+  res.appendHeader('Set-Cookie', cookie);
+  return headers;
 }
 function replyError(res, status, plain, extra = {}, opts = {}) {
   const req = res.req;
@@ -107,7 +126,7 @@ export function rewriteLocation(loc, { prefix }) {
   return loc === prefix || loc.startsWith(`${prefix}/`) || loc.startsWith(`${prefix}?`) ? loc : `${prefix}${loc}`;
 }
 
-export function createGateway({ apps = [], password = '', loginFirst = false, throttle = true, allowedProxies = [], allowedPeers = null, publicPort = '', startDir = null, versionInfo = null, updateCheck = null, updateInstall = null, allowedHosts = [], now = () => Date.now(), sessionTtlMs = SESSION_TTL_MS, sessionMaxAgeMs = SESSION_MAX_AGE_MS, maxSessions = MAX_SESSIONS, sessionsPerAddress = SESSIONS_PER_ADDRESS, sessionWindowMs = SESSION_WINDOW_MS, healthCacheMs = HEALTH_CACHE_MS, log = () => {} } = {}) {
+export function createGateway({ apps = [], password = '', loginFirst = false, throttle = true, allowedProxies = [], allowedPeers = null, publicPort = '', startDir = null, versionInfo = null, updateCheck = null, updateInstall = null, allowedHosts = [], now = () => Date.now(), sessionTtlMs = SESSION_TTL_MS, sessionMaxAgeMs = SESSION_MAX_AGE_MS, sessionKeepTtlMs = SESSION_KEEP_TTL_MS, maxSessions = MAX_SESSIONS, sessionsPerAddress = SESSIONS_PER_ADDRESS, sessionWindowMs = SESSION_WINDOW_MS, healthCacheMs = HEALTH_CACHE_MS, sessionStore = null, log = () => {} } = {}) {
   const pw = typeof password === 'string' ? password : '';
   const cookieName = publicPort === '' || publicPort === null || publicPort === undefined ? SESSION_COOKIE_PREFIX : sessionCookieName(publicPort);
   apps = apps.map((a) => (typeof a.handler === 'function' && !a.secret ? { ...a, secret: newGatewaySecret() } : a));
@@ -118,22 +137,33 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
   const streams = new Set();
   const issued = new Map();
 
+  const store = pw ? sessionStore : null;
+  const keyOf = store ? store.id : sha;
+  const snapshot = () => [...sessions].map(([id, { created, last, keep }]) => ({ id, created, last, keep }));
+  const expired = (s, t) => (s.keep ? t - s.last > sessionKeepTtlMs : t - s.last > sessionTtlMs || t - s.created > sessionMaxAgeMs);
+  if (store) {
+    const t = now();
+    const kept = store.load().filter((s) => s.created <= s.last && s.last <= t && !expired(s, t)).sort((a, b) => a.last - b.last);
+    for (const { id, ...s } of kept.slice(-maxSessions)) sessions.set(id, s);
+  }
   function sessionValid(token) {
     if (!pw || !token) return false;
-    const key = sha(token);
+    const key = keyOf(token);
     const s = sessions.get(key);
     if (s === undefined) return false;
     const t = now();
-    if (t - s.last > sessionTtlMs || t - s.created > sessionMaxAgeMs) { sessions.delete(key); return false; }
+    if (expired(s, t)) { sessions.delete(key); return false; }
     sessions.delete(key); s.last = t; sessions.set(key, s);
+    store?.later(snapshot);
     return true;
   }
-  function newSession() {
+  function newSession(keep = false) {
     const t = now();
-    for (const [k, s] of sessions) { if (t - s.last > sessionTtlMs) sessions.delete(k); else break; }
+    for (const [k, s] of sessions) if (expired(s, t)) sessions.delete(k);
     while (sessions.size >= maxSessions) sessions.delete(sessions.keys().next().value);
     const token = crypto.randomBytes(32).toString('base64url');
-    sessions.set(sha(token), { created: t, last: t });
+    sessions.set(keyOf(token), { created: t, last: t, ...(keep && { keep, renewed: t }) });
+    store?.save(snapshot);
     return token;
   }
   function sessionAllowed(address) {
@@ -149,7 +179,21 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
   }
   const proxies = Array.isArray(allowedProxies) ? allowedProxies : [];
   const clientOf = (req) => browserOf(req.socket?.remoteAddress, req.headers, proxies);
-  const cookieOf = (token, https) => `${cookieName}=${token}; HttpOnly; SameSite=Strict; Path=/${https ? '; Secure' : ''}`;
+  const cookieOf = (token, https, keep = false) => `${cookieName}=${token}; HttpOnly; SameSite=Strict; Path=/${https ? '; Secure' : ''}${keep ? `; Max-Age=${Math.floor(sessionKeepTtlMs / 1000)}` : ''}`;
+  const isHttps = (req, client) => ((client.trusted ? forwardedProto(req.headers) : '') || (req.socket?.encrypted ? 'https' : 'http')) === 'https';
+  function renewCookie(req, res, token, client) {
+    const key = keyOf(token);
+    if (!sessions.get(key)?.keep || !renewsCookie(req)) return;
+    const real = res.writeHead;
+    const https = isHttps(req, client);
+    res.writeHead = function writeHead(status, msg, headers) {
+      if (typeof msg !== 'string') { headers = msg; msg = undefined; }
+      const s = sessions.get(key);
+      const t = now();
+      if (s && !(t - s.renewed < SESSION_RENEW_MS)) { s.renewed = t; headers = addSetCookie(res, headers, cookieOf(token, https, true)); }
+      return msg === undefined ? real.call(res, status, headers) : real.call(res, status, msg, headers);
+    };
+  }
 
   function targetOf(p, query) {
     const seg = /^\/([a-z]+)\//.exec(p);
@@ -208,6 +252,7 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
 
   const gate = createPasswordGate({ password: pw, now, throttle });
   const LOGIN_PATH = '/_login';
+  const LOGOUT_PATH = '/_logout';
   const LOGIN_BODY_MAX = 4096;
   const authLang = (req) => langOfAcceptLanguage(req.headers['x-openknx-lang'] ?? req.headers['accept-language']);
   const authJson = (req, res, r) => {
@@ -216,8 +261,8 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
     const body = JSON.stringify({ error: t(f.text, f.params), code: f.code, ...(f.retryAfter ? { retryAfter: f.retryAfter } : {}) });
     return reply(res, f.status, body, { 'Content-Type': 'application/json; charset=utf-8', ...(f.status === 401 ? { 'WWW-Authenticate': 'Bearer' } : { 'Retry-After': String(f.retryAfter) }) });
   };
-  const sendLogin = (req, res, status, { next = '', error = '', params = {}, extra = {} } = {}) => {
-    const body = loginPage({ lang: langOfAcceptLanguage(req.headers['accept-language']), action: `${homeHref(req.url)}${LOGIN_PATH.slice(1)}`, next, error, params });
+  const sendLogin = (req, res, status, { next = '', error = '', params = {}, extra = {}, keep = false } = {}) => {
+    const body = loginPage({ lang: langOfAcceptLanguage(req.headers['accept-language']), next, error, params, remember: store ? keep : null });
     return reply(res, status, body, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': LOGIN_CSP, 'Referrer-Policy': 'no-referrer', Vary: 'Accept-Language', 'Content-Length': String(Buffer.byteLength(body)), ...extra });
   };
   const safeNext = (n) => {
@@ -226,9 +271,10 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
     return requestPath(`/${s}`) ? s : '';
   };
   const passwordHeaders = (given) => (given ? { authorization: `Bearer ${encodeURIComponent(given)}` } : {});
-  function loginPost(req, res, client) {
+  const isForm = (req) => /^application\/x-www-form-urlencoded\b/i.test(String(req.headers['content-type'] ?? ''));
+  function loginPost(req, res, client, asked = null) {
     if (req.method !== 'POST') return reply(res, 303, '', { Location: './' });
-    if (!/^application\/x-www-form-urlencoded\b/i.test(String(req.headers['content-type'] ?? ''))) return replyError(res, 400, 'Bad Request');
+    if (!isForm(req)) return replyError(res, 400, 'Bad Request');
     const chunks = [];
     let size = 0;
     let over = false;
@@ -238,18 +284,24 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
       try {
         if (over) return replyError(res, 400, 'Bad Request', { Connection: 'close' });
         const form = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
-        const next = safeNext(form.get('next'));
+        const next = asked ?? safeNext(form.get('next'));
+        const keep = Boolean(store) && form.get('remember') === '1';
         const r = gate.state(client.address, passwordHeaders(form.get('password') ?? ''));
-        if (r.state === 'blocked') { const f = refusal(r); return sendLogin(req, res, 429, { next, error: f.text, params: f.params, extra: { 'Retry-After': String(f.retryAfter) } }); }
-        if (r.state !== 'ok') return sendLogin(req, res, 401, { next, error: N_('Falsches Passwort.') });
-        if (!sessionAllowed(client.address)) return sendLogin(req, res, 429, { next, error: N_('Zu viele Anmeldungen von dieser Adresse. Bitte später erneut versuchen.') });
-        const https = ((client.trusted ? forwardedProto(req.headers) : '') || (req.socket?.encrypted ? 'https' : 'http')) === 'https';
-        return reply(res, 303, '', { Location: `./${next}`, 'Set-Cookie': cookieOf(newSession(), https) });
+        if (r.state === 'blocked') { const f = refusal(r); return sendLogin(req, res, 429, { next, keep, error: f.text, params: f.params, extra: { 'Retry-After': String(f.retryAfter) } }); }
+        if (r.state !== 'ok') return sendLogin(req, res, 401, { next, keep, error: N_('Falsches Passwort.') });
+        if (!sessionAllowed(client.address)) return sendLogin(req, res, 429, { next, keep, error: N_('Zu viele Anmeldungen von dieser Adresse. Bitte später erneut versuchen.') });
+        return reply(res, 303, '', { Location: `${homeHref(req.url)}${next}`, 'Set-Cookie': cookieOf(newSession(keep), isHttps(req, client), keep) });
       } catch (e) {
         log(`Error: gateway: ${e?.message ?? e}`);
         return replyError(res, 500, 'Internal Server Error');
       }
     });
+  }
+  function logoutPost(req, res, client, token) {
+    if (req.method !== 'POST') return replyError(res, 405, 'Method Not Allowed', { Allow: 'POST' });
+    if (checkHostAndOrigin(req.method, req.headers, allowedHosts, publicPort)) return replyError(res, 403, 'Forbidden');
+    if (token && sessions.delete(keyOf(token))) store?.save(snapshot, { revoke: true });
+    return reply(res, 204, '', { 'Set-Cookie': `${cookieOf('', isHttps(req, client))}; Max-Age=0` });
   }
   function ownAuthorized(req, p, query) {
     const t = targetOf(p, query);
@@ -261,6 +313,7 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
     if (p === LOGIN_PATH) { loginPost(req, res, client); return false; }
     if (ownAuthorized(req, p, query)) return true;
     const { token } = splitSessionCookie(req.headers.cookie, cookieName);
+    if (p === LOGOUT_PATH) { logoutPost(req, res, client, token); return false; }
     const given = givenOf(req.headers);
     const seg = /^\/([a-z]+)(\/.*)$/.exec(p);
     const authPath = seg && byName.has(seg[1]) && seg[2].replace(/\/{2,}/g, '/') === AUTH_PATH && (req.method === 'GET' || req.method === 'HEAD');
@@ -271,10 +324,9 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
         const r = gate.state(client.address, req.headers);
         if (r.state === 'blocked') { authJson(req, res, r); return false; }
         ok = r.state === 'ok';
-        const https = ((client.trusted ? forwardedProto(req.headers) : '') || (req.socket?.encrypted ? 'https' : 'http')) === 'https';
-        if (ok && !sessionValid(token) && sessionAllowed(client.address)) extra['Set-Cookie'] = cookieOf(newSession(), https);
-      }
-      reply(res, 200, JSON.stringify({ required: true, ok }), extra);
+        if (ok && !sessionValid(token) && sessionAllowed(client.address)) extra['Set-Cookie'] = cookieOf(newSession(), isHttps(req, client));
+      } else if (ok) renewCookie(req, res, token, client);
+      reply(res, 200, JSON.stringify({ required: true, ok, ...(ok && !given.length && { session: true }) }), extra);
       return false;
     }
     if (given.length) {
@@ -283,8 +335,10 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
       authJson(req, res, r);
       return false;
     }
-    if (sessionValid(token)) return true;
-    if ((req.method === 'GET' || req.method === 'HEAD') && wantsHtml(req)) sendLogin(req, res, 401, { next: safeNext(`${p.slice(1)}${query}`) });
+    const asked = () => safeNext(`${p.slice(1)}${query}`);
+    if (req.method === 'POST' && isForm(req) && wantsHtml(req)) { loginPost(req, res, client, asked()); return false; }
+    if (sessionValid(token)) { renewCookie(req, res, token, client); return true; }
+    if ((req.method === 'GET' || req.method === 'HEAD') && wantsHtml(req)) sendLogin(req, res, 401, { next: asked() });
     else authJson(req, res, { state: 'missing' });
     return false;
   }
@@ -438,7 +492,7 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
     }
   }
 
-  return { handle, refuse, peerStatus, socketOk, health, cookieName, secretOf: (name) => byName.get(name)?.secret ?? null, sessions: { size: () => sessions.size }, endStreams: () => { for (const r of [...streams]) r.destroy(); streams.clear(); }, close: () => {} };
+  return { handle, refuse, peerStatus, socketOk, health, cookieName, secretOf: (name) => byName.get(name)?.secret ?? null, sessions: { size: () => sessions.size }, endStreams: () => { for (const r of [...streams]) r.destroy(); streams.clear(); }, flush: () => store?.flush(), close: () => store?.flush() };
 }
 
 export function startGateway({ host = '0.0.0.0', port, fallbackPort = false, ...opts }) {
@@ -476,7 +530,7 @@ export function startGateway({ host = '0.0.0.0', port, fallbackPort = false, ...
     const bound = server.address().port;
     gateway = createGateway({ ...opts, publicPort: bound });
     server.on('error', (e) => opts.log?.(`Error: gateway: ${e?.message ?? e}`));
-    const close = () => new Promise((done) => { server.close(() => done()); server.closeIdleConnections(); gateway.endStreams(); });
+    const close = () => new Promise((done) => { gateway.flush(); server.close(() => done()); server.closeIdleConnections(); gateway.endStreams(); });
     const closeAll = () => { server.closeAllConnections(); gateway.close(); };
     return { server, port: bound, host: fellBack ? '127.0.0.1' : host, fellBack, gateway, close, closeAll };
   })();

@@ -141,7 +141,7 @@ export function buildGraph(channels, kos) {
     const id = `k:${n}`;
     if (!nodes.has(id)) {
       const k = byNumber.get(n);
-      nodes.set(id, { id, kind: 'ko', number: n, name: k?.name ?? '', func: k?.func ?? '', dpt: k?.dpt ?? '', flags: k?.flags ?? null, gas: k?.groupAddresses ?? [] });
+      nodes.set(id, { id, kind: 'ko', number: n, name: k?.name ?? '', func: k?.func ?? '', dpt: k?.dpt ?? '', flags: k?.flags ?? null, ...((!k || k.visible === false) && { off: true }), gas: k?.groupAddresses ?? [] });
     }
     return id;
   };

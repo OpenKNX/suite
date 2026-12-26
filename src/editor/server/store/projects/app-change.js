@@ -34,7 +34,7 @@ export function createAppChange(ctx) {
   let serverCalc = null;
   const calcOf = () => (serverCalc ??= createServerCalc(calcOptionsFor(ctx.calcSpawn)));
   const { appChangeBusy, guardedSteps, saveProjectSteps, tick } = late(ctx, 'appChangeBusy', 'guardedSteps', 'saveProjectSteps', 'tick');
-  const { appsStamp, xmlStageValues, writeView, autoGroupKeys, gasOfDevice, fastAckSlots, checkAppId, checkPid, checkProductCapabilities, checkProductSchema, chooseFassung, currentComs, entrySchema, findDevice, localizedTemplate, productZip, publicIndex, readProject, readState, tunnelsForApp, warmTunnelSlots, withoutImage, productView } = late(ctx, 'appsStamp', 'xmlStageValues', 'writeView', 'autoGroupKeys', 'gasOfDevice', 'fastAckSlots', 'checkAppId', 'checkPid', 'checkProductCapabilities', 'checkProductSchema', 'chooseFassung', 'currentComs', 'entrySchema', 'findDevice', 'localizedTemplate', 'productZip', 'publicIndex', 'readProject', 'readState', 'tunnelsForApp', 'warmTunnelSlots', 'withoutImage', 'productView');
+  const { appsStamp, xmlStageValues, xmlStageLang, writeView, autoGroupKeys, gasOfDevice, fastAckSlots, checkAppId, checkPid, checkProductCapabilities, checkProductSchema, chooseFassung, currentComs, entrySchema, findDevice, localizedTemplate, productZip, publicIndex, readProject, readState, tunnelsForApp, warmTunnelSlots, withoutImage, productView } = late(ctx, 'appsStamp', 'xmlStageValues', 'xmlStageLang', 'writeView', 'autoGroupKeys', 'gasOfDevice', 'fastAckSlots', 'checkAppId', 'checkPid', 'checkProductCapabilities', 'checkProductSchema', 'chooseFassung', 'currentComs', 'entrySchema', 'findDevice', 'localizedTemplate', 'productZip', 'publicIndex', 'readProject', 'readState', 'tunnelsForApp', 'warmTunnelSlots', 'withoutImage', 'productView');
 
   const loadTemplate = (prj, pid, appId, lang, { global = false } = {}) => (global ? catalog?.getTemplate(pid, appId, lang) ?? null : localizedTemplate(prj, pid, appId, lang));
 
@@ -137,6 +137,7 @@ export function createAppChange(ctx) {
     if (channelRefs.length) removeChannelRefs(p.buildings, dev);
     autoGroupKeys(prj, p, new Set([...gasBefore, ...gasOfDevice(d)]));
     yield 'write';
+    xmlStageLang(p, dev, lang);
     yield* commitDeviceStateSteps(prj, dev, p, next);
     ctx.refreshFacts?.(prj, [dev]);
     const device = readProject(prj).devices.find((x) => x.id === d.id) ?? d;

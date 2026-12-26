@@ -86,6 +86,11 @@ export function createProjectTreeActions(sh) {
     ctx.renderProps();
   }
 
+  async function createFunctionHere(x, ids) {
+    const id = await F.createFunction(rootOf(x), ids);
+    if (id) nav(x, { kind: 'func', func: id });
+  }
+
   async function changeGaStyle(x, style) {
     const d = rootOf(x);
     const changed = await G.changeStyle(d, style);
@@ -155,6 +160,7 @@ export function createProjectTreeActions(sh) {
       await writeGaValues(d, d.panel === 'groups' ? markedGaIds(d, id) : [id], action.slice('writevalue:'.length));
       return;
     }
+    if (action === 'create-function' && id) { await createFunctionHere(d, markedGaIds(d, id)); return; }
     if (action === 'rename' && id) await G.rename(d, id);
     if (action === 'remove' && id) {
       const treeWahl = o?.key ? !!sh.treeMarkedGaTree(d)?.includes(id) : true;
@@ -404,5 +410,5 @@ export function createProjectTreeActions(sh) {
     if (lowerInfo) { savePanes(d); if (!jump && isActive(d.id)) { const h = fullHash(d); if (location.hash !== h) replaceHash(h); d.lastHash = h; } }
   }
 
-  return { moveFree, removeGasHere, renameGasHere, removeGaHere, readGaValues, writeGaValues, writeGaPress, writeGaRelease, changeGaStyle, importGas, onGaMenu, onSpaceMenu, onFunctionMenu, collectTrades, moveFunctionHere, toGlobal, dropOnSpaceNode, removeDevice, removeDevices };
+  return { moveFree, removeGasHere, renameGasHere, createFunctionHere, removeGaHere, readGaValues, writeGaValues, writeGaPress, writeGaRelease, changeGaStyle, importGas, onGaMenu, onSpaceMenu, onFunctionMenu, collectTrades, moveFunctionHere, toGlobal, dropOnSpaceNode, removeDevice, removeDevices };
 }

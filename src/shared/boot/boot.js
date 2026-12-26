@@ -9,6 +9,8 @@ import { createCatalogView } from '../ui/catalog-view.js';
 import { createMakerIcons } from '../ui/maker-icons.js';
 import { createVendorImages } from '../ui/vendor-images.js';
 import { createAppContextMenu } from '../ui/app-context-menu.js';
+import { createLogoMenu } from '../ui/logo-menu.js';
+import { createLogout } from '../ui/logout.js';
 import { createTooltips } from '../ui/tooltip.js';
 import { createDragCursor } from '../ui/drag-cursor.js';
 import { createTouchMenu } from '../ui/touch-menu.js';
@@ -191,7 +193,20 @@ async function start(spec, settings, preloaded = null) {
     logoName.replaceChildren(el('span', 'shell-logo-line1', { text: firstWord }), ' ', el('span', 'shell-logo-line2', { text: restWords.join(' ') }));
   } else logoName.textContent = APP_NAME;
   document.title = APP_NAME;
-  serverBoot(ctx).then((sb) => { linkSuiteHome({ suite: sb.suite }); setLogoTooltip(sb.about, APP_NAME); }).catch(() => {});
+  const logoStatus = (msg, err) => ctx.setStatus(msg, err);
+  const logout = createLogout({
+    api: config.api, onStatus: logoStatus,
+    busy: () => !!(ctx.onlineRuns?.size || ctx.boundRuns?.size),
+    settle: async () => {
+      const written = config.api.watchWrites?.();
+      if ((await ctx.flushSaves?.()) === false || (await ctx.flushProjectViews?.()) === false) return false;
+      await viewStorage().flush?.();
+      return !viewStorage().unsaved && (await written?.()) !== false && !leaveBusy(ctx);
+    },
+    hold: () => ctx.holdEditSessions?.(),
+  });
+  const logoMenu = createLogoMenu(document.body, { onStatus: logoStatus, logout });
+  serverBoot(ctx).then((sb) => { logoMenu.update({ about: sb.about }); linkSuiteHome({ suite: sb.suite }); setLogoTooltip(sb.about, APP_NAME); }).catch(() => {});
 
   ctx.S = newState();
   try { ctx.session = window.sessionStorage ?? null; } catch { ctx.session = null; }

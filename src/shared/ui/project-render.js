@@ -574,6 +574,20 @@ export function createProjectRender(sh) {
         onGaDpt: ro ? undefined : (id, dpt) => G.patch(x, id, { dpt }),
         onGasDelete: ro ? undefined : (ids) => removeGasHere(x, ids),
       }),
+      ...(() => {
+        const fn = x.panel === 'buildings' && x.sel.kind === 'func' ? x.sel.func : null;
+        return {
+          gaRole: !!fn,
+          gaRoleOptions: fn && !ro ? (id) => F.roleOptions(rootOf(x), fn, id) : undefined,
+          onGaRole: fn && !ro ? async (id, role) => {
+            if (sh.frozen(x)) return;
+            const r = rootOf(x);
+            if (!(await F.setRole(r, fn, id, role))) return;
+            renderWindow(r);
+            redrawPropsAfterSave(ctx);
+          } : undefined,
+        };
+      })(),
       assocs: assocRows(x), assocsLoading: !!x.assocsBusy && !!sh.assocGa(x) && !(x.assocs?.ga === sh.assocGa(x) && x.assocs.loaded), assocsFailed: !!sh.assocGa(x) && x.assocs?.ga === sh.assocGa(x) && !!x.assocs.failed,
       busifLock: secureLock(rootOf(x).project, 'busInterfaces'),
       busif: busifRows(x), busifLabel: ((ga) => (ga ? sh.gaAddressText?.(rootOf(x), ga) ?? '' : ''))(sh.assocGa(x)),

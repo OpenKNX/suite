@@ -267,13 +267,13 @@ export function createProjectAdvanced(sh) {
     const it = items(rootOf(x)).find((i) => i.id === pageOf(x));
     return it ? [{ label: it.title, icon: it.icon }] : [];
   }
-  function advancedChanged(id) {
+  function advancedChanged(id, { follow = false } = {}) {
     for (const host of [...live]) {
       const st = built.get(host);
       if (!host.isConnected) { st?.todo?.destroy(); live.delete(host); built.delete(host); continue; }
-      if (!st || st.project !== id) continue;
+      if (!st || st.project !== id || (follow && host.closest('[hidden]'))) continue;
       const d = P.data.get(id);
-      if (d && Array.isArray(d.project?.todos)) st.todo.update(todoApiOf(d));
+      if (d && Array.isArray(d.project?.todos)) st.todo[follow ? 'follow' : 'update'](todoApiOf(d));
     }
   }
   const advancedInvalidate = () => { rev += 1; };

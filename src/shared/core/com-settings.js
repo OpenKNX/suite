@@ -80,6 +80,21 @@ export function comRef(appId, id) {
 export const comName = (model, values, com) => fmt(model, values, com?.text, com?.tpr);
 export const comFunctionText = (model, values, com) => fmt(model, values, com?.fn, com?.tpr);
 
+export function comDirection(flags, active = true) {
+  if (active === false) return 'none';
+  if (!flags) return null;
+  if (!flags.c) return 'none';
+  const inbound = !!(flags.w || flags.u);
+  const outbound = !!(flags.t || flags.r);
+  if (inbound && outbound) return 'both';
+  if (inbound) return 'in';
+  return outbound ? 'out' : 'none';
+}
+export function commonComDirection(list) {
+  const all = new Set((list ?? []).map((flags) => comDirection(flags)));
+  return all.size === 1 ? [...all][0] : null;
+}
+
 export function effectiveCom(com, s) {
   if (!com) return com;
   const own = { desc: false, dpt: false, prio: false, flags: {} };

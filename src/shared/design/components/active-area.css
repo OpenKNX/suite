@@ -52,3 +52,10 @@
   background: linear-gradient(to right, var(--color-splitter-edge) 1px, var(--color-splitter-mid) 1px 3px, var(--color-splitter-edge) 3px); }
 .project-window > .splitter--top::after { inset: -1px 0; width: auto; height: auto; margin: 0; background: transparent; }
 .project-window > .splitter--left::after { inset: 0 -1px; width: auto; height: auto; margin: 0; background: transparent; }
+
+@media (pointer: coarse) {
+  .splitter.splitter--right::after, .splitter.splitter--left::after, .splitter.splitter--top::after { content: ''; position: absolute; margin: 0; background: transparent; }
+  .splitter.splitter--right::after, .splitter.splitter--left::after { inset: 0 auto; left: round(down, 50% - var(--size-splitter-touch) / 2, 1px); width: var(--size-splitter-touch); height: auto; }
+  .splitter.splitter--top::after { inset: auto 0; top: round(down, 50% - var(--size-splitter-touch) / 2, 1px); height: var(--size-splitter-touch); width: auto; }
+  .splitter.splitter--left:has(+ .props) { z-index: 51; }
+}

@@ -2,6 +2,7 @@ import path from 'node:path';
 import { suiteConfig } from '../../shared/server/suite/config.js';
 import { startGateway, newGatewaySecret } from '../../shared/server/suite/gateway.js';
 import { createUpdateCheck, channelOf } from '../../shared/server/suite/update-check.js';
+import { createSessionStore } from '../../shared/server/suite/session-store.js';
 import { parseAllowedHosts } from '../../shared/server/access/host-guard.js';
 import { dataLayout } from '../../shared/repo/data-layout.mjs';
 import { ensureDataFormat } from '../../shared/server/data-version.js';
@@ -45,10 +46,11 @@ export async function startSuite({
     ready: () => Boolean(tools[app.name]?.ready()),
     ownAuth: (r) => tools[app.name]?.ownAuth?.(r) === true,
   }));
+  const sessionStore = cfg.passwordSource === 'given' ? createSessionStore({ file: dataLayout(data).suite.sessions, password: cfg.password, log: err }) : null;
   const front = await startGateway({
     host: cfg.host, port: cfg.port, fallbackPort, apps: entries, password: cfg.password ?? '', throttle: cfg.passwordSource !== 'random', loginFirst: true,
     allowedProxies: cfg.allowedProxies, allowedPeers: cfg.peersCustom ? cfg.peers : null,
-    startDir: sources?.startDir ?? path.join(dir, 'start'), versionInfo: versionInfo ?? (() => ({ version: shownVersion || version || null, hash: null })), updateCheck, updateInstall: update?.install ?? null, allowedHosts: parseAllowedHosts(env.OPENKNX_ALLOWED_HOSTS), log: err,
+    startDir: sources?.startDir ?? path.join(dir, 'start'), versionInfo: versionInfo ?? (() => ({ version: shownVersion || version || null, hash: null })), updateCheck, updateInstall: update?.install ?? null, allowedHosts: parseAllowedHosts(env.OPENKNX_ALLOWED_HOSTS), sessionStore, log: err,
   });
   cfg.port = front.port;
   cfg.host = front.host;

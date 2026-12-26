@@ -1,3 +1,5 @@
+import { commonComDirection } from '../core/com-settings.js';
+import { koDirIcon } from './ko-dir-icon.js';
 import { el, NO_AUTOFILL, onDoubleClick } from './dom.js';
 import { createDialog } from './dialog.js';
 import { createDialogFrame } from './dialog-frame.js';
@@ -336,7 +338,7 @@ export function createLinkDialog(host, initial = {}) {
     const devEl = el('span', 'link-dialog-dev', { text: props.device });
     const parts = [
       el('span', 'link-dialog-sep'),
-      el('span', 'mdi mdi-swap-horizontal-bold link-dialog-ko', { 'aria-hidden': 'true' }),
+      koDirIcon(commonComDirection(coms.map((c) => c.flags)), 'link-dialog-ko', { 'aria-hidden': 'true' }),
       el('span', 'link-dialog-com', { text: comMain }),
       ...(one?.fn && one.number != null && one.name ? [el('span', 'link-dialog-fn', { text: `– ${one.fn}` })] : []),
       ...(props.size ? [el('span', 'link-dialog-lbl link-dialog-push', { text: t('Größe') }), el('span', 'link-dialog-size', { text: props.size })] : []),

@@ -44,8 +44,8 @@ export const SECTIONS_TABELLEN_BAEUME = [
       const host = el('section', 'content', { style: 'height:150px' });
       const ct = createColumnTable(host, { simple: true, cls: 'data-table', columns: KO_DEMO_COLUMNS, defaultSort: { key: 'nr', dir: 1 }, value: (r, k) => (k === 'nr' ? Number(r.nr) : r[k]), onChange: () => ct.update({}), items: [
         { nr: '1', name: 'Heartbeat', k: 'K', l: '', dpt: '1.002' },
-        { nr: '10', name: 'Kanal A: Schalten (unter der Maus)', k: 'K', l: '', dpt: '1.001', hover: true },
-        { nr: '12', name: 'Kanal A: Helligkeit (gewählt)', k: 'K', l: 'L', dpt: '5.001', selected: true },
+        { nr: '10', name: 'Kanal A: Schalten (unter der Maus)', k: 'K', l: '', dpt: '1.001', hover: true, dir: 'out' },
+        { nr: '12', name: 'Kanal A: Helligkeit (gewählt)', k: 'K', l: 'L', dpt: '5.001', selected: true, dir: 'both' },
       ], row: koDemoRow });
       body.append(sample('sortiert nach „Nummer“ (Pfeil im Kopf) · unter der Maus · gewählt; Klick auf einen Kopf sortiert, zweiter Klick dreht um', frame('', 'width:600px', host)));
     } },
@@ -70,6 +70,15 @@ export const SECTIONS_TABELLEN_BAEUME = [
           sample('KO-Tabelle: Gruppenzeilen (offen, zu, unter der Maus), Zeile gewählt und unter der Maus, sortiert nach Nummer', frame('', 'width:690px', host)),
           sample('Spalte „Name“ wird gezogen (is-dragging), Ablage hinter „Länge“ (drop-after); Suche „Kanal A“', frame('', 'width:690px', host2))),
         sample('Spaltenmenü (Abbild des geöffneten Menüs, Eintrag unter der Maus)', menuFrame)));
+      const dirHost = el('section', 'content', { style: 'height:172px' });
+      createColumnTable(dirHost, { simple: true, cls: 'data-table', columns: KO_DEMO_COLUMNS, presorted: true, value: () => '', row: koDemoRow, items: [
+        { nr: '1', name: 'Eingang (S oder A)', k: 'K', dpt: '1.001', dir: 'in' },
+        { nr: '2', name: 'Ausgang (Ü oder L)', k: 'K', dpt: '1.001', dir: 'out' },
+        { nr: '3', name: 'Beides', k: 'K', dpt: '1.001', dir: 'both' },
+        { nr: '4', name: 'Keine Richtung bzw. ausgeblendet', dpt: '1.001', dir: 'none' },
+        { nr: '5', name: 'Unbekannt (allgemeines Symbol)', dpt: '1.001', dir: null },
+      ] });
+      body.append(sample('Richtungssymbol: oben Eingang (→), unten Ausgang (←), die nicht genutzte Richtung blass', frame('', 'width:600px', dirHost)));
       const fitHost = el('section', 'content', { style: 'height:150px;width:520px;min-width:160px;max-width:100%;overflow:hidden;resize:horizontal' });
       const FIT = [['OpenKNX-Taster-Aktor-Kombination-Pro-Edition', 'ESP32-S3', '2.048 KiB'], ['Dimmer 4fach', 'RP2040', '812 KiB'], ['Wetterstation mit Windsensor und Regenmelder', 'ESP32', '1.536 KiB']];
       createColumnTable(fitHost, { storeKey: 'sg.cols.fit', cls: 'data-table', items: FIT, fit: true, presorted: true, value: () => '',
