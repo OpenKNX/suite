@@ -7,7 +7,7 @@ import { secureCommissioningOf } from './knxproj-read.js';
 import { blockingToEts } from './knxproj-rules.js';
 import { tunnelAttrs, writeComment } from './knxproj-write-helpers.js';
 import { setOrdered } from './knxproj-write-maps.js';
-import { tunnelOfBus, tunnelsOfAttrs, TUNNEL_COMMENT_SIZE } from './tunnels.js';
+import { tunnelOfBus, tunnelPairs, tunnelsOf, tunnelsOfAttrs, TUNNEL_COMMENT_SIZE } from './tunnels.js';
 import { el } from './xml-write.js';
 import { child, kids } from './xml.js';
 
@@ -148,7 +148,25 @@ export function writePasswords(ctx, dEl, dev) {
   if (cur && !Object.keys(cur.attrs).length && !cur.children.length) detach(cur);
   return any;
 }
-export function writeTunnels(ctx, dEl, tunnels, secrets = {}, { appChanged = false, created = false } = {}) {
+function moveBusInterfaces(ctx, dEl, before, tunnels) {
+  const box = child(dEl, 'BusInterfaces');
+  if (!box) return false;
+  const old = tunnelsOf(before);
+  const next = new Map();
+  if (ctx.caps.busInterfaces) tunnelPairs(old, tunnels).forEach((j, i) => { if (j >= 0 && old[j].bus !== undefined && tunnels[i].bus !== undefined) next.set(old[j].bus, tunnels[i].bus); });
+  const taken = new Set(tunnels.map((x) => x.bus));
+  let any = false;
+  for (const e of kids(box, 'BusInterface')) {
+    const ref = String(e.attrs.RefId ?? '');
+    if (next.has(ref)) e.attrs.RefId = next.get(ref);
+    else if (ref.startsWith(`${before.appId}_`) || taken.has(ref)) ctx.detach(e);
+    else continue;
+    any = true;
+  }
+  if (any && !box.children.length) ctx.detach(box);
+  return any;
+}
+export function writeTunnels(ctx, dEl, tunnels, secrets = {}, { before = null, created = false } = {}) {
   const { B, passwordHash, caps, full, insertChild, detach, ensureChild, skipSecure, gaElId } = ctx;
   let box = child(dEl, 'AdditionalAddresses');
   const real = tunnels.filter((x) => x?.host !== true);
@@ -168,7 +186,7 @@ export function writeTunnels(ctx, dEl, tunnels, secrets = {}, { appChanged = fal
       any = true;
     }
   } else {
-    if (appChanged && els.length > real.length) {
+    if (before && els.length > real.length) {
       for (const e of els.splice(real.length)) detach(e);
       if (!els.length && !box.children.length) detach(box);
       any = true;
@@ -177,6 +195,7 @@ export function writeTunnels(ctx, dEl, tunnels, secrets = {}, { appChanged = fal
     if (carries) { addBox(); while (els.length < real.length) els.push(insertChild(box, el('Address', {}))); any = true; }
     real.forEach((x, i) => { if (els[i]) elOf.set(i, els[i]); });
   }
+  if (before && moveBusInterfaces(ctx, dEl, before, tunnels)) any = true;
   const biEls = new Map(kids(child(dEl, 'BusInterfaces'), 'BusInterface').map((e) => [e.attrs.RefId, e]));
   const busOf = (x) => (caps.busInterfaces ? x.bus : undefined);
   const baseOf = (x, e) => (busOf(x) !== undefined ? tunnelOfBus(e?.attrs, biEls.get(x.bus)?.attrs, { id: x.bus, accessType: x.busType }) : tunnelsOfAttrs([e?.attrs ?? {}])[0]);

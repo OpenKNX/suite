@@ -66,6 +66,7 @@ export function createProjectMenu(sh) {
   const removeGasHere = (...a) => sh.removeGasHere(...a);
   const renameGasHere = (...a) => sh.renameGasHere(...a);
   const removeGaHere = (...a) => sh.removeGaHere(...a);
+  const removeRefsHere = (...a) => sh.removeRefsHere(...a);
   const removeLine = (...a) => sh.removeLine(...a);
   const addSegment = (...a) => sh.addSegment(...a);
   const removeSegment = (...a) => sh.removeSegment(...a);
@@ -98,8 +99,12 @@ export function createProjectMenu(sh) {
   const gaImportItem = () => ({ action: 'ga-import', icon: 'file-import-outline', label: t('Gruppenadressen importieren …'), title: t('ETS-XML oder CSV einlesen; vor dem Übernehmen zeigt ein Bericht die Änderungen') });
   const canImportGas = (d) => !RO && !sh.frozen(d) && !!ctx.config.modules?.gaImport && !!ctx.config.api?.projects?.groupAddresses?.importPlan;
   const gaTransferItems = (d, { off = '', imp = false } = {}) => (G.legacyFree(d) ? [] : [{ separator: true }, gaExportItem(off), ...(imp && canImportGas(d) ? [gaImportItem()] : [])]);
+  const fgaOf = (d, n) => { const s = d.panel === 'buildings' ? F.selOf(n.key) : null; return s?.kind === 'fga' ? s : null; };
+  const fgaIds = (d, s, key = false) => (!key && d.sel.kind === 'func' && d.sel.func === s.func ? markedGaIds(d, s.ga) : [s.ga]);
   function gaExportOnly(d, n) {
-    if (d.panel !== 'groups' || G.legacyFree(d)) return [];
+    if (G.legacyFree(d)) return [];
+    if (fgaOf(d, n)) return [gaExportItem()];
+    if (d.panel !== 'groups') return [];
     const ft = folderTargets(d, n);
     if (ft) return ft.kind === 'ga' ? [gaExportItem(ft.ids.length ? '' : t('Keine Gruppenadresse in der Auswahl'))] : [];
     return G.selOf(n.key)?.kind === 'ga' || n.key === 'groot' ? [gaExportItem()] : [];
@@ -108,6 +113,8 @@ export function createProjectMenu(sh) {
     const ft = folderTargets(d, n);
     if (ft?.kind === 'ga') return ft.ids;
     if (n.key === 'groot') return null;
+    const fga = fgaOf(d, n);
+    if (fga) return fgaIds(d, fga);
     const gs = G.selOf(n.key);
     if (gs?.kind !== 'ga') return undefined;
     const marked = markedGaIds(d, gs.ga);
@@ -119,12 +126,16 @@ export function createProjectMenu(sh) {
     const root = rootOf(d);
     await askGaExport({ tree: root.project.groupAddresses ?? { mains: [] }, selection, projectName: root.project?.name ?? '' });
   }
-  function gasMenu(d, ids, { node = null, removeAction = 'remove', keys = true } = {}) {
+  function gasMenu(d, ids, { node = null, removeAction = 'remove', keys = true, place = null } = {}) {
+    const fnRemove = place?.find((it) => it.action === 'remove');
+    const clip = (off) => (place ? noShortcut(gaClipItems(d, off)) : gaClipItems(d, off));
     if (node && ids.length === 1) {
       const m = G.menu(d, node);
       const range = G.find(d, G.selOf(node.key)?.ga)?.level !== 'ga';
       if (!m) return [];
-      const own = withPaste(d, node, m);
+      const own = place
+        ? m.flatMap((it) => (it.action === 'rename' ? [...clip(''), it] : it.action === 'remove' ? [fnRemove, ...place.filter((x) => x.action === 'props')] : [it]))
+        : withPaste(d, node, m);
       const at = own.findIndex((it) => it.action === 'remove');
       if (at >= 0) own.splice(at, 0, ...F.createItems(rootOf(d), ids));
       return [...gaProgramItems(d, ids, node), ...own, ...gaTransferItems(d, { imp: range })];
@@ -132,8 +143,15 @@ export function createProjectMenu(sh) {
     if (G.legacyFree(d)) return [];
     const off = ids.length ? '' : t('Keine Gruppenadresse in der Auswahl');
     const lock = (it) => (off ? { ...it, disabled: true, title: off } : it);
-    const items = [...gaProgramItems(d, ids, node), ...gaClipItems(d, off), ...(ids.length > 1 ? [lock({ action: 'ga-rename-many', icon: 'find-replace', label: t('Mehrfach umbenennen …') })] : []), ...F.createItems(rootOf(d), ids), lock({ action: removeAction, icon: 'close', label: t('Gruppenadressen löschen') }), ...(G.readItems(d).length ? [{ separator: true }] : []), ...G.readItems(d).map(lock), ...G.writeItems(d, ids).map(lock), ...gaTransferItems(d, { off })];
+    const remove = fnRemove ?? lock({ action: removeAction, icon: 'close', label: t('Gruppenadressen löschen') });
+    const items = [...gaProgramItems(d, ids, node), ...clip(off), ...(ids.length > 1 ? [lock({ action: 'ga-rename-many', icon: 'find-replace', label: t('Mehrfach umbenennen …') })] : []), ...F.createItems(rootOf(d), ids), remove, ...(G.readItems(d).length ? [{ separator: true }] : []), ...G.readItems(d).map(lock), ...G.writeItems(d, ids).map(lock), ...gaTransferItems(d, { off })];
     return keys ? items : noShortcut(items);
+  }
+  function fgaMenu(d, n, s) {
+    const place = F.menu(d, n);
+    if (G.legacyFree(d)) return place;
+    wantDpts(d);
+    return gasMenu(d, fgaIds(d, s), { node: { key: `ga:${s.ga}` }, place });
   }
   function gaProgramSelection(d, ids, node = null) {
     const root = rootOf(d);
@@ -174,9 +192,12 @@ export function createProjectMenu(sh) {
     return keyed(menuBase(d, n));
   }
   function koValues(d, ids) {
+    wantDpts(d);
+    return G.koValueItems(rootOf(d), ids);
+  }
+  function wantDpts(d) {
     const root = rootOf(d);
     if (!root.dpts && (ctx.diagnostics?.writeValues || ctx.diagnostics?.readValues)) sh.loadDpts?.(root);
-    return G.koValueItems(root, ids);
   }
   function menuBase(d, n, own = false) {
     if (RO) return n.key.startsWith('dev:') ? [openItem(), ...filterItem(d, n.key.slice(4))] : gaExportOnly(d, n);
@@ -186,6 +207,7 @@ export function createProjectMenu(sh) {
     }
     { const sm = SF.menu(n); if (sm) return sm; }
     if (n.key === 'dlreq' || n.key === 'bdlreq') return [];
+    { const fga = fgaOf(d, n); if (fga) return fgaMenu(d, n, fga); }
     if (d.panel === 'buildings') { const m = B.menu(d, n) ?? F.menu(d, n); if (m) return withPaste(d, n, m); }
     if (d.panel === 'groups') { const gs = G.selOf(n.key); if (gs?.kind === 'ga') return gasMenu(d, markedGaIds(d, gs.ga), { node: n }); const m = G.menu(d, n); if (m) return [...withPaste(d, n, m), ...(n.key === 'groot' ? gaTransferItems(d, { imp: true }) : [])]; }
     const add = (kind) => ({ 'add-area': { action: 'add-area', icon: 'lan', label: t('Bereiche hinzufügen') },
@@ -228,7 +250,7 @@ export function createProjectMenu(sh) {
     const app = lead ? entryOf(root, lead)?.apps?.find((a) => a.id === lead.appId) : null;
     const plugin = real.some((x) => pluginApp(root, x));
     const off = !devs.length ? t('Kein Gerät in der Auswahl') : !real.length ? t('Nichts zu programmieren') : real.some((x) => x.address) ? '' : real.length > 1 ? t('Kein Gerät hat eine physikalische Adresse.') : t('Das Gerät hat keine physikalische Adresse.');
-    return [...programItems({ disabled: off, mask: maskNumber(app?.mask), plugin, afterUnload }), { separator: true }];
+    return [...programItems({ disabled: off, mask: maskNumber(app?.mask), propertyExt: app?.propertyExt === true, plugin, afterUnload }), { separator: true }];
   }
   const FIXED_FOLDERS = { topology: ['none', 'dlreq'], buildings: ['noroom', 'bdlreq'], groups: ['gunassigned'] };
   function topoSel(key) {
@@ -473,11 +495,24 @@ export function createProjectMenu(sh) {
     ensureDevInfo().start({ project: root.id, device: dv.id, address: dv.address, groups });
   }
 
+  async function onFga(d, s, action, o) {
+    const ids = fgaIds(d, s, !!o?.key);
+    if (isProgramAction(action)) await runGaProgram(d, action, () => gaProgramSelection(d, ids, { key: `ga:${s.ga}` }));
+    else if (action === 'copy-ga' || action === 'cut-ga') copyGas(d, ids, action === 'cut-ga');
+    else if (action === 'ga-rename-many') await renameGasHere(d, ids);
+    else if (action === 'create-function') await createFunctionHere(d, ids);
+    else if (action === 'readvalue') await readGaValues(d, ids);
+    else if (action.startsWith('writevalue:')) await writeGaValues(d, ids, action.slice('writevalue:'.length));
+    else if (action === 'remove' && ids.length > 1) await removeRefsHere(d, s.func, ids);
+    else return false;
+    return true;
+  }
+
   async function onMenu(d, n, action, o) {
     if (isRevealAction(action) && n.key.startsWith('cch:')) { const { dev, place } = cchTarget(d, n); sh.jumpToReveal(d, dev, action, place); return; }
     if (isKoOpen(action) && n.key.startsWith('cch:')) { const { dev, e } = cchTarget(d, n); if (e) sh.jumpToKos(d, dev, e.id, { second: action === KO_OPEN_SECOND }); return; }
     const frozen = sh.frozen(d);
-    if (action === 'ga-export' && d.panel === 'groups') { await exportGas(d, n); return; }
+    if (action === 'ga-export' && (d.panel === 'groups' || fgaOf(d, n))) { await exportGas(d, n); return; }
     if (action === 'ga-import' && d.panel === 'groups') { if (canImportGas(d)) await importGas(d); return; }
     if (frozen && action !== 'open' && action !== 'filtertable' && action !== 'devinfo' && action !== 'devinfo-groups') return;
     if (action === 'filtertable' && n.key.startsWith('dev:')) { openFilterTable(d, n.key.slice(4)); return; }
@@ -485,6 +520,7 @@ export function createProjectMenu(sh) {
     if (isProgramAction(action) && n.key.startsWith('dev:')) { await runProgram(d, n.key.slice(4), action, o); return; }
     if (action === 'duplicate' && !RO && n.key.startsWith('dev:')) { await duplicateDevice(d, n.key.slice(4)); return; }
     if (RO || frozen) { if (action === 'open' && n.key.startsWith('dev:')) nav(d, { kind: 'dev', dev: n.key.slice(4) }); return; }
+    { const fga = fgaOf(d, n); if (fga && (await onFga(d, fga, action, o))) return; }
     if (action === 'ga-rename-many' && d.panel === 'groups' && G.selOf(n.key)?.kind === 'ga') { await renameGasHere(d, markedGaIds(d, G.selOf(n.key).ga)); return; }
     if (isProgramAction(action) && d.panel === 'groups' && G.selOf(n.key)?.kind === 'ga') { const ids = markedGaIds(d, G.selOf(n.key).ga); await runGaProgram(d, action, () => gaProgramSelection(d, ids, n)); return; }
     { const ft = folderTargets(d, n); if (ft && (await onFolderTargets(d, ft, action, o))) return; }

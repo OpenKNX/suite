@@ -42,7 +42,15 @@ export function flashWays(node, state = {}, env = {}) {
   const usb = usbOf(node);
   if (drive?.kind === 'bootloader' && drive.mount) ways.push({ id: 'rp-drive', mount: drive.mount, chip: drive.chip ?? null, ident: driveIdent(drive) });
   if (port?.chip === 'rp2040' && port.kind !== 'bootloader' && port.path) ways.push({ id: 'rp-usb', path: port.path, ident: identOf(port) });
-  if (found?.mdns?.otaPort && found.mdns.addresses?.length) ways.push({ id: 'ota', deviceId: found.mdns.id, host: found.mdns.addresses[0], chipKnown: knownChip(found) });
+  const mdns = found?.mdns;
+  if ((mdns?.otaPort || mdns?.otaLoader) && mdns.addresses?.length) {
+    const way = { id: 'ota', deviceId: mdns.id, host: mdns.addresses[0], chipKnown: knownChip(found) };
+    if (!mdns.otaPort) {
+      way.viaLoader = true;
+      if (state.consoleNet?.get(mdns.id)?.state === 'no') way.blocked = t('Kein Update über das Netzwerk: Der Wechsel in den OpenKNX-Firmware-Loader braucht die Webkonsole, die Firmware hat keine.');
+    }
+    ways.push(way);
+  }
   else if (!found?.mdns && managed?.ip) ways.push({ id: 'ota', managedId: managed.id, host: managed.ip, unseen: true, chipKnown: found ? knownChip(found) : null });
   if (port?.chip === 'esp32' && port.path && state.espLocal) ways.push({ id: 'esp-usb', local: true, path: port.path, comName: port.path, portName: null, usbId: null, ident: identOf(port) });
   else if (env.webSerial && (state.localUsb === false || (state.webSerial && usb?.chip === 'esp32' && !port?.path))) {
@@ -109,6 +117,7 @@ export const sizeText = (n) => fmtBytes(n, locale());
 export const kindText = (analysis) => (KIND_TEXT[analysis?.kind] ?? KIND_TEXT.unknown)(analysis ?? {});
 
 export const detectedText = (analysis) => {
+  if (analysis?.loader) return t('Erkannt: {kind}', { kind: t('OpenKNX-Firmware-Loader {version}', { version: analysis.loader.version }) });
   const kind = kindText(analysis);
   const version = knxVersionText(analysis?.knx);
   return version ? t('Erkannt: {kind} – Firmware {number}, Version {version}', { kind, number: analysis.knx.firmwareNumberText, version }) : t('Erkannt: {kind}', { kind });
@@ -148,10 +157,9 @@ function judgeFile(way, analysis) {
 
   if (way.id === 'knx') {
     if (k === 'esp-app' || k === 'esp-complete') return reject('esp-for-rp', t('Das ist ein ESP32-Image, keine Firmware für einen RP2040/RP2350. Wähle eine .uf2.'));
-    if (k === 'uf2' && analysis.chip !== 'rp2040') return reject('chip', t('Das Update über den KNX-Bus gibt es nur für den RP2040; die Datei ist für einen {file}.', { file: String(analysis.chip ?? '?').toUpperCase() }));
     const time = estimateText(transferBytes(analysis));
     if (time) notes.push(t('Die Übertragung über den KNX-Bus ist langsam (400 bis 570 Byte/s): etwa {time}.', { time }));
-    return { ok: true, reject: null, warn: null, notes, plan: { mode: 'knx', chip: 'rp2040' } };
+    return { ok: true, reject: null, warn: null, notes, plan: { mode: 'knx', chip: analysis.chip ?? 'rp2040' } };
   }
 
   if (way.id === 'ota') {
@@ -185,7 +193,8 @@ export function noWayReason(ways, analysis, { deviceChip = null } = {}) {
 
 export function bestWay(ways, analysis) {
   if (!ways.length) return null;
-  return (analysis && ways.find((w) => judge(w, analysis).ok)) || ways[0];
+  const fits = analysis ? ways.filter((w) => judge(w, analysis).ok) : [];
+  return fits.find((w) => !w.blocked) ?? fits[0] ?? ways.find((w) => !w.blocked) ?? ways[0];
 }
 
 const PHASES = {
@@ -202,6 +211,7 @@ const PHASES = {
   },
   ota: {
     queued: () => t('Wird gestartet …'),
+    'loader-switch': () => t('Wechsel in den Loader …'),
     invite: () => t('Das Gerät wird angesprochen …'),
     auth: () => t('Anmeldung am Gerät …'),
     connect: () => t('Warten auf die Verbindung des Geräts …'),
@@ -271,6 +281,8 @@ const OTA_ERRORS = {
   'upload-error': () => t('Beim Hochladen ist ein Fehler aufgetreten'),
   'device-error': () => t('Das Gerät meldet einen Fehler'),
   aborted: () => t('Abgebrochen'),
+  loaderConsole: () => t('Die Webkonsole des Geräts ist nicht erreichbar, der Befehl „loader“ wurde nicht gesendet. Es wurde nichts aufgespielt.'),
+  loaderTimeout: () => t('Der OpenKNX-Firmware-Loader hat sich nicht gemeldet, es wurde nichts aufgespielt. Das Gerät kann schon im Loader stehen und ist ohne WLAN dann nur über dessen Access Point erreichbar.'),
 };
 const ESP_ERRORS = {
   'unsupported-platform': () => t('Das Aufspielen direkt vom Programm wird auf diesem Betriebssystem nicht unterstützt'),
@@ -297,7 +309,7 @@ const ESP_ERRORS = {
 };
 const KNX_ERRORS = {
   aborted: () => t('Abgebrochen'),
-  noUpdateSupport: () => t('Das Gerät meldet kein Firmware-Update über den Bus (das gibt es nur beim RP2040 mit aktuellem Dateitransfer-Modul).'),
+  noUpdateSupport: () => t('Das Gerät meldet kein Firmware-Update über den Bus (das gibt es nur bei RP2040 und RP2350 mit aktuellem Dateitransfer-Modul).'),
 };
 const SERVER_ERRORS = {
   internal: () => t('Interner Fehler im Programm'),
@@ -313,6 +325,7 @@ const ESP_ERASED_PHASES = new Set(['erase', 'write', 'verify']);
 export function verifyView(verify, { app = '', version = '', needsRestart = false, knx = false } = {}) {
   if (!verify?.state) return null;
   if (needsRestart) return { text: t('Die Firmware ist aufgespielt. Bitte das Gerät neu starten.'), warn: true };
+  if (verify.loader) return loaderView(verify);
   if (verify.defaultIa === true) {
     if (verify.state === 'other') return { text: verify.version ? t('Die Firmware wurde aufgespielt, auf dem Gerät läuft aber {version}, und zwar unter der Standardadresse 15.15.255 – die Physikalische Adresse muss neu gesetzt werden.', { version: verify.version }) : t('Die Firmware wurde aufgespielt, auf dem Gerät läuft aber eine andere Firmware, und zwar unter der Standardadresse 15.15.255 – die Physikalische Adresse muss neu gesetzt werden.'), warn: true };
     if (verify.state !== 'ok') return { text: t('Die Firmware wurde aufgespielt; das Gerät meldet sich unter der Standardadresse 15.15.255 – die Physikalische Adresse muss neu gesetzt werden.'), warn: true };
@@ -324,13 +337,21 @@ export function verifyView(verify, { app = '', version = '', needsRestart = fals
   return { text: t('Die Firmware wurde aufgespielt.'), warn: false };
 }
 
+function loaderView(verify) {
+  const version = verify.version ?? '';
+  if (verify.state === 'ok') return { text: t('OpenKNX-Firmware-Loader {version} läuft. Die OpenKNX-Firmware muss jetzt neu aufgespielt werden.', { version }), warn: false };
+  if (verify.state === 'other') return { text: t('Der Loader wurde aufgespielt, auf dem Gerät läuft aber OpenKNX-Firmware-Loader {version}. Die OpenKNX-Firmware muss neu aufgespielt werden.', { version }), warn: true };
+  if (verify.state === 'timeout') return { text: t('Der OpenKNX-Firmware-Loader wurde aufgespielt, das Gerät hat sich aber nicht zurückgemeldet. Die OpenKNX-Firmware muss danach neu aufgespielt werden.'), warn: true };
+  return { text: t('Der OpenKNX-Firmware-Loader wurde aufgespielt. Die OpenKNX-Firmware muss jetzt neu aufgespielt werden.'), warn: false };
+}
+
 export function resultView(mode, result = {}, { rp = false, phase = null } = {}) {
   if (result.ok) {
     if (mode === 'knx') return { ok: true, text: result.text ?? t('Die Firmware wurde übertragen, das Gerät startet neu und installiert sie.'), hint: null };
     return { ok: true, text: mode === 'rp' ? t('Die Firmware wurde aufgespielt, das Gerät startet neu.') : mode === 'ota' ? t('Die Firmware wurde hochgeladen, das Gerät startet neu.') : t('Die Firmware wurde aufgespielt und geprüft, das Gerät startet neu.'), hint: null };
   }
   const unconfirmed = mode === 'rp' && result.error === 'unconfirmed';
-  return { ok: false, ...(unconfirmed ? { unconfirmed: true } : {}), text: result.text ?? errorText(mode, result.error), hint: result.error === 'no-response' ? otaHint(rp) : noDriveHint(mode, result) ?? (mode === 'esp' && ESP_ERASED_PHASES.has(phase) ? t('Der Flash des Geräts war schon gelöscht oder teilweise beschrieben: das Gerät läuft erst wieder, wenn die Firmware erneut vollständig aufgespielt wurde.') : null) };
+  return { ok: false, ...(unconfirmed ? { unconfirmed: true } : {}), text: result.text ?? errorText(mode, result.error), loaderHint: result.loaderHint ?? null, hint: result.error === 'no-response' && !result.inLoader ? otaHint(rp) : noDriveHint(mode, result) ?? (mode === 'esp' && ESP_ERASED_PHASES.has(phase) ? t('Der Flash des Geräts war schon gelöscht oder teilweise beschrieben: das Gerät läuft erst wieder, wenn die Firmware erneut vollständig aufgespielt wurde.') : null) };
 }
 
 const noDriveHint = (mode, result) => (mode === 'rp' && result.error === 'no-drive' && result.message === 'linux'

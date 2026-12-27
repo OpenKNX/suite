@@ -107,6 +107,22 @@ export function espIdentity(buffer, offset = 0) {
   return raw === 0 || raw === 0xffffffff ? null : knxIdentity(buf, at);
 }
 
+const LOADER_VERSION_OFFSET = 48;
+const LOADER_DESC_OFFSET = 288;
+const LOADER_DESC_MAGIC = 0x444c4b4f;
+const LOADER_DESC_VERSION = 1;
+const LOADER_DESC_END = LOADER_DESC_OFFSET + 56;
+
+const cString = (buf, offset, length) => buf.toString('latin1', offset, offset + length).split('\0')[0];
+
+export function loaderInfo(buffer) {
+  const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || []);
+  if (buf.length < LOADER_DESC_END || buf[0] !== ESP_IMAGE_MAGIC || buf.readUInt32LE(APP_DESC_OFFSET) !== APP_DESC_MAGIC) return null;
+  if (buf.readUInt32LE(LOADER_DESC_OFFSET) !== LOADER_DESC_MAGIC || buf.readUInt32LE(LOADER_DESC_OFFSET + 4) !== LOADER_DESC_VERSION) return null;
+  const version = cString(buf, LOADER_VERSION_OFFSET, 32);
+  return version ? { version, vendor: cString(buf, LOADER_DESC_OFFSET + 24, 16), generation: cString(buf, LOADER_DESC_OFFSET + 40, 16) } : null;
+}
+
 export const otaAppSlice = (buffer, otaApp) => buffer.subarray(otaApp.offset, otaApp.offset + otaApp.size);
 
 export function classifyEspImage(buffer) {

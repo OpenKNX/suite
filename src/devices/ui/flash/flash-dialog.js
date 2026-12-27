@@ -31,7 +31,7 @@ const WAY_TITLE = { 'rp-drive': () => t('USB'), 'rp-usb': () => t('USB'), 'esp-u
 export function createFlashDialog({ host = document.body, store, deviceName = '', ways: waysIn = [], firmware = null, presetFirmware = null, firmwareOnlyFromProject = false, reportedChips = [], runningVersion = null, place = '', flashEsp = flashEspViaWebSerial, deviceId = null, deviceSn = null, ip = null, beforeFlash = async () => {}, chromium = isChromium(), editor = null, project = null, exportKnxprod = null, setStatus = null, navigate = (url) => globalThis.location.assign(url), job = null, tile = null } = {}) {
   let ways = [...waysIn].sort(byRank);
   const hasCatalog = typeof store.catalogAsset === 'function';
-  const S = { phase: 'choose', step: 1, file: null, analysis: null, inspecting: false, inspectError: '', way: ways[0] ?? null, confirmed: false, addressConfirmed: false, password: '', progress: null, result: null, mode: null, cancelable: false, source: hasCatalog ? 'catalog' : 'file', knxIssues: [] };
+  const S = { phase: 'choose', step: 1, file: null, analysis: null, inspecting: false, inspectError: '', way: ways.find((w) => !w.blocked) ?? ways[0] ?? null, confirmed: false, addressConfirmed: false, password: '', progress: null, result: null, mode: null, cancelable: false, source: hasCatalog ? 'catalog' : 'file', knxIssues: [] };
   let resolve;
   const result = new Promise((r) => { resolve = r; });
   let closed = false;
@@ -88,7 +88,7 @@ export function createFlashDialog({ host = document.body, store, deviceName = ''
     || Boolean(S.analysis && (!verdict()?.ok || verdict().warn));
   const canStart = () => {
     const v = verdict();
-    return S.phase === 'choose' && (S.step === 2 || !needStep2()) && Boolean(v?.ok) && !noWay() && !S.inspecting && !source.importing() && (!v.warn || S.confirmed) && (!S.way.unseen || S.addressConfirmed) && S.knxIssues.every((i) => i.checked);
+    return S.phase === 'choose' && (S.step === 2 || !needStep2()) && Boolean(v?.ok) && !S.way.blocked && !noWay() && !S.inspecting && !source.importing() && (!v.warn || S.confirmed) && (!S.way.unseen || S.addressConfirmed) && S.knxIssues.every((i) => i.checked);
   };
 
   let flashingMarked = false;
@@ -125,7 +125,7 @@ export function createFlashDialog({ host = document.body, store, deviceName = ''
 
   function selectWay(id) {
     const w = ways.find((x) => x.id === id);
-    if (!w || S.phase !== 'choose') return;
+    if (!w || w.blocked || S.phase !== 'choose') return;
     S.way = w;
     S.confirmed = false;
     S.addressConfirmed = false;
@@ -196,7 +196,7 @@ export function createFlashDialog({ host = document.body, store, deviceName = ''
     const lines = [];
     if (plan.mode === 'rp' && S.way.id === 'rp-usb') lines.push(t('Das Gerät speichert seine Zustände und startet danach im Bootloader neu. Währenddessen ist es nicht erreichbar.'));
     else if (plan.mode === 'rp') lines.push(t('Die Datei wird auf das Bootloader-Laufwerk kopiert; das Gerät startet danach mit der neuen Firmware.'));
-    else if (plan.mode === 'ota') lines.push(t('Das Gerät lädt die Firmware über das Netzwerk und startet danach neu.'));
+    else if (plan.mode === 'ota') lines.push(S.way.viaLoader ? t('Das Gerät wechselt zuerst in den OpenKNX-Firmware-Loader, lädt dort die Firmware über das Netzwerk und startet danach mit der neuen Firmware.') : t('Das Gerät lädt die Firmware über das Netzwerk und startet danach neu.'));
     else if (plan.mode === 'knx') {
       lines.push(t('Die Datei wird über den KNX-Bus nach /firmware.bin im Gerät übertragen; danach startet das Gerät neu und installiert sie.'));
       const time = estimateText(transferBytes(S.analysis));
@@ -330,7 +330,7 @@ export function createFlashDialog({ host = document.body, store, deviceName = ''
     const apply = (ev) => {
       if (!ev || ev.id !== jobId || ev.run !== runNo || closed || S.phase === 'done') return;
       if (ev.logId) S.logId = ev.logId;
-      if (ev.running === false) { offStore(); S.endEvent = ev; finish({ ok: ev.ok === true, error: ev.error, hint: ev.hint, message: ev.message, trace: ev.trace, lastStep: ev.lastStep, verify: ev.verify, needsRestart: ev.needsRestart === true, logId: ev.logId }, mode, rpChip); return; }
+      if (ev.running === false) { offStore(); S.endEvent = ev; finish({ ok: ev.ok === true, error: ev.error, hint: ev.hint, inLoader: ev.inLoader === true, ...(ev.text ? { text: t(ev.text) } : {}), ...(ev.loaderHint ? { loaderHint: t(ev.loaderHint) } : {}), message: ev.message, trace: ev.trace, lastStep: ev.lastStep, verify: ev.verify, needsRestart: ev.needsRestart === true, logId: ev.logId }, mode, rpChip); return; }
       S.progress = ev;
       draw();
     };
@@ -422,8 +422,10 @@ export function createFlashDialog({ host = document.body, store, deviceName = ''
     const own = error && error.status ? (error.code === 'noUpdateSupport' ? errorText('knx', 'noUpdateSupport') : apiErrorText(error)) : (r.text ?? null);
     const bootloader = mode === 'rp' && S.way?.id === 'rp-usb' && !view.ok && !view.unconfirmed && ['wait-drive', 'copy'].includes(S.progress?.phase);
     const tg = aimTarget();
-    const vv = view.ok ? verifyView(r.verify, { app: tg?.app ?? '', version: tg?.version ?? '', needsRestart: r.needsRestart === true, knx: mode === 'knx' }) : null;
-    S.result = { version: r.verify?.version ?? null, verified: vv?.warn === false && r.verify?.state === 'ok' && own === null, bootloader, warn: vv?.warn === true, logId: r.logId ?? S.logId ?? null, ok: view.ok, unconfirmed: view.unconfirmed === true, text: own ?? vv?.text ?? view.text, hint: vv ? null : view.hint, trace: error?.trace ?? r.trace ?? null, lastStep: error?.lastStep ?? r.lastStep ?? null, error: error ? { code: error.code, detail: error.detail } : r.error ? { code: r.error, detail: r.message } : null };
+    const verify = r.verify ?? (S.analysis?.loader ? { state: 'skipped', loader: true } : null);
+    const loader = Boolean(verify?.loader || S.analysis?.loader);
+    const vv = view.ok ? verifyView(verify, { app: tg?.app ?? '', version: tg?.version ?? '', needsRestart: r.needsRestart === true, knx: mode === 'knx' }) : null;
+    S.result = { loader, version: r.verify?.version ?? null, verified: vv?.warn === false && r.verify?.state === 'ok' && own === null, bootloader, warn: vv?.warn === true, logId: r.logId ?? S.logId ?? null, ok: view.ok, unconfirmed: view.unconfirmed === true, text: own ?? vv?.text ?? view.text, hint: vv ? null : view.hint, loaderHint: view.loaderHint ?? null, inLoader: r.inLoader === true, trace: error?.trace ?? r.trace ?? null, lastStep: error?.lastStep ?? r.lastStep ?? null, error: error ? { code: error.code, detail: error.detail } : r.error ? { code: r.error, detail: r.message } : null };
     S.mode = mode;
     S.phase = 'done';
     askAppInfo();
@@ -552,6 +554,8 @@ export function createFlashDialog({ host = document.body, store, deviceName = ''
     return field;
   }
 
+  const blockedNote = (way) => el('p', 'form-note is-warning', { 'data-role': 'way-blocked', text: way.blocked });
+
   function drawPick() {
     const parts = [];
     const head = headNode();
@@ -559,6 +563,7 @@ export function createFlashDialog({ host = document.body, store, deviceName = ''
     if (hasCatalog) parts.push(sourceCards());
     if (hasCatalog && fromCat()) parts.push(...source.parts());
     if (webSerialWeak() && !needStep2()) parts.push(webSerialNote());
+    if (ways.length && ways.every((w) => w.blocked)) parts.push(blockedNote(ways[0]));
     if (S.variantNote && !source?.variantManual?.()) parts.push(el('div', 'form-note is-warning', { role: 'alert', 'data-role': 'variant-note' }, el('p', '', { text: S.variantNote }), el('p', '', { text: t('Bitte die Firmware (Gerät) selbst wählen.') })));
     if (S.source === 'file') parts.push(fileField());
     else if (S.inspecting) parts.push(infoP(t('Datei wird geprüft …')));
@@ -585,14 +590,17 @@ export function createFlashDialog({ host = document.body, store, deviceName = ''
     if (shown.length > 1) {
       const cards = el('div', 'awd-choices', { role: 'radiogroup', 'aria-label': t('Übertragungsweg') });
       for (const w of shown) {
-        const input = el('input', '', { type: 'radio', name: 'flash-way', value: w.id, ...(w === S.way ? { checked: true } : {}) });
+        const chosen = w === S.way && !w.blocked;
+        const input = el('input', '', { type: 'radio', name: 'flash-way', value: w.id, ...(chosen ? { checked: true } : {}), ...(w.blocked ? { disabled: true } : {}) });
         input.addEventListener('change', () => selectWay(w.id));
         const silent = (w.id === 'knx' && pinged.knx === false) || (w.id === 'ota' && pinged.ip === false);
-        cards.append(el('label', `awd-choice${w === S.way ? ' is-selected' : ''}`, { 'data-way': w.id }, el('span', 'ui-radio awd-choice-head', {}, input, el('span', '', { text: WAY_TITLE[w.id]?.() ?? w.id })), el('div', 'awd-device', { text: wayDetail(w) }),
-          ...(silent ? [el('p', 'form-note is-warning', { 'data-role': 'ping-note', text: t('Keine Antwort beim Anpingen.') })] : [])));
+        cards.append(el('label', `awd-choice${chosen ? ' is-selected' : ''}${w.blocked ? ' is-disabled' : ''}`, { 'data-way': w.id }, el('span', 'ui-radio awd-choice-head', {}, input, el('span', '', { text: WAY_TITLE[w.id]?.() ?? w.id })), el('div', 'awd-device', { text: wayDetail(w) }),
+          ...(silent ? [el('p', 'form-note is-warning', { 'data-role': 'ping-note', text: t('Keine Antwort beim Anpingen.') })] : []),
+          ...(w.blocked ? [blockedNote(w)] : [])));
       }
       parts.push(cards);
     } else if (S.forceStep2 && S.way) parts.push(infoP(`${WAY_TITLE[S.way.id]?.() ?? ''} – ${wayDetail(S.way)}`, 'way-name'));
+    if (shown.length <= 1 && S.way?.blocked) parts.push(blockedNote(S.way));
     if (S.inspecting) { parts.push(infoP(t('Datei wird geprüft …'))); return parts; }
     if (!S.analysis) return parts;
     parts.push(infoP(t('Datei: {name}', { name: safeName(S.file) })));
@@ -610,13 +618,16 @@ export function createFlashDialog({ host = document.body, store, deviceName = ''
       parts.push(infoP(S.way.comName ? t('Im Auswahlfenster des Browsers bitte den Eintrag mit dem Anschluss „{port}“ wählen (z. B. „USB-SERIAL CH340 ({port})“). Es werden nur Geräte mit derselben USB-Kennung angeboten.', { port: S.way.comName }) : t('Im Auswahlfenster des Browsers bitte das Gerät wählen. Es werden nur Geräte mit derselben USB-Kennung angeboten.'), 'pick'));
       parts.push(infoP(t('In der Desktop-Version ist keine Auswahl nötig.')));
     }
-    if (S.way?.id === 'ota') {
+    if (S.way?.id === 'ota' && !S.way.blocked) {
       const pw = el('input', 'form-input', { type: 'password', autocomplete: 'new-password', value: S.password, 'aria-label': t('Passwort des Geräts') });
       pw.addEventListener('input', () => { S.password = pw.value; });
       parts.push(el('label', 'form-field', {}, el('span', 'form-label', { text: t('Passwort des Geräts (nur falls eines gesetzt ist)') }), pw));
     }
     if (webSerialWeak()) parts.push(webSerialNote());
-    if (v?.ok) for (const line of planLines(v.plan)) parts.push(infoP(line, 'plan'));
+    if (v?.ok && !S.way.blocked) {
+      for (const line of planLines(v.plan)) parts.push(infoP(line, 'plan'));
+      if (S.analysis.loader) parts.push(infoP(t('Die OpenKNX-Firmware muss danach neu aufgespielt werden. Die KNX-Konfiguration bleibt erhalten.'), 'loader-note'));
+    }
     return parts;
   }
 
@@ -753,11 +764,12 @@ export function createFlashDialog({ host = document.body, store, deviceName = ''
 
   function drawDone() {
     const r = S.result;
-    const good = r.ok && !r.warn;
+    const good = r.ok && !r.warn && !r.loader;
     const parts = [];
     if (good) { const line = nowLine(); if (line || place) parts.push(headBox(line)); parts.push(summaryNode(r)); }
     else parts.push(infoP(S.file ? t('Datei: {name}', { name: safeName(S.file) }) : ''), el('p', r.ok ? (r.warn ? 'form-note is-warning' : 'flash-ok') : 'flash-reject', { role: 'alert', 'data-role': 'result', ...(r.warn ? { 'data-warn': 'true' } : {}), text: r.text }));
     if (r.hint) parts.push(el('p', 'form-note is-warning', { text: r.hint }));
+    if (r.loaderHint) parts.push(el('p', 'form-note is-warning', { 'data-role': 'loader-hint', text: r.loaderHint }));
     if (!r.ok && S.mode === 'esp' && webSerialWeak()) parts.push(webSerialNote());
     if (r.bootloader) parts.push(el('p', 'form-note is-warning', { 'data-role': 'bootloader', text: S.attached ? t('Das Gerät wartet vermutlich im Bootloader. Zum erneuten Aufspielen diesen Dialog schließen, an der Kachel des Bootloader-Laufwerks „Firmware aufspielen …“ öffnen und dort die Datei wählen.') : t('Das Gerät wartet vermutlich im Bootloader. Die Firmware lässt sich erneut aufspielen.') }));
     if (r.trace?.length && r.lastStep) { const last = r.lastStep; parts.push(infoP(t('Letzter Schritt: {step}', { step: `${last.step}${last.detail ? ` ${last.detail}` : ''}` }), 'laststep')); }
@@ -811,7 +823,7 @@ export function createFlashDialog({ host = document.body, store, deviceName = ''
   }
   let focusKey = null;
   function focusFirst() {
-    const first = content.querySelector('.ui-radio-group input:checked, .awd-choices input:checked') ?? content.querySelector('button, .ui-sel, input:not([hidden]):not([readonly])');
+    const first = content.querySelector('.ui-radio-group input:checked, .awd-choices input:checked') ?? content.querySelector('button, .ui-sel, input:not([hidden]):not([readonly]):not(:disabled)');
     (first ?? frame.foot.querySelector('button:not(:disabled)'))?.focus?.();
   }
 

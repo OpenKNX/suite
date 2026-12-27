@@ -67,7 +67,7 @@ export function createMdnsBrowser({
     const iface = addresses.map(ifaceOf).find(Boolean) ?? inst.iface;
     return {
       id: f.serial ?? instance, instance, hostname: targetHost ? targetHost.replace(/\.local$/i, '') : null, addresses, interface: iface,
-      serial: f.serial, firmware: f.firmware, version: f.version, address: f.address, otaPort: f.otaPort, configured: f.configured, product: f.product,
+      serial: f.serial, firmware: f.firmware, version: f.version, address: f.address, otaPort: f.otaPort, otaLoader: f.otaLoader, configured: f.configured, product: f.product,
       loader: f.loader, loaderVersion: f.loaderVersion, vendor: f.vendor, hardware: f.hardware, chip: f.chip, lastSeen: inst.seen,
     };
   }

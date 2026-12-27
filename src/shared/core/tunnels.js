@@ -108,6 +108,31 @@ export function newTunnelSlots(appInterfaces, count = null) {
   return linkBusInterfaces(slots, [], appInterfaces);
 }
 
+export function tunnelPairs(before, after) {
+  const real = realSlotCount(before);
+  const hosts = (before ?? []).map((x, i) => (tunnelIsHost(x) ? i : -1)).filter((i) => i >= 0);
+  return (after ?? []).map((x, i) => {
+    if (!tunnelIsHost(x)) return i < real ? i : -1;
+    const k = hosts.findIndex((j) => (before[j].busType ?? '') === (x.busType ?? ''));
+    return k < 0 ? -1 : hosts.splice(k, 1)[0];
+  });
+}
+
+export function carryTunnelSlots(before, slots, { secure = false } = {}) {
+  const from = tunnelPairs(before, slots);
+  return slots.map((x, i) => {
+    const o = before[from[i]];
+    if (!o) return x;
+    const out = { ...x };
+    const keys = ['name', 'description', 'comment'];
+    if (!tunnelIsHost(x)) keys.push('address');
+    if (tunnelHasBus(x)) keys.push('groups', 'secureGroups');
+    if (secure && !tunnelIsHost(x) && x.busType === 'Tunneling') keys.push('hasPassword');
+    for (const k of keys) if (o[k] !== undefined) out[k] = o[k];
+    return out;
+  });
+}
+
 export function assignTunnelAddresses(devices, dv, schema) {
   const line = lineOf(dv?.address);
   const slots = tunnelsOf(dv);

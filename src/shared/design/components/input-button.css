@@ -7,10 +7,11 @@
 .date-picker:focus-within, .color-picker:focus-within { border-color: var(--color-accent); }
 
 .date-picker-input, .color-picker-input {
-  flex: 1 1 0; min-width: 0; height: 100%; box-sizing: border-box; margin: 0; padding: 0 var(--space-field-text-x) var(--space-field-text-bottom);
+  flex: 1 1 0; min-width: 0; height: 100%; box-sizing: border-box; margin: 0; padding: 0 var(--space-field-text-x);
   border: 0; border-radius: 0; outline: none; background: transparent; color: var(--color-field-text);
   font: inherit; font-size: var(--font-size);
 }
+.date-picker-input.ui-date, .color-picker-input.ui-color { padding-bottom: var(--space-field-text-bottom); }
 .date-picker-input::placeholder, .color-picker-input::placeholder { color: var(--color-form-placeholder); font-style: italic; opacity: 1; }
 .date-picker-input:disabled, .color-picker-input:disabled { background: transparent; color: var(--color-field-text); }
 

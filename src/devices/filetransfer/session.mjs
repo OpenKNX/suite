@@ -1,5 +1,5 @@
 import { createDeviceSession, PROG_TIMING, ProgModeError } from '../../shared/core/prog-mode.js';
-import { normalizeApdu, apduOfBytes, APDU_FALLBACK, APDU_STD, APDU_MAX } from '../../shared/core/apdu.js';
+import { normalizeApdu, apduOfBytes, effectiveApdu, etsInterfaceApdu, wayCap, APDU_FALLBACK, APDU_STD, ETS_MAX_COMMUNICATION_APDU } from '../../shared/core/apdu.js';
 import { OBJECT_INDEX } from './protocol.mjs';
 
 export const PID_MAX_APDU_LENGTH = 56;
@@ -33,10 +33,13 @@ export function createFileTransport({ link, ia, createSession = createDeviceSess
   async function determine(s) {
     let device = null;
     try { device = apduOfBytes(await s.readProp(PID_MAX_APDU_LENGTH)); } catch (e) { if (e?.name === 'AbortError') throw e; }
-    const cap = normalizeApdu(typeof maxApdu === 'function' ? maxApdu() : maxApdu) ?? APDU_MAX;
+    const cap = Math.min(wayCap(typeof maxApdu === 'function' ? maxApdu() : maxApdu), ETS_MAX_COMMUNICATION_APDU);
     const { iface, via } = way;
-    const used = way.couplers === null ? [APDU_FALLBACK] : way.couplers.filter((c) => !c.ignored).map((c) => c.apdu ?? APDU_STD);
-    usable = Math.min(cap, iface ?? APDU_FALLBACK, device ?? APDU_FALLBACK, ...used);
+    const eff = effectiveApdu({
+      interface: etsInterfaceApdu(iface, link.routing === true) ?? APDU_FALLBACK, device: device ?? APDU_FALLBACK,
+      couplers: (way.couplers ?? []).filter((c) => !c.ignored), pathKnown: way.couplers !== null, maxWay: cap,
+    });
+    usable = way.couplers === null ? Math.min(eff.limit, APDU_FALLBACK) : eff.wayKnown ? eff.limit : APDU_STD;
     detail = { apdu: usable, interface: iface, interfaceVia: via, device, couplers: way.couplers ?? [] };
     const list = (way.couplers ?? []).map((c) => `${c.address}=${c.ignored ? 'ignored' : (c.apdu ?? APDU_STD)}`).join(', ');
     log(`file transfer: APDU ${usable} (interface ${iface ?? 'unknown'}, device ${device ?? 'unknown'}, couplers ${way.couplers === null ? 'unknown' : list || 'none'})`);
@@ -65,9 +68,9 @@ export function createFileTransport({ link, ia, createSession = createDeviceSess
   };
 
   return {
-    async invoke(pid, data, { reply = 'required', replyMs } = {}) {
+    async invoke(pid, data, { reply = 'required', replyMs, accept } = {}) {
       const s = await ensure().catch((e) => { throw wrap(e); });
-      try { return await s.functionPropertyRaw(OBJECT_INDEX, pid, data, { reply, replyMs }); } catch (e) { throw wrap(e); }
+      try { return await s.functionPropertyRaw(OBJECT_INDEX, pid, data, { reply, replyMs, ...(accept && { accept }) }); } catch (e) { throw wrap(e); }
     },
     apdu: () => usable ?? APDU_FALLBACK,
     async readProperty(pid) {

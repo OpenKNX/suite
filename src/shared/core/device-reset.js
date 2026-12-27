@@ -1,6 +1,7 @@
 import { createSendQueue } from './scan-transport.js';
 import { createDeviceSession, ProgModeError, PROG_TIMING } from './prog-mode.js';
 import { ERASE } from './mgmt-frames.js';
+import { secureBcu1Mask } from './property-ext.js';
 
 export class DeviceResetError extends Error {
   constructor(code, params = {}) { super(code); this.name = 'DeviceResetError'; this.code = code; this.params = params; }
@@ -8,9 +9,9 @@ export class DeviceResetError extends Error {
 
 const SUPPORTED = new Set([0x07b0, 0x17b0, 0x27b0, 0x57b0, 0x2920]);
 const UNKNOWN = new Set([0x0912, 0x091a]);
-export function masterResetSupport(mask) {
+export function masterResetSupport(mask, { propertyExt = false } = {}) {
   if (SUPPORTED.has(mask)) return 'yes';
-  if (UNKNOWN.has(mask)) return 'unknown';
+  if (UNKNOWN.has(mask) || secureBcu1Mask(mask, propertyExt)) return 'unknown';
   return 'no';
 }
 const KEEPS_IA = new Set([ERASE.confirmedRestart, ERASE.resetApplication, ERASE.resetParameters, ERASE.resetLinks, ERASE.factoryResetKeepIa, ERASE.resetPersistent]);
@@ -43,7 +44,7 @@ export async function masterResetDevice(opts) {
   if (!Object.values(ERASE).includes(eraseCode)) throw new DeviceResetError('invalidEraseCode', { eraseCode });
   const done = await withSession(opts, async (s) => {
     const mask = opts.mask ?? (await s.deviceDescriptor());
-    const support = masterResetSupport(mask);
+    const support = masterResetSupport(mask, { propertyExt: opts.propertyExt === true });
     if (support === 'no') throw new DeviceResetError('masterResetUnsupported', { ia, mask });
     const r = await s.masterReset(eraseCode, channel, { wait });
     if (!r) throw new DeviceResetError('masterResetNoReply', { ia, mask, support });

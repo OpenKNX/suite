@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { parseAllowedHosts } from '../../shared/server/access/host-guard.js';
+import { isLoopbackHost } from '../../shared/server/suite/config.js';
 
 export function bundlePaths(dir) {
   return {
@@ -37,6 +38,7 @@ export function toolOptions(cfg, { name, data, secret, paths = null, sources = n
     return {
       ...common, dataRoot: data, insecure: insecureOf(cfg),
       remote: !cfg.localMode,
+      localOnly: Boolean(cfg.localMode) && isLoopbackHost(cfg.host) && allowedHosts.length === 0 && cfg.allowedProxies.length === 0 && !cfg.peersCustom,
       ...(paths ? { uiDir: paths.devicesUi, readerScript: paths.devicesReader } : {}),
       about,
     };

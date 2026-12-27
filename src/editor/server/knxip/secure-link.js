@@ -27,7 +27,7 @@ export function secureLink(link0, { ia, access, timing = {}, maxWay = null } = {
       async function connect(session) {
         const c = { session, sec: run, wayApdu: way(), issues: [] };
         const negotiate = async (mask) => {
-          const device = await readDeviceApdu(session, mask);
+          const device = await readDeviceApdu(session, mask, { extObjects: true });
           const w = normalizeApdu(c.wayApdu);
           if (device !== null && w !== null) session.setMaxApdu(Math.min(device, w));
           else if (w !== null) session.setMaxApdu(w);
@@ -56,6 +56,7 @@ export function secureLink(link0, { ia, access, timing = {}, maxWay = null } = {
           };
           return connect({
             conn, isClosed,
+            async open() { if ((await conn.connect()).ok === false) throw new ProgModeError('noReply'); },
             resetConflict() {},
             maxApdu: () => apdu,
             setMaxApdu(v) { apdu = normalizeApdu(v) ?? APDU_STD; },

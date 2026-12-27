@@ -4,7 +4,7 @@ import { scanLine } from '../../../shared/core/line-scan.js';
 import { createDeviceSession, PROGRAM_SESSION_TIMING, PROGRAM_RECONNECT_MS, switchProgModeOff, setRfBidirTimeout, setProgMode, RF_BIDIR_TIMEOUT, ProgModeError } from '../../../shared/core/prog-mode.js';
 import { createSecureSession, etsSequence } from '../../../shared/server/knx-secure/session.js';
 import { withSecureIa } from './ia-secure.js';
-import { runProcedure, LoadRunError, maskHasLongApdu, stepsUnsupported, maskAccepted } from '../../core/load-run.js';
+import { runProcedure, LoadRunError, maskHasLongApdu, secureBcu1Mask, stepsUnsupported, maskAccepted } from '../../core/load-run.js';
 import { checkDeviceForPartial, runDeviceCompare } from '../../core/partial-check.js';
 import { readCurrentIp } from '../../core/ip-read.js';
 import { askUser as askUserNow, askView, answerPending } from './program-ask.js';
@@ -251,7 +251,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
   async function negotiate(spec, ctx, signal, meta) {
     const std = { way: APDU_STD, info: { way: null, wayKnown: false, interface: null, interfaceVia: null, pathVia: null, device: null, used: null, adapted: false, couplers: [] } };
     if (!Number.isInteger(spec.ia)) return std;
-    if (Number.isInteger(spec.mask) && !maskHasLongApdu(spec.mask)) return std;
+    if (Number.isInteger(spec.mask) && !maskHasLongApdu(spec.mask) && !(spec.plan?.expect?.secure && secureBcu1Mask(spec.mask, spec.plan.expect.propertyExt))) return std;
     try {
       const ets = routerEts(meta.project);
       if (ets.session(spec.ia) === null) {
@@ -412,7 +412,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
           }
           if (rfOn) { await rfOn.connect({ strict: true, secure: !!spec.secureOps, onPress: (on) => { if (on) phase('pressButton'); else if (item.phase === 'pressButton') phase(null); } }); }
           if (meta.kind === 'restart') return await restartDevice({ link: sec?.link ?? link, ia, signal, timing: { ...T.session, ...T.reset } });
-          const r = await factoryReset({ link: sec?.link ?? link, ia, mask: spec.mask ?? undefined, keepIa: appViaReset || (!viaReset && meta.keepIa === true), signal, timing: { ...T.session, ...T.reset } });
+          const r = await factoryReset({ link: sec?.link ?? link, ia, mask: spec.mask ?? undefined, propertyExt: spec.propertyExt === true, keepIa: appViaReset || (!viaReset && meta.keepIa === true), signal, timing: { ...T.session, ...T.reset } });
           if (sec?.reset) spec.secureOps.onSecure({ kind: 'factory', renewToolKey: true, eraseCode: 2 });
           return r;
         } finally {
@@ -456,11 +456,11 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
           try {
             await secureGap(run);
             await rs.open();
-            await attachSecure({ session: rs, sec: run, wayApdu, issues: [] }, {
+            await attachSecure({ session: rs, sec: run, wayApdu, issues: [], ...(fastMode ? { beforeConnect: fastMode } : {}) }, {
               fail: (code, params) => { throw new LoadRunError(code, params); },
               order: 'toolKey',
               negotiate: async (mask) => {
-                const device = await readDeviceApdu(rs, mask);
+                const device = await readDeviceApdu(rs, mask, { extObjects: true });
                 const w = normalizeApdu(wayApdu);
                 if (device !== null && w !== null) rs.setMaxApdu(Math.min(device, w));
                 else if (w !== null) rs.setMaxApdu(w);
@@ -838,7 +838,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
               if (item.secureOff && !item.secureOff.done && (meta.kind === 'full' || meta.kind === 'partial')) {
                 const sl = (interfaceLink ? await ifLink(ctx, ctx.link, guard.signal).catch((e) => { if (guard.signal.aborted) throw e; return ctx.link; }) : ctx.link);
                 action?.device('secure-off', { device: item.address });
-                const off = await deactivateOnDevice({ link: sl, ia: item.ia, mask: item.mask, secure: item.secureOff, signal: guard.signal, timing: { ...(timing.session ?? {}), ...(timing.reset ?? {}), secureSyncMs: timing.secureSyncMs, secureSyncGapMs: timing.secureSyncGapMs, secureNow: timing.secureNow }, maxWay, onIssue: (i) => collectIssues(ctx, [i]) });
+                const off = await deactivateOnDevice({ link: sl, ia: item.ia, mask: item.mask, ipSecure: item.secureOff.ipSecure === true, secure: item.secureOff, signal: guard.signal, timing: { ...(timing.session ?? {}), ...(timing.reset ?? {}), secureSyncMs: timing.secureSyncMs, secureSyncGapMs: timing.secureSyncGapMs, secureNow: timing.secureNow }, maxWay, onIssue: (i) => collectIssues(ctx, [i]) });
                 item.secureOff.done = true;
                 if (off?.alreadyPlain) collectIssues(ctx, [{ code: 'secureAlreadyPlain', via: off.via }]);
                 if (off?.restarted !== false && guard.expected() && !guard.failure() && !guard.signal.aborted) {

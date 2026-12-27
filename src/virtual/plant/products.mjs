@@ -20,6 +20,7 @@ export function isSecureProduct(info) {
   if (info.source !== 'file') return false;
   try { return (info.template?.() ?? info.model())?.secure === true; } catch { return false; }
 }
+export const extProfileOf = (info) => (info?.extendedPropertyServices === true ? { extObjects: true, extMemory: info.extendedMemoryServices === true, secure: isSecureProduct(info) } : { extObjects: false });
 
 export function familyOfMask(mask) {
   for (const [family, masks] of Object.entries(FAMILIES)) if (masks.includes(mask)) return family;
@@ -67,7 +68,7 @@ export function maskOfModel(model) {
 
 export const DEFAULT_TUNNELS = 4;
 
-function makeProduct({ key, source, file = null, signed = false, getBytes = null, mask, appId, noApplication = false, hasIndividualAddress = true, hardwareFlags = [], ipEnabled = false, ipEnabledOfFile = false, extendedPropertyServices = false, extOfFile = false, orderNumber = null, hardwareType = null, serial = null, rfCapabilities = null, secure = false, security = null, couplerCapabilities = null, additionalAddresses = null, mediumTypes = null, prepared = null, getModel, getCatalog = () => ({ name: null, orderNumber, hardware: null }) }) {
+function makeProduct({ key, source, file = null, signed = false, getBytes = null, mask, appId, noApplication = false, hasIndividualAddress = true, hardwareFlags = [], ipEnabled = false, ipEnabledOfFile = false, extendedPropertyServices = false, extendedMemoryServices = false, extOfFile = false, orderNumber = null, hardwareType = null, serial = null, rfCapabilities = null, secure = false, security = null, couplerCapabilities = null, additionalAddresses = null, mediumTypes = null, prepared = null, getModel, getCatalog = () => ({ name: null, orderNumber, hardware: null }) }) {
   const own = parseProjectApp(appId);
   const cached = new Map();
   const defaults = new Map();
@@ -101,6 +102,11 @@ function makeProduct({ key, source, file = null, signed = false, getBytes = null
       if (mask !== 0x0012) return false;
       try { return /^(1|true)$/i.test(String(base()?.options?.SupportsExtendedPropertyServices ?? '')); } catch { return false; }
     },
+    get extendedMemoryServices() {
+      if (!extOfFile) return extendedMemoryServices;
+      if (mask !== 0x0012) return false;
+      try { return /^(1|true)$/i.test(String(base()?.options?.SupportsExtendedMemoryServices ?? '')); } catch { return false; }
+    },
     number: own?.number ?? null, version: own?.version ?? null, manufacturer: own?.manufacturer ?? null,
     orderNumber, hardwareType, serial, family: familyOfMask(mask),
     appHardwareType: () => {
@@ -115,7 +121,11 @@ function makeProduct({ key, source, file = null, signed = false, getBytes = null
     mediumTypes: typeof mediumTypes === 'string' && mediumTypes.trim() ? mediumTypes.trim().split(/\s+/) : null,
     additionalAddresses: Number.isInteger(additionalAddresses) && additionalAddresses >= 0 ? additionalAddresses : null,
     secure: !!secure, couplerCapabilities,
-    security: security && typeof security === 'object' ? security : null,
+    get security() {
+      if (security && typeof security === 'object') return security;
+      if (!extOfFile || mask !== 0x0012) return null;
+      try { return base()?.secureLimits ?? null; } catch { return null; }
+    },
     template, model, deviceModel, catalog, hardwareCatalog,
     loadProps: () => {
       const pre = prepared?.();
@@ -187,7 +197,7 @@ export function createProducts({ manifest = null, baseDir = process.cwd(), readF
         if (!e || typeof e.key !== 'string' || !e.file || !Number.isInteger(mask) || (!noApplication && typeof e.appId !== 'string')) continue;
         const file = path.resolve(dir, e.file);
         byKey.set(e.key, makeProduct({
-          key: e.key, source: 'manifest', file, signed: Boolean(e.sign || e.check), getBytes: () => read(file), mask, appId: noApplication ? null : e.appId, noApplication, hasIndividualAddress: e.hasIndividualAddress !== false, hardwareFlags: Array.isArray(e.hardwareFlags) ? e.hardwareFlags.filter((f) => typeof f === 'string') : [], ipEnabled: e.isIPEnabled === true, extendedPropertyServices: e.extendedPropertyServices === true, orderNumber: e.orderNumber ?? null, hardwareType: e.hardwareType ?? null, serial: e.serialNumber ?? null,
+          key: e.key, source: 'manifest', file, signed: Boolean(e.sign || e.check), getBytes: () => read(file), mask, appId: noApplication ? null : e.appId, noApplication, hasIndividualAddress: e.hasIndividualAddress !== false, hardwareFlags: Array.isArray(e.hardwareFlags) ? e.hardwareFlags.filter((f) => typeof f === 'string') : [], ipEnabled: e.isIPEnabled === true, extendedPropertyServices: e.extendedPropertyServices === true, extendedMemoryServices: e.extendedMemoryServices === true, orderNumber: e.orderNumber ?? null, hardwareType: e.hardwareType ?? null, serial: e.serialNumber ?? null,
           rfCapabilities: e.rfCapabilities && typeof e.rfCapabilities === 'object' ? { rx: e.rfCapabilities.rx ?? null, tx: e.rfCapabilities.tx ?? null } : e.runtimeUnidirectional === true ? { rx: null, tx: 'Ready' } : null,
           secure: e.secure === true, security: e.security ?? null, couplerCapabilities: typeof e.couplerCapabilities === 'string' ? e.couplerCapabilities : null, additionalAddresses: Number.isInteger(e.additionalAddresses) ? e.additionalAddresses : null, mediumTypes: typeof e.medium === 'string' ? e.medium : null,
           getModel: noApplication ? null : modelOf(file, e.appId, mask), getCatalog: catalogOf(file, noApplication ? null : e.appId, e.orderNumber ?? null),

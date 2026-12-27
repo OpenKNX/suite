@@ -14,9 +14,11 @@ import { lcConfigAppCode, lcConfigAppScratch, LC_APP_MARKS, LC_APP_LCMODE, LC_AP
 import { mappedTableSize, overlayParamBits } from '../../shared/core/load-overwrite.js';
 import { SYSTEM_B_OBJECT_INDEX } from '../../shared/core/load-writes.js';
 import { procedureSteps } from './procedure-log.js';
+import { propertyExtOf, secureBcu1Mask } from '../../shared/core/property-ext.js';
+export { propertyExtOf, secureBcu1Mask };
 
 export const RUN_TIMING = Object.freeze({ factor: 1, pollMs: 1000, lsmTimeoutMs: 30000, lsmReadDelayMs: 100, lsmStaleMs: 20000, lsmStaleFastMs: 200, lsmStaleFastUntilMs: 2000 });
-export const ETS_ERROR = Object.freeze({ readProtected: 0xc0042b07, writeProtected: 0xc0042b08, verifyFailed: 0xc0042b09, notAvailable: 0xc0042b28 });
+export const ETS_ERROR = Object.freeze({ readProtected: 0xc0042b07, writeProtected: 0xc0042b08, verifyFailed: 0xc0042b09, dataVoid: 0xc0042b25, notAvailable: 0xc0042b28 });
 
 const FAMILY_OF = new Map([
   ...[0x0010, 0x0011, 0x0012, 0x0013].map((m) => [m, 'bcu1']),
@@ -29,7 +31,6 @@ const FAMILY_OF = new Map([
 ]);
 export const LOAD_RUN_MASKS = Object.freeze([...FAMILY_OF.keys()]);
 export const memoryExtOf = (model) => /^(1|true)$/i.test(String(model?.options?.SupportsExtendedMemoryServices ?? ''));
-export const propertyExtOf = (model) => /^(1|true)$/i.test(String(model?.options?.SupportsExtendedPropertyServices ?? ''));
 export const familyOfMask = (mask) => FAMILY_OF.get(mask) ?? null;
 const ADDRESS_SPACES = new Set(['Standard', 'User', 'LcSlave', 'LcFilter']);
 const MEMORY_SERVICE_LIMIT = 12;
@@ -44,6 +45,7 @@ const M112_CONTROL_LENGTH = 11;
 const PROPERTY_LSM = new Set([0x0705, 0x2705, 0x5705]);
 const HAS_APDU = new Set([0x0705, 0x2705, 0x5705, 0x07b0, 0x27b0, 0x57b0, 0x0912, 0x091a, 0x2920]);
 export const maskHasLongApdu = (mask) => HAS_APDU.has(mask);
+const securedBcu1 = (c, mask = c.mask) => !!c.sec && secureBcu1Mask(mask, c.propExt);
 const INDEX_OF_TYPE = Object.freeze({
   systemB: SYSTEM_B_OBJECT_INDEX,
   bcu2: { 0: 0, 1: 1, 2: 2, 3: 3 },
@@ -1110,6 +1112,7 @@ function etsErrorOf(entry, err) {
     return /^(Compare|LoadImage)(Prop|Mem|RelMem)$/.test(entry.op) ? ETS_ERROR.readProtected : ETS_ERROR.writeProtected;
   }
   if (err.code === 'verifyMismatch' || err.code === 'compareMismatch') return ETS_ERROR.verifyFailed;
+  if (err.code === 'functionFailed' && err.params?.returnCode === 0xf8) return ETS_ERROR.dataVoid;
   return null;
 }
 function mappedError(errorMap, lcCode, original) {
@@ -1179,10 +1182,11 @@ function familyChecks(c, mask, expect) {
     if (e.skip) continue;
     const s = e.step;
     if (e.secureStep) {
-      if (c.way !== 'property') fail('unsupportedStep', { index: e.index, op: s.op, reason: 'secure', family });
+      if (c.way !== 'property' && !securedBcu1(c)) fail('unsupportedStep', { index: e.index, op: s.op, reason: 'secure', family });
       if (LSM_OPS.has(s.op)) e.lsmExt = { type: SECURITY_OBJECT_TYPE, instance: 1 };
       continue;
     }
+    if (securedBcu1(c) && s.op === 'InvokeFunctionProp' && s.object?.type === IP_OBJECT_TYPE) { e.ext = { type: IP_OBJECT_TYPE, instance: (s.object.occurrence ?? 0) + 1 }; continue; }
     if (family === 'bcu1' && c.propExt && (s.op === 'WriteProp' || s.op === 'LoadImageProp') && (s.target?.objectType ?? s.object?.type) === IP_OBJECT_TYPE) { e.locate = true; continue; }
     if ((family === 'bcu1' || family === 'coupler1') && (LSM_OPS.has(s.op) || /Prop$|RelMem$/.test(s.op))) fail('unsupportedStep', { index: e.index, op: s.op, reason: 'family', family });
     if (FUNCTION_OPS.has(s.op) && c.propExt && s.object?.type !== undefined) e.ext = { type: s.object.type, instance: (s.object.occurrence ?? 0) + 1 };
@@ -1668,7 +1672,7 @@ async function locateTarget(c, e) {
   const { type, occurrence } = entrySearch(e);
   const key = `${type}.${occurrence}`;
   if (c.located.has(key)) return c.located.get(key);
-  const found = c.propExt && c.family === 'bcu1' ? { index: await locateIndex(c, type, occurrence, e.step.PropId), ext: { type, instance: occurrence + 1 } }
+  const found = c.propExt && c.family === 'bcu1' && !securedBcu1(c) ? { index: await locateIndex(c, type, occurrence, e.step.PropId), ext: { type, instance: occurrence + 1 } }
     : c.propExt ? { ext: { type, instance: occurrence + 1 } } : { index: await locateIndex(c, type, occurrence, e.step.PropId) };
   c.located.set(key, found);
   return found;
@@ -1911,11 +1915,12 @@ const PID_MAX_APDU_LENGTH = 56;
 async function negotiateApdu(c, found) {
   if (c.family === 'router') c.session.limitMemoryServices(MEMORY_SERVICE_LIMIT);
   c.apduAssumed = null;
-  if (c.wayApdu === null || c.wayApdu === undefined || !HAS_APDU.has(found)) return;
+  const extObjects = securedBcu1(c, found);
+  if (c.wayApdu === null || c.wayApdu === undefined || !(HAS_APDU.has(found) || extObjects)) return;
   let device = normalizeApdu(c.deviceApdu?.get?.());
   if (device === null) {
-    device = await readDeviceApdu(c.session, found);
-    for (let n = 1; c.sec && device === null && n < APDU_READ_TRIES; n++) device = await readDeviceApdu(c.session, found);
+    device = await readDeviceApdu(c.session, found, { extObjects });
+    for (let n = 1; c.sec && device === null && n < APDU_READ_TRIES; n++) device = await readDeviceApdu(c.session, found, { extObjects });
     if (device !== null) c.deviceApdu?.set?.(device);
   }
   const way = normalizeApdu(c.wayApdu);
@@ -1970,7 +1975,7 @@ async function afterConnect(c, o) {
   };
   const readSerial = async () => {
     const mem = SERIAL_MEMORY.get(found);
-    if (!props && mem === undefined) return;
+    if (!props && mem === undefined && !securedBcu1(c, found)) return;
     const b = mem !== undefined ? await session.readMem(mem, 6) : await session.readProp(PID.serial, 0);
     if (b && b.length >= 6) c.serial = hexOf(Uint8Array.from(b).subarray(0, 6));
   };

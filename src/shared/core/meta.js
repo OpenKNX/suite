@@ -5,6 +5,7 @@ import { schemaOf } from './knxproj-master.js';
 import { etsClassOf, productSchemaAllowed, ETS6_SCHEMA } from './schema-caps.js';
 import { entryPath } from './zip-path.js';
 import { isTrue } from './xsd-boolean.js';
+import { propertyExtOf } from './property-ext.js';
 import { busCurrentOf } from './bus-current.js';
 import { instantiate } from './instances.js';
 import { pickText, appName } from './app-name.js';
@@ -349,6 +350,7 @@ function metaFields(meta, apps) {
       ...(a.secure && (a.cloudConnect || !(meta.schema < ETS6_SCHEMA)) && { cloudConnect: a.cloudConnect ?? null }),
       ipConfig: a.ipConfig === 'Custom' ? 'Custom' : 'Tool',
       downloadPlugin: a.downloadPlugin === true || (meta.noPluginApps ?? []).includes(a.id),
+      ...(propertyExtOf(a) && { propertyExt: true }),
       hasAp2: (meta.ap2Apps ?? []).includes(a.id),
       languages: a.languages, defaultLanguage: a.defaultLanguage,
       tr: appNameTr(a),

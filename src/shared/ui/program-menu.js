@@ -29,7 +29,7 @@ const ICONS = {
   'unload-app': 'delete-outline', 'unload-all': 'delete-sweep-outline', factory: 'factory',
 };
 
-export function programItems({ disabled = '', mask = null, plugin = false, afterUnload = [] } = {}) {
+export function programItems({ disabled = '', mask = null, propertyExt = false, plugin = false, afterUnload = [] } = {}) {
   const off = disabled ? { disabled: true, title: disabled } : {};
   const item = (action) => {
     const shortcut = programShortcut(action);
@@ -37,7 +37,7 @@ export function programItems({ disabled = '', mask = null, plugin = false, after
     return { action, icon: ICONS[action], label: t(LABELS[action]), ...off, ...lock, ...(shortcut && { shortcut }) };
   };
   const unload = ['unload-app', 'unload-all'].map(item);
-  const support = mask === null ? 'no' : masterResetSupport(mask);
+  const support = mask === null ? 'no' : masterResetSupport(mask, { propertyExt });
   const optional = support === 'unknown' ? t('optional laut Spezifikation') : '';
   const factory = support === 'no' ? [] : [{ ...item('factory'), ...(optional && { title: off.title ? `${off.title} – ${optional}` : optional }) }];
   if (factory.length) unload.push({ separator: true }, ...factory);

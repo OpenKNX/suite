@@ -2,7 +2,7 @@ import { main } from './main.mjs';
 import { createNodeReaderSpawn } from '../serial/serial-node.mjs';
 import { gatewaySecretError } from '../../shared/server/access/gateway.js';
 
-export function createDevicesHandler({ dataRoot, gatewaySecret, uiDir = null, staticRoot, passwordByGateway = true, insecure = false, password = '', throttle = true, publicPort = null, allowedHosts = [], remote = false, serialSpawn = null, readerScript = null, kpsPath = null, about = null, dev = false, out = (t) => console.log(t), err = (t) => console.error(t), extra = {} } = {}) {
+export function createDevicesHandler({ dataRoot, gatewaySecret, uiDir = null, staticRoot, passwordByGateway = true, insecure = false, password = '', throttle = true, publicPort = null, allowedHosts = [], remote = false, localOnly = false, serialSpawn = null, readerScript = null, kpsPath = null, about = null, dev = false, out = (t) => console.log(t), err = (t) => console.error(t), extra = {} } = {}) {
   if (!dataRoot) throw new Error('createDevicesHandler: dataRoot fehlt');
   const bad = gatewaySecretError(gatewaySecret);
   if (bad) throw Object.assign(new Error(bad), { code: 'GATEWAY_CONFIG' });
@@ -21,7 +21,7 @@ export function createDevicesHandler({ dataRoot, gatewaySecret, uiDir = null, st
     starting ??= (async () => {
       const r = await main(dev ? ['--dev'] : [], {
         ...extra, out, err, dataRoot, uiDir, ...(staticRoot ? { staticRoot } : {}), about, remote, serialSpawn, kpsPath, signals: false,
-        gateway: { secret: gatewaySecret, publicPort, passwordByGateway, insecure, password, throttle, allowedHosts },
+        gateway: { secret: gatewaySecret, publicPort, passwordByGateway, insecure, password, throttle, allowedHosts, localOnly },
       });
       if (r.code) throw new Error(`OpenKNX Devices could not start (code ${r.code})`);
       if (closing) { await r.stop(); return; }

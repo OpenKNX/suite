@@ -18,7 +18,6 @@
 .dpt-radio { display: inline-flex; align-items: center; gap: 4px; margin-right: 4px; white-space: nowrap; }
 .dpt-radio input { margin: 0; accent-color: var(--color-accent); }
 .dpt-input .color-picker { flex: none; }
-.dpt-input .color-picker-input { padding-bottom: 0; }
 .dpt-part { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; margin-right: 6px; }
 .dpt-valid { margin: 0; accent-color: var(--color-accent); }
 .dpt-label { color: var(--color-text); }
@@ -26,7 +25,6 @@
 .dpt-field:disabled, .dpt-range:disabled { color: var(--color-text-muted); }
 .dpt-range-compact { width: 64px; }
 .dpt-input[data-kind='relative'] .dpt-step-text, .dpt-input[data-kind='ctcontrol'] .dpt-step-text { min-width: 18px; }
-.dpt-input .date-picker-input { padding-bottom: 0; }
 .dpt-bits-byte { display: inline-flex; align-items: center; gap: 4px; margin-right: 6px; white-space: nowrap; }
 .dpt-bit-box { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .dpt-bit { margin: 0; accent-color: var(--color-accent); }

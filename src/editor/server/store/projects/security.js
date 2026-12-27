@@ -268,6 +268,10 @@ export function createSecurity(ctx) {
     const raw = readIndexShared(prj).find((e) => e.id === d.pid);
     return !!raw && !!raw.apps?.find((a) => a.id === d.appId)?.secure;
   }
+  function bcu1Device(prj, d) {
+    const raw = d.pid ? readIndexShared(prj).find((e) => e.id === d.pid) : null;
+    return /001[0-3]$/.test(String(raw?.apps?.find((a) => a.id === d.appId)?.mask ?? ''));
+  }
   const rawCertificates = (prj) => rawCertificateList(prj).map(({ serialNumber }) => ({ serialNumber }));
   function rawCertificateList(prj, p = null) {
     try {
@@ -439,7 +443,7 @@ export function createSecurity(ctx) {
     const backbone = backboneKeyOf(prj);
     const { latency, fraction } = ipSecureLatencyPids({ tolerance: inst.latency, fraction: inst.fraction });
     const facts = {
-      routing: backboneSecureOf(prj, p), latency, fraction,
+      routing: backboneSecureOf(prj, p) && !bcu1Device(prj, d), latency, fraction,
       deviceManagement: !!pw.authenticationCode || layout.users.some((x) => x !== ''), authCode: !!pw.authenticationCode, userCount: layout.users.length,
       tunnelling: layout.tunnelUsers.length > 0, tunnelUsers: layout.tunnelUsers,
       tunnellingOpen: layout.tunnelUsers.length === 0 && secureTunnelSlots(tunnelsOf(d)).length > 0,

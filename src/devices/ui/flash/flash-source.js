@@ -98,7 +98,7 @@ export function createFlashSource({ store, firmware = null, runningFirmware = nu
     if (!(cat.manual === true && variantList(choices).includes(cat.variant))) cat.variant = autoVariant(choices);
     if (cat.variant !== before) cat.manual = false;
     const shown = shownWays();
-    if (cat.variant && shown.length && !shown.includes(getWay())) setWay(shown[0]);
+    if (cat.variant && shown.length && (!shown.includes(getWay()) || getWay().blocked)) setWay(shown.find((w) => !w.blocked) ?? shown[0]);
     onChange();
     await pickFile();
   }

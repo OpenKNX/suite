@@ -106,10 +106,16 @@ export function secureLoadSteps(tables) {
   return { unload: lsm('Unload'), load };
 }
 
-export function withSecureSteps(steps, tables) {
+export function withSecureSteps(steps, tables, { memoryOnly = false } = {}) {
   const list = [...steps];
   if (list.some((s) => s.ObjType === SECURITY_OBJECT && ['Unload', 'Load', 'LoadCompleted'].includes(s.op))) return list;
   const firstLoad = list.findIndex((s) => s.op === 'Load');
+  if (memoryOnly && !list.some((s) => ['Unload', 'Load', 'LoadCompleted'].includes(s.op))) {
+    const at = list.findLastIndex((s) => s.op === 'WriteMem');
+    if (at < 0) return list;
+    const { unload, load } = secureLoadSteps(tables);
+    return [...list.slice(0, at + 1), unload, ...load, ...list.slice(at + 1)];
+  }
   if (firstLoad < 0) return list;
   let lastUnload = -1;
   for (let i = 0; i < firstLoad; i++) if (list[i].op === 'Unload') lastUnload = i;

@@ -126,7 +126,7 @@ export function writeDevices(ctx, { topoEl, holderOf, inLine }) {
       if (!caps.tunnelAddressOptional) list.sort((a, b) => Number.isInteger(b?.address) - Number.isInteger(a?.address));
       if (list.some(carries) && writeTunnels(ctx, dEl, list, secrets, { created: true })) changed = true;
     }
-    else if (!created && Array.isArray(dev.tunnels) && writeTunnels(ctx, dEl, dev.tunnels, project.tunnelPasswords?.[dev.id], { appChanged })) changed = true;
+    else if (!created && Array.isArray(dev.tunnels) && writeTunnels(ctx, dEl, dev.tunnels, project.tunnelPasswords?.[dev.id], { before: appChanged ? bd : null })) changed = true;
 
     const stored = states.get(dev.id) ?? ctx.noValues(dev);
     let treeDirty = created || appChanged;

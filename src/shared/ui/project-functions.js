@@ -58,6 +58,7 @@ const STEP_FUNC_CHANGED = N_('Funktion „{name}“ geändert');
 const STEP_FUNC_ROLE = N_('Rolle von {ga} in Funktion „{name}“ geändert');
 const STEP_FUNC_DELETED = N_('Funktion „{name}“ gelöscht');
 const STEP_FUNC_REF_REMOVED = N_('Zuordnung von {ga} zur Funktion „{name}“ entfernt');
+const STEP_FUNC_REFS_REMOVED = N_('Zuordnung von {n} Gruppenadressen zur Funktion „{name}“ entfernt');
 const STEP_FUNC_MOVED = N_('Funktion „{name}“ nach „{space}“ verschoben');
 const STEP_TRADE_ADDED = N_('Gewerk angelegt');
 const STEP_TRADE_ADDED_MANY = N_('{n} Gewerke angelegt');
@@ -267,7 +268,7 @@ export function createProjectFunctions(deps) {
         rename, remove, PROPS_ITEM(),
       ];
     }
-    return [rename, { ...remove, title: t('Entfernt nur die Zuordnung – die Gruppenadresse bleibt im Projekt.') }, PROPS_ITEM()];
+    return [rename, { ...remove, label: t('Aus Funktion entfernen'), title: t('Entfernt nur die Zuordnung – die Gruppenadresse bleibt im Projekt.') }, PROPS_ITEM()];
   }
 
   const head = (title, sub) => el('header', 'details-head', {}, el('h2', '', { text: title }), el('div', 'muted', { text: sub }));
@@ -517,6 +518,21 @@ export function createProjectFunctions(deps) {
     try { await refresh(d); } catch { }
     return { kind: 'func', func: fnId };
   }
+  async function removeRefs(d, fnId, gas) {
+    const hit = funcOf(d, fnId);
+    if (!hit) return null;
+    const p = { n: gas.length, name: fname(hit.func) };
+    if (!(await ask(`${tn(p.n, 'Zuordnung von 1 Gruppenadresse zur Funktion „{name}“ entfernen?', 'Zuordnung von {n} Gruppenadressen zur Funktion „{name}“ entfernen?', p)}\n\n${t('Die Gruppenadressen bleiben im Projekt.')}`, { title: t('Zuordnung entfernen'), kind: 'danger', icon: 'alert-outline', buttons: YES_NO_SAFE }))) return null;
+    let done = 0;
+    try {
+      await projectOp(api, { label: L(STEP_FUNC_REFS_REMOVED, p), object: { kind: 'function', id: fnId, text: p.name } }, async () => {
+        for (const ga of gas) { await api.projects.functions.removeGroupAddress(d.id, fnId, ga); done++; }
+      });
+      setStatus(tn(p.n, 'Zuordnung von 1 Gruppenadresse zur Funktion „{name}“ entfernt.', 'Zuordnung von {n} Gruppenadressen zur Funktion „{name}“ entfernt.', p));
+    } catch (e) { setStatus(e.message, e); }
+    try { await refresh(d); } catch { }
+    return done ? { kind: 'func', func: fnId } : null;
+  }
   async function moveFunction(d, fnId, spaceId) {
     const hit = funcOf(d, fnId);
     const sp = findSpace(buildings(d), spaceId)?.space;
@@ -637,7 +653,7 @@ export function createProjectFunctions(deps) {
   return {
     functionNodes, tradeRoot, selOf, keyOf, owns, valid, reveal, crumbs, centerTabs, funcRows, gaRows, tradeRows, devices, addFunctionsItem, menu,
     funcProps, tradeProps, funcOf, tradeOf, fname, tname, gaText, deviceTrade,
-    addFunctions, addGroupAddresses, linkDialog, linkChannel, unlinkChannel, channelFunctionNames, assignGroupAddresses, renameFunction, patchFunction, removeFunction, removeRef, moveFunction,
+    addFunctions, addGroupAddresses, linkDialog, linkChannel, unlinkChannel, channelFunctionNames, assignGroupAddresses, renameFunction, patchFunction, removeFunction, removeRef, removeRefs, moveFunction,
     roleOptions, setRole, createItems, createFunction,
     addTrades, renameTrade, patchTrade, removeTrade, setDeviceTrade, removeDeviceTrade,
   };

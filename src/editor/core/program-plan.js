@@ -11,7 +11,7 @@ import { compatibleManufacturers, masksCompatibleTo, findMask } from './load-mas
 import { dynamicSteps, hasInlineCrc } from './dynamic-tables.js';
 import { withSecureSteps } from './secure-tables.js';
 import { SECURE_APDU_MIN } from '../../shared/core/apdu.js';
-import { planProcedure, stepsUnsupported, LOAD_RUN_MASKS, isSecureApplication, applicationIdOf, stepObjectIndex, familyOfMask, segmentHasSource, memoryExtOf, propertyExtOf } from './load-run.js';
+import { planProcedure, stepsUnsupported, LOAD_RUN_MASKS, isSecureApplication, applicationIdOf, stepObjectIndex, familyOfMask, segmentHasSource, memoryExtOf, propertyExtOf, secureBcu1Mask } from './load-run.js';
 import { filterTable } from '../../shared/core/filter-table.js';
 import { daFilterTableOf } from './da-filter-table.js';
 import { withSegmentCouplerSteps } from './segment-coupler-steps.js';
@@ -122,7 +122,7 @@ export function loadedAfter(kind, sub = 'all') {
 }
 
 const withConfigFlag = (flags, on) => (on && !flags.set.includes('config') ? { ...flags, set: [...flags.set, 'config'] } : flags);
-const ipSecureFor = (secureWanted, secureState) => (secureWanted && secureState?.ip && typeof secureState.ip === 'object' ? ipSecureSteps(secureState.ip) : []);
+const ipSecureFor = (secureWanted, secureState, mask) => (secureWanted && secureState?.ip && typeof secureState.ip === 'object' ? ipSecureSteps(secureState.ip, { closeUnused: familyOfMask(mask) === 'bcu1' }) : []);
 
 function planConfigOnly({ base, r, model, device, mask, ipMulticast, secureIp }) {
   const ip = withIpRouterSteps([{ op: 'Connect' }, { op: 'Disconnect' }], { mask, device: device ?? {}, multicast: ipMulticast, application: { ipConfig: model.ipConfig, additionalAddressesCount: model.additionalAddressesCount }, secureSteps: secureIp });
@@ -300,13 +300,14 @@ function planDeviceProgramCore({ kind, model, device, tree, values, loaded = {},
 
   const secureGate = () => {
     if (!secureWanted) return;
+    if (['bcu1', 'coupler1'].includes(familyOfMask(mask)) && !secureBcu1Mask(mask, propertyExtOf(model))) throw new ProgramError('secureMaskUnsupported', { mask: mask.toString(16).toUpperCase().padStart(4, '0') });
     const toolKey = secureState?.toolKeyLoaded === true;
     if (!toolKey && secureState?.certificate !== true) throw new ProgramError('secureNoCertificate', { serial: device?.serialNumber ?? null });
     const apdu = secureState?.apdu;
     if (Number.isInteger(apdu) && apdu < SECURE_APDU_MIN) throw new ProgramError('secureApduTooSmall', { apdu, minimum: SECURE_APDU_MIN });
     base.expect.secure = { commissioning: toolKey ? 'toolKey' : 'fdsk', serial: device?.serialNumber ?? null };
   };
-  const withSecure = (list) => (secureWanted && kind !== 'unloadApp' ? withSecureSteps(list, NO_SECURE_TABLES) : list);
+  const withSecure = (list) => (secureWanted && kind !== 'unloadApp' ? withSecureSteps(list, NO_SECURE_TABLES, { memoryOnly: familyOfMask(mask) === 'bcu1' }) : list);
 
   if (Number.isInteger(base.expect.manufacturer)) base.expect.manufacturerCompatible = compatibleManufacturers(master, base.expect.manufacturer);
 
@@ -387,7 +388,7 @@ function planDeviceProgramCore({ kind, model, device, tree, values, loaded = {},
     const places = identityPlacesOf(r.config);
     if (places) base.expect.identityPlaces = places;
   }
-  if (cfgOnly) return rfCfg && !cfg ? planRfConfigOnly({ base, r, mask, rf }) : planConfigOnly({ base, r, model, device, mask, ipMulticast, secureIp: ipSecureFor(secureWanted, secureState) });
+  if (cfgOnly) return rfCfg && !cfg ? planRfConfigOnly({ base, r, mask, rf }) : planConfigOnly({ base, r, model, device, mask, ipMulticast, secureIp: ipSecureFor(secureWanted, secureState, mask) });
   const isCoupler = ['coupler1', 'router', 'coupler2'].includes(familyOfMask(mask));
   let tables = null;
   const tableIssues = [];
@@ -448,7 +449,7 @@ function planDeviceProgramCore({ kind, model, device, tree, values, loaded = {},
   }
   const bcuFamily = ['bcu1', 'bcu2'].includes(familyOfMask(mask));
   const runValues = isCoupler ? { ...base.runValues, ...couplerRunValues({ steps: r.steps, image, device, filterProject, mask }) } : { ...base.runValues, ...(bcuFamily ? { bcuFamily: true } : {}), ...(bcu1Patches.length || bcu2Patches.length ? { patches: [...bcu1Patches, ...bcu2Patches] } : {}) };
-  const secureIp = ipSecureFor(secureWanted, secureState);
+  const secureIp = ipSecureFor(secureWanted, secureState, mask);
   const ip = ipConfigured(mask, device, model) && (used === 'all' || cfg)
     ? withIpRouterSteps(r.steps, { mask, device: device ?? {}, multicast: ipMulticast, application: { ipConfig: model.ipConfig, additionalAddressesCount: model.additionalAddressesCount }, secureSteps: secureIp }) : null;
   const dyn = dynamicSteps(repeater ? withRepeaterType(ip?.steps ?? r.steps) : segmentLsm ? withSegmentCouplerSteps(ip?.steps ?? r.steps, daFilter) : ip?.steps ?? r.steps, tables);

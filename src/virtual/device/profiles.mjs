@@ -143,7 +143,7 @@ export const maxApduLimit = (mask) => MAX_APDU_LIMIT[mask] ?? 15;
 export const SECURE_APDU_NEEDED = 34;
 const hasPid56 = (profile) => !!profile.objects?.some((o) => o.type === OBJECT_TYPE.device && o.props.some((p) => p.pid === 56));
 export function maxApduOf(profile) {
-  return hasPid56(profile) ? maxApduLimit(profile.mask) : 15;
+  return hasPid56(profile) ? profile.apduLimit ?? maxApduLimit(profile.mask) : 15;
 }
 
 export const PROFILES = new Map(BUILDERS.flatMap(([masks, build]) => masks.map((m) => [m, build(m)])));
@@ -160,15 +160,19 @@ function systemBWithIpObject() {
   systemBIp ??= { ...PROFILES.get(0x07b0), objects: [...PROFILES.get(0x07b0).objects, ipParameterObject(6)] };
   return systemBIp;
 }
-let bcu1Ext = null;
-function bcu1WithExtObjects() {
-  const base = PROFILES.get(0x0012);
-  bcu1Ext ??= {
-    ...base, name: `${base.name} (Ext, ANNAHME Interface-Objekte)`, extObjects: true,
-    features: { ...base.features, properties: true, serial: true , propertyExt: true },
-    objects: [obj(0, OBJECT_TYPE.device, [serialPid(), manufacturerPid(), orderInfoPid(), hardwareTypePid(), maxApduPid(), ioListPid()]), ipParameterObject(1)],
-  };
-  return bcu1Ext;
+const bcu1Ext = new Map();
+function bcu1WithExtObjects({ extMemory = false, secure = false } = {}) {
+  const key = `${extMemory}|${secure}`;
+  if (!bcu1Ext.has(key)) {
+    const base = PROFILES.get(0x0012);
+    bcu1Ext.set(key, {
+      ...base, name: `${base.name} (Ext, ANNAHME Interface-Objekte)`, extObjects: true,
+      features: { ...base.features, properties: true, serial: true , snServices: true , propertyExt: true, ...(extMemory ? { memoryExtended: true } : {}), ...(secure ? { masterReset: true } : {}) },
+      ...(secure ? { apduLimit: 254, ipSecureFamilies: [0x03, 0x04] } : {}),
+      objects: [obj(0, OBJECT_TYPE.device, [serialPid(), manufacturerPid(), orderInfoPid(), hardwareTypePid(), maxApduPid(), ioListPid()]), ipParameterObject(1)],
+    });
+  }
+  return bcu1Ext.get(key);
 }
 export function absentObjectsProblem(profile, list) {
   if (!Array.isArray(list) || !list.every((i) => Number.isInteger(i) && i >= 0 && i <= 255)) return { code: 'list' };
@@ -193,8 +197,8 @@ export function withoutObjects(profile, list) {
   };
 }
 
-export function profileOf(mask, { style = null, layout = null, ipObject = false, extObjects = false } = {}) {
-  if (extObjects && mask === 0x0012 && layout === null) return bcu1WithExtObjects();
+export function profileOf(mask, { style = null, layout = null, ipObject = false, extObjects = false, extMemory = false, secure = false } = {}) {
+  if (extObjects && mask === 0x0012 && layout === null) return bcu1WithExtObjects({ extMemory, secure });
   if (ipObject && mask === 0x07b0 && layout === null) return systemBWithIpObject();
   if (layout !== null && layout !== 'shifted') throw new RangeError(`Ungültige Objektlage: ${layout}`);
   if (layout === 'shifted') {

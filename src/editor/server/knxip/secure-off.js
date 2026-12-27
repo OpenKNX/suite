@@ -1,3 +1,4 @@
+import { EMPTY_PASSWORD_HASH } from '../../../shared/core/device-security.js';
 import { createSendQueue } from '../../../shared/core/scan-transport.js';
 import { createDeviceSession, ProgModeError, PROG_TIMING } from '../../../shared/core/prog-mode.js';
 import { abortError, defaultSleep } from '../../../shared/core/abort.js';
@@ -10,8 +11,10 @@ const IP_OBJECT = 11;
 export const SECURED_FAMILIES = [3, 4, 5];
 const PID = { securityMode: 51, toolKey: 56, passwordHashes: 93, secureFamilies: 94, deviceAuthCode: 92, tunnellingUsers: 97 };
 const IP_MASKS = new Set([0x091a, 0x57b0]);
+const E_DATA_VOID = 0xf8;
+const E_ADDRESS_VOID = 0xfd;
 
-export async function deactivateOnDevice({ link, ia, mask = null, secure, signal = null, timing = {}, sleep, maxWay = null, onIssue = null }) {
+export async function deactivateOnDevice({ link, ia, mask = null, ipSecure = false, secure, signal = null, timing = {}, sleep, maxWay = null, onIssue = null }) {
   const T = { ...PROG_TIMING, repeats: 3, ...timing };
   const fdsk = secure.keys().fdsk;
   const build = ({ fdskFirst = false, plain = false } = {}) => {
@@ -83,13 +86,13 @@ export async function deactivateOnDevice({ link, ia, mask = null, secure, signal
       via = await reopenAfterReset(via, !r0);
     }
     const { session, prov, sec } = c;
+    const ipCleared = cl && ipSecure && await clearIpSecureCl(session, fdsk, step);
     if (IP_MASKS.has(mask)) {
       try {
         for (const family of SECURED_FAMILIES) step(`family${family}`, await session.functionPropertyExt(IP_OBJECT, 1, PID.secureFamilies, [0, 0, family, 0]));
         step('authCode', await session.writePropExt(IP_OBJECT, 1, PID.deviceAuthCode, [...fdsk]));
         step('tunnellingUsers', await session.writePropExt(IP_OBJECT, 1, PID.tunnellingUsers, [0, 0], { count: 1, start: 0 }));
-        step('passwordHashes', await session.writePropExt(IP_OBJECT, 1, PID.passwordHashes, [0, 0], { count: 1, start: 0 }));
-        step('passwordHash', await session.writePropExt(IP_OBJECT, 1, PID.passwordHashes, new Array(16).fill(0), { count: 1, start: 1 }));
+        await resetPasswords((name, data, opts) => session.writePropExt(IP_OBJECT, 1, PID.passwordHashes, data, opts).then((r) => step(name, r)));
       } catch (e) {
         if (!(e instanceof ProgModeError || e instanceof DeviceResetError) || session.isClosed()) throw e;
       }
@@ -101,7 +104,7 @@ export async function deactivateOnDevice({ link, ia, mask = null, secure, signal
     step('toolKey', w && w.count ? w : null);
     prov.hook.setKey(fdsk);
     sec.useFdsk();
-    secure.onSecure({ kind: 'factory', clearLoadedIp: IP_MASKS.has(mask) });
+    secure.onSecure({ kind: 'factory', clearLoadedIp: IP_MASKS.has(mask) || ipCleared });
     if (resetFirst) return { restarted: false, via };
     const r = await session.masterReset(ERASE.factoryResetKeepIa, 0, { wait: true });
     if (!r) throw new DeviceResetError('masterResetNoReply', { ia, mask });
@@ -110,6 +113,25 @@ export async function deactivateOnDevice({ link, ia, mask = null, secure, signal
   } finally {
     await c.close();
   }
+}
+
+async function clearIpSecureCl(session, fdsk, step) {
+  const missing = new Set();
+  for (const family of SECURED_FAMILIES) {
+    const r = await session.clFunctionPropertyExt(IP_OBJECT, 1, PID.secureFamilies, [0, 0, family, 0]);
+    if (r?.returnCode === E_ADDRESS_VOID && family === SECURED_FAMILIES[0]) return false;
+    if (r?.returnCode === E_DATA_VOID) missing.add(family); else step(`family${family}`, r);
+  }
+  const write = async (name, pid, data, opts) => step(name, await session.clWritePropExt(IP_OBJECT, 1, pid, data, opts));
+  if (!missing.has(3)) await write('authCode', PID.deviceAuthCode, [...fdsk]);
+  if (!missing.has(4)) await write('tunnellingUsers', PID.tunnellingUsers, [0, 0], { count: 1, start: 0 });
+  if (!missing.has(3)) await resetPasswords((name, data, opts) => write(name, PID.passwordHashes, data, opts));
+  return true;
+}
+
+async function resetPasswords(write) {
+  await write('passwordHashes', [0, 1], { count: 1, start: 0 });
+  await write('passwordHash', [...EMPTY_PASSWORD_HASH], { count: 1, start: 1 });
 }
 
 async function readSecurityMode(session, cl = false) {

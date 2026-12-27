@@ -1,6 +1,6 @@
 import {
   CMD, FEATURE, HEARTBEAT_MS, FileTransferError, pathBytes, uploadStart, uploadPacket, UPLOAD_END, downloadStart, downloadRequest, checkStatus, checkUploadAck,
-  parseDownloadStart, parseDownloadPacket, parseDirEntry, isSafeEntryName, parseFileInfo, parseVersion, maxPayload, concat,
+  parseDownloadStart, parseDownloadPacket, acceptDownloadStart, acceptDownloadPacket, acceptUploadAck, parseDirEntry, isSafeEntryName, parseFileInfo, parseVersion, maxPayload, concat, pkgExtra, hasShortUploadPosition, infoKeepsFileOpen, answersFeatures,
 } from './protocol.mjs';
 import { fileCrc32 } from '../checksum/crc.mjs';
 
@@ -27,12 +27,13 @@ export function normalizeTreePath(path) {
 export function createFileTransferClient({ transport, pkg: defaultPkg = null, timing = {}, now = () => Date.now(), sleep = defaultSleep, log = () => {} } = {}) {
   const T = { ...FILE_TIMING, ...timing };
   let featuresCache = null;
+  let versionCache = null;
   let lastCall = now();
 
-  async function invoke(pid, data, { reply = 'required', replyMs, signal = null } = {}) {
+  async function invoke(pid, data, { reply = 'required', replyMs, signal = null, accept } = {}) {
     if (signal?.aborted) throw new FileTransferError('aborted');
     try {
-      const r = await transport.invoke(pid, data, { reply, ...(replyMs !== undefined && { replyMs }) });
+      const r = await transport.invoke(pid, data, { reply, ...(replyMs !== undefined && { replyMs }), ...(accept && { accept }) });
       lastCall = now();
       return r;
     } catch (e) {
@@ -76,7 +77,7 @@ export function createFileTransferClient({ transport, pkg: defaultPkg = null, ti
     };
   }
 
-  async function packet(step, { recover = null, signal = null, first = false, at = null } = {}) {
+  async function packet(step, { recover = null, signal = null, first = false, at = null, retries = T.retries } = {}) {
     let errors = 0;
     let recovered = 0;
     let last = null;
@@ -92,35 +93,58 @@ export function createFileTransferClient({ transport, pkg: defaultPkg = null, ti
         last = e;
         errors += 1;
         const what = `${at ? `packet ${at.seq} (byte ${at.pos}) ` : ''}${e.code}${e.code === 'noReply' ? (e.acked === true ? ' (acked)' : e.acked === false ? ' (not acked)' : '') : ''}`;
-        if (errors > T.retries) {
-          log(`file transfer: ${what}, giving up after ${T.retries} retries`);
+        if (errors > retries) {
+          log(`file transfer: ${what}, giving up after ${retries} retries`);
           const out = new FileTransferError('tooManyErrors', { params: null });
           out.cause = last;
           out.firstPacket = first;
           throw out;
         }
-        log(`file transfer: ${what}, retry ${errors}/${T.retries}`);
+        log(`file transfer: ${what}, retry ${errors}/${retries}`);
         await sleep(T.retryPauseMs, signal);
       }
     }
   }
 
-  async function version() {
-    const v = parseVersion(await invoke(CMD.version, NONE, { reply: 'required' }));
+  async function version({ signal = null } = {}) {
+    const v = parseVersion(await invoke(CMD.version, NONE, { reply: 'required', signal }));
+    versionCache = v;
     return { ...v, compatible: v.major === CLIENT_MAJOR };
   }
 
-  const forgetFeatures = () => { featuresCache = null; };
+  async function moduleVersion(signal) {
+    if (versionCache) return versionCache;
+    try { await version({ signal }); } catch (e) {
+      if (!(e instanceof FileTransferError) || (e.code !== 'noReply' && e.code !== 'badResponse') || e.acked === false) throw e;
+      log('file transfer: module version not readable, assuming the current module');
+    }
+    return versionCache;
+  }
 
-  async function features() {
-    if (featuresCache) return featuresCache;
-    let bits = null;
+  const forgetFeatures = () => { featuresCache = null; versionCache = null; };
+
+  async function askFeatures(signal) {
     try {
-      const r = await invoke(CMD.features, NONE, { reply: 'optional', replyMs: T.featuresReplyMs });
-      if (r && r.length >= 1) bits = r[0];
+      const r = await invoke(CMD.features, NONE, { reply: 'optional', replyMs: T.featuresReplyMs, signal });
+      return { bits: r && r.length >= 1 ? r[0] : null, acked: true };
     } catch (e) {
       if (e.code !== 'noReply') throw e;
+      return { bits: null, acked: e.acked };
     }
+  }
+
+  async function features({ signal = null } = {}) {
+    if (featuresCache) return featuresCache;
+    let answer = await askFeatures(signal);
+    if (answer.bits === null) {
+      const v = await moduleVersion(signal);
+      if (!v) return { bits: 0, resume: false, update: false, legacy: true, unconfirmed: true };
+      if (answersFeatures(v)) {
+        answer = await askFeatures(signal);
+        if (answer.bits === null) throw Object.assign(new FileTransferError('noReply'), { acked: answer.acked });
+      }
+    }
+    const { bits } = answer;
     featuresCache = bits === null ? { bits: 0, resume: false, update: false, legacy: true } : { bits, resume: !!(bits & FEATURE.resume), update: !!(bits & FEATURE.update), legacy: false };
     return featuresCache;
   }
@@ -142,7 +166,9 @@ export function createFileTransferClient({ transport, pkg: defaultPkg = null, ti
   }
 
   async function info(path) {
-    return parseFileInfo(await invoke(CMD.info, pathBytes(path), { reply: 'required', replyMs: T.infoReplyMs }));
+    const data = pathBytes(path);
+    if (infoKeepsFileOpen(await moduleVersion())) await cancelQuiet();
+    return parseFileInfo(await invoke(CMD.info, data, { reply: 'required', replyMs: T.infoReplyMs }));
   }
 
   async function list(path, { signal = null } = {}) {
@@ -197,30 +223,44 @@ export function createFileTransferClient({ transport, pkg: defaultPkg = null, ti
   const cancel = () => cancelQuiet();
 
   async function download(path, { pkg: want, sink = null, signal = null, onProgress = null, onStart = null, have = 0 } = {}) {
+    pathBytes(path);
     await ready();
-    let size = pickPkg(want);
+    const v = await moduleVersion(signal);
+    let extra = pkgExtra(v, 'download');
+    let size = Math.min(pickPkg(want), 255 - extra);
     let announced = false;
     const once = async (x) => { if (announced) return; announced = true; await onStart?.(x); };
     for (;;) {
       try {
-        return { ...(await downloadWith(path, size, { sink, signal, onProgress, onStart: once, have })), pkg: size };
+        return { ...(await downloadWith(path, size, { extra, detectOld: !v && !extra, sink, signal, onProgress, onStart: once, have })), pkg: size };
       } catch (e) {
+        if (e.oldModule) {
+          extra = pkgExtra({ major: 0, minor: 1, revision: 4 }, 'download');
+          size = Math.min(size, 255 - extra);
+          log('file transfer: module counts the packet size differently (before 0.1.5), starting again');
+          continue;
+        }
         if ((e.device === 0x04 || (e.firstPacket && !(have > 0))) && size > T.minPkg * 2 - (e.device === 0x04 ? 1 : 0) && !signal?.aborted) { size = Math.max(T.minPkg, size >> 1); log(`file transfer: smaller packets (${size})`); continue; }
         throw e;
       }
     }
   }
-  async function downloadWith(path, n, { sink, signal, onProgress, onStart, have = 0 }) {
+  async function downloadWith(path, n, { extra, detectOld, sink, signal, onProgress, onStart, have = 0 }) {
     const chunks = [];
     const put = sink ?? ((c) => { chunks.push(Uint8Array.from(c)); });
     let total = 0;
     let received = 0;
     let seq = 1;
     const begin = async () => {
-      for (let tries = 0; ; tries += 1) {
-        try { return parseDownloadStart(await invoke(CMD.download, downloadStart({ pkg: n, path }), { signal })); } catch (e) {
-          if (e.device === 0x41 && tries < 1) { await cancelQuiet(); continue; }
-          throw e;
+      let closedOld = false;
+      for (let odd = 0; ;) {
+        try { return parseDownloadStart(await invoke(CMD.download, downloadStart({ pkg: n + extra, path }), { signal, accept: acceptDownloadStart })); } catch (e) {
+          if (e.device === 0x41 && !closedOld) { closedOld = true; await cancelQuiet(); continue; }
+          if (e.code !== 'badResponse' || odd >= T.retries) throw e;
+          odd += 1;
+          log(`file transfer: unexpected reply to download start, retry ${odd}/${T.retries}`);
+          await cancelQuiet();
+          await sleep(T.retryPauseMs, signal);
         }
       }
     };
@@ -235,11 +275,13 @@ export function createFileTransferClient({ transport, pkg: defaultPkg = null, ti
       if (total === 0) { try { await invoke(CMD.download, downloadRequest(1), { signal }); } catch { } return { bytes: 0, size: 0, data: sink ? null : new Uint8Array(0) }; }
       while (received < total) {
         const want = Math.min(n, total - received);
-        const data = await packet(async () => parseDownloadPacket(await invoke(CMD.download, downloadRequest(seq), { signal }), seq), {
+        const data = await packet(async () => parseDownloadPacket(await invoke(CMD.download, downloadRequest(seq), { signal, accept: acceptDownloadPacket(seq, want) }), seq, want), {
           signal, first: seq === from / n + 1, at: { seq, pos: received },
           recover: async () => { await begin(); },
         });
-        if (data.length === 0 || (data.length < want && received + data.length < total)) throw new FileTransferError('badResponse');
+        const short = data.length < want && received + data.length < total;
+        if (short && detectOld && seq === from / n + 1 && data.length === n - 6) throw Object.assign(new FileTransferError('badResponse'), { oldModule: true });
+        if (data.length === 0 || short) throw new FileTransferError('badResponse');
         const take = Math.min(data.length, total - received);
         await put(take === data.length ? data : data.subarray(0, take));
         received += take;
@@ -257,18 +299,21 @@ export function createFileTransferClient({ transport, pkg: defaultPkg = null, ti
     const buf = data instanceof Uint8Array ? data : Uint8Array.from(data);
     pathBytes(path);
     await ready();
-    let size = pickPkg(want);
+    const v = versionCache ?? await version({ signal });
+    const f = await features({ signal });
+    let size = Math.min(pickPkg(want), 255 - pkgExtra(v, 'upload'));
     for (;;) {
       try {
-        return { ...(await uploadWith(path, buf, size, { resume, verify, signal, onProgress, onStart })), pkg: size };
+        return { ...(await uploadWith(path, buf, size, { f, v, resume, verify, signal, onProgress, onStart })), pkg: size };
       } catch (e) {
         if ((e.firstPacket || e.device === 0x04) && size > T.minPkg * 2 - (e.device === 0x04 ? 1 : 0) && !signal?.aborted) { size = Math.max(T.minPkg, size >> 1); log(`file transfer: smaller packets (${size})`); continue; }
         throw e;
       }
     }
   }
-  async function uploadWith(path, buf, n, { resume, verify, signal, onProgress, onStart }) {
-    const f = await features();
+  async function uploadWith(path, buf, n, { f, v, resume, verify, signal, onProgress, onStart }) {
+    const shortPos = hasShortUploadPosition(v);
+    const beyond = (pos) => shortPos && pos > 0xffff;
     const total = buf.length;
     const packets = Math.ceil(total / n);
     if (packets > 65535) throw new FileTransferError('tooLarge');
@@ -279,6 +324,7 @@ export function createFileTransferClient({ transport, pkg: defaultPkg = null, ti
         if (dev.size > 0 && dev.size <= total && fileCrc32(buf.subarray(0, dev.size)) === dev.crc32) {
           if (dev.size === total) { onStart?.({ from: total, total, pkg: n }); return { bytes: total, resumedFrom: total, skipped: true, device: dev, crcOk: true }; }
           from = Math.floor(dev.size / n) * n;
+          if (beyond(from)) from = 0;
         }
       } catch (e) {
         if (!(e instanceof FileTransferError) || e.device !== 0x42) throw e;
@@ -287,7 +333,7 @@ export function createFileTransferClient({ transport, pkg: defaultPkg = null, ti
     onStart?.({ from, total, pkg: n });
     const begin = async (resumeNow) => {
       for (let tries = 0; ; tries += 1) {
-        try { checkStatus(await invoke(CMD.upload, uploadStart({ pkg: n, resume: resumeNow, path, legacy: f.legacy }), { signal })); return; } catch (e) {
+        try { checkStatus(await invoke(CMD.upload, uploadStart({ pkg: n + pkgExtra(v, 'upload'), resume: resumeNow, path, legacy: f.legacy }), { signal })); return; } catch (e) {
           if (e.device === 0x41 && tries < 1) { await cancelQuiet(); continue; }
           throw e;
         }
@@ -302,9 +348,15 @@ export function createFileTransferClient({ transport, pkg: defaultPkg = null, ti
       while (sent < total) {
         const payload = buf.subarray(sent, Math.min(total, sent + n));
         const frame = uploadPacket(seq, payload);
-        await packet(async () => checkUploadAck(await invoke(CMD.upload, frame, { signal }), seq, frame), {
+        const step = async () => {
+          const r = await invoke(CMD.upload, frame, { signal, accept: acceptUploadAck(seq), ...(beyond(sent) && { reply: 'optional' }) });
+          if (r === null) throw Object.assign(new FileTransferError('noReply'), { acked: true });
+          checkUploadAck(r, seq, frame);
+        };
+        await packet(step, {
           signal, first: seq === from / n + 1, at: { seq, pos: sent },
-          recover: f.resume ? async () => { await begin(true); } : null,
+          recover: f.resume && !beyond(sent) ? async () => { await begin(true); } : null,
+          ...(beyond(sent) && { retries: 0 }),
         });
         sent += payload.length;
         seq += 1;
@@ -326,10 +378,12 @@ export function createFileTransferClient({ transport, pkg: defaultPkg = null, ti
   }
 
   async function fwUpdate(path, { signal = null } = {}) {
-    const f = await features();
+    const f = await features({ signal });
+    if (f.unconfirmed) throw new FileTransferError('noReply');
     if (!f.update) throw new FileTransferError('noUpdateSupport');
     await send(CMD.fwUpdate, pathBytes(path), signal);
+    forgetFeatures();
   }
 
-  return { version, features, forgetFeatures, probe, exists, list, info, download, upload, remove, removeTree, rename, mkdir, rmdir, format, cancel, fwUpdate };
+  return { version, features, probe, exists, list, info, download, upload, remove, removeTree, rename, mkdir, rmdir, format, cancel, fwUpdate };
 }

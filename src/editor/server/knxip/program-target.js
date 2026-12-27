@@ -5,10 +5,12 @@ import { planDeviceProgram, planIaIpConfig, ProgramError, loadedImageAttrsOfPlan
 import { partialDeviceCheck } from '../../core/partial-check.js';
 import { deflateRawEts, inflateRaw } from '../knxproj/loaded-image.js';
 import { parseCheckSums, parseLoadedImage, blockIsComplete } from '../../../shared/core/knxproj-loaded-image.js';
+import { ipToolManaged } from '../../../shared/core/ip-config.js';
 import { systemBroadcastForDevice } from '../../core/system-broadcast.js';
 import { rfContextOf, isRfMultiPath } from '../../core/rf-path.js';
 import { serialOffer } from '../../../shared/core/ia-program.js';
 import { masterResetSupport } from '../../../shared/core/device-reset.js';
+import { propertyExtOf } from '../../../shared/core/property-ext.js';
 import { parseAddress } from '../../../shared/core/line-scan.js';
 import { COUPLER_MASKS } from '../../../shared/core/coupler-ready.js';
 import { ETS6_SCHEMA } from '../../../shared/core/schema-caps.js';
@@ -99,7 +101,7 @@ export async function buildProgramTargets({ projects, project, devices, kind, mo
       base.proxiesNow = now;
     };
     const needAddress = () => { if (base.ia === null) throw new ProgramError('noAddress', { device: x.id }); };
-    const unloadByReset = () => base.ia !== null && base.mask !== null && masterResetSupport(base.mask) !== 'no' && x.secure?.toolKeyLoaded === true && typeof projects.secureAccess === 'function';
+    const unloadByReset = () => base.ia !== null && base.mask !== null && masterResetSupport(base.mask, { propertyExt: propertyExtOf(x.model) }) !== 'no' && x.secure?.toolKeyLoaded === true && typeof projects.secureAccess === 'function';
     switch (kind) {
       case 'ia':
       case 'unloadIa': {
@@ -107,7 +109,7 @@ export async function buildProgramTargets({ projects, project, devices, kind, mo
         if (base.ia !== null) attachProxies();
         if (kind === 'unloadIa' && mode !== 'overwrite' && unloadByReset()) {
           secureAccessOf(base, x, true);
-          if (base.secureOps) { base.unloadViaReset = true; rfOnlineOf(base, x); break; }
+          if (base.secureOps) { base.unloadViaReset = true; if (propertyExtOf(x.model)) base.propertyExt = true; rfOnlineOf(base, x); break; }
         }
         if (x.device?.secureCommissioning === true && isSecureApplication(x.model) && typeof projects.secureAccess === 'function') {
           if (!x.secure?.toolKeyLoaded && !x.secure?.certificate) throw new ProgramError('secureNoCertificate', { serial: x.serialNumber ?? null });
@@ -175,7 +177,8 @@ export async function buildProgramTargets({ projects, project, devices, kind, mo
         secureAccessOf(base, x, true);
         rfOnlineOf(base, x);
         if (base.mask === null) throw new ProgramError('maskUnknown', { device: x.id });
-        if (masterResetSupport(base.mask) === 'no') throw new ProgramError('masterResetUnsupported', { device: x.id, mask: base.mask });
+        if (propertyExtOf(x.model)) base.propertyExt = true;
+        if (masterResetSupport(base.mask, { propertyExt: base.propertyExt }) === 'no') throw new ProgramError('masterResetUnsupported', { device: x.id, mask: base.mask });
         break;
       }
       case 'full': case 'partial': case 'unloadApp': {
@@ -185,6 +188,7 @@ export async function buildProgramTargets({ projects, project, devices, kind, mo
           secureAccessOf(base, x, true);
           rfOnlineOf(base, x);
           base.unloadAppViaReset = true;
+          if (propertyExtOf(x.model)) base.propertyExt = true;
           break;
         }
         let masterText = x.masterXml;
@@ -207,7 +211,10 @@ export async function buildProgramTargets({ projects, project, devices, kind, mo
         attachProxies();
         if (kind !== 'unloadApp' && x.device?.secureCommissioning !== true && x.secure?.toolKeyLoaded === true && typeof projects.secureAccess === 'function') {
           const access = projects.secureAccess(project, x.id);
-          if (access.keys().fdsk) base.secureOff = { keys: access.keys, sequence: access.sequence(), onSecure: access.persist };
+          if (access.keys().fdsk) {
+            const ipSecure = isSecureApplication(x.model) && ipToolManaged({ mask: base.mask, ipEnabled: x.device?.ipEnabled === true, ipConfig: x.model?.ipConfig ?? null });
+            base.secureOff = { keys: access.keys, sequence: access.sequence(), onSecure: access.persist, ipSecure };
+          }
         }
         if (base.plan.expect?.secure && typeof projects.secureAccess === 'function') {
           const access = projects.secureAccess(project, x.id);

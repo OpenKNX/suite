@@ -174,6 +174,7 @@ export default {
   'Das Gerät meldet ein unbekanntes Format seiner Assoziationstabelle.': 'The device reports an unknown format of its association table.',
   'Die Assoziationstabelle passt nicht in das vom Gerät verlangte Format.': 'The association table does not fit the format the device requires.',
   'Für das Gerät ist die sichere Inbetriebnahme aktiviert (KNX Secure), aber der gesicherte Zugriff ist hier nicht möglich.': 'Secure commissioning is activated for the device (KNX Secure), but secure access is not possible here.',
+  'Geräte mit der Maske {mask} lassen sich mit dieser Applikation nicht sicher programmieren – es wurde nichts an das Gerät gesendet.': 'Devices with mask {mask} cannot be programmed securely with this application – nothing was sent to the device.',
   'Für die sichere Inbetriebnahme fehlt das Gerätezertifikat (FDSK) – bitte im Eigenschaften-Panel des Geräts hinzufügen.': 'The device certificate (FDSK) required for secure commissioning is missing – please add it in the device properties panel.',
   'Das Gerät antwortet nicht auf den gesicherten Zugriff – der Tool Key des Projekts passt nicht. Bitte das Gerät in den Werkszustand zurücksetzen oder das Projekt prüfen.': 'The device does not answer the secured access – the Tool Key of the project does not match. Please reset the device to factory state or check the project.',
   'Der Weg zum Gerät erlaubt zu wenige Oktette je Telegramm; für KNX Secure sind mindestens 34 nötig.': 'The path to the device allows too few octets per telegram; KNX Secure needs at least 34.',

@@ -217,5 +217,12 @@ export default {
   'Ort löschen': 'Delete Location',
   'Funktion löschen': 'Delete Function',
   'Zuordnung entfernen': 'Remove Assignment',
+  'Aus Funktion entfernen': 'Remove from Function',
+  'Die Gruppenadressen bleiben im Projekt.': 'The group addresses stay in the project.',
+  'Zuordnung von 1 Gruppenadresse zur Funktion „{name}“ entfernen?': 'Remove the assignment of 1 group address from the function "{name}"?',
+  'Zuordnung von {n} Gruppenadressen zur Funktion „{name}“ entfernen?': 'Remove the assignment of {n} group addresses from the function "{name}"?',
+  'Zuordnung von 1 Gruppenadresse zur Funktion „{name}“ entfernt.': 'Removed the assignment of 1 group address from the function "{name}".',
+  'Zuordnung von {n} Gruppenadressen zur Funktion „{name}“ entfernt.': 'Removed the assignment of {n} group addresses from the function "{name}".',
+  'Zuordnung von {n} Gruppenadressen zur Funktion „{name}“ entfernt': 'Assignment of {n} group addresses to function "{name}" removed',
   'Gewerk löschen': 'Delete Trade',
 };

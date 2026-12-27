@@ -275,6 +275,7 @@ export function createTelegramView({ host, api, store, kind = 'all', storeKey, e
   table = createColumnTable(scroll, {
     storeKey: `openknx.cols.virtual.${storeKey}`, cls: 'data-table project-devices-table diag-table', columns: columnsFor(kind, hiddenColumns), items: [], fitCells: true,
     onChange: () => table.update({ search: tableSearch(), items: query ? feed.st.items.filter(matches) : feed.st.items }),
+    rowKey: (tg) => tg.seq, rowSig: (tg) => JSON.stringify([tg, names.get(tg.line) ?? null]),
     row: (tg) => {
       const tr = el('tr', '', { 'data-seq': String(tg.seq) });
       tr.addEventListener('click', () => { for (const x of scroll.querySelectorAll('tr.selected')) x.classList.remove('selected'); tr.classList.add('selected'); });

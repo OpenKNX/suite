@@ -21,7 +21,7 @@ import { etsCaps } from '../../../../shared/core/schema-caps.js';
 import { startValues } from '../../../../shared/core/start-values.js';
 import { addressOwner, deviceCopy, deviceLine, ensureLine, findLine, isReservedAddress, lineOf, nextFreeAddress } from '../../../../shared/core/topology.js';
 import { secureTunnelingAvailable, secureTunnelSlots, tunnelPasswordShown } from '../../../../shared/core/tunnel-security.js';
-import { applyTunnelPatch, assignTunnelAddresses, autoTunnelAddress, busInterfacesOfText, checkTunnelPatch, moveTunnels, newTunnelSlots, retargetTunnels, slotCountOfText, syncTunnelFields, tunnelConflict, tunnelNumbersMandatory, tunnelsOf } from '../../../../shared/core/tunnels.js';
+import { applyTunnelPatch, assignTunnelAddresses, autoTunnelAddress, busInterfacesOfText, carryTunnelSlots, checkTunnelPatch, moveTunnels, newTunnelSlots, retargetTunnels, slotCountOfText, syncTunnelFields, tunnelConflict, tunnelNumbersMandatory, tunnelsOf } from '../../../../shared/core/tunnels.js';
 import { fullValues, moveComSettings, unlinkComs } from '../../../../shared/core/upgrade.js';
 import { changedKeys, isId, NAME_MAX, newId, nextAt, now, rawComs, rawComSettings, sameValues, StoreError, TEXT_MAX, isDeviceRef } from './base.js';
 import { checkAddress, checkComment, checkDeviceSegment, checkIndex, checkLineTarget, checkName, checkStatus, checkText, KEEP, resetLoaded, resetMediumConfig } from './checks.js';
@@ -156,16 +156,10 @@ export function createDevices(ctx) {
   function tunnelsForApp(prj, p, d) {
     const slots = appTunnelSlots(prj, d);
     if (!slots) return false;
-    const old = tunnelsOf(d).filter((x) => x?.host !== true);
+    const old = tunnelsOf(d);
     if (!slots.length && !old.length) return false;
-    const before = JSON.stringify(tunnelsOf(d));
-    d.tunnels = slots.map((x, i) => {
-      const o = old[i];
-      if (!o || x.host === true) return x;
-      const keep = { ...x, ...(o.address !== undefined && { address: o.address }) };
-      if (x.bus === undefined && o.bus === undefined) for (const k of ['name', 'description', 'comment']) if (o[k] !== undefined) keep[k] = o[k];
-      return keep;
-    });
+    const before = JSON.stringify(old);
+    d.tunnels = carryTunnelSlots(old, slots, { secure: old.some((x) => x?.hasPassword === true) && appSecure(prj, d) });
     syncTunnelFields(d);
     assignTunnelAddresses(p.devices, d, p.etsSchema);
     return JSON.stringify(d.tunnels) !== before;

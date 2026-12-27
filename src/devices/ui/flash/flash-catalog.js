@@ -70,7 +70,8 @@ export function variantChoices(files = [], ways = [], { deviceId = null, deviceC
   const all = new Map();
   for (const f of files) { const v = variantOf(f); if (!all.has(v)) all.set(v, []); all.get(v).push(f); }
   const open = new Set();
-  for (const w of ways) for (const x of fileChoices(files, w, deviceId, deviceChip).list) open.add(x.variant);
+  const free = ways.filter((w) => !w.blocked);
+  for (const w of free.length ? free : ways) for (const x of fileChoices(files, w, deviceId, deviceChip).list) open.add(x.variant);
   const keys = [...all.keys()];
   const plain = keys.map((v) => variantLabel(all.get(v)[0]) || v);
   const shown = shownNames(keys.map((v, i) => ({ name: plain[i], files: all.get(v) })));
@@ -83,6 +84,8 @@ export function variantChoices(files = [], ways = [], { deviceId = null, deviceC
     const foreign = all.get(v).every(unsupported) ? all.get(v)[0].arch : null;
     if (foreign) return choice(v, deviceChip ? 'chip' : 'unsupported', null, t('Die Firmware ist für einen {chip}. Das unterstützt der Gerätemanager nicht.', { chip: foreign }));
     if (chip && deviceChip && !chipsFit(chip, deviceChip)) return choice(v, 'chip', null, t('Die Datei ist für einen {fileChip}. Das Gerät ist ein {deviceChip}.', { fileChip: chipName(chip), deviceChip: chipName(deviceChip) }));
+    const barred = ways.find((w) => w.blocked && fileChoices(files, w, deviceId, deviceChip).list.some((x) => x.variant === v));
+    if (barred) return choice(v, 'blocked', null, barred.blocked);
     const need = needOf(all.get(v));
     if (!need.length || ways.some((w) => need.includes(wayType(w)))) return choice(v, 'file', null, t('Im Paket liegt dafür keine Datei, die zu den erreichbaren Wegen passt.'));
     return choice(v, 'way', need.join('+'), t(NEED_REASON[need.join('+')]));
@@ -95,7 +98,7 @@ export function variantChoices(files = [], ways = [], { deviceId = null, deviceC
 export function wayNote(choices = []) {
   const types = new Set(choices.filter((c) => c.cause === 'way').flatMap((c) => c.need.split('+')));
   const key = ['net', 'usb', 'knx'].filter((type) => types.has(type)).join('+');
-  return key ? t(NEED_NOTE[key]) : null;
+  return key ? t(NEED_NOTE[key]) : choices.find((c) => c.cause === 'blocked')?.reason ?? null;
 }
 
 export function deviceChipOf(ways = [], { reported = [], firmwareChip = null } = {}) {

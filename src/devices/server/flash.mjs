@@ -13,9 +13,16 @@ import { waitRestart, targetOfKnx, RESTART_TIMEOUT_MS, RESTART_POLL_MS } from '.
 import { sha256Of } from './flash-log.mjs';
 import { windowOf } from './window.mjs';
 import { checkVariant } from './variant-check.mjs';
+import { switchToLoader, LOADER_TIMEOUT_MS } from './loader-switch.mjs';
 
 export const MAX_FIRMWARE = 16 * 1024 * 1024;
 const RP_CHIPS = new Set(['rp2040', 'rp2350']);
+const LOADER_AP = N_('Das Gerät kann schon im Loader stehen und ist ohne WLAN dann nur über dessen Access Point erreichbar.');
+const LOADER_ERRORS = {
+  loaderConsole: N_('Die Webkonsole des Geräts ist nicht erreichbar, der Befehl „loader“ wurde nicht gesendet. Es wurde nichts aufgespielt.'),
+  loaderTimeout: N_('Der OpenKNX-Firmware-Loader hat sich nicht gemeldet, es wurde nichts aufgespielt. Das Gerät kann schon im Loader stehen und ist ohne WLAN dann nur über dessen Access Point erreichbar.'),
+};
+const IN_LOADER = N_('Das Gerät steht jetzt im OpenKNX-Firmware-Loader und kann erneut bespielt werden.');
 export const ACK_KEEP_MS = 600000;
 const OTA_CHIPS = new Set(['esp', 'rp', ...RP_CHIPS]);
 const RP_DONE_PHASES = new Set(['eject', 'restart-wait', 'done']);
@@ -36,10 +43,11 @@ export function crossSite(req) {
 
 const cleanName = (v) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, '').split(/[\\/]/).pop().slice(0, 120);
 
-export function createFlash({ closeConsole = async () => {}, catalogFile = null, exportRefOf = () => null, deviceIdOfPort = () => null, deviceIdOfSerial = () => null, discovery, managed = null, drives = null, serialList = null, send = () => {}, network = false, access = null, helpers, firmwareOfPort = () => null, chipOfSerial = () => null, onDone = () => {}, onChipInfo = () => null, flashLog = null, usbProbe = null, usbDone = null, versionOfPort = () => null, hasConsole = () => false, askBusy = () => false, deps = {} } = {}) {
+export function createFlash({ closeConsole = async () => {}, catalogFile = null, exportRefOf = () => null, deviceIdOfPort = () => null, deviceIdOfSerial = () => null, discovery, managed = null, drives = null, serialList = null, send = () => {}, network = false, access = null, helpers, firmwareOfPort = () => null, chipOfSerial = () => null, onDone = () => {}, onChipInfo = () => null, flashLog = null, usbProbe = null, usbDone = null, versionOfPort = () => null, hasConsole = () => false, askBusy = () => false, webConsoleState = () => null, releaseConsole = async () => {}, netOptions = {}, deps = {} } = {}) {
   const {
     flashRp = defaultFlashRp, uploadOta = defaultUploadOta, localAddressFor = defaultLocalAddressFor, inspect = inspectFirmware, maxBytes = MAX_FIRMWARE,
     flashEspLocal = defaultFlashEspLocal, readEspInfoLocal = defaultReadEspInfoLocal, espLocalAvailable: espLocalPlatform = () => canFlashLocally(),
+    openLink = null, loaderTimeoutMs = LOADER_TIMEOUT_MS, loaderPollMs = 500, loaderQueryMs = 2000,
     restartTimeoutMs = RESTART_TIMEOUT_MS, restartPollMs = RESTART_POLL_MS, restartSettleMs = 3000, restartAskMs = 5000, restartSilentMs = 30000, ackKeepMs = ACK_KEEP_MS, now = () => Date.now(), timers = { setTimeout, clearTimeout },
   } = deps;
   const espLocalAvailable = () => espLocalPlatform();
@@ -139,13 +147,13 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
   };
   const verifyOf = (job, v) => { job.entry?.note('verify', v); return v; };
   async function runVerify(job, verify) {
-    const skipped = { state: 'skipped', version: null, firmware: null };
+    const skipped = { state: 'skipped', version: null, firmware: null, ...job.loaderMark };
     if (!verify || verify === 'skip') return verifyOf(job, skipped);
     job.waitAc = new AbortController();
     emit(job, { phase: 'restart-wait', done: null, total: null });
     try {
       const signal = job.ac ? AbortSignal.any([job.waitAc.signal, job.ac.signal]) : job.waitAc.signal;
-      return verifyOf(job, await verify({ signal, job }));
+      return verifyOf(job, { ...await verify({ signal, job }), ...job.loaderMark });
     } catch { return verifyOf(job, skipped); } finally { job.waitAc = null; }
   }
   function endLog(job, r, v) {
@@ -156,19 +164,20 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
     else job.entry.end({ result: r.error === 'aborted' ? 'cancelled' : 'error', code: r.error, error: { message: r.message ?? r.error }, bytes: r.bytes ?? null });
   }
 
-  function start(job, work, { verify = null } = {}) {
+  function start(job, work, { verify = null, loader = false } = {}) {
+    job.loaderMark = loader ? { loader: true } : {};
     job.replaced = null;
     beginLog(job);
     emit(job, { phase: 'queued' });
     Promise.resolve().then(work).then(async (r) => {
       const noReboot = r.ok && r.rebooted === false;
-      const v = noReboot && job.meta ? verifyOf(job, { state: 'timeout', version: null, firmware: null }) : r.ok && job.meta ? await runVerify(job, verify) : null;
+      const v = noReboot && job.meta ? verifyOf(job, { state: 'timeout', version: null, firmware: null, ...job.loaderMark }) : r.ok && job.meta ? await runVerify(job, verify) : null;
       job.running = false;
-      emit(job, { running: false, phase: 'done', ok: r.ok, error: r.ok ? null : r.error, message: r.message ?? null, hint: r.hint ?? null, bytes: r.bytes ?? null, ...(noReboot && { needsRestart: true }), ...(v && { verify: v }) });
+      emit(job, { running: false, phase: 'done', ok: r.ok, error: r.ok ? null : r.error, message: r.message ?? null, hint: r.hint ?? null, bytes: r.bytes ?? null, ...(noReboot && { needsRestart: true }), ...(v && { verify: v }), ...r.extra });
       endLog(job, r, v);
     }, (e) => {
       job.running = false;
-      emit(job, { running: false, phase: 'done', ok: false, error: e?.code ?? 'internal', message: e?.detail ?? e?.message ?? String(e), hint: null, bytes: null, ...(e?.trace ? { trace: e.trace, lastStep: e.lastStep ?? null } : {}) });
+      emit(job, { running: false, phase: 'done', ok: false, error: e?.code ?? 'internal', message: e?.detail ?? e?.message ?? String(e), hint: null, bytes: null, ...(e?.trace ? { trace: e.trace, lastStep: e.lastStep ?? null } : {}), ...e?.extra });
       endLog(job, { ok: false, error: e?.code ?? 'internal', message: e?.detail ?? e?.message ?? String(e), trace: e?.trace }, null);
     }).finally(() => {
       const port = job.port;
@@ -234,15 +243,23 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
     });
   };
 
-  const otaVerify = (device, target) => ({ signal }) => {
+  const otaVerify = (device, target, loader = null) => ({ signal, job }) => {
     const t0 = now();
     const same = device.serial ? (d) => d.serial === device.serial : (d) => d.id === device.id;
+    const find = () => {
+      if (!loader) return discovery.list().find(same);
+      const seen = discovery.list().filter((d) => d.loader && d.lastSeen > t0 + restartSettleMs);
+      return seen.find(same) ?? seen.find((d) => d.addresses?.includes(job.host));
+    };
     return waitRestart({
-      signal, prev: { version: device.version ?? null, firmware: device.firmware ?? null }, target, timeoutMs: restartTimeoutMs, pollMs: restartPollMs, now, timers,
+      signal, prev: loader ? {} : { version: device.version ?? null, firmware: device.firmware ?? null }, target: loader ? { version: loader.version } : target,
+      timeoutMs: restartTimeoutMs, pollMs: restartPollMs, now, timers,
       probe: async () => {
         try { discovery.query?.(); } catch { }
-        const d = discovery.list().find(same);
-        if (!d || d.loader || !(d.lastSeen > t0 + restartSettleMs)) return null;
+        const d = find();
+        if (!d || !(d.lastSeen > t0 + restartSettleMs)) return null;
+        if (loader) return { present: true, version: d.loaderVersion ?? null, firmware: null, fresh: true };
+        if (d.loader) return null;
         return { present: true, version: d.version ?? null, firmware: d.firmware ?? null, fresh: true };
       },
     });
@@ -328,12 +345,13 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
   function mdnsTarget(device, q) {
     const host = device.addresses?.[0];
     checkShownHost(q, host);
-    if (!device.otaPort) throw new ManagedError(409, 'noOta', N_('Das Gerät meldet keinen OTA-Port'));
+    const otaLoader = Boolean(device.otaLoader) && !device.otaPort && !device.loader;
+    if (!device.otaPort && !otaLoader) throw new ManagedError(409, 'noOta', N_('Das Gerät meldet keinen OTA-Port'));
     if (!host) throw new ManagedError(409, 'noAddress', N_('Das Gerät meldet keine IPv4-Adresse'));
     const hostAddress = discovery.status().interfaces?.find((i) => i.name === device.interface)?.address;
     if (!hostAddress) throw new ManagedError(409, 'noInterface', N_('Die Netzwerkkarte, auf der das Gerät erkannt wurde, ist nicht mehr beigetreten'));
     return {
-      key: device.id, host, port: device.otaPort, hostAddress, serial: device.serial, firmware: device.firmware ?? null, version: device.version ?? null, loader: device.loader ?? null, loaderVersion: device.loaderVersion ?? null,
+      key: device.id, host, port: device.otaPort, otaLoader, hostAddress, serial: device.serial, firmware: device.firmware ?? null, version: device.version ?? null, loader: device.loader ?? null, loaderVersion: device.loaderVersion ?? null,
       name: device.hostname || device.instance || null, seen: device,
     };
   }
@@ -372,11 +390,25 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
     return managedTarget(entry, q);
   }
 
+  async function enterLoader(job, dest) {
+    emit(job, { phase: 'loader-switch', done: null, total: null });
+    await releaseConsole(dest.seen.id);
+    const found = await switchToLoader({
+      discovery, device: dest.seen, host: dest.host, openLink, netOptions, signal: job.ac.signal,
+      timeoutMs: loaderTimeoutMs, pollMs: loaderPollMs, queryMs: loaderQueryMs, now, timers,
+    });
+    const hostAddress = discovery.status().interfaces?.find((i) => i.name === found.device.interface)?.address ?? dest.hostAddress;
+    job.host = found.host;
+    job.entry?.note('loader', { host: found.host, port: found.device.otaPort, sn: found.device.serial, loaderVersion: found.device.loaderVersion });
+    return { host: found.host, port: found.device.otaPort, hostAddress };
+  }
+
   async function otaRoute(req, res, q) {
     const given = q.get('deviceChip');
     if (given && !OTA_CHIPS.has(given)) throw new ManagedError(400, 'badRequest', N_('Ungültiger Chip'));
     const dest = await otaTargetOf(q);
     const { host, hostAddress } = dest;
+    if (dest.otaLoader && webConsoleState(dest.seen.id) === 'no') throw new ManagedError(409, 'noWebConsole', N_('Die Webkonsole des Geräts steht nicht zur Verfügung'));
     const known = chipOfSerial(dest.serial) ?? dest.storedChip ?? null;
     const target = known === 'rp' ? (RP_CHIPS.has(given) ? given : 'rp') : known ?? given ?? null;
     let password = '';
@@ -397,20 +429,31 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
       const chip = target && target !== 'rp' ? target : fileChip;
       const rpChip = chip === 'esp' ? '' : RP_CHIPS.has(chip) ? chip : fi.chip ?? 'rp2040';
       const port = dest.port ?? (rpChip ? OTA_DEFAULT_PORT_RP : OTA_DEFAULT_PORT);
-      job.meta = { ...fileMeta(q, file), device: q.get('deviceName') || dest.name, sn: q.get('deviceSn') || dest.serial || null, target: `${host}:${port}`, deviceFirmware: dest.firmware, ...(dest.loader ? { loaderVersion: dest.loaderVersion } : { deviceVersion: dest.version }), chip: target ?? fileChip };
+      job.meta = { ...fileMeta(q, file), device: q.get('deviceName') || dest.name, sn: q.get('deviceSn') || dest.serial || null, target: dest.otaLoader ? host : `${host}:${port}`, ...(dest.otaLoader ? { via: 'loader' } : {}), deviceFirmware: dest.firmware, ...(dest.loader ? { loaderVersion: dest.loaderVersion, ...(dest.version ? { deviceVersion: dest.version } : {}) } : { deviceVersion: dest.version }), chip: target ?? fileChip };
       job.ac = new AbortController();
       start(job, async () => {
         let firmware = fi.kind === 'esp-complete' ? otaAppSlice(file, fi.otaApp) : file;
         let sendName = name;
         if (rpChip && fi.kind === 'uf2') { const b = uf2ToBin(file); if (b.ok) { firmware = await gzipBinAsync(b.bin); sendName = 'firmware.bin.gz'; } }
         else if (rpChip && fi.kind === 'bin') { firmware = await gzipBinAsync(file); sendName = 'firmware.bin.gz'; }
-        const r = await uploadOta({
-          host, port, firmware, name: sendName, chip: rpChip, password, hostAddress, signal: job.ac.signal,
-          onProgress: (p) => emit(job, { phase: p.phase, done: p.sent ?? null, total: p.total ?? null }),
-        });
+        let to = { host, port, hostAddress };
+        if (dest.otaLoader) {
+          try { to = await enterLoader(job, dest); } catch (e) {
+            const text = LOADER_ERRORS[e?.code];
+            return { ok: false, error: e?.code ?? 'internal', message: e?.detail ?? e?.message ?? String(e), bytes: null, extra: { inLoader: false, ...(text ? { text } : e?.sent ? { loaderHint: LOADER_AP } : {}) } };
+          }
+        }
+        const failed = dest.otaLoader ? { inLoader: true, loaderHint: IN_LOADER } : {};
+        let r;
+        try {
+          r = await uploadOta({
+            ...to, firmware, name: sendName, chip: rpChip, password, signal: job.ac.signal,
+            onProgress: (p) => emit(job, { phase: p.phase, done: p.sent ?? null, total: p.total ?? null }),
+          });
+        } catch (e) { if (dest.otaLoader && e) e.extra = failed; throw e; }
         if (r.status === 'ok') { try { discovery.query?.(); } catch { } }
-        return { ok: r.status === 'ok', error: r.status === 'ok' ? null : r.status, message: r.message, hint: r.hint, bytes: r.sent ?? null };
-      }, { verify: dest.seen ? otaVerify(dest.seen, targetOf(q, fi.knx)) : null });
+        return { ok: r.status === 'ok', error: r.status === 'ok' ? null : r.status, message: r.message, hint: r.hint, bytes: r.sent ?? null, ...(dest.otaLoader ? { extra: r.status === 'ok' ? { inLoader: false } : failed } : {}) };
+      }, { verify: dest.seen ? otaVerify(dest.seen, targetOf(q, fi.knx), fi.loader) : null, loader: Boolean(fi.loader) });
     } catch (e) { release(job); throw e; }
     return json(res, 202, { id: job.id, run: job.run });
   }
@@ -481,7 +524,7 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
         });
         takeInfo(r?.info, path);
         return { ok: true, error: null, message: r?.md5 ?? null, bytes: r?.bytes ?? null, trace: r?.trace ?? null, rebooted: r?.rebooted };
-      }, { verify: usbVerify(q.get('ident'), { version: versionOfPort(path), firmware: firmwareOfPort(path) }, targetOf(q, fi.knx)) });
+      }, { verify: usbVerify(q.get('ident'), { version: versionOfPort(path), firmware: firmwareOfPort(path) }, targetOf(q, fi.knx)), loader: Boolean(fi.loader) });
     } catch (e) { release(job); paths.delete(path); throw e; }
     return json(res, 202, { id: job.id, run: job.run });
   }

@@ -13,10 +13,10 @@ import { pingAddress, createPingQueue, serialText, sameSerial, PID_SERIAL_NUMBER
 import { drained } from '../../shared/server/drain.mjs';
 import { readInterfaceApdu } from '../../shared/server/knxip/interface-apdu.js';
 import { createFileTransport, FILE_SESSION_TIMING } from '../filetransfer/session.mjs';
-import { discoverWayPath, projectCouplersOf } from '../../shared/core/apdu-discover.js';
+import { discoverWayPath, projectCouplersOf, sourceSegmentKnown } from '../../shared/core/apdu-discover.js';
 import { createApduCache } from '../../shared/core/apdu.js';
 import { createFileTransferClient, FILE_TIMING, normalizeTreePath } from '../filetransfer/client.mjs';
-import { FileTransferError } from '../filetransfer/protocol.mjs';
+import { FileTransferError, canResumeUpdate } from '../filetransfer/protocol.mjs';
 import { fileCrc32 } from '../checksum/crc.mjs';
 import { prepareFirmware, readDeviceFirmware, readOpenKnxFirmware, compareFirmware, firmwareNumberText, firmwareVersionText, FIRMWARE_PATH } from '../filetransfer/firmware.mjs';
 import { waitRestart, targetOfKnx, RESTART_TIMEOUT_MS, RESTART_POLL_MS } from './restart-wait.mjs';
@@ -67,7 +67,7 @@ export function asManaged(e) {
 }
 const errorOf = (m) => ({ code: m.code, text: m.text, params: m.params, ...(m.status === 422 && { device: true }) });
 
-export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpers, network = false, access = null, catalogFile = null, exportRefOf = () => null, deviceIdOfSerial = () => null, local = null, secureAccess = null, flashLog = null, routingKey = null, routingOpen = null, reserved = null, multicast = null, projectDeviceAt = null, log = () => {}, onFirmware = null, deps = {} } = {}) {
+export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpers, network = false, access = null, catalogFile = null, exportRefOf = () => null, deviceIdOfSerial = () => null, local = null, secureAccess = null, flashLog = null, routingKey = null, routingOpen = null, reserved = null, multicast = null, projectDeviceAt = null, projectHasLine = null, log = () => {}, onFirmware = null, deps = {} } = {}) {
   const {
     openTunnel = (target, { signal = null } = {}) => openLink({ target, secureAccess, routingKey, routingOpen, reserved, ...link, signal }), createTransport = createFileTransport, createClient = createFileTransferClient,
     apduProbe = (endpoint) => (endpoint?.secured ? null : readInterfaceApdu(endpoint)), idleMs = 5000, progressMs = 200, now = () => Date.now(), timers = { setTimeout, clearTimeout },
@@ -243,6 +243,8 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
     let inProject = false;
     try { inProject = projectDeviceAt?.(iaText(ia)) === true; } catch { }
     const projectCouplers = inProject ? projectCouplersOf((_, address) => projectDeviceAt(address), 'selection', l) : null;
+    let sourceKnown = null;
+    try { if (inProject) sourceKnown = sourceSegmentKnown(l, 'selection', projectHasLine ? (_, line) => projectHasLine(line) : null); } catch { }
     const prev = wayChains.get(h.key) ?? Promise.resolve();
     const mine = (async () => {
       await untilOrAbort(prev, signal);
@@ -251,7 +253,7 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
       const keep = () => { if (sess && now() - since < wayMaxMs) { sess.seen = now(); timer = timers.setTimeout(keep, wayKeepMs); timer.unref?.(); } };
       keep();
       try {
-        const path = await discoverWay({ link: l, ia, cache: wayCacheOf(h.key), timing: wayTiming, signal, projectCouplers });
+        const path = await discoverWay({ link: l, ia, cache: wayCacheOf(h.key), timing: wayTiming, signal, projectCouplers, sourceKnown });
         if (signal?.aborted) throw abortError();
         return path;
       } finally { timers.clearTimeout(timer); if (sess) sess.seen = now(); }
@@ -769,11 +771,12 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
     const t0 = now();
     (async () => {
       try {
-        let canResume = false;
+        let canResume = null;
         const r = await attempts(job, ia, async (sess, n) => {
-          canResume = (await sess.client.features()).resume === true;
+          const f = await sess.client.features({ signal: job.ac.signal });
+          if (!f.unconfirmed) canResume = f.resume === true;
           return sess.client.upload(path, data, { pkg, resume: n > 0 ? true : resume, signal: job.ac.signal, onProgress: progressOf(job), onStart: onUploadStart(job) });
-        }, { mayRetry: async () => canResume });
+        }, { mayRetry: async () => canResume !== false });
         finishOk(job, { bytes: r.bytes, path, resumedFrom: r.resumedFrom, skipped: r.skipped, crcOk: r.crcOk, deviceSize: r.device?.size ?? null, deviceCrc32: r.device ? hex32(r.device.crc32) : null, seconds: Math.round((now() - t0) / 1000) });
       } catch (e) { finishError(job, e); }
     })();
@@ -887,20 +890,19 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
     let issues = [];
     let canResume = false;
     let versionOk = false;
-    let checked = null;
     let key = null;
     let sn = q.get('deviceSn') || null;
     let apduInfo = null;
     try {
       sess = await acquire(ia, { signal: job.ac.signal });
-      const feats = await sess.client.features();
+      const feats = await sess.client.features({ signal: job.ac.signal });
+      if (feats.unconfirmed) throw new FileTransferError('noReply');
       canResume = feats.resume === true;
-      checked = feats;
       key = sess.hub?.key ?? null;
       if (!feats.update) throw new FileTransferError('noUpdateSupport');
       let version = null;
       try { version = await sess.client.version(); } catch (e) { if (!(e instanceof FileTransferError) || e.code !== 'noReply') throw e; }
-      versionOk = !!version && (version.major > 0 || version.minor > 1 || (version.minor === 1 && version.revision >= 5));
+      versionOk = canResumeUpdate(version);
       if (version && !version.compatible && q.get('force') !== '1') throw new FileTransferError('versionIncompatible', { params: { version: version.text } });
       device = await readDeviceFirmware((pid) => sess.transport.readProperty(pid));
       apduInfo = sess.transport.info?.() ?? null;
@@ -928,8 +930,7 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
         let used = null;
         const r = await attempts(job, ia, async (s) => {
           sameWay(s);
-          const f = await s.client.features();
-          if (f.legacy && !checked.legacy) { s.client.forgetFeatures(); throw new FileTransferError('noReply'); }
+          await s.client.features({ signal: job.ac.signal });
           sameWay(s);
           const res = await s.client.upload(FIRMWARE_PATH, prep.payload, { resume: versionOk, verify: true, signal: job.ac.signal, onProgress: (p) => { if (p.done > (job.best ?? 0)) { job.best = p.done; job.lastProgress = now(); } progressOf(job)(p); }, onStart: (x) => { sameWay(s); job.stats ??= { at: now(), from: x.from, pkg: x.pkg }; job.stats.pkg = x.pkg; onUploadStart(job)(x); } });
           used = s;

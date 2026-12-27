@@ -210,16 +210,18 @@ export function parseTxtEntries(strings) {
   return out;
 }
 
-const toPort = (v) => { const n = Number(v); return Number.isInteger(n) && n > 0 && n <= 65535 ? n : null; };
+const toPort = (v) => { const n = v === true ? NaN : Number(v); return Number.isInteger(n) && n > 0 && n <= 65535 ? n : null; };
 const toFlag = (v) => (v === undefined || v === true ? null : /^(1|true|yes)$/i.test(String(v)) ? true : /^(0|false|no)$/i.test(String(v)) ? false : null);
 const text = (v) => (typeof v === 'string' && v !== '' ? v : null);
 
 export function txtToDevice(entries = {}) {
   const loader = text(entries.loader);
   const version = text(entries.version);
+  const own = loader ? text(entries.loader_version) : null;
+  const oldLoader = Boolean(loader) && !own;
   return {
-    serial: text(entries.serial), firmware: text(entries.firmware), version: loader ? null : version, address: text(entries.address),
-    otaPort: toPort(entries.ota), configured: toFlag(entries.configured), product: text(entries.product),
-    loader, loaderVersion: loader ? version : null, vendor: text(entries.vendor), hardware: text(entries.hardware) ?? text(entries.device), chip: text(entries.chip),
+    serial: text(entries.serial), firmware: text(entries.firmware), version: oldLoader ? null : version, address: text(entries.address),
+    otaPort: toPort(entries.ota), otaLoader: String(entries.ota ?? '').toLowerCase() === 'loader', configured: toFlag(entries.configured), product: text(entries.product),
+    loader, loaderVersion: oldLoader ? version : own, vendor: text(entries.vendor), hardware: text(entries.hardware) ?? text(entries.device), chip: text(entries.chip),
   };
 }

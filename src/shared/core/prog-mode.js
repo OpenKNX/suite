@@ -566,12 +566,13 @@ export function createDeviceSession({ link, ia, own = link?.ia, timing = {}, max
     return { returnCode: m.returnCode, service: m.service, info: m.info };
   }
 
-  async function functionPropertyRaw(object, pid, data = [], { state = false, reply: mode = 'required', replyMs, noApduCheck = false } = {}) {
+  async function functionPropertyRaw(object, pid, data = [], { state = false, reply: mode = 'required', replyMs, noApduCheck = false, accept = null } = {}) {
     const build = state ? mgmtFrames.functionPropertyStateReadRaw : mgmtFrames.functionPropertyRaw;
     if (!noApduCheck) apduCheck('function', 3 + data.length);
     touched();
     const opts = replyMs === undefined ? undefined : { replyMs };
-    const match = reply('function', (m) => m.object === object && m.pid === pid);
+    const same = reply('function', (m) => m.object === object && m.pid === pid);
+    const match = accept ? (f) => same(f) && accept(Uint8Array.from(f.apdu.subarray(3))) : same;
     let out = null;
     if (mode === 'none') {
       await call((s) => build(ia, s, object, pid, data), null, opts);

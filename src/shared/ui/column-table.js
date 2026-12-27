@@ -213,7 +213,7 @@ function restoreRow(table, mem, host) {
 
 export const hostScope = (host) => (host.id ? `#${host.id}` : host.classList.contains('split-body') ? '.split-body' : '');
 
-function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = false, value = null, defaultSort = null, grouping = null, menuItems = null, onChange, scope = '', fitCells = false, presorted = false, emptyKeys = null, emptyText = '', virtual = false, host = null, orderRuns = null, sessionSort = false, fit = false, fitMemo = null, search = null, simple = false, store = null, rowKey = null, rowSig = null }) {
+function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = false, value = null, defaultSort = null, grouping = null, menuItems = null, onChange, scope = '', fitCells = false, presorted = false, emptyKeys = null, emptyText = '', virtual = false, host = null, orderRuns = null, sessionSort = false, fit = false, fitMemo = null, search = null, simple = false, store = null, rowKey = null, rowSig = null, live = false }) {
   const st = columnState(simple ? SIMPLE_KEY : storeKey, columns, defaultSort, null, simple ? false : sessionSort, simple ? store : null);
   if (simple) { delete st.reset; st.storeKey = storeKey; }
   let headStale = false;
@@ -565,7 +565,7 @@ function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = fals
     extras: (grouping || menuItems) && (() => [...(grouping ? [{ label: grouping, on: st.grouped, onClick: () => { st.grouped = !st.grouped; st.save(); redraw(); } }] : []), ...(menuItems?.() ?? [])]),
   });
 
-  const tb = el('tbody', '', { 'data-tooltip-at': 'mouse' });
+  const tb = el('tbody', '', { 'data-tooltip-at': 'mouse', ...(live && { 'aria-hidden': 'true' }) });
   const span = visible.length + (lead ? 2 : 1);
   let all = [];
   let win = null;
@@ -579,7 +579,7 @@ function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = fals
     all = presorted ? list : sortRuns(list, value, st.sort, orderRuns);
     lostFocus = null;
     win = null;
-    if (virtual && !presorted && all.length > VIRTUAL_MIN && !all.some((it) => it?.group || it?.spacer !== undefined)) {
+    if (virtual && !presorted && all.length > VIRTUAL_MIN && !all.some((it) => isGroup(it) || it?.spacer !== undefined)) {
       win = windowAt(host?.scrollTop ?? 0);
       drawWindow();
     } else draw(all);
@@ -614,23 +614,48 @@ function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = fals
   const trOfItem = new Map();
   let drawn = new Map();
   const groupSig = (g) => JSON.stringify([g.title, g.count ?? null, g.depth ?? 0, !!g.collapsed, !!g.onContext]);
-  const noteRow = (it, tr, ref = null) => { if (rowKey) drawn.set(rowKey(it), { tr, ref, sig: it.group ? groupSig(it.group) : rowSig(it) }); };
-  const draw = (list, base = 0) => {
+  const noteRow = (it, tr, ref = null) => { if (rowKey) drawn.set(rowKey(it), { tr, ref, sig: isGroup(it) ? groupSig(it.group) : rowSig(it) }); };
+  const reuse = !!(rowKey && rowSig) && !fit;
+  const fixedRows = {};
+  const spacerPx = new WeakMap();
+  const keptSpacer = (slot, px) => {
+    const tr = (fixedRows[slot] ??= spacerRow(px, span));
+    if (spacerPx.has(tr) && spacerPx.get(tr) !== px) tr.firstChild.style.height = `${px}px`;
+    spacerPx.set(tr, px);
+    return tr;
+  };
+  const takeRow = (was, key, sig, it, idx) => {
+    const old = was.get(key);
+    if (!old || old.sig !== sig || (isGroup(it) && it.group.icon)) return null;
+    was.delete(key);
+    if (isGroup(it)) old.ref.g = it.group; else { trOfItem.set(it, old.tr); rowIdx.set(old.tr, idx); }
+    drawn.set(key, old);
+    return old;
+  };
+  const place = (trs) => {
+    if (reuse) syncChildren(tb, trs); else tb.replaceChildren(...trs);
+  };
+  const draw = (list, base = 0, ownSpacers = false) => {
     const trs = [];
     let k = 0;
+    const was = drawn;
+    drawn = new Map();
     trOfItem.clear();
-    drawn.clear();
-    if (emptyText && !list.length) trs.push(el('tr', 'empty-row', {}, el('td', '', { colspan: span }, emptyText)));
-    for (const it of list) {
-      if (it?.spacer !== undefined) { trs.push(spacerRow(it.spacer, span)); continue; }
+    if (emptyText && !list.length) trs.push((reuse && fixedRows.empty) || (fixedRows.empty = el('tr', 'empty-row', {}, el('td', '', { colspan: span }, emptyText))));
+    list.forEach((it, i) => {
+      if (it?.spacer !== undefined) { trs.push(reuse && !ownSpacers ? keptSpacer(i ? 'tail' : 'head', it.spacer) : spacerRow(it.spacer, span)); return; }
+      if (reuse) {
+        const old = takeRow(was, rowKey(it), isGroup(it) ? groupSig(it.group) : rowSig(it), it, base + k);
+        if (old) { if (!isGroup(it)) k++; trs.push(old.tr); return; }
+      }
       const res = row(it);
-      if (res.group) { const ref = { g: res.group }; const tr = groupRow(ref, span); noteRow(it, tr, ref); trs.push(tr); continue; }
+      if (res.group) { const ref = { g: res.group }; const tr = groupRow(ref, span); noteRow(it, tr, ref); trs.push(tr); return; }
       const tr = fillRow(it, res, base + k++);
       trOfItem.set(it, tr);
       noteRow(it, tr);
       trs.push(tr);
-    }
-    tb.replaceChildren(...trs);
+    });
+    place(trs);
   };
   const replaceItem = (it) => {
     const old = trOfItem.get(it);
@@ -652,7 +677,9 @@ function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = fals
   const withBodyDetached = (fn) => {
     const act = tb.ownerDocument.activeElement;
     const focused = tb.contains(act) ? act : null;
-    if (tb.parentNode !== table || tb.childNodes.length < DETACH_ROWS || tb.matches(':active') || focused?.matches('input, textarea, select, [contenteditable]')) return fn();
+    const marked = tb.ownerDocument.getSelection?.();
+    if (tb.parentNode !== table || tb.childNodes.length < DETACH_ROWS || tb.matches(':active') || focused?.matches('input, textarea, select, [contenteditable]')
+      || (marked && !marked.isCollapsed && (tb.contains(marked.anchorNode) || tb.contains(marked.focusNode)))) return fn();
     const next = tb.nextSibling;
     tb.remove();
     try { return fn(); } finally {
@@ -665,27 +692,23 @@ function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = fals
     const next = sortRuns(list, value, st.sort, orderRuns);
     const keys = next.map(rowKey);
     if (new Set(keys).size !== keys.length || drawn.size !== all.length) return null;
+    const before = [...drawn.keys()];
     const was = drawn;
     drawn = new Map();
     trOfItem.clear();
     let changed = false;
     const trs = next.map((it, i) => {
-      const old = was.get(keys[i]);
-      const sig = it.group ? groupSig(it.group) : rowSig(it);
-      if (old && old.sig === sig && !it.group?.icon) {
-        if (it.group) old.ref.g = it.group; else { trOfItem.set(it, old.tr); rowIdx.set(old.tr, i); }
-        drawn.set(keys[i], old);
-        return old.tr;
-      }
+      const sig = isGroup(it) ? groupSig(it.group) : rowSig(it);
+      const old = takeRow(was, keys[i], sig, it, i);
+      if (old) return old.tr;
       changed = true;
-      const ref = it.group ? { g: it.group } : null;
+      const ref = isGroup(it) ? { g: it.group } : null;
       const tr = ref ? groupRow(ref, span) : fillRow(it, row(it), i);
       if (!ref) trOfItem.set(it, tr);
       drawn.set(keys[i], { tr, ref, sig });
       return tr;
     });
     all = next;
-    const before = [...was.keys()];
     const moved = keys.length !== before.length || keys.some((k, i) => k !== before[i]);
     if (moved ? withBodyDetached(() => syncChildren(tb, trs)) : syncChildren(tb, trs)) changed = true;
     return { changed };
@@ -764,11 +787,12 @@ function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = fals
       if (!win) return null;
       const keep = [...tb.children];
       const keepTr = new Map(trOfItem);
+      const keepDrawn = new Map(drawn);
       const act = globalThis.document?.activeElement;
       const had = act && tb.contains(act) ? act : null;
       const left = all.length - Math.min(n, all.length);
-      draw(all.slice(0, n).concat(left > 0 ? [{ spacer: left * rowH }] : []), 0);
-      return () => { tb.replaceChildren(...keep); trOfItem.clear(); for (const [k, v] of keepTr) trOfItem.set(k, v); if (had?.isConnected && globalThis.document.activeElement !== had) had.focus({ preventScroll: true }); };
+      draw(all.slice(0, n).concat(left > 0 ? [{ spacer: left * rowH }] : []), 0, true);
+      return () => { place(keep); drawn = keepDrawn; trOfItem.clear(); for (const [k, v] of keepTr) trOfItem.set(k, v); if (had?.isConnected && globalThis.document.activeElement !== had) had.focus({ preventScroll: true }); };
     },
     calibrate,
   };
@@ -827,11 +851,13 @@ export function sortHeader(th, key, ss, onChange) {
 function sortRuns(items, value, sort, orderRuns) {
   if (!value || !sort) return items;
   let runs = [{ head: null, items: [] }];
-  for (const it of items) { if (it?.group) runs.push({ head: it, items: [] }); else runs.at(-1).items.push(it); }
+  for (const it of items) { if (isGroup(it)) runs.push({ head: it, items: [] }); else runs.at(-1).items.push(it); }
   for (const r of runs) r.items = sortedBy(r.items, value, sort);
   if (orderRuns) runs = orderRuns(runs, sort);
   return runs.flatMap((r) => (r.head ? [r.head, ...r.items] : r.items));
 }
+
+const isGroup = (it) => !!it?.group && typeof it.group === 'object';
 
 function spacerRow(px, span) {
   return el('tr', 'spacer', { 'aria-hidden': 'true' }, el('td', '', { colspan: span, style: `height:${px}px;padding:0;border:0` }));

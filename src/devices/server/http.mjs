@@ -28,6 +28,8 @@ import { routingKeysWithoutKey } from '../filetransfer/routing-link.mjs';
 import { createKeyringRoutes } from './keyring.mjs';
 import { isLanguage } from '../../shared/core/ui-language.js';
 import { createLocalFiles } from './local-files.mjs';
+import { isLoopbackHost } from './access.mjs';
+import { splitHost } from '../../shared/server/access/host-guard.js';
 import { createCatalogRoutes } from './catalog.mjs';
 import { createViewRoutes, VIEW_BODY_LIMIT } from './view.mjs';
 import { createProjectRoutes } from './projects.mjs';
@@ -85,7 +87,9 @@ export function sameHostOf(req, { viaGateway = false } = {}) {
   return hops.length === 1 && LOOPBACK_ADDR.test(hops[0]);
 }
 
-export async function startServer({ discovery, knx = null, language = null, view = null, keyring = null, secureAccess = null, managed = null, hardware = null, drives = null, serialList = null, serialSpawn = null, serialRead = readInfoNode, serialRetryMs = [2500, 6000], flashDeps = {}, flashLogDeps = {}, consoleDeps = {}, netConsole = null, filesDeps = {}, pingDeps = {}, interfaceAddressDeps = null, localDeps = {}, projectWatchDeps = {}, dataDir = null, catalog = null, projects = null, assetCache = undefined, importDeps = {}, imageDeps = {}, masterOf = null, knxprodSigner = undefined, port = 0, host = '127.0.0.1', access = null, network = false, password = '', throttle = true, staticRoot, uiDir = null, about = null, behindGateway = false, heartbeatMs = 20000, log = null, dev = false, boot = randomUUID(), watchUi = watchDirs, listen = true } = {}) {
+const LOCAL_FS_ROUTE = /^\/api\/(local\/[a-z]+|files\/(upload-local|download-local))$/;
+
+export async function startServer({ discovery, knx = null, language = null, view = null, keyring = null, secureAccess = null, managed = null, hardware = null, drives = null, serialList = null, serialSpawn = null, serialRead = readInfoNode, serialRetryMs = [2500, 6000], flashDeps = {}, flashLogDeps = {}, consoleDeps = {}, netConsole = null, filesDeps = {}, pingDeps = {}, interfaceAddressDeps = null, localDeps = {}, projectWatchDeps = {}, dataDir = null, catalog = null, projects = null, assetCache = undefined, importDeps = {}, imageDeps = {}, masterOf = null, knxprodSigner = undefined, port = 0, host = '127.0.0.1', access = null, network = false, password = '', throttle = true, staticRoot, uiDir = null, about = null, behindGateway = false, heartbeatMs = 20000, localOnly = false, log = null, dev = false, boot = randomUUID(), watchUi = watchDirs, listen = true } = {}) {
   const devHash = about?.version ? null : createDevHash({ cwd: nodePath.dirname(fileURLToPath(import.meta.url)), live: dev });
   const files = uiDir ? createBuiltUi(uiDir) : createStatic(staticRoot ? { root: staticRoot } : undefined);
   const local = !access;
@@ -148,6 +152,9 @@ export async function startServer({ discovery, knx = null, language = null, view
       return entry;
     },
     hasConsole: (path) => consoles?.has(path) === true,
+    webConsoleState: (id) => consoleProbe?.state(id) ?? null,
+    releaseConsole: async (id) => { netInfo?.abort(id); await consoles?.closeByPath(`net:${id}`, 'flash'); },
+    netOptions: netConsole ?? {},
     askBusy: (path) => asking.has(path),
     firmwareOfPort: (path) => serialInfo.get(path)?.info?.firmwareNumber ?? null,
     versionOfPort: (path) => serialInfo.get(path)?.info?.firmwareVersion ?? null,
@@ -185,7 +192,7 @@ export async function startServer({ discovery, knx = null, language = null, view
   }
   const consoleRoutes = createConsoleRoutes({ hub: consoles, probe: consoleProbe, info: netInfo, json, readJson: (req) => readBody(req), network, access });
   const loopback = host === '127.0.0.1' || host === 'localhost' || host === '::1';
-  const localFiles = createLocalFiles({ helpers: { json, readJson: (req) => readBody(req) }, restricted: network || Boolean(access) || !loopback, network, access, dataDir, deps: localDeps });
+  const localFiles = createLocalFiles({ helpers: { json, readJson: (req) => readBody(req) }, restricted: !localOnly && (network || Boolean(access) || !loopback), network, access, dataDir, deps: localDeps });
   const backbone = createBackbone({ projects, keyring });
   const backboneKey = () => backbone.key();
   const reservedAddresses = () => {
@@ -203,7 +210,7 @@ export async function startServer({ discovery, knx = null, language = null, view
     try { for (const d of projects?.selection?.()?.devices ?? []) add(d.address); } catch { }
     return out;
   };
-  const fileTransfer = createFiles({ deviceIdOfSerial, onFirmware: (ia, firmware) => pingRoutes.recordKnx(ia, { reachable: true, firmware }), knx, maxApdu: knx?.connections?.wayCap ? () => knx.connections.wayCap() : null, send, helpers: { json, readJson: (req) => readBody(req) }, network, access, catalogFile: assets.catalogFile, exportRefOf: assets.exportRefOf, local: localFiles, secureAccess, flashLog, routingKey: backboneKey, routingOpen: backbone.open, reserved: reservedAddresses, multicast: () => projects?.selection?.()?.ipMulticast ?? null, projectDeviceAt: projects?.deviceAt ? (address) => projects.deviceAt(address) : null, log: (text) => log?.(text), deps: filesDeps });
+  const fileTransfer = createFiles({ deviceIdOfSerial, onFirmware: (ia, firmware) => pingRoutes.recordKnx(ia, { reachable: true, firmware }), knx, maxApdu: knx?.connections?.wayCap ? () => knx.connections.wayCap() : null, send, helpers: { json, readJson: (req) => readBody(req) }, network, access, catalogFile: assets.catalogFile, exportRefOf: assets.exportRefOf, local: localFiles, secureAccess, flashLog, routingKey: backboneKey, routingOpen: backbone.open, reserved: reservedAddresses, multicast: () => projects?.selection?.()?.ipMulticast ?? null, projectDeviceAt: projects?.deviceAt ? (address) => projects.deviceAt(address) : null, projectHasLine: projects?.hasLine ? (line) => projects.hasLine(line) : null, log: (text) => log?.(text), deps: filesDeps });
   const viewRoutes = createViewRoutes({ view, json, readJson: (req) => readBody(req, { limit: VIEW_BODY_LIMIT }), onChange: (c) => send('view', c) });
   const interfaceAddressRoute = knx ? createInterfaceAddressRoutes({ service: createInterfaceAddress({ knx, files: fileTransfer, secureAccess, keyring, log: (name, fields) => log?.(`${name} ${JSON.stringify(fields)}`), refresh: () => knx.monitor.run?.({}, {}), ...(interfaceAddressDeps ?? {}) }), json, readBody: (req) => readBody(req), fail }) : () => false;
   const keyringRoutes = createKeyringRoutes({ keyring, secureAccess, readJson: (req) => readBody(req) });
@@ -522,6 +529,7 @@ export async function startServer({ discovery, knx = null, language = null, view
       } else if (!hostAllowed(req.headers.host, boundPort)) return failure(res, 403, 'forbiddenHost', N_('Unzulässiger Host-Kopf: Der Zugriff ist nur über 127.0.0.1 erlaubt'));
       const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
       const route = url.pathname;
+      if (localOnly && LOCAL_FS_ROUTE.test(route) && !isLoopbackHost(splitHost(req.headers.host)?.name)) return failure(res, 403, 'forbiddenHost', N_('Unzulässiger Host-Kopf: Der Zugriff ist nur über 127.0.0.1 erlaubt'));
       if (localGate && isApiRequest(req.url, route)) {
         const r = localGate.state(req.socket?.remoteAddress ?? '', req.headers);
         if ((req.method === 'GET' || req.method === 'HEAD') && route === '/api/auth' && r.state !== 'blocked') return json(res, 200, { required: true, ok: r.state === 'ok' });

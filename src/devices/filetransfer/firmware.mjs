@@ -8,9 +8,8 @@ export const PID_FIRMWARE_REVISION = 25;
 export function prepareFirmware({ file, name = '' }) {
   const buf = Buffer.isBuffer(file) ? file : Buffer.from(file ?? []);
   const info = inspectFirmware(buf, name);
-  if (info.kind === 'uf2' && info.chip !== 'rp2040') return { ok: false, error: 'not-rp2040', message: `The update over the bus only exists for the RP2040 (file is for ${info.chip}).` };
   if (info.kind === 'invalid') return { ok: false, error: `uf2-${info.error}`, message: `Invalid UF2 file (${info.error}).` };
-  const r = prepareOtaImage({ firmware: buf, name, chip: 'rp2040' });
+  const r = prepareOtaImage({ firmware: buf, name, chip: info.kind === 'uf2' ? info.chip : 'rp2040' });
   if (!r.ok) return { ok: false, error: r.error, message: r.message };
   return { ok: true, payload: r.payload, imageKind: r.imageKind, knx: info.kind === 'uf2' ? info.knx : null, name: String(name ?? '') };
 }

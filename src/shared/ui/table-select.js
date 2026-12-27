@@ -74,8 +74,9 @@ export function createTableSelection(container, props = {}) {
   const rowOf = (e) => { const tr = e.target?.closest?.(rowSel()); return tr && container.contains(tr) ? tr : null; };
   const focusRow = (tr) => {
     if (!tr) return;
-    if (!tr.hasAttribute('tabindex')) tr.setAttribute('tabindex', '-1');
-    if (globalThis.document?.activeElement !== tr) tr.focus({ preventScroll: true });
+    const target = p.rowFocus === false ? container : tr;
+    if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
+    if (globalThis.document?.activeElement !== target) target.focus({ preventScroll: true });
   };
   container.addEventListener('mousedown', (e) => {
     const tr = rowOf(e);

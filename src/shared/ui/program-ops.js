@@ -97,6 +97,7 @@ const ERROR_TEXT = {
   proxyWhiteList: N_('Die zeitweise Freigabe des Geräts über den Security Proxy {address} ist fehlgeschlagen (Schritt „{step}“, Rückgabecode {returnCode}).'),
   secureTables: N_('Die Schlüssel der gesicherten Gruppenadressen sind unvollständig ({reason}) – es wurde nichts an das Gerät gesendet.'),
   secureNoCertificate: N_('Für die sichere Inbetriebnahme fehlt das Gerätezertifikat (FDSK) – bitte im Eigenschaften-Panel des Geräts hinzufügen.'),
+  secureMaskUnsupported: N_('Geräte mit der Maske {mask} lassen sich mit dieser Applikation nicht sicher programmieren – es wurde nichts an das Gerät gesendet.'),
   secureApduTooSmall: N_('Der Weg zum Gerät erlaubt nur {apdu} Oktette je Telegramm; für KNX Secure sind mindestens {minimum} nötig.'),
   noApplication: N_('Das Gerät hat kein Applikationsprogramm.'),
   downloadPlugin: DOWNLOAD_PLUGIN_TEXT,

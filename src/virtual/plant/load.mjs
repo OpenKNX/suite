@@ -8,7 +8,7 @@ import { startSim } from './start-sim.mjs';
 import { loadConfig as loadLegacyConfig } from './legacy-config.mjs';
 import { preload, preloadCoupler } from './preload.mjs';
 import { checkConfig } from './validate.mjs';
-import { ProductError, orderInfoOf, hardwareTypeBytes, isSecureProduct } from './products.mjs';
+import { ProductError, orderInfoOf, hardwareTypeBytes, isSecureProduct, extProfileOf } from './products.mjs';
 import { firmwareOf } from './application.mjs';
 import { ConfigError, makeError } from './errors.mjs';
 import { parsePlantXml, isXmlText, XmlFileError } from './xml-file.mjs';
@@ -75,7 +75,7 @@ const hardwareTypeOf = (info) => info?.hardwareType || info?.appHardwareType?.()
 
 export function makeDummy(entry, { clock, coupler = false, dummy: extra = {} }) {
   const info = entry.info ?? null;
-  const profile = profileOf(entry.mask, { style: entry.style ?? undefined, ipObject: info?.ipEnabled === true, extObjects: info?.extendedPropertyServices === true });
+  const profile = profileOf(entry.mask, { style: entry.style ?? undefined, ipObject: info?.ipEnabled === true, ...extProfileOf(info) });
   const absent = entry.switches?.absentObjects;
   const absentProblem = absent?.length ? absentObjectsProblem(profile, absent) : null;
   if (absentProblem?.code === 'mask') throw new ProductError(N_('Der Schalter absentObjects gilt nur für Geräte der Maske 07B0 (die Maske {mask} verlangt ihre Objekte)'), { mask: entry.mask.toString(16).toUpperCase().padStart(4, '0') });

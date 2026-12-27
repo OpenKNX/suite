@@ -1355,6 +1355,10 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
     updateGaColors();
   }
 
+  const rowClass = (r) => {
+    const bad = isBus() && (r.tg.ack === 'nak' || r.tg.ack === 'busy' || r.ack?.ack === 'nak' || r.ack?.ack === 'busy' || r.tg.fcsOk === false || r.tg.lengthOk === false || Object.values(r.tg.status ?? {}).some((v) => v === true));
+    return `diag-${r.tg.dir}${bad ? ' diag-bad' : ''}${r.tg.secure ? ' diag-secure' : ''}`;
+  };
   function redrawTable(mode = 'rebuild') {
     const box = q('.diag-telegrams');
     if (!box) return;
@@ -1391,13 +1395,13 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
       st.table = null;
       box.replaceChildren();
       st.table = createColumnTable(box, {
-        storeKey: storeKey(), cls: 'data-table project-devices-table diag-table', columns: columnsNow(), items, lead: true, fitCells: true, presorted: true, scope: colScope,
+        storeKey: storeKey(), cls: 'data-table project-devices-table diag-table', columns: columnsNow(), items, lead: true, fitCells: true, presorted: true, live: true, scope: colScope,
         search: st.filtering ? { query: queryNow().query, fields: monitorSearchColumns() } : null,
         value: () => '',
         defaultSort: DEFAULT_SORT, onChange: () => redrawTable(),
+        rowKey: (r) => r.tg.id, rowSig: (r) => JSON.stringify([rowClass(r), !!r.tg.event, r.cells]),
         row: (r) => {
-          const bad = isBus() && (r.tg.ack === 'nak' || r.tg.ack === 'busy' || r.ack?.ack === 'nak' || r.ack?.ack === 'busy' || r.tg.fcsOk === false || r.tg.lengthOk === false || Object.values(r.tg.status ?? {}).some((v) => v === true));
-          const tr = el('tr', `${isMarked(r.tg.id) ? 'selected ' : ''}diag-${r.tg.dir}${bad ? ' diag-bad' : ''}${r.tg.secure ? ' diag-secure' : ''}`.trim(), { 'data-telegram': String(r.tg.id) });
+          const tr = el('tr', `${isMarked(r.tg.id) ? 'selected ' : ''}${rowClass(r)}`, { 'data-telegram': String(r.tg.id) });
           const lead = r.tg.event ? el('span', '', { 'aria-hidden': 'true' }) : el('span', `mdi mdi-${r.tg.dir === 'out' ? 'arrow-left-bold-outline' : 'arrow-right-bold-outline'}`, { 'aria-hidden': 'true' });
           return { tr, cells: r.cells, lead };
         },
@@ -1471,7 +1475,7 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
   }
   function createSelection(box) {
     st.selection?.destroy();
-    st.selection = createTableSelection(box, { attr: 'data-telegram', parseId: Number, order: shownIds, keys: false, onChange: selectionChanged, onActivate: (id) => plainChosen(id), onContextMenu: rowMenu });
+    st.selection = createTableSelection(box, { attr: 'data-telegram', parseId: Number, order: shownIds, keys: false, rowFocus: false, onChange: selectionChanged, onActivate: (id) => plainChosen(id), onContextMenu: rowMenu });
     const ids = st.marks ? [...st.marks] : st.sel !== null ? [st.sel] : [];
     st.muteSel = true;
     try { st.selection.set({ ids, anchor: st.anchor, active: ids.length ? st.sel : null }); } finally { st.muteSel = false; }

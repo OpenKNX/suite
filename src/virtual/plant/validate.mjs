@@ -5,7 +5,7 @@ import { kindOfIa, lineOfIa, couplerLines, createLineForest } from '../bus/topol
 import { parseConfig, normalizeSerial, serialUsable, FACTORY_IA } from './schema.mjs';
 import { couplerTypesOf, couplerTypeChoices } from './area.mjs';
 import { derivedSerial, hasSerial, wasWithoutSerial, keyOfEntry } from './serial.mjs';
-import { createProducts, ProductError, isSecureProduct } from './products.mjs';
+import { createProducts, ProductError, isSecureProduct, extProfileOf } from './products.mjs';
 import { makeError } from './errors.mjs';
 import { isIpDevice, BACKBONE_LINE } from './ip-device.mjs';
 import { busMedium, mediumVerdict } from './medium.mjs';
@@ -25,7 +25,7 @@ export function violationSig(code, e) {
 
 function checkApdu(entry, path, e) {
   let limit;
-  try { limit = maxApduOf(profileOf(entry.mask, { style: entry.style ?? undefined })); } catch { return; }
+  try { limit = maxApduOf(profileOf(entry.mask, { style: entry.style ?? undefined, ...extProfileOf(entry.info) })); } catch { return; }
   const hex = entry.mask.toString(16).toUpperCase().padStart(4, '0');
   const over = (value, where) => {
     if (value === null || value === undefined || value <= limit) return;

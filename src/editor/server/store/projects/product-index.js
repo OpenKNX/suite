@@ -12,7 +12,7 @@ import { readClearIndex } from './io.js';
 import { baggageFilesOf, FOLDER, MASTER_NAME, productsUnreadable } from './product-folder.js';
 
 const CATALOG_FILE = 'catalog.json';
-const KEY = { kind: 'catalog', v: 2, reader: READER_VERSION, meta: META_VERSION };
+const KEY = { kind: 'catalog', v: 3, reader: READER_VERSION, meta: META_VERSION };
 const MAKER = /^M-[0-9A-Fa-f]{4}$/;
 const APP_FILE = /^(M-[0-9A-Fa-f]{4}_A-[\w.-]+)\.xml\.zip$/;
 const SETTLED_MS = 100;

@@ -1,5 +1,5 @@
 import { iaText } from '../../../shared/core/knxip.js';
-import { projectCouplersOf } from '../../../shared/core/apdu-discover.js';
+import { projectCouplersOf, sourceSegmentKnown } from '../../../shared/core/apdu-discover.js';
 
 export const READ_REMEMBERS_IN_PROJECT = true;
 
@@ -22,11 +22,4 @@ export function createRouterEts({ routerApdu = null } = {}) {
   return routerEts;
 }
 
-export function sourceSegmentKnown(link, project, lineKnown) {
-  const src = link?.ia;
-  if (typeof lineKnown !== 'function' || !project || link.routing === true || !Number.isInteger(src)) return null;
-  const r = lineKnown(project, `${src >> 12}.${(src >> 8) & 15}`);
-  return typeof r === 'boolean' ? r : null;
-}
-
-export { projectCouplersOf };
+export { projectCouplersOf, sourceSegmentKnown };

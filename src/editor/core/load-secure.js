@@ -58,7 +58,7 @@ export function withRealSecureSteps(steps, run, fail, limits = null) {
     const max = limits?.[key];
     if (max > 0 && (table?.count ?? 0) > max) fail('secureTables', { reason: 'tableTooBig', table: key, count: table.count, max });
   }
-  const rebuilt = withSecureSteps(list.filter((s) => s.origin?.kind !== 'secure'), t);
+  const rebuilt = withSecureSteps(list.filter((s) => s.origin?.kind !== 'secure'), t, { memoryOnly: true });
   const proxy = rebuilt.filter((s) => s.origin?.what === 'securityProxy');
   const at = rebuilt.findIndex((s) => s.op === 'LoadCompleted' && s.ObjType === SECURITY_OBJECT_TYPE);
   if (!proxy.length || at < 0) return rebuilt;
@@ -76,22 +76,39 @@ export function candidates(run, order = run.commissioning) {
   return out;
 }
 
+async function plainDescriptor(session, hook) {
+  hook.enable(false);
+  try { await session.deviceDescriptor(); } catch (err) { if (!(err instanceof ProgModeError && err.code === 'noReply') || session.isClosed()) throw err; } finally { hook.enable(true); }
+  session.resetConflict?.();
+}
+
+async function reconnectForSync(c) {
+  const { session, sec: run } = c;
+  for (let again = false; ; again = true) {
+    await session.conn.close();
+    await c.beforeConnect?.();
+    await secureGap(run);
+    await session.open({ attach: false });
+    try { await plainDescriptor(session, run.hook); return; } catch (err) {
+      if (again || !(err instanceof ProgModeError) || session.conn.closedBy !== 'device') throw err;
+    }
+  }
+}
+
 export async function attachSecure(c, { fail, negotiate, order, apduUnknown = () => null }) {
   const { session, sec: run } = c;
   const hook = run.hook;
   const need = Math.max(SECURE_APDU_MIN, secureTablesApdu(c.plan?.entries));
   const way = normalizeApdu(c.wayApdu) ?? APDU_STD;
   if (way < need) fail('secureApduTooSmall', { apdu: way, minimum: need });
-  hook.enable(false);
-  try { await session.deviceDescriptor(); } catch (err) { if (!(err instanceof ProgModeError && err.code === 'noReply') || session.isClosed()) throw err; } finally { hook.enable(true); }
-  session.resetConflict?.();
+  await plainDescriptor(session, hook);
   const list = candidates(run, order);
   let hit = null;
-  for (const cand of list) {
+  for (const [i, cand] of list.entries()) {
+    if (i > 0) await reconnectForSync(c);
     await secureGap(run);
     const got = await run.ss.syncP2P(session.conn, { own: run.own, dst: run.ia, key: cand.key, replyMs: run.syncMs ?? SYNC_MS });
     if (got) { lastSync.set(run.ia, Date.now()); hit = { ...cand, got }; break; }
-    if (session.isClosed()) break;
   }
   if (!hit) fail('secureNoSync', { tried: list.map((x) => x.source), commissioning: order });
   hook.setKey(hit.key);

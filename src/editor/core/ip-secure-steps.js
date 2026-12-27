@@ -43,28 +43,32 @@ export function ipSecureLayout({ managementPassword = '', tunnels = [] } = {}) {
 
 export const tunnelUserId = (input, index) => ipSecureLayout(input).slotUsers[index] ?? null;
 
-export function ipSecureSteps(facts = {}) {
+const DATA_VOID = 0xc0042b25;
+const mapErrorStep = (from, to) => ({ op: 'MapError', OriginalError: from, MappedError: to, origin: origin() });
+
+export function ipSecureSteps(facts = {}, { closeUnused = false } = {}) {
   const steps = [];
+  const open = (family) => (closeUnused ? [mapErrorStep(DATA_VOID, 0), familyStep(family, false), mapErrorStep(DATA_VOID, DATA_VOID)] : [familyStep(family, false)]);
   if (facts.routing) {
     steps.push(writeStep(91, 1, 1, new Uint8Array(16), 'backbone'));
     steps.push(writeStep(95, 1, 1, u16(facts.latency ?? IP_SECURE_LATENCY_MS)));
     steps.push(writeStep(96, 1, 1, [facts.fraction ?? IP_SECURE_FRACTION]));
     steps.push(familyStep(IP_SECURE_FAMILY.routing));
-  }
+  } else if (closeUnused) steps.push(...open(IP_SECURE_FAMILY.routing));
   if (facts.deviceManagement) {
     if (facts.authCode) steps.push(writeStep(92, 1, 1, new Uint8Array(16), 'authCode'));
     const n = Math.max(1, facts.userCount ?? 1);
     steps.push(writeStep(93, 0, 1, u16(n)));
     steps.push(writeStep(93, 1, n, new Uint8Array(16 * n), 'hashes'));
     steps.push(familyStep(IP_SECURE_FAMILY.deviceManagement));
-  }
+  } else if (closeUnused) steps.push(...open(IP_SECURE_FAMILY.deviceManagement));
   const pairs = Array.isArray(facts.tunnelUsers) ? facts.tunnelUsers : [];
   if (facts.tunnelling && pairs.length) {
     steps.push(writeStep(97, 0, 1, u16(pairs.length)));
     steps.push(writeStep(97, 1, pairs.length, pairs.flatMap(([user, index]) => [user & 0xff, index & 0xff])));
     steps.push(familyStep(IP_SECURE_FAMILY.tunnelling));
-  } else if (facts.tunnellingOpen === true && facts.deviceManagement) {
-    steps.push(familyStep(IP_SECURE_FAMILY.tunnelling, false));
+  } else if (closeUnused || (facts.tunnellingOpen === true && facts.deviceManagement)) {
+    steps.push(...open(IP_SECURE_FAMILY.tunnelling));
   }
   return steps;
 }

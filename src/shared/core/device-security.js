@@ -143,6 +143,7 @@ const IP_SECURE_SALT = Object.freeze({
   managementPassword: 'user-password.1.secure.ip.knx.org',
   authenticationCode: 'device-authentication-code.1.secure.ip.knx.org',
 });
+export const EMPTY_PASSWORD_HASH = Object.freeze([0xe9, 0xc3, 0x04, 0xb9, 0x14, 0xa3, 0x51, 0x75, 0xfd, 0x7d, 0x1c, 0x67, 0x3a, 0xb5, 0x2f, 0xe1]);
 const FIELD_NAMES = { managementPassword: N_('Inbetriebnahmepasswort'), authenticationCode: N_('Authentifizierungscode') };
 const allowedChar = (c) => c >= 0x20 && c <= 0x7f;
 

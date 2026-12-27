@@ -35,7 +35,7 @@ export function createSecureCore({ spec: raw, dev, serial, fdsk = null, getIa, t
   const sal = createSecureAl({ object: sec, ia: getIa, gaIndexOf: (ga) => gaInfo(ga)?.gaIndex ?? 0, now: () => clock.now(), syncHoldMs: dev.T?.syncHoldMs });
 
   const isRouter = !!profile.coupler;
-  const families = [0x03, ...(profile.ipServices?.tunnelling || isRouter ? [0x04] : []), ...(ipo ? [0x05] : [])];
+  const families = spec.families ?? profile.ipSecureFamilies ?? [0x03, ...(profile.ipServices?.tunnelling || isRouter ? [0x04] : []), ...(ipo ? [0x05] : [])];
   const ipSecure = ipo ? createIpSecureConfig({ fdsk: () => sec.fdsk(), maxUsers: spec.users, maxTunnelUsers: spec.tunnelingUsers, families, onChange: touch }) : null;
   let objectsRef = [];
   const routerObjects = () => objectsRef.filter((o) => o?.type === 6).map((o) => o.index);

@@ -110,18 +110,23 @@ export function checkUploadAck(resp, seq, sent) {
   if (readU16be(resp, 3) !== crc16Modbus(sent)) throw new FileTransferError('crc');
 }
 
+export const acceptDownloadStart = (d) => d.length >= 1 && (d[0] !== 0 || d.length === 5);
+export const acceptDownloadPacket = (seq, want = 255) => (d) => d.length >= 1 && (d[0] !== 0 || (d.length >= 6 && readU16be(d, 1) === seq && d[3] <= want && d.length === d[3] + 6));
+export const acceptUploadAck = (seq) => (d) => d.length >= 1 && (d[0] !== 0 || (d.length === 5 && readU16be(d, 1) === seq));
+
 export function parseDownloadStart(resp) {
   checkStatus(resp);
-  if (resp.length < 5) throw new FileTransferError('badResponse');
+  if (resp.length !== 5) throw new FileTransferError('badResponse');
   return readU32be(resp, 1);
 }
 
-export function parseDownloadPacket(resp, seq) {
+export function parseDownloadPacket(resp, seq, want = 255) {
   checkStatus(resp);
   if (resp.length < 6) throw new FileTransferError('badResponse');
   const len = resp[3];
   if (resp.length < len + 6) throw new FileTransferError('badResponse');
   if (readU16be(resp, 1) !== seq) throw new FileTransferError('sequence');
+  if (len > want) throw new FileTransferError('badResponse');
   if (readU16be(resp, len + 4) !== crc16Modbus(resp.subarray(1, len + 4))) throw new FileTransferError('crc');
   return resp.subarray(4, 4 + len);
 }
@@ -149,5 +154,15 @@ export function parseVersion(resp) {
   const revision = readU16be(resp, 4);
   return { major, minor, revision, text: `${major}.${minor}.${revision}` };
 }
+
+const PKG_EXTRA_OLD = Object.freeze({ download: 6, upload: 3 });
+const isBefore015 = (v) => v.major === 0 && (v.minor === 0 || (v.minor === 1 && v.revision < 5));
+export const pkgExtra = (version, direction) => (version && isBefore015(version) ? PKG_EXTRA_OLD[direction] : 0);
+export const hasShortUploadPosition = (v) => !!v && v.major === 0 && v.minor === 1 && v.revision <= 2;
+
+export const infoKeepsFileOpen = (v) => !!v && v.major === 0 && (v.minor === 0 || (v.minor === 1 && v.revision < 4));
+export const canResumeUpdate = (v) => !!v && (v.major > 0 || v.minor > 1 || (v.minor === 1 && v.revision >= 3));
+
+export const answersFeatures = (v) => !!v && (v.major > 0 || v.minor > 0);
 
 export const maxPayload = (apdu) => Math.max(0, Math.min(255, apdu - 9));

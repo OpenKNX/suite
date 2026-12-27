@@ -314,6 +314,8 @@ const lastSeenOf = (live) => Math.max(live?.mdns?.lastSeen ?? 0, live?.bus?.at ?
 
 const netInfoRows = (found) => (found?.mdns?.net && found.port?.state !== 'ok' && found.usb?.state !== 'ok' ? netRows(found.mdns.net) : []);
 
+const otaPortText = (d) => (d.otaPort === null || d.otaPort === undefined ? (d.otaLoader ? t('über den Loader') : null) : String(d.otaPort));
+
 const loaderRows = (d) => (d.loader ? [[t('Loader-Version'), d.loaderVersion]] : []);
 
 export function deviceRows(d, formatTime = (ms) => new Date(ms).toISOString(), lastSeen = d.lastSeen) {
@@ -327,7 +329,7 @@ export function deviceRows(d, formatTime = (ms) => new Date(ms).toISOString(), l
     [t('Firmware-Version'), d.version],
     ...loaderRows(d),
     [t('Physikalische Adresse'), paText(d.address)],
-    [t('OTA-Port'), d.otaPort === null || d.otaPort === undefined ? null : String(d.otaPort)],
+    [t('OTA-Port'), otaPortText(d)],
     [t('Von der ETS programmiert'), yesNo(d.configured)],
     [t('Zuletzt gesehen'), lastSeen ? formatTime(lastSeen) : null],
   ];
@@ -379,7 +381,7 @@ export function managedRows(m, live = null, formatTime = (v) => new Date(v).toIS
   if (up) rows.splice(rows.findIndex((r) => r[0] === t('Physikalische Adresse')) + 1, 0, up);
   if (found?.mdns) {
     const d = found.mdns;
-    rows.push(...loaderRows(d), [t('Netzwerkschnittstelle'), d.interface], [t('OTA-Port'), d.otaPort === null || d.otaPort === undefined ? null : String(d.otaPort)],
+    rows.push(...loaderRows(d), [t('Netzwerkschnittstelle'), d.interface], [t('OTA-Port'), otaPortText(d)],
       [t('Von der ETS programmiert'), yesNo(d.configured)], [t('Zuletzt gesehen'), lastSeenOf(found) ? formatTime(lastSeenOf(found)) : null]);
   }
   if (found?.port) rows.push(...portRows(found.port));
@@ -432,7 +434,8 @@ export function tileInfo(node, state = {}) {
   const boot = live?.port?.kind === 'bootloader' || live?.drive?.kind === 'bootloader';
   const fwNumber = firmware ?? (projectOnly ? firmwareOfProject(live.project) : null);
   const fwHit = fwNumber && state.catalogModel ? state.catalogModel.appOf(fwNumber) : null;
-  const art = boot ? t('Bootloader') : live?.mdns?.loader ? live.mdns.hardware ?? null : firmwareInfo(live, 'firmwareName') ?? live?.drive?.firmwareName ?? fwHit?.app?.label ?? fwHit?.app?.key ?? live?.mdns?.product ?? null;
+  const loaderOnly = Boolean(live?.mdns?.loader) && !(live.mdns.firmware && live.mdns.version);
+  const art = boot ? t('Bootloader') : loaderOnly ? live.mdns.hardware ?? null : firmwareInfo(live, 'firmwareName') ?? live?.drive?.firmwareName ?? fwHit?.app?.label ?? fwHit?.app?.key ?? live?.mdns?.product ?? null;
   const ip = (now?.addresses?.length ? now.addresses : m?.addresses)?.[0] ?? m?.ip ?? null;
   return {
     name: node.shownName ?? nodeTitle(node), ownName: nodeTitle(node),
@@ -522,9 +525,10 @@ export function propsSections(node, formatTime = (v) => new Date(v).toISOString(
     { id: 'ways', tab: 'general', title: t('Erreichbar über'), rows: ways },
   ];
   const read = node.chip ? chipRows(node.chip, formatTime) : [];
+  const hardware = live?.mdns?.hardware;
   const chipSection = {
     id: 'chip', tab: 'hardware', title: t('Chip'),
-    rows: [[t('Chip-Typ'), read[0]?.[1] ?? chipText], [t('Hersteller-Seriennummer'), vendor], ...read.slice(1)],
+    rows: [[t('Chip-Typ'), read[0]?.[1] ?? chipText], [t('Hersteller-Seriennummer'), vendor], ...(hardware ? [[t('Hardware'), hardware]] : []), ...read.slice(1)],
     ...(node.chip ? {} : { empty: t('Noch nicht gelesen – „Gerätedaten lesen …“') }),
   };
   if (live?.project) sections.push({ id: 'project', tab: 'general', title: t('Projekt'), rows: [[t('Projekt'), live.project.projectName ?? null], [t('Name in der ETS'), live.project.name ?? null], [t('Beschreibung in der ETS'), live.project.description ?? null],

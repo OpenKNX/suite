@@ -50,6 +50,8 @@ export function createFilesView({ host, toolsHost = null, store, target, ask: as
   let drag = null;
   let result = null;
   let cancelRequested = false;
+  let held = 0;
+  let task = null;
   let bgList = [];
   let bgCur = null;
   let bgTimer = null;
@@ -155,10 +157,10 @@ export function createFilesView({ host, toolsHost = null, store, target, ask: as
   }, { signal });
 
   const eventRunning = () => store.state.files.get(address)?.running === true;
-  const busy = () => inflight > 0 || batch || eventRunning();
+  const busy = () => inflight > 0 || held > 0 || batch || eventRunning();
   const sideBusy = (side) => side === 'device' && (busy() || failDlg);
   const READ_OPS = new Set(['list', 'info', 'exists', 'version']);
-  const overlayWanted = () => failDlg || loud > 0 || batch || (eventRunning() && !READ_OPS.has(store.state.files.get(address)?.op));
+  const overlayWanted = () => failDlg || held > 0 || loud > 0 || batch || (eventRunning() && !READ_OPS.has(store.state.files.get(address)?.op));
   const locked = () => changeLock(store.state);
   const deviceOk = () => support === 'ok';
   const supportInfo = () => supportView(support);
@@ -177,6 +179,25 @@ export function createFilesView({ host, toolsHost = null, store, target, ask: as
     const p = chain.then(() => (alive ? fn() : null));
     chain = p.catch(() => {});
     return p.finally(() => { store.setWorking?.(false); inflight -= 1; if (!quiet) loud -= 1; if (alive) drawTools(); });
+  }
+  async function whole({ title, names, now = false }, fn) {
+    const mine = { title, now, reading: false, tree: false, rows: names.map((name) => ({ name, state: 'waiting', done: 0, total: null })) };
+    task = mine; held += 1; cancelRequested = false;
+    store.setWorking?.(true);
+    try {
+      drawTools();
+      await fn(mine);
+    } finally {
+      held -= 1; if (!held) task = null;
+      store.setWorking?.(false);
+      if (alive) drawTools();
+    }
+  }
+  async function reread(mine, path = D.path) {
+    if (!alive) return;
+    mine.reading = true;
+    drawOverlay();
+    await loadDevice(path);
   }
   async function guard(fn) {
     try { return await fn(); } catch (e) { if (alive) onError(e); return null; }
@@ -318,7 +339,7 @@ export function createFilesView({ host, toolsHost = null, store, target, ask: as
     const i = bgList.indexOf(path);
     if (i > 0) { bgList.splice(i, 1); bgList.unshift(path); }
   }
-  const bgIdle = () => inflight === 0 && !batch && !eventRunning() && !failDlg && !D.loading;
+  const bgIdle = () => inflight === 0 && held === 0 && !batch && !eventRunning() && !failDlg && !D.loading;
   async function bgStep() {
     bgTimer = null;
     if (!alive || !bgList.length) return;
@@ -565,29 +586,35 @@ export function createFilesView({ host, toolsHost = null, store, target, ask: as
     const destDir = destDirOf(side, entry);
     if (!destDir) return;
     const items = (side === 'local' ? L.entries : D.entries).filter((e) => names.includes(e.name));
-    let moved = 0;
-    for (const e of items) {
-      if (side === 'local') {
+    if (side === 'local') {
+      for (const e of items) {
         const from = e.path ?? joinLocal(L.path, e.name, L.sep);
         const to = joinLocal(destDir, e.name, L.sep);
         if (from === to) continue;
         if (await guard(() => store.local.rename(from, to)) === null) break;
-      } else {
+      }
+      if (alive) await loadLocal(L.path);
+      return;
+    }
+    await whole({ title: opTitle('rename'), names: items.map((e) => e.name) }, async (mine) => {
+      for (const [i, e] of items.entries()) {
+        if (!alive || cancelRequested) break;
         const from = joinPath(D.path, e.name);
         const to = joinPath(destDir, e.name);
         if (from === to) continue;
         const problem = nameProblem(e.name, destDir);
         if (problem) { say(`${e.name}: ${problem}`, 'warn'); break; }
+        const row = mine.rows[i];
+        row.state = 'running'; drawOverlay();
         const there = await guard(() => queued(() => store.files.exists(address, to)));
-        if (there === null) break;
-        if (there.exists) { say(t('„{path}“ gibt es im Zielordner schon', { path: to }), 'warn'); break; }
+        if (there === null) { row.state = 'error'; break; }
+        if (there.exists) { row.state = 'error'; say(t('„{path}“ gibt es im Zielordner schon', { path: to }), 'warn'); break; }
         forget(from);
-        if (await guard(() => queued(() => store.files.rename(address, from, to))) === null) break;
+        if (await guard(() => queued(() => store.files.rename(address, from, to))) === null) { row.state = 'error'; break; }
+        row.state = 'done';
       }
-      moved += 1;
-    }
-    if (!alive) return;
-    if (side === 'local') await loadLocal(L.path); else if (moved || deviceOk()) await loadDevice(D.path);
+      await reread(mine);
+    });
   }
 
   const sideLock = (side) => locked() ?? (side === 'device' ? deviceReason() : null);
@@ -605,9 +632,13 @@ export function createFilesView({ host, toolsHost = null, store, target, ask: as
     } else {
       const name = await askName({ title: t('Neuer Ordner'), label: t('Name'), value: '', parent: D.path });
       if (!name || !alive) return;
-      if (await guard(() => queued(() => store.files.mkdir(address, joinPath(D.path, name)))) === null) return;
-      await loadDevice(D.path);
-      if (alive) devicePane.select([name]);
+      await whole({ title: opTitle('mkdir'), names: [name] }, async (mine) => {
+        mine.rows[0].state = 'running';
+        if (await guard(() => queued(() => store.files.mkdir(address, joinPath(D.path, name)))) === null) return;
+        mine.rows[0].state = 'done';
+        await reread(mine);
+        if (alive) devicePane.select([name]);
+      });
     }
   }
 
@@ -628,9 +659,13 @@ export function createFilesView({ host, toolsHost = null, store, target, ask: as
       const name = await askName({ title: t('Umbenennen'), label: t('Neuer Name'), value: entry.name, parent: D.path });
       if (!name || name === entry.name || !alive) return;
       forget(joinPath(D.path, entry.name));
-      if (await guard(() => queued(() => store.files.rename(address, joinPath(D.path, entry.name), joinPath(D.path, name)))) === null) return;
-      await loadDevice(D.path);
-      devicePane.select([name]);
+      await whole({ title: opTitle('rename'), names: [entry.name] }, async (mine) => {
+        mine.rows[0].state = 'running';
+        if (await guard(() => queued(() => store.files.rename(address, joinPath(D.path, entry.name), joinPath(D.path, name)))) === null) return;
+        mine.rows[0].state = 'done';
+        await reread(mine);
+        if (alive) devicePane.select([name]);
+      });
     }
   }
 
@@ -648,26 +683,33 @@ export function createFilesView({ host, toolsHost = null, store, target, ask: as
     else text = here ? t('Die Datei „{name}“ auf dem Rechner löschen?', { name }) : t('Die Datei „{name}“ im Gerät löschen?', { name });
     const yes = await ask(text, { title: t('Löschen'), kind: 'danger', icon: 'delete-outline', buttons: [{ label: t('Löschen'), value: true, danger: true }, { label: t('Abbrechen'), value: false, primary: true }] });
     if (!yes || !alive) return;
-    cancelRequested = false;
-    for (const entry of sel) {
-      if (!here) forget(joinPath(D.path, entry.name));
-      if (!here && entry.type === 'dir') {
-        const ev = await guard(() => queued(async () => { const job = await store.files.rmtree(address, joinPath(D.path, entry.name)); return job ? finished(job) : null; }));
-        if (ev === null || !alive) break;
-        if (!ev.ok) {
-          if (ev.error?.code === 'aborted') say(t('Abgebrochen – bereits gelöschte Einträge bleiben gelöscht ({done} von {total})', { done: ev.done ?? 0, total: ev.total ?? 0 }), 'warn');
-          else say(eventError(ev) ?? t('Das Löschen ist fehlgeschlagen'), 'error');
-          break;
-        }
-        continue;
+    if (here) {
+      for (const entry of sel) {
+        if (await guard(() => store.local.remove(entry.path ?? joinLocal(L.path, entry.name, L.sep))) === null) break;
       }
-      const r = await guard(() => (side === 'local'
-        ? store.local.remove(entry.path ?? joinLocal(L.path, entry.name, L.sep))
-        : queued(() => store.files.remove(address, joinPath(D.path, entry.name)))));
-      if (r === null) break;
-      if (cancelRequested) break;
+      await loadLocal(L.path);
+      return;
     }
-    if (side === 'local') await loadLocal(L.path); else await loadDevice(D.path);
+    await whole({ title: t('Löschen'), names: sel.map((e) => e.name), now: true }, async (mine) => {
+      for (const [i, entry] of sel.entries()) {
+        if (!alive || cancelRequested) break;
+        const row = mine.rows[i];
+        row.state = 'running'; drawOverlay();
+        forget(joinPath(D.path, entry.name));
+        if (entry.type === 'dir') {
+          const ev = await guard(() => queued(async () => { const job = await store.files.rmtree(address, joinPath(D.path, entry.name)); return job ? finished(job) : null; }));
+          if (ev === null || !alive) { row.state = 'error'; break; }
+          if (!ev.ok) {
+            row.state = ev.error?.code === 'aborted' ? 'waiting' : 'error';
+            if (ev.error?.code === 'aborted') say(t('Abgebrochen – bereits gelöschte Einträge bleiben gelöscht ({done} von {total})', { done: ev.done ?? 0, total: ev.total ?? 0 }), 'warn');
+            else say(eventError(ev) ?? t('Das Löschen ist fehlgeschlagen'), 'error');
+            break;
+          }
+        } else if (await guard(() => queued(() => store.files.remove(address, joinPath(D.path, entry.name)))) === null) { row.state = 'error'; break; }
+        row.state = 'done';
+      }
+      await reread(mine);
+    });
   }
 
   async function doFormat() {
@@ -676,9 +718,13 @@ export function createFilesView({ host, toolsHost = null, store, target, ask: as
     const yes = await ask(t('Das Dateisystem von „{name}“ formatieren? Alle Dateien und Ordner auf dem Gerät gehen unwiderruflich verloren – auch die Konfiguration, die das Gerät dort ablegt.', { name: label }),
       { title: t('Formatieren'), kind: 'danger', icon: 'alert-outline', buttons: [{ label: t('Formatieren'), value: true, danger: true }, { label: t('Abbrechen'), value: false, primary: true }] });
     if (!yes || !alive) return;
-    if (await guard(() => queued(() => store.files.format(address))) === null) return;
-    infos.clear(); bgStop(); D.path = ROOT;
-    await loadDevice(ROOT);
+    await whole({ title: opTitle('format'), names: [ROOT] }, async (mine) => {
+      mine.rows[0].state = 'running';
+      if (await guard(() => queued(() => store.files.format(address))) === null) return;
+      mine.rows[0].state = 'done';
+      infos.clear(); bgStop(); D.path = ROOT;
+      await reread(mine, ROOT);
+    });
   }
 
   async function doCancel() {
@@ -774,6 +820,7 @@ export function createFilesView({ host, toolsHost = null, store, target, ask: as
   const rowKey = (q) => (q.state === 'running' ? (q.retry ? 'retry' : q.resumed ? 'resumed' : 'running') : q.state);
   const isDone = (q) => q.state === 'done' || q.state === 'same';
   function rowSize(q) {
+    if (q.detail) return q.detail;
     if (q.state === 'skipped') return t('übersprungen');
     if (q.state === 'error') return q.retry ? t('nach {n} Versuchen: {error}', { n: q.retry.of ?? q.retry.n, error: q.error ?? '' }) : q.error ?? '';
     if (q.state === 'running' && q.retry) return q.retry.of ? t('Versuch {n} von {of} · in {s} s', { n: q.retry.n, of: q.retry.of, s: q.retry.waitS ?? 0 }) : t('Versuch {n} · in {s} s', { n: q.retry.n, s: q.retry.waitS ?? 0 });
@@ -832,7 +879,7 @@ export function createFilesView({ host, toolsHost = null, store, target, ask: as
     }
     if (!overlayOn) {
       const show = () => { overlayTimer = null; if (!alive || !overlayWanted()) return; overlayOn = true; busyEl.hidden = false; coverDevice(true); drawOverlay(); if (shown()) (failDlg ? retryBtn : busyCancel).focus(); };
-      if (failDlg) { clearTimeout(overlayTimer); show(); return; }
+      if (failDlg || task?.now) { clearTimeout(overlayTimer); show(); return; }
       if (overlayTimer) return;
       if (overlayDelayMs > 0) overlayTimer = setTimeout(show, overlayDelayMs); else show();
       return;
@@ -848,11 +895,20 @@ export function createFilesView({ host, toolsHost = null, store, target, ask: as
       busyFrame.setButtons(failDlg ? [retryBtn, closeBtn] : [busyCancel]);
       if (failDlg && shown()) retryBtn.focus();
     }
-    busyFrame.setTitle(opLabel || t('Dateivorgang läuft'));
     const inRun = batch || failDlg;
-    const rows = inRun ? queue : [{ name: live ? (ev.path || opTitle(ev.op)) : t('Dateivorgang läuft'), state: 'running', done: live ? ev.done : 0, total: live && ev.total > 0 ? ev.total : null, retry: live ? ev.retry ?? null : null, resumed: live && ev.resumedFrom > 0 }];
-    drawList(rows, inRun ? queue : null);
-    const frac = inRun ? rowsFraction(rows) : (live ? progressView(ev).fraction : null);
+    const own = inRun ? null : task;
+    if (own) opLabel = own.title;
+    busyFrame.setTitle(opLabel || t('Dateivorgang läuft'));
+    const tree = own && live && ev.op === 'rmtree' && ev.total > 0;
+    if (tree) own.tree = true;
+    const many = own ? own.rows.length > 1 : false;
+    const part = live ? progressView(ev).fraction : null;
+    const ownRows = own && (tree && many ? own.rows.map((q) => (q.state === 'running' ? { ...q, detail: t('{done} von {total} Einträgen', { done: ev.done ?? 0, total: ev.total }) } : q)) : own.rows);
+    const rows = inRun ? queue : ownRows || [{ name: live ? (ev.path || opTitle(ev.op)) : t('Dateivorgang läuft'), state: 'running', done: live ? ev.done : 0, total: live && ev.total > 0 ? ev.total : null, retry: live ? ev.retry ?? null : null, resumed: live && ev.resumedFrom > 0 }];
+    drawList(rows, inRun ? queue : own?.rows ?? null);
+    const doneRows = rows.filter(isDone).length;
+    const ownFrac = () => (many ? (doneRows + (part ?? 0)) / rows.length : live ? part : own.tree && doneRows ? 1 : null);
+    const frac = inRun ? rowsFraction(rows) : own ? ownFrac() : part;
     busyFill.style.width = `${Math.round((frac ?? 0) * 100)}%`;
     busyPct.textContent = frac === null ? '' : `${Math.round(frac * 100)} %`;
     const retrying = rows.find((q) => q.state === 'running' && q.retry);
@@ -863,12 +919,13 @@ export function createFilesView({ host, toolsHost = null, store, target, ask: as
       busyFrame.setStatus('');
     } else {
       const finished = rows.filter((q) => isDone(q) || q.state === 'skipped').length;
-      busyLead.textContent = batch ? t('Datei {n} von {m}', { n: batchPos?.n ?? Math.min(rows.length, finished + 1), m: rows.length }) : live && ev.op === 'rmtree' && ev.total > 0 ? t('{done} von {total} Einträgen', { done: ev.done ?? 0, total: ev.total }) : live && ['connect', 'start', 'done'].includes(ev.phase) ? progressView(ev).text : '';
+      const running = rows.findIndex((q) => q.state === 'running');
+      busyLead.textContent = batch ? t('Datei {n} von {m}', { n: batchPos?.n ?? Math.min(rows.length, finished + 1), m: rows.length }) : own?.reading ? t('Ordner wird gelesen …') : many ? t('Eintrag {n} von {m}', { n: running >= 0 ? running + 1 : Math.min(rows.length, doneRows + 1), m: rows.length }) : live && ev.op === 'rmtree' && ev.total > 0 ? t('{done} von {total} Einträgen', { done: ev.done ?? 0, total: ev.total }) : live && ['connect', 'start', 'done'].includes(ev.phase) ? progressView(ev).text : '';
       const stats = live ? [rateText(ev.rate), Number.isFinite(ev.etaS) ? t('noch {time}', { time: durationText(ev.etaS) }) : ''].filter(Boolean).join(' · ') : '';
       busyFrame.setStatus(retrying ? t('Wird fortgesetzt … Versuch {n} von {of}', { n: retrying.retry.n, of: retrying.retry.of }) : stats);
     }
     const noStop = live && ev.op === 'fwupdate' && ev.phase === 'start';
-    busyCancel.disabled = noStop;
+    busyCancel.disabled = noStop || Boolean(own?.reading);
     busyCancel.title = noStop ? t('Das Gerät führt das Firmware-Update gerade aus und startet neu. Das lässt sich nicht mehr abbrechen.') : '';
   }
   async function closeFail() {
@@ -893,7 +950,7 @@ export function createFilesView({ host, toolsHost = null, store, target, ask: as
       if (queueCur && ev.event.running === true) { if (Number.isFinite(ev.event.total)) queueCur.total = ev.event.total; if (Number.isFinite(ev.event.done)) queueCur.done = ev.event.done; queueCur.retry = ev.event.retry ?? null; if (ev.event.resumedFrom > 0) queueCur.resumed = true; }
       drawTools();
       if (!D.loaded) drawDevice();
-      const ended = ev.event.running === false && lastRunning && inflight === 0 && !batch;
+      const ended = ev.event.running === false && lastRunning && inflight === 0 && !held && !batch;
       if (ended && ev.event.op === 'fwupdate') {
         if (!ev.event.ok) {
           say(eventError(ev.event) ?? t('Das Firmware-Update ist fehlgeschlagen'), 'error');

@@ -81,6 +81,7 @@ export function createProjectRender(sh) {
   const removeEntries = (...a) => sh.removeEntries(...a);
   const removeEntry = (...a) => sh.removeEntry(...a);
   const removeGasHere = (...a) => sh.removeGasHere(...a);
+  const removeRefsHere = (...a) => sh.removeRefsHere(...a);
   const renderLowerDevice = (...a) => sh.renderLowerDevice(...a);
   const selectCom = (...a) => sh.selectCom(...a);
   const openAssocDevice = (...a) => sh.openAssocDevice(...a);
@@ -572,7 +573,7 @@ export function createProjectRender(sh) {
       ...(inGroups(x) && {
         gaDptOptions: ro ? undefined : (id) => G.dptOptions(rootOf(x), G.find(rootOf(x), id)?.node.dpt, id),
         onGaDpt: ro ? undefined : (id, dpt) => G.patch(x, id, { dpt }),
-        onGasDelete: ro ? undefined : (ids) => removeGasHere(x, ids),
+        onGasDelete: ro ? undefined : (ids) => (x.panel === 'buildings' && x.sel.kind === 'func' ? removeRefsHere(x, x.sel.func, ids) : removeGasHere(x, ids)),
       }),
       ...(() => {
         const fn = x.panel === 'buildings' && x.sel.kind === 'func' ? x.sel.func : null;

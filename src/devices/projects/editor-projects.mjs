@@ -185,6 +185,11 @@ function lineNamesOf(topology) {
   return out;
 }
 
+function linesOf(topology) {
+  const out = new Set();
+  for (const A of topology?.areas ?? []) for (const L of A.lines ?? []) out.add(`${A.address}.${L.address}`);
+  return out;
+}
 function deviceOf(D, index, locations = [], cat = null, lineNames = new Map()) {
   const appId = appIdOf(D);
   const app = parseProjectApp(appId);
@@ -339,7 +344,7 @@ export function createEditorProjects({ projectsDir: projectsRoot = null, setting
       if (replayed) buf = replayed;
       const model = readKnxprojXml({ installations: [{ file: '0.xml', text: decodeText(buf) }] }, { rejectBcuKey: false });
       const mc = installationSettingsOf(model.installations[0]?.attrs ?? {}).ipMulticast;
-      const value = { devices: model.installations[0]?.devices ?? [], locations: locationsOf(model.installations[0]?.buildings), lineNames: lineNamesOf(model.installations[0]?.topology), derived: null, ipMulticast: isMulticastAddress(mc) ? mc : null, xml: decodeText(buf), secure: null };
+      const value = { devices: model.installations[0]?.devices ?? [], locations: locationsOf(model.installations[0]?.buildings), lineNames: lineNamesOf(model.installations[0]?.topology), lines: linesOf(model.installations[0]?.topology), derived: null, ipMulticast: isMulticastAddress(mc) ? mc : null, xml: decodeText(buf), secure: null };
       parsed.set(id, { key, value });
       return value;
     } catch (e) {
@@ -492,6 +497,11 @@ export function createEditorProjects({ projectsDir: projectsRoot = null, setting
     } catch { return null; }
   }
 
+  function hasLine(line) {
+    if (!chosen || typeof line !== 'string') return null;
+    try { return readProjectNow(chosen.id, chosen.cipher).lines.has(line); } catch { return null; }
+  }
+
   function secureOf() {
     if (!chosen) return null;
     try {
@@ -510,5 +520,5 @@ export function createEditorProjects({ projectsDir: projectsRoot = null, setting
     try { select(rememberedId); return { id: rememberedId, encrypted: false }; } catch { return null; }
   }
 
-  return { location, list, fingerprints, select, selectChecked, selection, deviceAt, interfaceAccess: (serial, opts) => secureOf()?.access(serial, opts) ?? null, backbone: () => secureOf()?.backbone ?? null, restore, remembered: () => rememberedId, close: () => { chosen = null; parsed.clear(); } };
+  return { location, list, fingerprints, select, selectChecked, selection, deviceAt, hasLine, interfaceAccess: (serial, opts) => secureOf()?.access(serial, opts) ?? null, backbone: () => secureOf()?.backbone ?? null, restore, remembered: () => rememberedId, close: () => { chosen = null; parsed.clear(); } };
 }

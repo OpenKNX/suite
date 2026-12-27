@@ -21,8 +21,8 @@ export function routerApduOfBytes(b) {
   return Math.min(APDU_MAX, Math.max(APDU_STD, v));
 }
 
-export async function readDeviceApdu(session, mask) {
-  if (!Number.isInteger(mask) || NO_PROPERTIES.has(mask)) return null;
+export async function readDeviceApdu(session, mask, { extObjects = false } = {}) {
+  if (!Number.isInteger(mask) || (NO_PROPERTIES.has(mask) && !extObjects)) return null;
   try {
     return apduOfBytes(await session.readProp(PID_MAX_APDU_LENGTH, 0));
   } catch (e) {
@@ -213,4 +213,11 @@ export function projectCouplersOf(deviceAt, project, link) {
     if (!memo.has(ia)) { let r; try { r = deviceAt(project, iaText(ia)); } catch { r = null; } memo.set(ia, r !== false); }
     return memo.get(ia);
   };
+}
+
+export function sourceSegmentKnown(link, project, lineKnown) {
+  const src = link?.ia;
+  if (typeof lineKnown !== 'function' || !project || link.routing === true || !Number.isInteger(src)) return null;
+  const r = lineKnown(project, `${src >> 12}.${(src >> 8) & 15}`);
+  return typeof r === 'boolean' ? r : null;
 }
