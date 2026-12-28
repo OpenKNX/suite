@@ -8,7 +8,7 @@ if (isMain(import.meta.url)) {
   try {
     const e = process.env;
     for (const k of ['TAG', 'VERSION', 'REPO', 'IMAGE']) if (!e[k]) throw new Error(`Umgebungsvariable ${k} fehlt.`);
-    const assets = e.ASSETS_DIR ? readdirSync(e.ASSETS_DIR).filter((f) => f.endsWith('.zip') || f.endsWith('-setup.exe')).sort() : undefined;
+    const assets = e.ASSETS_DIR ? readdirSync(e.ASSETS_DIR).filter((f) => /(\.zip|-setup\.exe|\.deb|\.rpm)$/.test(f)).sort() : undefined;
     const datei = e.NOTES_FILE || path.join(repoRoot(import.meta.url), 'RELEASE_NOTES.md');
     const text = existsSync(datei) ? readFileSync(datei, 'utf8') : '';
     const { title, body } = releaseNotes({ version: e.VERSION, tag: e.TAG, prerelease: e.PRERELEASE === 'true', repo: e.REPO, image: e.IMAGE, assets, text });

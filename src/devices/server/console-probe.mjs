@@ -24,12 +24,13 @@ function httpGet(url, { signal, headers } = {}) {
 }
 
 export function createConsoleProbe({
-  discovery, send = () => {}, busy = () => false, fetchImpl = httpGet, openLink = openNetLink, port = NET_PORT, timeoutMs = 4000,
+  discovery, send = () => {}, busy = () => false, confirm = () => null, fetchImpl = httpGet, openLink = openNetLink, port = NET_PORT, timeoutMs = 4000,
   maxHtml = 64 * 1024, slots = 2, addressOk = isDeviceAddress, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, ...linkOptions
 } = {}) {
   const entries = new Map();
   const queue = [];
   const running = new Set();
+  const confirming = new Set();
   const aborts = new Set();
   let closed = false;
   const shutdown = new AbortController();
@@ -78,7 +79,7 @@ export function createConsoleProbe({
     while (!closed && running.size < slots && queue.length) {
       const id = queue.shift();
       const entry = entries.get(id);
-      if (!entry || running.has(id)) continue;
+      if (!entry || running.has(id) || confirming.has(id)) continue;
       if (busy(id)) {
         if (entry.silent) { entry.silent = false; continue; }
         if (entry.previous) entries.set(id, entry.previous); else entries.delete(id);
@@ -89,20 +90,32 @@ export function createConsoleProbe({
       probe(entry.ip).then((state) => {
         running.delete(id);
         if (closed) return;
-        if (entries.get(id) === entry) {
-          Object.assign(entry, { state, at: now(), previous: null, silent: false });
-          emit(id);
-        } else if (entries.get(id)?.state === 'checking') queue.push(id);
+        const asked = state === 'unreachable' && entries.get(id) === entry ? confirm(id) : null;
+        if (!asked) { finish(id, entry, state); return; }
+        confirming.add(id);
         pump();
+        asked.catch(() => null).then((answered) => {
+          confirming.delete(id);
+          if (closed) return;
+          finish(id, entry, answered === true ? 'refused' : state);
+        });
       });
     }
+  }
+
+  function finish(id, entry, state) {
+    if (entries.get(id) === entry) {
+      Object.assign(entry, { state, at: now(), previous: null, silent: false });
+      emit(id);
+    } else if (entries.get(id)?.state === 'checking') queue.push(id);
+    pump();
   }
 
   function request(id, ip, signature) {
     const before = entries.get(id);
     entries.set(id, { ip, signature, state: 'checking', at: now(), previous: before?.state === 'checking' ? before.previous : before ?? null });
     emit(id);
-    if (!queue.includes(id) && !running.has(id)) queue.push(id);
+    if (!queue.includes(id) && !running.has(id) && !confirming.has(id)) queue.push(id);
     pump();
   }
 
@@ -113,7 +126,7 @@ export function createConsoleProbe({
     const signature = signatureOf(device);
     const entry = entries.get(device.id);
     if (entry?.signature !== signature) { request(device.id, ip, signature); return; }
-    if (['unreachable', 'refused'].includes(entry.state) && now() - entry.at > RETRY_AFTER_MS && !running.has(device.id) && !queue.includes(device.id)) {
+    if (['unreachable', 'refused'].includes(entry.state) && now() - entry.at > RETRY_AFTER_MS && !running.has(device.id) && !confirming.has(device.id) && !queue.includes(device.id)) {
       entry.silent = true;
       queue.push(device.id);
       pump();

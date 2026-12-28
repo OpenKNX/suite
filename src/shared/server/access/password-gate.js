@@ -39,8 +39,9 @@ export function refusal(r) {
   return { status: 401, code: 'auth', text: N_('Anmeldung erforderlich oder Passwort falsch.') };
 }
 
-export function createPasswordGate({ password = '', now = () => Date.now(), maxEntries = MAX_ENTRIES, throttle = true } = {}) {
-  const required = password !== '';
+export function createPasswordGate({ password = '', matches = null, now = () => Date.now(), maxEntries = MAX_ENTRIES, throttle = true } = {}) {
+  const required = matches !== null || password !== '';
+  const check = matches === null ? (given) => passwordMatches(given, password) : (given) => matches(given) === true;
   const fails = new Map();
 
   function prune(t, room = 1) {
@@ -54,10 +55,10 @@ export function createPasswordGate({ password = '', now = () => Date.now(), maxE
     const t = now();
     const given = givenOf(headers);
     if (!given.length) return { state: 'missing' };
-    if (!throttle) return given.map((g) => passwordMatches(g, password)).includes(true) ? { state: 'ok' } : { state: 'wrong' };
+    if (!throttle) return given.map(check).includes(true) ? { state: 'ok' } : { state: 'wrong' };
     const entry = fails.get(ip);
     if (entry && entry.blockedUntil > t) return { state: 'blocked', retryMs: entry.blockedUntil - t };
-    if (given.map((g) => passwordMatches(g, password)).includes(true)) { fails.delete(ip); return { state: 'ok' }; }
+    if (given.map(check).includes(true)) { fails.delete(ip); return { state: 'ok' }; }
     fails.delete(ip);
     prune(t);
     const count = (entry?.count ?? 0) + new Set(given).size;

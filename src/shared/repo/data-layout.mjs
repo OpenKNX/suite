@@ -70,6 +70,7 @@ export function dataLayout(root) {
       keyringBak: j('shared', 'keyring.bak.knxkeys'),
       keyringLock: j('shared', 'keyring.lock'),
       keyringDamaged: j('shared', 'keyring.damaged-'),
+      access: j('shared', 'access.json'),
     },
     editor: {
       dir: editorDir,

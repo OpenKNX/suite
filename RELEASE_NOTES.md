@@ -1,45 +1,39 @@
 ## What's new
 
-**Device Manager**
-- Network update via the OpenKNX firmware loader: if a device can only be updated through its loader, the Device Manager switches it there itself and then installs the firmware. This requires the device's web console.
-- Updating the loader itself: the file is recognized as a loader, and the dialog no longer hangs at "Waiting for restart". The OpenKNX firmware must be installed again afterwards.
-- Devices in the loader show the application and version of the installed firmware, if the loader reports them.
-- Firmware update over the KNX bus now also for the RP2350 (not yet tested on a real device).
-- Files over the KNX bus: downloading no longer aborts with large telegram lengths, and also works with devices that have an older file transfer module (before 0.1.5). Uploads and firmware updates cope better with lost replies and older modules (not yet tested on a device).
-- When deleting files on the device, the wait dialog stays until the folder has been read again.
-- "This computer" shows the whole computer again when the suite runs locally. With Docker or network access it remains limited to the data folder.
+**All tools**
+- Desktop program: the suite can now be opened from other devices on the network, in the browser. Turn it on under "Access" in the settings of the start page, Editor, Device Manager or Virtual: choose one or more network cards, or all of them, and set your own password. It is off by default. Not yet tested from a second device.
+- Only turn on network access in protected networks: anyone who signs in has practically full access to the computer, including its files, and the connection is not encrypted (http).
+- The desktop program now has a tray icon if the system supports it.
+- When you close the last window, the suite now always asks whether to keep running in the background or quit. Previously it quit without asking.
+- The start page has its own settings: language, light or dark, version and update, and connections (tunnels, keyring, maximum APDU length). It now follows the selected language.
+- Linux: the suite now comes as a `.deb` or `.rpm` package instead of an AppImage, with a menu entry and icon for each tool. Updates can be installed from within the program; the system asks for the administrator password. Not yet tested on a real Ubuntu or Fedora desktop.
+- Existing AppImages no longer report updates. To switch: install the package, delete the old AppImage file, then delete the old menu entry `~/.local/share/applications/openknx-suite.desktop`. The folder `~/.local/share/OpenKNX/Suite` with your projects and settings stays.
 
 **Editor**
-- KNX IP Secure for IP interfaces with mask 0012, e.g. MDT SCN-IP000.03: secure download, switching security off, factory reset and unloading now work. Previously the editor refused the secure download. Checked against ETS6 recordings and a simulated device, not yet on a real device.
-- Secure download: if the first key does not match, the editor now tries the other known keys on a new connection each time. Previously the search could end because the device dropped the connection.
-- Switching security off on KNX IP Secure devices: the password in the device is now reset to the factory state (empty password).
-- Group addresses below functions have the same context menu as in the group address list, including "Read value" and "Write value".
-- Del with several selected group addresses in a function only removes them from the function. Previously it deleted them from the project.
-- Changing the application program: tunnels keep their password, name, description, comment and group addresses.
-- Monitors: the program stays responsive while telegrams are coming in, even when Windows accessibility features are active.
+- Group and bus monitor: if the connection is lost, the monitor reconnects to the same interface by itself for up to 60 seconds. Loss and reconnection appear as lines between the telegrams.
+- Programming while a monitor is running on the same interface: planning the download no longer causes the interface to drop the connection.
+- Deleting several entries at once now also works when the editor is opened from another device via `http://`, for example with Docker.
 
-**Editor and Viewer**
-- Date and color fields: the text is vertically centered again outside the parameter page.
+**Device Manager**
+- New context menu entries "Start Loader" and "Exit Loader" for devices with the OpenKNX firmware loader. Starting requires the device's web console; exiting requires firmware stored in the loader.
+- The IP dot no longer stays green when a device has become unreachable: the Device Manager now checks again by itself. If only the device's web server is not responding, it says so.
 
 ## Neu in dieser Version
 
-**Gerätemanager**
-- Netzwerk-Update über den OpenKNX-Firmware-Loader: Lässt sich ein Gerät nur über seinen Loader aktualisieren, wechselt der Gerätemanager selbst dorthin und spielt dann die Firmware auf. Dafür ist die Webkonsole des Geräts nötig.
-- Update des Loaders selbst: Die Datei wird als Loader erkannt, und der Dialog bleibt nicht mehr bei „Warten auf Neustart“ hängen. Die OpenKNX-Firmware muss danach neu aufgespielt werden.
-- Geräte im Loader zeigen Applikation und Version der installierten Firmware, wenn der Loader sie meldet.
-- Firmware-Update über den KNX-Bus jetzt auch für den RP2350 (am echten Gerät noch nicht geprüft).
-- Dateien über den KNX-Bus: Das Herunterladen bricht bei großen Telegrammlängen nicht mehr ab und geht auch mit Geräten, die ein älteres Dateitransfer-Modul haben (vor 0.1.5). Hochladen und Firmware-Update kommen besser mit verlorenen Antworten und älteren Modulen zurecht (am Gerät noch nicht geprüft).
-- Beim Löschen von Dateien im Gerät bleibt der Warte-Dialog stehen, bis der Ordner neu gelesen ist.
-- „Dieser Rechner“ zeigt wieder den ganzen Rechner, wenn die Suite lokal läuft. Bei Docker oder Zugriff über das Netzwerk bleibt es beim Datenordner.
+**Alle Werkzeuge**
+- Desktop-Programm: Die Suite lässt sich jetzt von anderen Geräten im Netzwerk aus im Browser öffnen. Eingeschaltet wird das unter „Zugriff“ in den Einstellungen von Startseite, Editor, Gerätemanager oder Virtual: eine, mehrere oder alle Netzwerkkarten wählen und ein eigenes Passwort setzen. Standardmäßig ist es aus. Von einem zweiten Gerät aus noch nicht geprüft.
+- Den Netzwerkzugriff nur in geschützten Netzwerken einschalten: Wer sich anmeldet, hat praktisch Vollzugriff auf den Rechner, auch auf seine Dateien, und die Verbindung ist nicht verschlüsselt (http).
+- Das Desktop-Programm hat jetzt ein Tray-Icon, wenn das System es unterstützt.
+- Beim Schließen des letzten Fensters fragt die Suite jetzt immer, ob sie im Hintergrund weiterlaufen oder beendet werden soll. Bisher endete sie ohne Frage.
+- Die Startseite hat eigene Einstellungen: Sprache, hell oder dunkel, Version und Update sowie Verbindungen (Tunnel, Schlüsselbund, maximale APDU-Länge). Sie folgt jetzt der gewählten Sprache.
+- Linux: Die Suite gibt es jetzt als `.deb`- oder `.rpm`-Paket statt als AppImage, mit Menüeintrag und Symbol je Werkzeug. Updates lassen sich aus dem Programm installieren, das System fragt dabei nach dem Administratorpasswort. Auf einem echten Ubuntu- oder Fedora-Desktop noch nicht geprüft.
+- Vorhandene AppImages melden keine Updates mehr. Umstieg: Paket installieren, die alte AppImage-Datei löschen, dann den alten Menüeintrag `~/.local/share/applications/openknx-suite.desktop` löschen. Der Ordner `~/.local/share/OpenKNX/Suite` mit Projekten und Einstellungen bleibt.
 
 **Editor**
-- KNX IP Secure für IP-Schnittstellen mit Maske 0012, z. B. MDT SCN-IP000.03: Sicheres Laden, Abschalten der Sicherheit, Werksreset und Entladen gehen jetzt. Bisher lehnte der Editor das sichere Laden ab. Geprüft an ETS6-Mitschnitten und einem simulierten Gerät, noch nicht am echten Gerät.
-- Sicheres Laden: Passt der erste Schlüssel nicht, probiert der Editor die weiteren bekannten Schlüssel jeweils auf einer neuen Verbindung. Bisher konnte die Suche enden, weil das Gerät die Verbindung trennte.
-- Abschalten der Sicherheit bei Geräten mit KNX IP Secure: Das Passwort im Gerät wird jetzt auf den Werkszustand (leeres Passwort) gesetzt.
-- Gruppenadressen unter Funktionen haben dasselbe Kontextmenü wie in der Gruppenadressen-Liste, auch „Wert lesen“ und „Wert schreiben“.
-- Entf bei mehreren markierten Gruppenadressen einer Funktion entfernt sie nur noch aus der Funktion. Bisher wurden sie aus dem Projekt gelöscht.
-- Applikationswechsel: Tunnel behalten Passwort, Name, Beschreibung, Kommentar und Gruppenadressen.
-- Monitore: Das Programm bleibt bei laufenden Telegrammen bedienbar, auch wenn Bedienungshilfen von Windows aktiv sind.
+- Gruppen- und Busmonitor: Geht die Verbindung verloren, verbindet sich der Monitor bis zu 60 Sekunden lang selbst neu mit derselben Schnittstelle. Verlust und Wiederkehr stehen als Zeilen zwischen den Telegrammen.
+- Programmieren bei laufendem Monitor an derselben Schnittstelle: Die Planung des Ladevorgangs führt nicht mehr dazu, dass die Schnittstelle die Verbindung trennt.
+- Mehrere Einträge auf einmal löschen geht jetzt auch, wenn der Editor von einem anderen Gerät über `http://` geöffnet ist, zum Beispiel mit Docker.
 
-**Editor und Viewer**
-- Datums- und Farbfelder: Der Text steht außerhalb der Parameterseite wieder mittig.
+**Gerätemanager**
+- Neue Einträge im Kontextmenü: „Starte Loader“ und „Beende Loader“ für Geräte mit OpenKNX-Firmware-Loader. Das Starten braucht die Webkonsole des Geräts, das Beenden eine im Loader hinterlegte Firmware.
+- Der IP-Punkt bleibt nicht mehr grün, wenn ein Gerät nicht mehr erreichbar ist: Der Gerätemanager prüft jetzt selbst nach. Antwortet nur der Webserver des Geräts nicht, steht das dabei.

@@ -43,7 +43,7 @@ export function crossSite(req) {
 
 const cleanName = (v) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, '').split(/[\\/]/).pop().slice(0, 120);
 
-export function createFlash({ closeConsole = async () => {}, catalogFile = null, exportRefOf = () => null, deviceIdOfPort = () => null, deviceIdOfSerial = () => null, discovery, managed = null, drives = null, serialList = null, send = () => {}, network = false, access = null, helpers, firmwareOfPort = () => null, chipOfSerial = () => null, onDone = () => {}, onChipInfo = () => null, flashLog = null, usbProbe = null, usbDone = null, versionOfPort = () => null, hasConsole = () => false, askBusy = () => false, webConsoleState = () => null, releaseConsole = async () => {}, netOptions = {}, deps = {} } = {}) {
+export function createFlash({ closeConsole = async () => {}, catalogFile = null, exportRefOf = () => null, deviceIdOfPort = () => null, deviceIdOfSerial = () => null, discovery, managed = null, drives = null, serialList = null, send = () => {}, network = false, access = null, helpers, firmwareOfPort = () => null, chipOfSerial = () => null, onDone = () => {}, onChipInfo = () => null, flashLog = null, usbProbe = null, usbDone = null, versionOfPort = () => null, hasConsole = () => false, askBusy = () => false, webConsoleState = () => null, releaseConsole = async () => {}, netOptions = {}, loaderBusy = () => false, deps = {} } = {}) {
   const {
     flashRp = defaultFlashRp, uploadOta = defaultUploadOta, localAddressFor = defaultLocalAddressFor, inspect = inspectFirmware, maxBytes = MAX_FIRMWARE,
     flashEspLocal = defaultFlashEspLocal, readEspInfoLocal = defaultReadEspInfoLocal, espLocalAvailable: espLocalPlatform = () => canFlashLocally(),
@@ -414,6 +414,7 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
     let password = '';
     try { password = decodeURIComponent(String(req.headers['x-flash-password'] ?? '')); } catch { password = String(req.headers['x-flash-password'] ?? ''); }
     if ([...jobs.values()].some((j) => j.mode === 'ota' && j.running && j.host === host)) throw new ManagedError(409, 'busy', N_('Auf dieses Gerät wird gerade Firmware aufgespielt'));
+    if (loaderBusy({ id: dest.seen?.id, host, serial: dest.serial })) throw new ManagedError(409, 'switching', N_('Für dieses Gerät läuft bereits ein Wechsel zwischen Firmware und Loader'));
     const job = reserve(dest.key, 'ota', false, infoOf(req, q, 'ota'));
     job.host = host;
     try {
@@ -575,6 +576,7 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
   }
 
   return {
+    updating: (device) => { const sn = normalizeKnxSerial(device?.serial); return [...jobs.values()].some((j) => j.running && (device?.addresses?.includes(j.host) || j.target === device?.id || Boolean(sn && normalizeKnxSerial(j.event.sn) === sn))); },
     espLocalAvailable, route, busyPath: (path) => paths.has(path), snapshot: () => [...jobs.values()].map((j) => j.event),
     close: () => { for (const j of jobs.values()) { j.ac?.abort(); clearAck(j); } },
   };

@@ -9,7 +9,7 @@ export function bringToFront(win) {
   return true;
 }
 
-export function createWindowManager({ create, log = () => {} }) {
+export function createWindowManager({ create, opened = () => {}, closed = () => {}, log = () => {} }) {
   const wins = new Map();
   const live = (w) => Boolean(w) && !w.isDestroyed?.();
   function show(name) {
@@ -19,7 +19,8 @@ export function createWindowManager({ create, log = () => {} }) {
     const win = create(name);
     log(`Fenster „${name}“ geöffnet`);
     wins.set(name, win);
-    win.once('closed', () => { if (wins.get(name) === win) wins.delete(name); log(`Fenster „${name}“ geschlossen`); });
+    win.once('closed', () => { if (wins.get(name) === win) wins.delete(name); log(`Fenster „${name}“ geschlossen`); closed(name); });
+    opened();
     return win;
   }
   return {

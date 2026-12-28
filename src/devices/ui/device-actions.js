@@ -12,6 +12,7 @@ import { consoleBusy, mdnsOf } from './console/console-model.js';
 import { filesChoice } from './files/files-model.js';
 import { pingChoice, pingTargets, pingKeys, ipOf } from './reachability.js';
 import { ApiError } from './api.js';
+import { openWaitDialog } from './wait-dialog.js';
 
 export { managedKey };
 
@@ -71,6 +72,18 @@ export function createDeviceActions({ store, onError, onNote = () => {}, onBefor
         clearTimeout(afterTimer);
         afterTimer = setTimeout(() => { if (alive()) guard(async () => (port?.path ? store.askSerial(port.path) : usb ? store.askUsb(usb.id) : null)); }, 3000);
       }
+    } else if (action === 'loader-start' || action === 'loader-stop') {
+      const start = action === 'loader-start';
+      const id = mdnsOf(node)?.id;
+      if (!id) return undefined;
+      const ac = new AbortController();
+      const wait = openWaitDialog({
+        title: start ? t('Starte Loader') : t('Beende Loader'),
+        text: start ? t('Das Gerät wechselt in den OpenKNX-Firmware-Loader …') : t('Der Loader startet die Firmware …'),
+        icon: start ? 'login-variant' : 'logout-variant',
+        onCancel: () => ac.abort(),
+      });
+      try { await (start ? store.loaderStart(id, { signal: ac.signal }) : store.loaderStop(id, { signal: ac.signal })); } catch (e) { if (!ac.signal.aborted && alive()) { wait.close(); onError(e); } } finally { wait.close(); }
     } else if (action === 'chipinfo') {
       const c = chipReadChoice(node, store.state, { ...flashEnv(), consoleOpen: consoleBusy(node, store) });
       if (!c.way) return undefined;

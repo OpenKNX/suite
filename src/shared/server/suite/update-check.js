@@ -18,20 +18,22 @@ export const TIMEOUT_MS = 10_000;
 const MAX_FEED_BYTES = 5 * 1024 * 1024;
 
 export const CHANNELS = ['test', 'release'];
-export const DISTRIBUTIONS = ['installer', 'portable', 'appimage', 'mac', 'docker'];
+export const DISTRIBUTIONS = ['installer', 'portable', 'deb', 'rpm', 'mac', 'docker'];
+export const PAKETART_DATEI = 'package-type';
 const TAG = /^(test\/)?(\d{4})-(\d{2})-(\d{2})-(\d{4})$/;
 
-export function channelOf(buildChannel, env = {}) {
-  const override = String(env?.OPENKNX_UPDATE_CHANNEL ?? '').trim().toLowerCase();
-  const v = CHANNELS.includes(override) ? override : String(buildChannel ?? '').trim().toLowerCase();
-  return CHANNELS.includes(v) ? v : '';
+function paketart(resourcesPath, readFile) {
+  try {
+    const art = String(readFile(path.join(resourcesPath, PAKETART_DATEI))).trim();
+    return art === 'deb' || art === 'rpm' ? art : null;
+  } catch { return null; }
 }
 
-export function desktopDistribution({ platform = process.platform, env = process.env, isPackaged = false } = {}) {
+export function desktopDistribution({ platform = process.platform, env = process.env, isPackaged = false, resourcesPath = process.resourcesPath, readFile = (f) => fs.readFileSync(f, 'utf8') } = {}) {
   if (!isPackaged) return null;
   if (platform === 'darwin') return 'mac';
   if (platform === 'win32') return env.PORTABLE_EXECUTABLE_FILE ? 'portable' : 'installer';
-  if (platform === 'linux') return env.APPIMAGE ? 'appimage' : null;
+  if (platform === 'linux') return paketart(resourcesPath, readFile);
   return null;
 }
 

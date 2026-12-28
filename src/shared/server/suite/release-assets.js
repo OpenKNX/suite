@@ -4,10 +4,11 @@ export const ASSET_KINDS = Object.freeze({
   installer: Object.freeze({ os: 'win', type: 'setup', arch: 'x64' }),
   portable: Object.freeze({ os: 'win', type: 'portable', arch: 'x64' }),
   mac: Object.freeze({ os: 'mac', type: 'portable', arch: 'arm64' }),
-  appimage: Object.freeze({ os: 'lin', type: 'portable', arch: 'x64' }),
+  deb: Object.freeze({ os: 'lin', type: 'deb', arch: 'x64' }),
+  rpm: Object.freeze({ os: 'lin', type: 'rpm', arch: 'x64' }),
 });
 export const ASSET_OS = ['win', 'mac', 'lin'];
-export const ASSET_TYPES = ['setup', 'portable'];
+export const ASSET_TYPES = ['setup', 'portable', 'deb', 'rpm'];
 export const ASSET_ARCHS = ['x64', 'arm64'];
 const TAG = /^(test\/)?(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})$/;
 const SHA512_BASE64 = /^[A-Za-z0-9+/]{86}==$/;

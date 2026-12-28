@@ -767,7 +767,7 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
 
   function startUpload(ia, path, pkg, resume, data, res, extra) {
     const job = begin(ia, 'upload');
-    emit(job, { path, total: data.length, ...extra });
+    emit(job, { path, total: data.length });
     const t0 = now();
     (async () => {
       try {
@@ -788,7 +788,7 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
     let target = await local.writer(localPath, { overwrite: overwrite || resume });
     let job;
     try { job = begin(ia, 'download'); } catch (e) { await target.abort(); throw e; }
-    emit(job, { path, localPath: target.path });
+    emit(job, { path });
     (async () => {
       try {
         let have = resume && target.size > 0 ? target.size : 0;
@@ -812,7 +812,7 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
           emit(job, { done: 0, resumedFrom: undefined });
         }
         await target.commit();
-        finishOk(job, { bytes: r.bytes, path, localPath: target.path, ...(r.from > 0 && { resumedFrom: r.from }) });
+        finishOk(job, { bytes: r.bytes, path, ...(r.from > 0 && { resumedFrom: r.from }) });
       } catch (e) { await target.abort(); finishError(job, e); }
     })();
     return json(res, 202, { id: job.id, run: job.run, target: iaText(ia), localPath: target.path });

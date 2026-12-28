@@ -2,7 +2,7 @@
 export const VID = Object.freeze({ RASPBERRY_PI: 0x2E8A, ESPRESSIF: 0x303A, SILABS: 0x10C4, WCH: 0x1A86, FTDI: 0x0403 });
 export const PID_ESP_USB_JTAG_SERIAL = 0x1001;
 
-const BRIDGES = [
+export const BRIDGES = [
   { vid: VID.SILABS, pid: 0xEA60, label: 'Silicon Labs CP210x' },
   { vid: VID.WCH, pid: null, label: 'WCH CH340/CH9102' },
   { vid: VID.FTDI, pid: 0x6001, label: 'FTDI FT232' },

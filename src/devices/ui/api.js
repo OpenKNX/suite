@@ -325,6 +325,8 @@ export function createApi({ fetchImpl: rawFetchImpl = (...a) => fetch(...a), aut
     consoleOpen: (path) => call(`${API}console/open`, 'POST', { path }),
     consoleKeys: (id, data) => call(`${API}console/keys`, 'POST', { id, data }),
     consoleOpenNet: (device) => call(`${API}console/open`, 'POST', { device }),
+    loaderStart: (device, { signal } = {}) => call(`${API}loader/start`, 'POST', { device }, { signal }),
+    loaderStop: (device, { signal } = {}) => call(`${API}loader/stop`, 'POST', { device }, { signal }),
     consoleInfo: (device) => call(`${API}console/info`, 'POST', { device }),
     consoleLine: (id, line) => call(`${API}console/line`, 'POST', { id, line }),
     consoleCheck: (device) => call(`${API}console/check`, 'POST', { device }),

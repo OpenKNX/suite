@@ -1,0 +1,30 @@
+:where(dialog.dlg), :where(dialog.dlg) :where(*) { box-sizing: border-box; }
+:where(dialog.dlg) :where(button, input, select, textarea) { font: inherit; color: inherit; }
+:where(dialog.dlg) :where(input:not([type=checkbox], [type=radio]), select, textarea):where(:focus) { outline: none; border-color: var(--color-accent); }
+:where(dialog.dlg) :where(:focus-visible) { outline-color: var(--color-accent); }
+:where(dialog.dlg) :where(input, select, textarea, progress) { accent-color: var(--color-accent); }
+:where(dialog.dlg) [hidden] { display: none !important; }
+dialog.suite-settings { width: min(var(--size-dialog-xl), calc(100vw - 16px)); max-width: none; }
+.suite-settings .dlg-body { display: flex; height: 500px; margin-top: 16px; padding: 0; border-top: 1px solid var(--color-line); overflow: hidden; }
+.suite-settings .view-frame > .cat-top { display: none; }
+.suite-settings .view-nav { box-sizing: border-box; width: max-content; min-width: 160px; }
+.suite-settings .view-nav-item { padding-right: 16px; }
+.suite-settings .settings-page { padding: 12px; }
+.suite-settings .settings-sections { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+.suite-settings .settings-sections[data-area="network"], .settings-sections[data-area="access"] { grid-template-columns: minmax(0, 1fr); }
+.suite-settings-row { display: flex; }
+.suite-net-warning { display: flex; align-items: flex-start; gap: 8px; padding: 8px 12px; line-height: 18px; color: var(--color-text); background: var(--color-warning-bg); border: 1px solid var(--color-warning-border); }
+.suite-net-warning .mdi { flex: none; font-size: var(--size-icon); line-height: 18px; color: var(--color-warning-border); }
+.suite-net-warning strong { display: block; font-weight: var(--font-weight-semibold); }
+.suite-net-cards { border: 1px solid var(--color-line); }
+.suite-net-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 12px; padding: 5px 8px 5px 12px; }
+.suite-net-card + .suite-net-card { border-top: 1px solid var(--color-line); }
+.suite-net-card .settings-check { min-width: 0; min-height: var(--size-tool-btn-h); }
+.suite-net-card .form-check { flex: none; }
+.suite-net-card .settings-check > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.suite-net-card.is-all { grid-template-columns: minmax(0, 1fr); font-weight: var(--font-weight-semibold); }
+.suite-net-addresses { display: flex; flex-direction: column; gap: 4px; }
+.suite-net-address { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+.suite-net-url { user-select: all; }
+.suite-net-card.is-off .suite-net-url { color: var(--color-text-disabled); }
+.suite-net-missing { line-height: var(--size-tool-btn-h); color: var(--color-text-muted); }

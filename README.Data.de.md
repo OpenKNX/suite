@@ -37,6 +37,7 @@ Kein Ordner und keine Datei im Datenordner beginnt mit einem Punkt. Endungen wie
 │   ├── icons/vendor/           Herstellersymbole (Zwischenspeicher, neu ladbar)
 │   ├── connections.json        manuelle Verbindungsliste für Editor und Devices (+ connections.bak.json, kurzzeitig connections.lock)
 │   ├── language.json           die eine Spracheinstellung „Bevorzugte Sprache“ für Editor, Virtual und Devices (BED-29; + language.bak.json)
+│   ├── access.json             Netzwerkzugriff des Desktop-Programms (ARB-66)
 │   └── keyring.knxkeys         gemeinsamer Schlüsselbund (Tunnel-Zugänge fremder Schnittstellen, Backbone Key; optional mit Passwort; + keyring.bak.knxkeys, kurzzeitig keyring.lock; beschädigt: keyring.damaged-<Zeitstempel>.knxkeys)
 ├── editor/
 │   ├── projects/<id>/          ein Ordner je Projekt (siehe „Projektordner“)
@@ -89,6 +90,7 @@ Beispiele des Viewers (`build/viewer-examples/`).
 | `suite/` | `update-check.json` | Zwischenspeicher des Update-Hinweises (UPD-1): Zeitpunkt der letzten erfolgreichen Prüfung und des letzten Versuchs, ETag des Release-Feeds, die Tags des Feeds, bestätigte Releases (`found`), nicht fertige Tags (`absent`), letzter Fehlercode; nur im ausgelieferten Programm, jederzeit löschbar (dann wird neu geprüft) | Suite |
 | `suite/` | `sessions.json` | Sitzungen der Anmeldung, damit sie den Neustart überstehen (ARB-63), nur bei festem Passwort: Kennung (HMAC des Sitzungs-Tokens mit dem Passwort), Zeitpunkt der Anmeldung und der letzten Nutzung, `keep: true` bei „Angemeldet bleiben“; weder Passwort noch Token; Rechte 0600; jederzeit löschbar (dann neu anmelden) | Suite |
 | `shared/icons/vendor/` | `M<nnnn>.png` | Herstellersymbole der ETS6 | Editor |
+| `shared/` | `access.json` | Einstellungen des Bereichs „Zugriff“, nur vom Desktop-Programm gelesen und geschrieben: `{ "format": 1, "network": { "enabled", "selected", "password" } }` (ARB-66: `selected` = Namen der Netzwerkkarten oder `*` = alle, `password` nur der Hash, `null` = keines); Rechte 0600; fehlt sie, ist der Zugriff aus; eine beschädigte Datei bleibt als `access.json.damaged` liegen | Suite |
 | `shared/` | `connections.json` | manuelle KNXnet/IP-Verbindungen, aktive Wahl, eigene Wahl je Monitor, Maximale APDU-Länge `apduMax` (GEB-16: 0 = unbegrenzt, 15–254, Vorgabe 239; fehlt sie, gilt `apduLimit239` aus `editor/settings.json`) | Editor, Devices |
 | `shared/` | `keyring.knxkeys` | gemeinsamer Schlüsselbund im Format der ETS6: Tunnel-Zugänge fremder Secure-Schnittstellen, Backbone Key; optional mit Passwort; leeres Passwort = ohne Passwort (+ `keyring.bak.knxkeys` mit demselben Passwort, kurzzeitig `keyring.lock`, beschädigte Datei wird als `keyring.damaged-<YYYYMMDD-HHMMSS>.knxkeys` beiseitegelegt; Schreiben wie bei `connections.json`, Lesen nach Änderung neu) | Editor, Devices |
 | `editor/` | `settings.json` | Einstellungen (Sprache, Zeichensatz, Sicherungen, Diagnose, Telegramm-Protokoll, `searchFolders` …) | Editor |

@@ -1,3 +1,5 @@
+import { randomId } from '../core/random-id.js';
+
 export const STATE_HANDOVER_PREFIX = 'openknx.stateHandover:';
 export const STATE_HANDOVER_MAX_AGE_MS = 120000;
 export const HANDOVER_CHAIN = 10;
@@ -6,9 +8,7 @@ export const SPLIT_KEYS = ['tab', 'page', 'expanded', 'expandedInit', 'memSeg'];
 const ID_RE = /^[A-Za-z0-9_.:-]{1,100}$/;
 
 export function newPageId() {
-  const c = globalThis.crypto;
-  if (typeof c?.randomUUID === 'function') return c.randomUUID();
-  return Array.from({ length: 4 }, () => Math.random().toString(36).slice(2, 10)).join('');
+  return randomId();
 }
 
 export function handoverKey(scope, st, appId = st.appId) {

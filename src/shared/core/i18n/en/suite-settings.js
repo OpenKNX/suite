@@ -1,0 +1,26 @@
+import { ctxKey } from '../context.js';
+
+export default {
+  [ctxKey('Einstellungen', 'Zugriff')]: 'Access',
+  'Problem beim Netzwerkzugriff': 'Problem with network access',
+  'Die Sprache konnte nicht gelesen werden.': 'The language could not be read.',
+  'Netzwerkzugriff': 'Network Access',
+  'Nur in geschützten Netzwerken einschalten': 'Only turn this on in protected networks',
+  'Wer sich anmeldet, hat praktisch Vollzugriff auf diesen Rechner und kann zum Beispiel Dateien lesen, ändern und löschen. Die Verbindung ist nicht verschlüsselt: In einem ungeschützten Netzwerk können andere das Passwort und alle Daten mitlesen.': 'Anyone who signs in has practically full access to this computer and can, for example, read, change and delete files. The connection is not encrypted: on an unprotected network, others can read the password and all data.',
+  'Zugriff aus dem Netzwerk erlauben': 'Allow access from the network',
+  'Netzwerkkarten': 'Network cards',
+  'Alle Netzwerkkarten': 'All network cards',
+  '{url} kopieren': 'Copy {url}',
+  'Passwort ist gesetzt': 'Password is set',
+  'Bitte mindestens eine Netzwerkkarte wählen.': 'Please select at least one network card.',
+  'Bitte zuerst ein Passwort festlegen.': 'Please set a password first.',
+  'Der Netzwerkzugriff konnte nicht geändert werden.': 'Network access could not be changed.',
+  'Keine Netzwerkkarte ist verbunden. Der Zugriff startet, sobald eine verbunden ist.': 'No network card is connected. Access starts as soon as one is connected.',
+  'Die Netzwerkkarte „{card}“ ist nicht verbunden. Der Zugriff startet, sobald sie wieder verbunden ist.': 'The network card "{card}" is not connected. Access starts as soon as it is connected again.',
+  'Keine der gewählten Netzwerkkarten ist verbunden. Der Zugriff startet, sobald eine davon verbunden ist.': 'None of the selected network cards is connected. Access starts as soon as one of them is connected.',
+  'Port {port} wird von einem anderen Programm benutzt. Der Zugriff startet, sobald der Port frei ist.': 'Port {port} is used by another program. Access starts as soon as the port is free.',
+  'Der Netzwerkzugriff ist nicht auf allen Adressen möglich: Port {port} wird dort von einem anderen Programm benutzt.': 'Network access is not possible on all addresses: port {port} is used there by another program.',
+  'Der Netzwerkzugriff ist nicht auf allen Adressen möglich. Es wird weiter versucht.': 'Network access is not possible on all addresses. Retrying continues.',
+  'Der Netzwerkzugriff konnte nicht gestartet werden. Es wird weiter versucht.': 'Network access could not be started. Retrying continues.',
+  'Die gespeicherte Einstellung konnte nicht gelesen werden. Der Netzwerkzugriff ist deshalb aus. Bitte neu einstellen.': 'The saved setting could not be read, so network access is off. Please set it up again.',
+};

@@ -10,6 +10,7 @@ import { renderKeyringSection } from '../../shared/ui/keyring-section.js';
 import { renderConnectionsSection } from '../../shared/ui/connections-section.js';
 import { renderApduMaxSection } from '../../shared/ui/apdu-max-section.js';
 import { renderAboutSection } from '../../shared/ui/about-section.js';
+import { createNetworkAccess } from '../../shared/ui/network-access-section.js';
 import { renderFlashLogSection } from './flash-log-section.js';
 import { signHintShown, setSignHintShown } from './sign-hint.js';
 
@@ -75,17 +76,19 @@ export function createSettingsPage({ host, api, setStatus = () => {} }) {
   const ctx = { config: { api: { keyring: api.keyring, apduMax: api.apduMax, diagnostics: api.diagnostics, about: api.about, update: api.update } }, setStatus };
   let current = 'general';
   const content = el('div', 'settings-sections');
+  const access = createNetworkAccess({ fail: (text) => setStatus(text, true) });
 
   const areas = () => [
     { id: 'general', icon: 'cog-outline', title: t('Allgemein'), build: () => [languageCard(api, { setStatus }), ...(api.about ? [renderAboutSection(ctx, { sectionHead })] : []), renderThemeSection({ sectionHead, id: 'devices-settings-theme' }), deviceNameCard(api, { sectionHead, setStatus }), exportCard({ setStatus })] },
     { id: 'connections', icon: 'ethernet-cable', title: t('Verbindungen'), build: () => [renderConnectionsSection(ctx, { sectionHead }), renderKeyringSection(ctx, { sectionHead }), renderApduMaxSection(ctx, { sectionHead })] },
+    ...(access.state ? [{ ...access.item(), build: () => [access.node()] }] : []),
     ...(api.flashLog ? [{ id: 'diagnostics', icon: 'stethoscope', title: t('Diagnose'), build: () => [renderFlashLogSection({ api, setStatus }, { sectionHead })] }] : []),
   ];
 
   function draw() {
     const area = areas().find((a) => a.id === current) ?? areas()[0];
     content.dataset.area = area.id;
-    content.replaceChildren(...area.build());
+    access.keepFocus(() => content.replaceChildren(...area.build()));
   }
 
   const frame = createViewFrame({
@@ -94,12 +97,15 @@ export function createSettingsPage({ host, api, setStatus = () => {} }) {
   });
   frame.main.append(el('div', 'settings-page', {}, content));
   host.append(frame.element);
+  access.listen(() => frame.setItem(access.item(), 'connections'));
+  const enter = () => { access.start(); draw(); };
+  const leave = () => { access.stop(); content.replaceChildren(); };
 
   return {
     element: frame.element,
-    show() { draw(); },
-    hide() { content.replaceChildren(); },
-    setVisible(on) { frame.element.hidden = !on; if (on) draw(); else content.replaceChildren(); },
-    destroy() { frame.destroy(); frame.element.remove(); },
+    show() { enter(); },
+    hide() { leave(); },
+    setVisible(on) { frame.element.hidden = !on; if (on) enter(); else leave(); },
+    destroy() { access.stop(); frame.destroy(); frame.element.remove(); },
   };
 }

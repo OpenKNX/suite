@@ -17,6 +17,7 @@ import { createViewFrame } from './side-nav.js';
 import { uiSelect, labelSelect } from './ui-select.js';
 import { renderLogCard } from './log-card.js';
 import { sectionHead, resetButton, renderLanguageSection, renderThemeSection } from './settings-card.js';
+import { createNetworkAccess } from './network-access-section.js';
 import { N_, uiLangForLang, langOfSettings } from '../core/i18n.js';
 import { LANGUAGES } from '../core/ui-language.js';
 import { BACKUP_DEFAULTS, BACKUP_LIMITS, CHECKPOINT_MINUTES, normalizeBackup } from '../core/backup.js';
@@ -61,7 +62,15 @@ export function deviceCharset(ctx, st = ctx.S) {
 
 const frames = new WeakMap();
 
+const accesses = new WeakMap();
+
+export function releaseSettingsView(host) {
+  accesses.get(host)?.stop();
+}
+
 export function renderSettingsView(host, ctx) {
+  if (!accesses.has(host)) accesses.set(host, createNetworkAccess({ fail: (text) => ctx.setStatus(text, true) }));
+  const access = accesses.get(host);
   const s = loadSettings();
   const save = (patch, sel, stored) => saveSettings(patch, (ok, failText) => {
     if (!ok) ctx.setStatus(failText, true);
@@ -175,8 +184,15 @@ export function renderSettingsView(host, ctx) {
     ctx.config?.features?.wipeData && ctx.config.api?.storage
       ? { id: 'storage', icon: 'database-outline', title: pt('Einstellungen', 'Speicher'), build: () => [renderStorageSection(ctx)] } : null,
   ].filter(Boolean);
+  const addAccess = () => {
+    if (areas.some((x) => x.id === 'access')) return;
+    const at = areas.findIndex((x) => x.id === 'connections');
+    areas.splice(at < 0 ? areas.length : at + 1, 0, { ...access.item(), build: () => [access.node()] });
+  };
+  if (access.state) addAccess();
   if (ctx.settingsArea === 'programming') ctx.settingsArea = 'connections';
-  if (!areas.some((x) => x.id === ctx.settingsArea)) ctx.settingsArea = areas[0].id;
+  const waiting = ctx.settingsArea === 'access' && access.pending;
+  if (!waiting && !areas.some((x) => x.id === ctx.settingsArea)) ctx.settingsArea = areas[0].id;
 
   const content = el('div', 'settings-sections', {});
   let master = null;
@@ -189,17 +205,26 @@ export function renderSettingsView(host, ctx) {
     master = null;
     ctx.settingsArea = id;
     content.dataset.area = id;
-    content.replaceChildren(...areas.find((x) => x.id === id).build());
+    access.keepFocus(() => content.replaceChildren(...areas.find((x) => x.id === id).build()));
     ctx.settingsAreaTitle = () => areas.find((x) => x.id === id).title;
     ctx.renderSettingsContext?.();
   };
-  const frame = createViewFrame({ icon: 'cog-outline', title: t('Einstellungen'), items: areas, selected: ctx.settingsArea,
+  const frame = createViewFrame({ icon: 'cog-outline', title: t('Einstellungen'), items: areas, selected: waiting ? areas[0].id : ctx.settingsArea,
     onSelect: (id) => { show(id); ctx.navigateArea?.('settings', id); }, cls: 'settings-frame', tabbed: true });
   frame.main.append(el('div', 'settings-page', {}, content));
   frames.get(host)?.destroy();
   frames.set(host, { destroy() { master?.destroy(); master = null; frame.destroy(); } });
-  host.replaceChildren(frame.element);
-  show(ctx.settingsArea);
+  access.keepFocus(() => {
+    host.replaceChildren(frame.element);
+    show(waiting ? areas[0].id : ctx.settingsArea);
+  });
+  if (waiting) ctx.settingsArea = 'access';
+  access.listen(() => {
+    addAccess();
+    frame.setItem(access.item(), 'connections');
+    if (ctx.settingsArea === 'access' && content.dataset.area !== 'access') { frame.select('access'); show('access'); }
+  });
+  access.start();
 }
 
 function wireNumberField(ctx, spin, { min, max, stored, patchOf, onChange }) {

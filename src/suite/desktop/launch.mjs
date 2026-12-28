@@ -4,12 +4,13 @@ import { desktopPlace } from '../../shared/desktop-kit/runtime.mjs';
 import { dataNewerText } from '../../shared/desktop-kit/data-newer.mjs';
 import { titleWithVersion } from '../../shared/desktop-kit/window-title.mjs';
 import { PORTS } from '../../shared/core/ports.js';
-import { appTitle as devicesTitle, dialogLang, chosenLanguage } from '../../devices/desktop/launch.mjs';
+import { appTitle as devicesTitle, dialogLang, chosenLanguage, quitWhileFlashingPrompt } from '../../devices/desktop/launch.mjs';
 import { TOOL_WINDOWS, WINDOW_NAMES } from './routing.mjs';
 
 export const APP_NAME = 'OpenKNX Suite';
 export const LOG_NAME = 'suite.log';
 export const APP_ID = 'org.openknx.suite';
+const windowAppId = (name) => (name === 'start' ? APP_ID : `${APP_ID}.${name}`);
 export const SUITE_PORT = PORTS.suite;
 
 export function suitePaths(env = process.env, platform = process.platform, home, argv = process.argv) {
@@ -42,6 +43,14 @@ export function windowIconOption(platform, resourcesPath, name, exists) {
 
 export const argsOf = (argv, packaged) => (Array.isArray(argv) ? (packaged === null ? argv.map(String) : argv.slice(packaged ? 1 : 2)) : []);
 
+export const QUIT_ARG = '--quit';
+export const isQuitRequest = (args) => Array.isArray(args) && args.includes(QUIT_ARG);
+
+export function relaunchArgs(args, windows, tools = TOOL_WINDOWS) {
+  const drop = new Set([QUIT_ARG, ...tools.map((t) => `--${t}`)]);
+  return [...args.filter((a) => !drop.has(a)), ...windows.filter((w) => w !== 'start').map((w) => `--${w}`)];
+}
+
 export function launchArgs(args) {
   const windows = [];
   const ignored = [];
@@ -53,6 +62,7 @@ export function launchArgs(args) {
     const a = list[i];
     const tool = a.startsWith('--') ? a.slice(2) : null;
     if (tool && TOOL_WINDOWS.includes(tool)) { if (!windows.includes(tool)) windows.push(tool); continue; }
+    if (a === QUIT_ARG) continue;
     if (a === '--data') { if (list[i + 1] !== undefined && !list[i + 1].startsWith('--')) i++; continue; }
     if (a.startsWith('--data=')) continue;
     if (a === '--routing') { virtual.routing = true; routingOn = true; continue; }
@@ -105,8 +115,14 @@ export function crashText(lang, error, logFile) {
 }
 
 export function installFailedText(lang, code) {
-  const reason = code === 'not-writable' ? tr(lang, N_('Die Programmdatei oder ihr Ordner kann nicht beschrieben werden.'))
-    : code === 'checksum' ? tr(lang, N_('Die heruntergeladene Datei ist nicht in Ordnung.')) : tr(lang, N_('Die Installation ist fehlgeschlagen.'));
+  const reasons = {
+    'not-writable': N_('Die Programmdatei oder ihr Ordner kann nicht beschrieben werden.'),
+    checksum: N_('Die heruntergeladene Datei ist nicht in Ordnung.'),
+    'auth-cancelled': N_('Die Anmeldung als Administrator wurde abgebrochen. Die bisherige Version bleibt.'),
+    'auth-failed': N_('Die Anmeldung als Administrator ist fehlgeschlagen. Die bisherige Version bleibt.'),
+    'package-locked': N_('Die Paketverwaltung ist gerade belegt. Versuche es später erneut.'),
+  };
+  const reason = tr(lang, reasons[code] ?? N_('Die Installation ist fehlgeschlagen.'));
   return `${tr(lang, N_('Das Update konnte nicht installiert werden.'))} ${reason}\n\n${tr(lang, N_('Die OpenKNX Suite wird neu gestartet.'))}`;
 }
 
@@ -127,6 +143,22 @@ export function desktopActions() {
   return TOOL_WINDOWS.map((tool) => ({ id: tool, name: tr('de', OPEN_TEXT[tool]), names: { en: tr('en', OPEN_TEXT[tool]) }, args: [`--${tool}`] }));
 }
 
+export function linuxWindowId(name, { platform = process.platform, isPackaged = false } = {}) {
+  if (platform !== 'linux' || !isPackaged) return null;
+  return windowAppId(name);
+}
+
+const ENTRY_COMMENT = { start: N_('Editor, Gerätemanager und Virtual in einem Programm'), devices: N_('Verwaltung der OpenKNX-Geräte') };
+
+export function linuxEntries() {
+  return WINDOW_NAMES.map((name) => ({
+    id: windowAppId(name), name: toolTitle(name, 'de'), names: { en: toolTitle(name, 'en') },
+    ...(ENTRY_COMMENT[name] ? { comment: tr('de', ENTRY_COMMENT[name]), comments: { en: tr('en', ENTRY_COMMENT[name]) } } : {}),
+    ...(name === 'start' ? { actions: desktopActions() } : { args: [`--${name}`] }),
+    window: name,
+  }));
+}
+
 export function userTasks({ exe, lang, iconOf }) {
   return TOOL_WINDOWS.map((tool) => ({ program: exe, arguments: `--${tool}`, iconPath: iconOf(tool), iconIndex: 0, title: tr(lang, OPEN_TEXT[tool]), description: toolTitle(tool, lang) }));
 }
@@ -135,9 +167,59 @@ export function windowAppDetails({ name, exe, iconPath, lang, platform = process
   if (platform !== 'win32') return null;
   const tool = name !== 'start';
   return {
-    appId: tool ? `${APP_ID}.${name}` : APP_ID,
+    appId: windowAppId(name),
     appIconPath: iconPath, appIconIndex: 0,
     relaunchCommand: tool ? `"${exe}" --${name}` : `"${exe}"`,
     relaunchDisplayName: toolTitle(name, lang),
+  };
+}
+
+export const serverFlashOnly = ({ flashing, pageSerial }) => flashing > 0 && !pageSerial;
+
+export function closeWhileFlashingPrompt(lang) {
+  const prompt = quitWhileFlashingPrompt(lang);
+  return {
+    ...prompt, buttons: [prompt.buttons[0], tr(lang, N_('Trotzdem schließen'))],
+    detail: tr(lang, N_('Wird das Fenster jetzt geschlossen, bricht der Vorgang ab. Das Gerät läuft danach unter Umständen nicht mehr, bis die Firmware erneut aufgespielt ist.')),
+  };
+}
+
+export function trayIconFile(resourcesPath, platform) {
+  const name = platform === 'win32' ? 'icon.ico' : platform === 'darwin' ? 'trayTemplate.png' : 'icon.png';
+  return path.join(resourcePaths(resourcesPath).tools, 'tray', name);
+}
+
+export function trayModel(lang, { flashing = false } = {}) {
+  const states = flashing ? [tr(lang, N_('Firmware wird aufgespielt'))] : [];
+  return {
+    tooltip: [APP_NAME, ...states].join(' – '), states,
+    open: WINDOW_NAMES.map((name) => ({ name, label: name === 'start' ? tr(lang, N_('Startseite öffnen')) : tr(lang, OPEN_TEXT[name]) })),
+    quit: tr(lang, N_('Beenden')),
+  };
+}
+
+const QUIT_LATER = {
+  win32: N_('Beenden geht später auch über das Symbol neben der Uhr.'),
+  darwin: N_('Beenden geht später auch über das Symbol in der Menüleiste.'),
+  linux: N_('Beenden geht später auch über das Symbol im Infobereich.'),
+};
+const REOPEN = N_('Wird die OpenKNX Suite erneut gestartet, öffnet sich wieder ein Fenster.');
+
+export function backgroundHint(lang, { platform, tray, network = false, flashing = false }) {
+  const buttons = { keep: tr(lang, N_('Weiterlaufen')), quit: tr(lang, N_('Beenden')) };
+  const t = (text) => tr(lang, text);
+  const text = (message, ...lines) => ({ message: t(message), detail: lines.filter(Boolean).join('\n\n') });
+  const firmware = flashing && t(N_('Firmware wird noch aufgespielt.'));
+  if (tray) {
+    const later = t(QUIT_LATER[platform] ?? QUIT_LATER.linux);
+    const lines = network ? [t(N_('Der Netzwerkzugriff ist eingeschaltet. Andere Geräte können die OpenKNX Suite erreichen, solange sie läuft.')), later]
+      : [`${flashing ? t(N_('Die OpenKNX Suite kann ohne Fenster weiterlaufen.')) : t(N_('Sie kann ohne Fenster weiterlaufen.'))} ${later}`];
+    return { ...text(N_('Die OpenKNX Suite ganz beenden?'), firmware, ...lines), ...buttons, cancelId: 0 };
+  }
+  return {
+    ...text(N_('Soll die OpenKNX Suite ohne Fenster weiterlaufen?'), firmware,
+      network ? t(N_('Der Netzwerkzugriff ist eingeschaltet, aber der Desktop zeigt kein Symbol für die OpenKNX Suite an.')) : t(N_('Der Desktop zeigt kein Symbol für die OpenKNX Suite an.')),
+      t(REOPEN), t(N_('Zum Beenden dann das letzte Fenster wieder schließen und hier „Beenden“ wählen.'))),
+    ...buttons, cancelId: 1,
   };
 }

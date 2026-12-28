@@ -16,6 +16,7 @@ import { functionsOfGa, functionsByGa, functionTypeLabel } from '../core/functio
 import { spaceLabel } from '../core/buildings.js';
 import { openGaRenameDialog } from './ga-rename-dialog.js';
 import { projectOp, stepLabel as L, stepSel, created } from './project-step.js';
+import { randomId } from '../core/random-id.js';
 
 const GA_ROOT_LABEL = N_('Gruppenadressen');
 const GA_UNASSIGNED_LABEL = N_('Nicht zugeordnete Adressen');
@@ -676,7 +677,7 @@ export function createProjectGroups(deps) {
     if (!(await ask(extra ? `${head}\n\n${extra}` : head, { title: t('Gruppenadressen löschen'), kind: 'danger', icon: 'alert-outline', buttons: YES_NO_SAFE }))) return false;
     const removed = [];
     let firstError = '';
-    const batch = globalThis.crypto.randomUUID();
+    const batch = randomId();
     const upFirst = isFree(d) ? list[0].parent : list[0].middle ?? list[0].main;
     await projectOp(api, {
       label: L(STEP_DELETED_MANY, { n: list.length }),

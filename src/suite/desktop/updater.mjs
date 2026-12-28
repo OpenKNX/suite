@@ -1,10 +1,10 @@
 import fs from 'node:fs';
-import path from 'node:path';
 import { parseAssets, findAsset, ASSETS_FILE } from '../../shared/server/suite/release-assets.js';
 import { suiteUserAgent } from '../../shared/server/user-agent.mjs';
 import { UpdateFailure, classifyError } from '../../shared/core/update-errors.js';
 
-export const UPDATE_DISTRIBUTIONS = ['installer', 'appimage'];
+export const UPDATE_DISTRIBUTIONS = ['installer', 'deb', 'rpm'];
+const LINUX = ['deb', 'rpm'];
 export const DOWNLOAD_BASE = 'https://github.com/OpenKNX/suite/releases/download/';
 export const feedUrlOf = (tag, base = DOWNLOAD_BASE) => `${base}${tag}/`;
 const MAX_ASSETS_BYTES = 256 * 1024;
@@ -30,17 +30,13 @@ export function makeAssetsProvider({ baseUrl, entry, version }) {
   };
 }
 
-export function checkAppImageWritable(file = process.env.APPIMAGE, access = fs.accessSync) {
-  if (!file) throw new UpdateFailure('not-writable', 'APPIMAGE not set');
-  try { access(file, fs.constants.W_OK); access(path.dirname(file), fs.constants.W_OK); } catch (e) { throw new UpdateFailure('not-writable', e?.message ?? String(e)); }
-}
-
 export function createDesktopUpdater({
   distribution = '', version = '', loadLib, getTarget = () => null, beforeInstall = null, onInstallFailed = null, log = () => {}, setTimer = (fn, ms) => setTimeout(fn, ms), installDelayMs = 300,
   fetchImpl = (...a) => globalThis.fetch(...a), arch = process.arch, timeoutMs = 10_000, downloadBase = DOWNLOAD_BASE,
-  checkWritable = (dist) => { if (dist === 'appimage') checkAppImageWritable(); }, fileSize = (f) => fs.statSync(f).size,
+  fileSize = (f) => fs.statSync(f).size, linux = null, onInstalled = null, flashing = () => 0,
 } = {}) {
-  const possible = UPDATE_DISTRIBUTIONS.includes(distribution) && typeof loadLib === 'function';
+  const paket = LINUX.includes(distribution);
+  const possible = UPDATE_DISTRIBUTIONS.includes(distribution) && (paket ? !!linux : typeof loadLib === 'function');
   let st = { state: 'idle', percent: 0, error: null };
   let lib = null;
   let configured = false;
@@ -49,11 +45,13 @@ export function createDesktopUpdater({
   let installing = false;
   let installStarted = false;
   let loadedTag = null;
+  let loaded = null;
+  let refused = null;
 
   function normalize() {
-    if (st.state === 'ready' && !installing && getTarget() !== loadedTag) { st = { state: 'idle', percent: 0, error: null }; loadedTag = null; }
+    if (st.state === 'ready' && !installing && getTarget() !== loadedTag) { st = { state: 'idle', percent: 0, error: null }; loadedTag = null; refused = null; }
   }
-  const state = () => { normalize(); return { possible, state: st.state, percent: st.percent, error: st.error, installing }; };
+  const state = () => { normalize(); return { possible, state: st.state, percent: st.percent, error: st.error, installing, refused }; };
   const need = () => { if (!possible) throw new UpdateActionError('not-possible', 'This version cannot update itself'); };
   const fail = (e) => {
     const code = classifyError(e);
@@ -97,6 +95,25 @@ export function createDesktopUpdater({
     return entry;
   }
 
+  async function paketFlow(tag) {
+    const mine = { abort: new AbortController() };
+    token = mine;
+    mine.cancel = { cancel: () => mine.abort.abort() };
+    try {
+      const entry = await fetchEntry(tag);
+      if (token !== mine) return;
+      const url = `${feedUrlOf(tag, downloadBase)}${encodeURIComponent(entry.name)}`;
+      const file = await linux.download(entry, url, { signal: mine.abort.signal, onProgress: (p) => { if (token === mine) st = { ...st, percent: Math.max(0, Math.min(100, Math.round(p))) }; } });
+      if (token !== mine) return;
+      loaded = { file, entry };
+      st = { state: 'ready', percent: 100, error: null };
+      loadedTag = tag;
+    } catch (e) {
+      if (token !== mine || mine.abort.signal.aborted) return;
+      fail(e);
+    }
+  }
+
   async function flow(tag) {
     const mine = {};
     token = mine;
@@ -130,13 +147,13 @@ export function createDesktopUpdater({
   function download() {
     need();
     normalize();
+    refused = null;
     if (st.state === 'downloading') throw new UpdateActionError('busy');
     if (st.state === 'ready') return state();
     const tag = getTarget();
     if (!tag) throw new UpdateActionError('no-update', 'No newer version known');
-    try { checkWritable(distribution); } catch (e) { fail(e); return state(); }
     st = { state: 'downloading', percent: 0, error: null };
-    running = flow(tag).finally(() => { running = null; });
+    running = (paket ? paketFlow : flow)(tag).finally(() => { running = null; });
     return state();
   }
 
@@ -151,27 +168,36 @@ export function createDesktopUpdater({
   }
 
   function installFailed(e) {
-    const code = classifyError(e);
+    const code = e?.installCode ?? classifyError(e);
     log(`Warning: update install failed: ${code}: ${String(e?.message ?? e).slice(0, 300)}`);
     const wasStarted = installStarted;
     installing = false;
     installStarted = false;
-    st = { state: 'error', percent: 0, error: code };
+    st = { state: 'error', percent: 0, error: e?.installCode ? 'general' : code };
     if (wasStarted) Promise.resolve(onInstallFailed?.(code)).catch((err) => log(`Warning: update: restart after failed install: ${err?.message ?? err}`));
   }
 
-  function install() {
+  function install({ remote = false } = {}) {
     need();
     normalize();
-    if (st.state !== 'ready' || !lib) throw new UpdateActionError('not-ready', 'Nothing downloaded');
+    if (st.state !== 'ready' || !(paket ? loaded : lib)) throw new UpdateActionError('not-ready', 'Nothing downloaded');
     if (installing) return state();
-    try { checkWritable(distribution); } catch (e) { fail(e); return state(); }
+    refused = null;
+    const blocked = () => remote && flashing() > 0;
+    if (blocked()) throw new UpdateActionError('flashing', 'Firmware is being flashed');
     installing = true;
     setTimer(async () => {
       try {
-        if (beforeInstall && (await beforeInstall()) === false) { installing = false; return; }
+        if (blocked()) { installing = false; refused = 'flashing'; return; }
+        if (beforeInstall && (await beforeInstall({ remote })) === false) {
+          installing = false;
+          if (remote) refused = flashing() > 0 ? 'flashing' : 'window-busy';
+          return;
+        }
         installStarted = true;
-        lib.autoUpdater.quitAndInstall(true, true);
+        if (!paket) { lib.autoUpdater.quitAndInstall(true, true); return; }
+        await linux.install(loaded.file, loaded.entry);
+        await onInstalled?.();
       } catch (e) {
         if (installStarted) installFailed(e); else { installing = false; fail(e); }
       }

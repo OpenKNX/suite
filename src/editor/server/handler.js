@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { createServer } from './app.js';
 import { runApp, aboutOf, settleJobs } from './start.js';
 import { isOnlineCapCall } from './online-cap-path.js';
+import { flushDeferred } from './store/projects/deferred.js';
 import { systemUsb } from './usb/system-usb.mjs';
 import { gatewaySecretError } from '../../shared/server/access/gateway.js';
 
@@ -36,7 +37,9 @@ export function createEditorHandler({ dataDir, ui = { kind: 'none' }, gatewaySec
     return closing;
   };
 
-  return { app, handler, ownAuth: isOnlineCapCall, start, close, ready: () => Boolean(running) && !closing };
+  const flushNow = () => flushDeferred();
+
+  return { app, handler, flushNow, ownAuth: isOnlineCapCall, start, close, ready: () => Boolean(running) && !closing };
 }
 
 async function closeUnstarted(app) {

@@ -12,6 +12,7 @@ import { createShareDialog } from '../../shared/ui/share-dialog.js';
 import { askDeleteProject } from '../../shared/ui/project-delete-dialog.js';
 import { openUpdateDialog } from '../../shared/ui/update-dialog.js';
 import { openLicensesDialog } from '../../shared/ui/licenses-dialog.js';
+import { openSuiteSettings } from '../../shared/ui/suite-settings-dialog.js';
 import { infoSections, infoTable, infoTitle, loadingBox } from '../../shared/ui/device-info.js';
 import { force, sample, frame, loginShot, CERT_SAMPLE, certificateShot, noticeShot, keyringShot, keyringUnlockShot, secureAccessShot, backboneKeyShot, certCamera, certNoCamera, row, writeValueShot, updateDemoState, updateDemoFixed } from './helfer.js';
 
@@ -274,7 +275,7 @@ export const SECTIONS_DIALOGE = [
     } },
 
   { name: 'update-dialog', bereich: 'dialoge', doku: 'dialoge/update-dialog.md', title: 'Dialog „Update verfügbar“', css: 'src/shared/design/components/update-dialog.css', api: 'update-dialog.js: openUpdateDialog(status, { host, onClose, pollMs, delay, cancelDelay, open }) → { dialog, close(), destroy() } · dockerCommands(channel) · status = createUpdateStatus(client) aus update-status.js',
-    intro: 'Dialog der Kachel „OpenKNX Suite“ und der Startseite (UPD-6; Gerüst, Größe S, Art Hinweis): Installiert, Neu, Kanal, Link „Was ist neu?“ und der Ablauf je Auslieferung. Hier der echte Dialog mit festen Beispieldaten ohne Netzabfrage (der Zustand des Prüfdienstes ist fest, nichts wird heruntergeladen; die Kopien sind ohne Wirkung): Installer und AppImage (Herunterladen und installieren, Fortschritt, Neustart, Fehler), portable exe und macOS (Release-Seite), Docker (zwei Befehle zum Kopieren).',
+    intro: 'Dialog der Kachel „OpenKNX Suite“ und der Startseite (UPD-6; Gerüst, Größe S, Art Hinweis): Installiert, Neu, Kanal, Link „Was ist neu?“ und der Ablauf je Auslieferung. Hier der echte Dialog mit festen Beispieldaten ohne Netzabfrage (der Zustand des Prüfdienstes ist fest, nichts wird heruntergeladen; die Kopien sind ohne Wirkung): Windows-Installer (Herunterladen und installieren, Fortschritt, Neustart, Fehler), portable exe und macOS (Release-Seite), Linux-Pakete .deb und .rpm (wie der Installer, mit Hinweis auf den Passwortdialog; ohne passendes System Release-Seite), Docker (zwei Befehle zum Kopieren).',
     build(body) {
       const shot = (over) => {
         const d = openUpdateDialog(updateDemoFixed(updateDemoState(over)), { host: document.body, delay: () => 0, cancelDelay() {}, open() {} });
@@ -285,13 +286,44 @@ export const SECTIONS_DIALOGE = [
       };
       const install = (state, extra = {}) => ({ possible: true, state, percent: 0, error: '', installing: false, ...extra });
       body.append(el('div', 'sg-col', {},
-        sample('Installer oder AppImage, bereit: „Herunterladen und installieren“ (primär) und „Später“', shot({})),
+        sample('Windows-Installer, bereit: „Herunterladen und installieren“ (primär) und „Später“', shot({})),
         sample('Herunterladen: Fortschritt (6 px, Balken --color-openknx-green), Status „Wird heruntergeladen … 42 %“ links in der Fußleiste, nur „Abbrechen“', shot({ install: install('downloading', { percent: 42 }) })),
         sample('Heruntergeladen: „Jetzt neu starten“ (primär) und „Später“', shot({ install: install('ready', { percent: 100 }) })),
         sample('Herunterladen fehlgeschlagen: Fehlerzeile (--color-warning-border) mit Grund, „Erneut versuchen“ und „Später“', shot({ install: install('error', { error: 'checksum' }) })),
         sample('Portable exe, macOS: Hinweis (gedämpft), „Herunterladen“ öffnet die Release-Seite', shot({ distribution: 'portable', install: { possible: false } })),
+        sample('Linux-Paket (.deb, .rpm) heruntergeladen: Hinweis auf das Administratorpasswort, „Jetzt neu starten“', shot({ distribution: 'deb', install: install('ready', { percent: 100 }) })),
+        sample('Linux-Paket ohne pkexec, polkit-Agent oder Paketverwalter: Hinweis nennt das neue Paket, „Herunterladen“ öffnet die Release-Seite', shot({ distribution: 'deb', install: { possible: false } })),
         sample('Docker, Vorabversion, mehrere Versionen: „3 Versionen seit deiner Version“, Link zur Release-Liste, zwei Befehle mit Kopierknopf, nur „Schließen“',
           shot({ distribution: 'docker', channel: 'test', current: 'test/2026.12.01-1200', latest: { version: 'test/2026.12.14-0930', tag: 'test/2026.12.14-0930', url: 'https://github.com/OpenKNX/suite/releases/tag/test/2026.12.14-0930' }, newer: 3, install: null }))));
+    } },
+
+  { name: 'suite-settings', bereich: 'dialoge', doku: 'dialoge/suite-einstellungen.md', title: 'Dialog „Einstellungen“ der Startseite', css: 'src/shared/design/components/suite-settings.css', api: 'suite-settings-dialog.js: openSuiteSettings({ language, api, about, bridge, state, host, onClose, onState }) → { update(state), destroy() } · start-settings.js: wireStartSettings({ doc, fetchImpl, bridge, update, pollMs }) → { destroy() } | null · start-api.js: createStartApi({ doc, fetchImpl })',
+    intro: 'Dialog des Knopfs „Einstellungen“ in der Fußleiste der Startseite der Suite (ARB-67; Gerüst, Größe XL, Menü links, Einstellungskarten). Hier der echte Dialog mit festen Beispieldaten ohne Netz: „Allgemein“ ohne Desktop-Programm, „Verbindungen“ und „Zugriff“ mit belegtem Port auf einem Teil der Adressen.',
+    async build(body) {
+      const language = { get: async () => '', set: async (lang) => lang };
+      const state = { enabled: true, selected: ['Ethernet', 'WLAN', 'Büro'], port: 6569, hasPassword: true, problem: 'port-in-use', addresses: ['192.0.2.10'], cards: [{ name: 'Ethernet', addresses: ['192.0.2.10'] }, { name: 'WLAN', addresses: ['192.0.2.20', '192.0.2.21'] }, { name: 'Ethernet 2', addresses: ['198.51.100.1'] }] };
+      const api = {
+        about: async () => ({ version: '2026.12.14-1818', hash: null }),
+        diagnostics: { connections: { list: async () => [{ id: 'c1', name: 'Büro', ip: '192.0.2.7', port: 3671, protocol: 'tcp', nat: true }] }, state: async () => ({}) },
+        keyring: { state: async () => ({ exists: true, damaged: false, restoredFromBak: false, protected: true, locked: false, interfaces: [], backbone: { multicast: '224.0.23.12', hasKey: true } }) },
+        apduMax: { get: async () => ({ apduMax: 0 }) },
+      };
+      const shot = async (props, area) => {
+        const host = document.body.appendChild(el('div'));
+        const d = openSuiteSettings({ language, api, host, ...props });
+        await new Promise((r) => { setTimeout(r, 0); });
+        if (area) host.querySelector(`.view-nav-item[data-area="${area}"]`).click();
+        await new Promise((r) => { setTimeout(r, 0); });
+        const copy = host.querySelector('dialog').cloneNode(true);
+        d.destroy();
+        host.remove();
+        copy.setAttribute('open', '');
+        return frame('sg-scrim', '', copy);
+      };
+      body.append(el('div', 'sg-col', {},
+        sample('Ohne Desktop-Programm: „Allgemein“ (Sprache, OpenKNX Suite, Darstellung), ohne „Zugriff“ im Menü', await shot({})),
+        sample('Bereich „Verbindungen“: Eigene Tunnel, Schlüsselbund, Telegrammlänge', await shot({}, 'connections')),
+        sample('Desktop-Programm, Bereich „Zugriff“: Warnhinweis und Warnsymbol im Menü, Netzwerkkarten einzeln gewählt (eine mit zwei Adressen, eine nicht gewählt, eine nicht verbunden), „Übernehmen“ ohne Änderung gesperrt', await shot({ bridge: { get: async () => state, apply: async () => ({ state }) }, state }, 'network'))));
     } },
 
   { name: 'licenses-dialog', bereich: 'dialoge', doku: 'dialoge/licenses-dialog.md', title: 'Dialog „Lizenzen“', css: 'src/shared/design/components/licenses-dialog.css', api: 'licenses-dialog.js: openLicensesDialog({ host, load, onClose, opener }) → { dialog, close(), destroy() } · licensesHtml(src) · loadLicenses() (lädt LICENSES.md) · LICENSES_URL',

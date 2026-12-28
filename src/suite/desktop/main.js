@@ -1,14 +1,13 @@
 
-import { app, BrowserWindow, Menu, dialog, shell, screen, ipcMain, session, utilityProcess, nativeTheme } from 'electron';
+import { app, BaseWindow, BrowserWindow, Menu, Tray, nativeImage, powerMonitor, dialog, shell, screen, ipcMain, session, utilityProcess, nativeTheme, net } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startSuite } from '../server/suite.mjs';
 import { trackRequests } from '../../shared/server/request-tracker.js';
-import { createLog, loadWindowState, saveWindowState, initialWindow, isAppUrl, claimSingleInstance, redirectElectronPaths, MIN_SIZE, needsNoSandbox, APPARMOR_USERNS_FILE } from '../../shared/desktop-kit/runtime.mjs';
+import { createLog, loadWindowState, saveWindowState, initialWindow, isAppUrl, claimSingleInstance, redirectElectronPaths, MIN_SIZE } from '../../shared/desktop-kit/runtime.mjs';
 import { attachZoom, loadZoom } from '../../shared/desktop-kit/zoom.mjs';
 import { showWindowSafely } from '../../shared/desktop-kit/show-window.mjs';
-import { ensureLinuxDesktopEntry } from '../../shared/desktop-kit/linux-desktop-entry.mjs';
 import { attachPermissionPolicy } from '../../shared/desktop-kit/permissions.mjs';
 import { attachPassword } from '../../shared/desktop-kit/attach-password.mjs';
 import { macMenuTemplate } from '../../shared/desktop-kit/menu.mjs';
@@ -19,14 +18,20 @@ import { createOpenLocalNetworkHandler, OPEN_LOCAL_NETWORK_CHANNEL } from '../..
 import { flashSerialAllowed, quitWhileFlashingPrompt, quitConfirmed, pageUnloadDecision } from '../../devices/desktop/launch.mjs';
 import {
   APP_NAME, APP_ID, SUITE_PORT, suitePaths, windowFile, resourcePaths, windowIconFile, windowIconOption, argsOf, launchArgs, virtualEnv, languageOf, toolTitle, windowTitle, portNote, portNoticeText,
-  startupErrorText, crashText, installFailedText, unloadQuestion, translator, desktopActions, userTasks, windowAppDetails,
+  startupErrorText, crashText, installFailedText, unloadQuestion, translator, userTasks, windowAppDetails, linuxWindowId,
+  trayIconFile, trayModel, backgroundHint, closeWhileFlashingPrompt, isQuitRequest, relaunchArgs, serverFlashOnly,
 } from './launch.mjs';
 import { decideNavigation, windowUrl } from './routing.mjs';
-import { desktopDistribution, channelOf } from '../../shared/server/suite/update-check.js';
+import { desktopDistribution } from '../../shared/server/suite/update-check.js';
+import { createNetworkBridge, fromSuiteWindow, NETWORK_CHANNELS } from './network-bridge.mjs';
 import { attachTheme } from '../../shared/desktop-kit/theme.mjs';
 import { createWindowManager } from './windows.mjs';
 import { createDesktopUpdater } from './updater.mjs';
-import { prepareInstall } from './install-order.mjs';
+import { createInstallOrigin, prepareInstall } from './install-order.mjs';
+import { linuxUpdateSupport, starteNeu } from './linux-update.mjs';
+import { createBackground } from './background.mjs';
+import { createLifecycle } from './lifecycle.mjs';
+import { trayHostPresent } from './tray-host.mjs';
 
 const version = typeof OPENKNX_VERSION === 'string' && OPENKNX_VERSION ? OPENKNX_VERSION : app.getVersion();
 const buildTime = typeof OPENKNX_BUILD_TIME === 'string' ? OPENKNX_BUILD_TIME : null;
@@ -34,8 +39,6 @@ const paths = suitePaths();
 const here = path.dirname(fileURLToPath(import.meta.url));
 const resourcesBase = app.isPackaged ? process.resourcesPath : path.join(here, '..', 'payload');
 const res = resourcePaths(resourcesBase);
-const noSandbox = needsNoSandbox();
-if (noSandbox) app.commandLine.appendSwitch('no-sandbox');
 app.setName(APP_NAME);
 if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
 redirectElectronPaths(app, paths);
@@ -43,7 +46,10 @@ redirectElectronPaths(app, paths);
 const startArgs = launchArgs(argsOf(process.argv, null));
 let pending = [];
 let handleSecond = (argv) => { pending.push(argv); };
-if (claimSingleInstance(app, () => null, { onSecond: (argv) => handleSecond(argv) })) run();
+if (claimSingleInstance(app, () => null, { onSecond: (argv) => handleSecond(argv) })) {
+  if (isQuitRequest(argsOf(process.argv, null))) app.quit();
+  else run();
+}
 
 function run() {
   const log = createLog(paths.log);
@@ -51,44 +57,112 @@ function run() {
   const lang = () => languageOf(paths);
   log(`${APP_NAME} ${version}${buildTime ? ` (Build ${buildTime})` : ''} startet (Electron ${process.versions.electron}, Datenordner ${paths.root})`);
   if (startArgs.ignored.length) log(`Ignorierte Argumente: ${startArgs.ignored.join(' ')}`);
-  if (noSandbox) log(`Chromium-Sandbox aus: AppImage unter Linux, ${APPARMOR_USERNS_FILE} = 1 (AppArmor sperrt Benutzer-Namensräume)`);
 
   let suite = null;
   let origin = null;
-  let requests = null;
-  let quitting = false;
+  const requests = trackRequests();
   let installPhase = null;
+  const installOrigin = createInstallOrigin();
   let closeAborted = null;
-  const abortClosing = () => { closeAborted?.(); };
-  let stopped = null;
+  const abortClosing = () => { lifecycle.abortQuit(); closeAborted?.(); };
   let portHint = '';
+  const notice = new AbortController();
   const zooms = new Map();
   const exe = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
 
+  const manager = createWindowManager({ create: createWindow, opened: () => { background.leave(); lifecycle.abortQuit(); }, closed: () => lifecycle.windowClosed(), log });
+  const background = createBackground({
+    log,
+    network: () => suite?.network?.state() ?? null,
+    busy: () => lifecycle.flashHolds(),
+    createTray, createGuard, trayShown: trayHostPresent,
+    ask: async ({ tray, network, flashing: firmware, signal }) => {
+      const h = backgroundHint(lang(), { platform: process.platform, tray, network, flashing: firmware });
+      return (await messageBox({ type: 'question', title: APP_NAME, message: h.message, detail: h.detail, buttons: [h.keep, h.quit], defaultId: 0, cancelId: h.cancelId, noLink: true, signal })).response === 1;
+    },
+    texts: (_, o) => trayModel(lang(), o),
+    open: (name) => { if (!installPhase && !lifecycle.quitting()) manager.show(name); },
+    quit: () => lifecycle.quit(),
+  });
+  const lifecycle = createLifecycle({
+    app, manager, background, log,
+    getSuite: () => suite, clearSuite: () => { suite = null; }, getRequests: () => requests,
+    installPhase: () => installPhase,
+    flashing,
+    askFlash: (parent) => quitConfirmed(dialog.showMessageBoxSync(parent ?? BrowserWindow.getFocusedWindow() ?? undefined, quitWhileFlashingPrompt(lang()))),
+    askClose: (win) => quitConfirmed(dialog.showMessageBoxSync(win, closeWhileFlashingPrompt(lang()))),
+    closeNotice: () => notice.abort(),
+    hideWindows: () => { for (const w of BrowserWindow.getAllWindows()) w.hide(); },
+    restart: (windows) => {
+      const args = relaunchArgs(process.argv.slice(1), windows);
+      if (process.platform === 'linux') { starteNeu({ app, args }); return; }
+      const own = process.env.PORTABLE_EXECUTABLE_FILE;
+      app.relaunch({ args, ...(own ? { execPath: own } : {}) });
+    },
+  });
+
+  async function messageBox(options) {
+    const parent = process.platform === 'darwin' ? new BaseWindow({ width: 480, height: 200, resizable: false, minimizable: false, title: APP_NAME }) : null;
+    try { return parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options); } finally { parent?.destroy(); }
+  }
+
+  function createTray() {
+    const file = trayIconFile(resourcesBase, process.platform);
+    const image = nativeImage.createFromPath(file);
+    if (image.isEmpty()) throw new Error(`Bild fehlt: ${file}`);
+    if (process.platform === 'darwin') image.setTemplateImage(true);
+    const tray = new Tray(process.platform === 'win32' ? file : image);
+    let click = null;
+    if (process.platform !== 'darwin') tray.on('click', () => click?.());
+    return {
+      update(model, actions) {
+        click = () => actions.open('start');
+        tray.setToolTip(model.tooltip);
+        tray.setContextMenu(Menu.buildFromTemplate([
+          ...(model.states.length ? [...model.states.map((label) => ({ label, enabled: false })), { type: 'separator' }] : []),
+          ...model.open.map(({ name, label }) => ({ label, click: () => actions.open(name) })), { type: 'separator' },
+          { label: model.quit, click: actions.quit },
+        ]));
+      },
+      destroy: () => tray.destroy(),
+    };
+  }
+
+  function attachSessionEnd(win) {
+    win.on('query-session-end', () => lifecycle.querySessionEnd());
+    win.on('session-end', () => { log('Windows-Sitzung endet'); lifecycle.endSession(); });
+  }
+  function createGuard() {
+    if (process.platform !== 'win32') return null;
+    const win = new BaseWindow({ show: false, skipTaskbar: true });
+    attachSessionEnd(win);
+    win.on('close', (e) => lifecycle.guardClose(e));
+    return { destroy: () => win.destroy() };
+  }
+
   let crashed = false;
-  process.on('uncaughtException', (e) => {
+  const unexpected = (e) => {
     log('Unerwarteter Fehler:', e);
     if (crashed) return;
     crashed = true;
-    try { dialog.showErrorBox(APP_NAME, crashText(lang(), e, paths.log)); } catch { }
-    Promise.resolve(shutdown()).catch((err) => log('Beenden nach Fehler:', err)).finally(() => app.exit(1));
-  });
+    lifecycle.crash(() => dialog.showErrorBox(APP_NAME, crashText(lang(), e, paths.log)));
+  };
+  process.on('uncaughtException', unexpected);
   process.on('unhandledRejection', (e) => log('Unerwarteter Fehler:', e));
 
   const basePrefs = { contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false };
+  const PRELOADS = { start: 'start-preload.cjs', editor: 'start-preload.cjs', devices: 'devices-preload.cjs', virtual: 'start-preload.cjs' };
   let theme = null;
-  const prefsOf = (name) => ({ ...basePrefs, ...(name === 'editor' ? { plugins: true } : {}), preload: path.join(here, name === 'devices' ? 'preload.cjs' : 'theme-preload.cjs') });
+  const prefsOf = (name) => ({ ...basePrefs, ...(name === 'editor' ? { plugins: true } : {}), preload: path.join(here, PRELOADS[name]) });
+  const popupPrefsOf = (name) => ({ ...prefsOf(name), preload: path.join(here, 'theme-preload.cjs') });
 
-  const manager = createWindowManager({ create: createWindow, log });
+  let pageSerial = false;
+  function flashing() { return suite?.tools?.devices?.flashing?.() ?? 0; }
 
-  let quitAsked = false;
-  const flashing = () => suite?.tools?.devices?.flashing?.() ?? 0;
-  function askQuit(parent) {
-    quitAsked = quitConfirmed(dialog.showMessageBoxSync(parent ?? undefined, quitWhileFlashingPrompt(lang())));
-    log(quitAsked ? 'Beenden trotz laufendem Aufspielen bestätigt' : 'Beenden abgelehnt: Firmware wird noch aufgespielt');
-    return quitAsked;
+  function nameNextWindow(name) {
+    const id = linuxWindowId(name, { isPackaged: app.isPackaged });
+    if (id) app.setDesktopName(`${id}.desktop`);
   }
-  const confirmQuit = (parent) => quitAsked || quitting || flashing() === 0 || askQuit(parent);
 
   function guard(contents, own, name) {
     const act = (d, url) => {
@@ -97,7 +171,8 @@ function run() {
     };
     contents.setWindowOpenHandler(({ url }) => {
       const d = decideNavigation({ url, origin, own, popup: true });
-      if (d.action === 'popup') return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, webPreferences: prefsOf(name) } };
+      if (d.action === 'popup') nameNextWindow(name);
+      if (d.action === 'popup') return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, webPreferences: popupPrefsOf(name) } };
       act(d, url);
       return { action: 'deny' };
     });
@@ -116,6 +191,7 @@ function run() {
     const saved = initialWindow(state, screen.getAllDisplays().map((d) => d.workArea));
     const start = name === 'start' && !state ? { width: 1000, height: 700, maximized: false } : saved;
     const icon = windowIconOption(process.platform, resourcesBase, name, fs.existsSync);
+    nameNextWindow(name);
     const win = new BrowserWindow({
       ...(start.x !== undefined ? { x: start.x, y: start.y } : {}),
       width: start.width, height: start.height, minWidth: MIN_SIZE.width, minHeight: MIN_SIZE.height,
@@ -133,19 +209,24 @@ function run() {
     const id = win.id;
     zooms.set(id, zoom);
     win.on('close', (e) => {
-      if (name === 'devices' && !confirmQuit(win)) { e.preventDefault(); abortClosing(); return; }
+      if (name === 'devices' && !lifecycle.keepsRunning() && !lifecycle.confirmQuit(win, { ask: !installOrigin.remote() })) { e.preventDefault(); installOrigin.closed(id); abortClosing(); return; }
       saveWindowState(file, { bounds: win.getNormalBounds(), maximized: win.isMaximized(), zoom: zoom.level });
     });
-    win.on('closed', () => zooms.delete(id));
-    win.on('session-end', () => { log('Windows-Sitzung endet'); shutdown(); });
+    win.on('closed', () => { zooms.delete(id); installOrigin.closed(id); });
+    attachSessionEnd(win);
     win.webContents.on('will-prevent-unload', (event) => {
+      if (lifecycle.quitting()) { event.preventDefault(); return; }
+      const silent = installOrigin.unload(id);
       if (name === 'editor') {
+        if (silent) { abortClosing(); return; }
         const q = unloadQuestion(lang());
         const choice = dialog.showMessageBoxSync(win, { type: 'warning', buttons: [q.close, q.cancel], defaultId: 1, cancelId: 1, noLink: true, message: q.message, detail: q.detail });
         if (choice === 0) event.preventDefault(); else abortClosing();
       } else if (name === 'devices') {
-        if (pageUnloadDecision({ quitAsked, quitting }) === 'allow') { event.preventDefault(); return; }
-        if (askQuit(win)) event.preventDefault(); else abortClosing();
+        if (pageUnloadDecision({ quitAsked: lifecycle.consented(), quitting: lifecycle.quitting() }) === 'allow') { event.preventDefault(); return; }
+        if (lifecycle.keepsRunning() && serverFlashOnly({ flashing: flashing(), pageSerial })) { event.preventDefault(); return; }
+        if (silent) { abortClosing(); return; }
+        if (lifecycle.askUnload(win)) event.preventDefault(); else abortClosing();
       } else event.preventDefault();
     });
     win.loadURL(windowUrl(name, origin));
@@ -158,30 +239,36 @@ function run() {
 
   app.whenReady().then(async () => {
     theme = attachTheme({ ipcMain, dir: path.dirname(paths.window), log, isTrusted: (e) => !!origin && isAppUrl(e.senderFrame?.url ?? '', origin) });
-    ensureLinuxDesktopEntry({ appPath: app.getAppPath(), name: APP_NAME, comment: 'OpenKNX Suite', actions: desktopActions(), log });
     if (process.platform === 'win32') app.setUserTasks(userTasks({ exe, lang: lang(), iconOf: (t) => windowIconFile(resourcesBase, t, 'ico') }));
     if (process.platform === 'darwin') {
       const focused = () => zooms.get(BrowserWindow.getFocusedWindow()?.id);
       Menu.setApplicationMenu(Menu.buildFromTemplate(macMenuTemplate(translator(lang()), APP_NAME, { step: (d) => focused()?.step(d), reset: () => focused()?.reset() })));
     } else Menu.setApplicationMenu(null);
-    const distribution = desktopDistribution({ platform: process.platform, env: process.env, isPackaged: app.isPackaged });
+    const distribution = desktopDistribution({ platform: process.platform, env: process.env, isPackaged: app.isPackaged, resourcesPath: process.resourcesPath });
+    const linux = linuxUpdateSupport({ distribution, dir: path.join(path.dirname(paths.window), 'update'), fetchImpl: (url, opts) => net.fetch(url, opts) });
+    if ((distribution === 'deb' || distribution === 'rpm') && !linux) log('Update: keine Installation aus dem Programm (pkexec, polkit-Agent oder Paketverwalter fehlt)');
+    const restart = () => {
+      installPhase = 'launch';
+      if (process.platform === 'linux') { starteNeu({ app }); return; }
+      app.relaunch();
+      app.exit(0);
+    };
     const updater = createDesktopUpdater({
-      distribution, version, log,
+      distribution, version, log, linux, onInstalled: restart, flashing,
       loadLib: async () => { const m = await import('electron-updater'); return { autoUpdater: m.autoUpdater, CancellationToken: m.CancellationToken }; },
       getTarget: () => suite?.updateCheck?.state()?.latest?.tag ?? null,
-      beforeInstall: () => prepareInstall({ confirmQuit: () => confirmQuit(BrowserWindow.getFocusedWindow()), closeWindows: closeWindowsForInstall, shutdown, setPhase: (p) => { installPhase = p; }, log }),
+      beforeInstall: ({ remote }) => installOrigin.run(remote, () => prepareInstall({ confirmQuit: () => lifecycle.confirmQuit(undefined, { ask: !remote }), closeWindows: closeWindowsForInstall, shutdown: lifecycle.shutdown, setPhase: (p) => { installPhase = p; }, log })),
       onInstallFailed: async (code) => {
         try { dialog.showMessageBoxSync({ type: 'error', title: APP_NAME, message: installFailedText(lang(), code) }); } catch { }
-        installPhase = 'launch';
-        app.relaunch(process.env.APPIMAGE ? { execPath: process.env.APPIMAGE } : undefined);
-        app.exit(0);
+        restart();
       },
     });
     try {
       suite = await startSuite({
         env: virtualEnv(startArgs.virtual, process.env), data: paths.root, local: 'local', dir: res.suite, host: '127.0.0.1', port: SUITE_PORT, fallbackPort: true,
         version, buildTime, versionInfo: () => ({ version, hash: null }),
-        update: { distribution, channel: channelOf(typeof OPENKNX_CHANNEL === 'string' ? OPENKNX_CHANNEL : '', process.env), install: updater }, out: (t) => log(t), err: (t) => log(t),
+        networkAccess: true, onNetworkServer: (server) => requests.add(server),
+        update: { distribution, channel: typeof OPENKNX_CHANNEL === 'string' ? OPENKNX_CHANNEL : '', install: updater }, out: (t) => log(t), err: (t) => log(t),
         options: {
           editor: { calcSpawn: createUtilityCalcSpawn({ utilityProcess, scriptPath: res.calcChild }), usb: 'system' },
           devices: { serialSpawn: createUtilityReaderSpawn({ utilityProcess, scriptPath: path.join(res.suite, 'devices', 'win-reader.cjs') }), ...(app.isPackaged && process.platform === 'win32' ? { kpsPath: res.kps } : {}) },
@@ -196,9 +283,9 @@ function run() {
     const password = suite.cfg.password;
     origin = `http://${suite.host}:${suite.port}`;
     const fellBack = suite.port !== SUITE_PORT;
-    log(`Suite auf ${origin} (${fellBack ? `Port ${SUITE_PORT} belegt, Ausweichport` : 'fester Port'}, nur 127.0.0.1)`);
+    log(`Suite auf ${origin} (${fellBack ? `Port ${SUITE_PORT} belegt, Ausweichport` : 'fester Port'}, Netzwerkzugriff ${suite.network.state().enabled ? 'ein' : 'aus'})`);
     if (fellBack) portHint = portNote(lang(), suite.port);
-    requests = trackRequests(suite.server);
+    requests.add(suite.server);
     const ses = session.defaultSession;
     attachPassword(ses, origin, password);
     const devicesContents = () => manager.get('devices')?.webContents;
@@ -207,59 +294,51 @@ function run() {
     attachPermissionPolicy(ses, { isOwnUrl: (u) => isAppUrl(u, origin), extra: (permission, wc) => flashSerialAllowed(permission, flashGate.isOpen(), !!wc && wc === devicesContents()), log });
     ses.on('select-serial-port', (event, portList, wc, callback) => {
       event.preventDefault();
-      callback(wc === devicesContents() ? flashGate.select(portList) : '');
+      const port = wc === devicesContents() ? flashGate.select(portList) : '';
+      if (port) pageSerial = true;
+      callback(port);
     });
     ipcMain.handle(FLASH_PORT_CHANNEL, (e, portName, ident) => (trusted(e) ? flashGate.allow(portName, ident) : false));
     ipcMain.handle(FLASH_PORT_CANCEL_CHANNEL, (e) => { if (trusted(e)) flashGate.cancel(); return true; });
     const openLocalNetwork = createOpenLocalNetworkHandler({ openExternal: (url) => shell.openExternal(url) });
     ipcMain.handle(OPEN_LOCAL_NETWORK_CHANNEL, (e) => openLocalNetwork({ trusted: trusted(e) }));
+    const networkBridge = createNetworkBridge({ network: suite.network, log, trusted: (e) => fromSuiteWindow(e, (name) => manager.get(name)?.webContents, (url) => isAppUrl(url, origin)) });
+    ipcMain.handle(NETWORK_CHANNELS.get, (e) => networkBridge.get(e));
+    ipcMain.handle(NETWORK_CHANNELS.apply, (e, value) => networkBridge.apply(e, value));
 
     handleSecond = (argv) => {
       log(`Zweiter Start: ${argv.slice(1).join(' ')}`);
-      open({ windows: launchArgs(argsOf(argv, null)).windows });
+      if (isQuitRequest(argsOf(argv, null))) { lifecycle.quitCommand(); return; }
+      const { windows } = launchArgs(argsOf(argv, null));
+      if (lifecycle.secondStart(windows)) return;
+      open({ windows });
     };
+    background.start();
     open({ windows: startArgs.windows });
     for (const argv of pending.splice(0)) handleSecond(argv);
-    if (fellBack) dialog.showMessageBox({ type: 'info', title: APP_NAME, message: portNoticeText(lang(), SUITE_PORT, suite.port) }).catch(() => {});
-    app.on('activate', () => { if (manager.count() === 0 && !quitting) manager.show('start'); });
-  });
+    if (fellBack) messageBox({ type: 'info', title: APP_NAME, message: portNoticeText(lang(), SUITE_PORT, suite.port), signal: notice.signal }).catch(() => {});
+    if (process.platform !== 'win32') {
+      powerMonitor.on('shutdown', (event) => { lifecycle.systemShutdown(event); });
+      for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => { log(`Signal ${signal}`); lifecycle.systemShutdown(); });
+    }
+    app.on('activate', () => { if (manager.count() === 0 && !lifecycle.quitting()) manager.show('start'); });
+  }).catch(unexpected);
 
-  app.on('window-all-closed', () => { if (!installPhase) app.quit(); });
+  app.on('window-all-closed', () => lifecycle.windowAllClosed());
 
   function closeWindowsForInstall() {
     const names = manager.openNames();
     if (names.length === 0) return Promise.resolve(true);
     return new Promise((resolve) => {
       let poll = null; let limit = null;
-      const end = (ok) => { clearInterval(poll); clearTimeout(limit); closeAborted = null; if (!ok) { quitAsked = false; manager.open(names); } resolve(ok); };
+      const end = (ok) => { clearInterval(poll); clearTimeout(limit); closeAborted = null; if (!ok) { lifecycle.abortQuit(); manager.open(names); } resolve(ok); };
       closeAborted = () => end(false);
       poll = setInterval(() => { if (manager.count() === 0) end(true); }, 100);
       limit = setTimeout(() => end(false), 60_000);
+      installOrigin.closing(BrowserWindow.getAllWindows().map((w) => w.id));
       manager.closeAll();
     });
   }
 
-  function shutdown() {
-    if (!suite) return Promise.resolve();
-    stopped ??= (async () => {
-      quitting = true;
-      for (const w of BrowserWindow.getAllWindows()) w.hide();
-      log('Fenster geschlossen – Suite wird beendet');
-      if (!(await requests.idle())) log(`Beenden: ${requests.active} Anfrage(n) liefen noch`);
-      const code = await suite.close().catch((err) => { log('Beenden der Suite:', err); return 1; });
-      if (code) log('Beenden: nicht jedes Werkzeug war rechtzeitig fertig');
-      suite = null;
-      log('beendet');
-    })();
-    return stopped;
-  }
-  app.on('before-quit', (e) => {
-    if (!suite) return;
-    if (installPhase === 'launch') return;
-    e.preventDefault();
-    if (installPhase === 'prepare') return;
-    if (!confirmQuit(BrowserWindow.getFocusedWindow())) return;
-    if (!quitting && manager.count() > 0) { manager.closeAll(); return; }
-    shutdown().finally(() => app.quit());
-  });
+  app.on('before-quit', (e) => lifecycle.beforeQuit(e));
 }

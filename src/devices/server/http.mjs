@@ -16,18 +16,21 @@ import { createConnectionTester, accessCandidatesFor } from '../../shared/server
 import { createFlash, crossSite } from './flash.mjs';
 import { createConsoleHub } from '../serial/console-session.mjs';
 import { createConsoleRoutes } from './console.mjs';
+import { createLoaderRoutes } from './loader-control.mjs';
 import { createConsoleProbe } from './console-probe.mjs';
 import { createNetInfo } from './console-info-net.mjs';
 import { createFiles } from './files.mjs';
 import { createFlashLog, createFlashSettings } from './flash-log.mjs';
 import { createFlashLogRoutes } from './flash-log-routes.mjs';
 import { createPing } from './ping.mjs';
+import { isCanonicalIpv4 } from '../system/ip-ping.mjs';
 import { createBusScan } from './bus-scan.mjs';
 import { createInterfaceAddress, createInterfaceAddressRoutes } from './interface-address.mjs';
 import { routingKeysWithoutKey } from '../filetransfer/routing-link.mjs';
 import { createKeyringRoutes } from './keyring.mjs';
 import { isLanguage } from '../../shared/core/ui-language.js';
 import { createLocalFiles } from './local-files.mjs';
+import { fromNetwork } from '../../shared/server/access/gateway.js';
 import { isLoopbackHost } from './access.mjs';
 import { splitHost } from '../../shared/server/access/host-guard.js';
 import { createCatalogRoutes } from './catalog.mjs';
@@ -89,7 +92,7 @@ export function sameHostOf(req, { viaGateway = false } = {}) {
 
 const LOCAL_FS_ROUTE = /^\/api\/(local\/[a-z]+|files\/(upload-local|download-local))$/;
 
-export async function startServer({ discovery, knx = null, language = null, view = null, keyring = null, secureAccess = null, managed = null, hardware = null, drives = null, serialList = null, serialSpawn = null, serialRead = readInfoNode, serialRetryMs = [2500, 6000], flashDeps = {}, flashLogDeps = {}, consoleDeps = {}, netConsole = null, filesDeps = {}, pingDeps = {}, interfaceAddressDeps = null, localDeps = {}, projectWatchDeps = {}, dataDir = null, catalog = null, projects = null, assetCache = undefined, importDeps = {}, imageDeps = {}, masterOf = null, knxprodSigner = undefined, port = 0, host = '127.0.0.1', access = null, network = false, password = '', throttle = true, staticRoot, uiDir = null, about = null, behindGateway = false, heartbeatMs = 20000, localOnly = false, log = null, dev = false, boot = randomUUID(), watchUi = watchDirs, listen = true } = {}) {
+export async function startServer({ discovery, knx = null, language = null, view = null, keyring = null, secureAccess = null, managed = null, hardware = null, drives = null, serialList = null, serialSpawn = null, serialRead = readInfoNode, serialRetryMs = [2500, 6000], flashDeps = {}, flashLogDeps = {}, consoleDeps = {}, netConsole = null, filesDeps = {}, pingDeps = {}, interfaceAddressDeps = null, loaderDeps = {}, localDeps = {}, projectWatchDeps = {}, dataDir = null, catalog = null, projects = null, assetCache = undefined, importDeps = {}, imageDeps = {}, masterOf = null, knxprodSigner = undefined, port = 0, host = '127.0.0.1', access = null, network = false, password = '', throttle = true, staticRoot, uiDir = null, about = null, behindGateway = false, heartbeatMs = 20000, localOnly = false, log = null, dev = false, boot = randomUUID(), watchUi = watchDirs, listen = true } = {}) {
   const devHash = about?.version ? null : createDevHash({ cwd: nodePath.dirname(fileURLToPath(import.meta.url)), live: dev });
   const files = uiDir ? createBuiltUi(uiDir) : createStatic(staticRoot ? { root: staticRoot } : undefined);
   const local = !access;
@@ -110,6 +113,7 @@ export async function startServer({ discovery, knx = null, language = null, view
   const knxprod = createCatalogKnxprod({ source: catalog, assets, imports, masterOf, ...(knxprodSigner && { signer: knxprodSigner }), json, readJson: (req) => readBody(req) });
   const flashSettings = createFlashSettings({ file: dataDir ? nodePath.join(dataDir, 'settings.json') : null, bakFile: dataDir ? nodePath.join(dataDir, 'settings.bak.json') : null, log: (t) => log?.(t) });
   const flashLog = dataDir ? createFlashLog({ file: nodePath.join(dataDir, 'flash.log'), telegrams: flashSettings.get, info: () => ({ version: about?.version || null, buildTime: about?.buildTime ?? null, platform: process.platform, node: process.version }), warn: (t) => log?.(t), ...flashLogDeps }) : null;
+  let loaderRoutes = null;
   let consoles = null;
   const flash = createFlash({
     closeConsole: async (path) => { await consoles?.closeByPath(path, 'flash'); },
@@ -155,6 +159,7 @@ export async function startServer({ discovery, knx = null, language = null, view
     webConsoleState: (id) => consoleProbe?.state(id) ?? null,
     releaseConsole: async (id) => { netInfo?.abort(id); await consoles?.closeByPath(`net:${id}`, 'flash'); },
     netOptions: netConsole ?? {},
+    loaderBusy: (target) => loaderRoutes?.busy(target) === true,
     askBusy: (path) => asking.has(path),
     firmwareOfPort: (path) => serialInfo.get(path)?.info?.firmwareNumber ?? null,
     versionOfPort: (path) => serialInfo.get(path)?.info?.firmwareVersion ?? null,
@@ -182,17 +187,33 @@ export async function startServer({ discovery, knx = null, language = null, view
     ...(netConsole ? { discovery, netOptions: netConsole, ...(netConsole.openLink ? { openNet: netConsole.openLink } : {}) } : {}),
     conflict: (path) => (asking.has(path) ? { code: 'busy', text: N_('Dieser Anschluss wird gerade abgefragt') } : flash.busyPath(path) ? { code: 'busy', text: N_('Auf dieses Gerät wird gerade Firmware aufgespielt') } : null),
   });
-  const consoleProbe = netConsole ? createConsoleProbe({ ...netConsole, discovery, send: (name, data) => { send(name, data); netInfo?.probed(data); }, busy: (id) => consoles.hasDevice(id) }) : null;
+  let fileTransfer = null;
+  const updatingDevice = (device) => flash.updating(device) || Boolean(fileTransfer?.snapshot().some((e) => e.running && e.op === 'fwupdate' && e.target === device.address));
+  const switchingDevice = (device) => loaderRoutes?.busy({ id: device.id, host: device.addresses?.[0], serial: device.serial }) === true;
+  const confirmDevice = (id) => {
+    const device = discovery.list().find((d) => d.id === id);
+    if (!device || !discovery.confirm || updatingDevice(device) || switchingDevice(device)) return null;
+    return discovery.confirm(id);
+  };
+  const consoleProbe = netConsole ? createConsoleProbe({ ...netConsole, discovery, send: (name, data) => { send(name, data); netInfo?.probed(data); }, busy: (id) => consoles.hasDevice(id) || loaderRoutes?.busy({ id }) === true, confirm: confirmDevice }) : null;
   if (consoleProbe && !(network && !access?.required)) {
     netInfo = createNetInfo({
-      ...netConsole, discovery, send, probeState: (id) => consoleProbe.state(id), busy: (id) => consoles.hasDevice(id),
+      ...netConsole, discovery, send, probeState: (id) => consoleProbe.state(id), busy: (id) => consoles.hasDevice(id) || loaderRoutes?.busy({ id }) === true,
       usbCovered: (serial) => Boolean(serial && portOfSerial(String(serial).toUpperCase())),
       onInfo: (info, d) => { hardware?.note(info.serial, info.deviceId); managed?.observe({ serial: info.serial, firmware: d.firmware ?? info.firmwareNumber ?? null, version: d.version ?? info.firmwareVersion ?? null, address: d.address ?? info.individualAddress ?? null, hostname: null, addresses: null, reportedName: info.deviceName ?? null }); },
     });
   }
   const consoleRoutes = createConsoleRoutes({ hub: consoles, probe: consoleProbe, info: netInfo, json, readJson: (req) => readBody(req), network, access });
+  loaderRoutes = createLoaderRoutes({
+    discovery, json, readJson: (req) => readBody(req), network, access, netOptions: netConsole ?? {},
+    webConsoleState: (id) => consoleProbe?.state(id) ?? null, consoleOpen: (id) => consoles.hasDevice(id), releaseInfo: (id) => netInfo?.abort(id),
+    updateRunning: (device) => updatingDevice(device),
+    ...loaderDeps,
+  });
   const loopback = host === '127.0.0.1' || host === 'localhost' || host === '::1';
-  const localFiles = createLocalFiles({ helpers: { json, readJson: (req) => readBody(req) }, restricted: !localOnly && (network || Boolean(access) || !loopback), network, access, dataDir, deps: localDeps });
+  const localOptions = { helpers: { json, readJson: (req) => readBody(req) }, network, access, dataDir, deps: localDeps };
+  const localFiles = createLocalFiles({ ...localOptions, restricted: !localOnly && (network || Boolean(access) || !loopback) });
+  const viaNetwork = (req) => behindGateway && Boolean(access) && fromNetwork(req.headers);
   const backbone = createBackbone({ projects, keyring });
   const backboneKey = () => backbone.key();
   const reservedAddresses = () => {
@@ -210,7 +231,7 @@ export async function startServer({ discovery, knx = null, language = null, view
     try { for (const d of projects?.selection?.()?.devices ?? []) add(d.address); } catch { }
     return out;
   };
-  const fileTransfer = createFiles({ deviceIdOfSerial, onFirmware: (ia, firmware) => pingRoutes.recordKnx(ia, { reachable: true, firmware }), knx, maxApdu: knx?.connections?.wayCap ? () => knx.connections.wayCap() : null, send, helpers: { json, readJson: (req) => readBody(req) }, network, access, catalogFile: assets.catalogFile, exportRefOf: assets.exportRefOf, local: localFiles, secureAccess, flashLog, routingKey: backboneKey, routingOpen: backbone.open, reserved: reservedAddresses, multicast: () => projects?.selection?.()?.ipMulticast ?? null, projectDeviceAt: projects?.deviceAt ? (address) => projects.deviceAt(address) : null, projectHasLine: projects?.hasLine ? (line) => projects.hasLine(line) : null, log: (text) => log?.(text), deps: filesDeps });
+  fileTransfer = createFiles({ deviceIdOfSerial, onFirmware: (ia, firmware) => pingRoutes.recordKnx(ia, { reachable: true, firmware }), knx, maxApdu: knx?.connections?.wayCap ? () => knx.connections.wayCap() : null, send, helpers: { json, readJson: (req) => readBody(req) }, network, access, catalogFile: assets.catalogFile, exportRefOf: assets.exportRefOf, local: localFiles, secureAccess, flashLog, routingKey: backboneKey, routingOpen: backbone.open, reserved: reservedAddresses, multicast: () => projects?.selection?.()?.ipMulticast ?? null, projectDeviceAt: projects?.deviceAt ? (address) => projects.deviceAt(address) : null, projectHasLine: projects?.hasLine ? (line) => projects.hasLine(line) : null, log: (text) => log?.(text), deps: filesDeps });
   const viewRoutes = createViewRoutes({ view, json, readJson: (req) => readBody(req, { limit: VIEW_BODY_LIMIT }), onChange: (c) => send('view', c) });
   const interfaceAddressRoute = knx ? createInterfaceAddressRoutes({ service: createInterfaceAddress({ knx, files: fileTransfer, secureAccess, keyring, log: (name, fields) => log?.(`${name} ${JSON.stringify(fields)}`), refresh: () => knx.monitor.run?.({}, {}), ...(interfaceAddressDeps ?? {}) }), json, readBody: (req) => readBody(req), fail }) : () => false;
   const keyringRoutes = createKeyringRoutes({ keyring, secureAccess, readJson: (req) => readBody(req) });
@@ -315,11 +336,31 @@ export async function startServer({ discovery, knx = null, language = null, view
   }
   const vendorSerialOf = (serial) => { const m = portOfSerial(serial); return m?.port.usbSerialOf === 'chip' ? text(m.port.manufacturerSerialCandidate) : null; };
 
-  const pingRoutes = createPing({ files: fileTransfer, send, helpers: { json, readJson: (req, o) => readBody(req, o) }, access, managed, onFirmware: (ia, fw) => busScan.observed(ia, fw), ...pingDeps });
+  const pingFailed = new Set();
+  const onIpSilent = (ip) => {
+    for (const d of discovery.list().filter((x) => x.addresses?.includes(ip))) {
+      const asked = confirmDevice(d.id);
+      if (!asked) continue;
+      pingFailed.add(d.id);
+      asked.catch(() => {}).finally(() => pingFailed.delete(d.id));
+    }
+  };
+  const pingRoutes = createPing({ onIpSilent, files: fileTransfer, send, helpers: { json, readJson: (req, o) => readBody(req, o) }, access, managed, onFirmware: (ia, fw) => busScan.observed(ia, fw), ...pingDeps });
   const busScan = createBusScan({ files: fileTransfer, send, helpers: { json, readJson: (req, o) => readBody(req, o) }, access, record: pingRoutes.recordKnx, managed });
   const snapshot = () => ({ devices: discovery.list(), status: discovery.status(), ...(projects ? { project: projectRoutes.snapshot() } : {}), ...(managed ? { managed: managed.list(), storage: managed.status() } : {}), ...(hardware?.list().length ? { hardware: hardware.list() } : {}), ...(drives ? { drives: drives.list(), driveStatus: drives.status() } : {}), ...(serialList ? { serialPorts: serialList.list(), serialStatus: serialList.status(), serialInfo: [...serialInfo.values()] } : {}), ...(flash.snapshot().length ? { flash: flash.snapshot() } : {}), ...(chipInfos.size ? { chipInfo: [...chipInfos.values()] } : {}), ...(consoles.snapshot().length ? { consoles: consoles.snapshot() } : {}), ...(consoleProbe?.snapshot().length ? { consoleNet: consoleProbe.snapshot() } : {}), ...(netInfo?.snapshot().length ? { netInfo: netInfo.snapshot() } : {}), ...(fileTransfer.snapshot().length ? { files: fileTransfer.snapshot() } : {}), ...(pingRoutes.snapshot().length ? { reachability: pingRoutes.snapshot() } : {}), ...(pingRoutes.runs().length ? { pingRuns: pingRoutes.runs() } : {}), ...(assets.snapshot().length ? { assetLoads: assets.snapshot() } : {}), ...(busScan.snapshot() ? { busScan: busScan.snapshot() } : {}) });
+  const lastIp = new Map();
+  const noteIp = (d) => { const ip = d.addresses?.find(isCanonicalIpv4); if (ip) lastIp.set(d.id, ip); };
+  for (const d of discovery.list()) noteIp(d);
+  const pingGone = (device) => {
+    const ip = lastIp.get(device.id);
+    lastIp.delete(device.id);
+    if (!ip || pingFailed.has(device.id) || discovery.status()?.running === false) return;
+    const gone = { ...device, addresses: [ip] };
+    pingRoutes.autoPing(ip, () => !discovery.list().some((d) => d.addresses?.includes(ip)) && !updatingDevice(gone) && !switchingDevice(gone));
+  };
   const offChange = discovery.on('change', (ev) => {
     send('change', ev);
+    if (ev.type === 'removed') pingGone(ev.device); else noteIp(ev.device);
     if (managed && ev.type !== 'removed') managed.observe(ev.device);
   });
   const noteDrive = (d) => { if (d.kind === 'openknx') hardware?.note(d.serial, d.board); };
@@ -529,7 +570,7 @@ export async function startServer({ discovery, knx = null, language = null, view
       } else if (!hostAllowed(req.headers.host, boundPort)) return failure(res, 403, 'forbiddenHost', N_('Unzulässiger Host-Kopf: Der Zugriff ist nur über 127.0.0.1 erlaubt'));
       const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
       const route = url.pathname;
-      if (localOnly && LOCAL_FS_ROUTE.test(route) && !isLoopbackHost(splitHost(req.headers.host)?.name)) return failure(res, 403, 'forbiddenHost', N_('Unzulässiger Host-Kopf: Der Zugriff ist nur über 127.0.0.1 erlaubt'));
+      if (localOnly && !viaNetwork(req) && LOCAL_FS_ROUTE.test(route) && !isLoopbackHost(splitHost(req.headers.host)?.name)) return failure(res, 403, 'forbiddenHost', N_('Unzulässiger Host-Kopf: Der Zugriff ist nur über 127.0.0.1 erlaubt'));
       if (localGate && isApiRequest(req.url, route)) {
         const r = localGate.state(req.socket?.remoteAddress ?? '', req.headers);
         if ((req.method === 'GET' || req.method === 'HEAD') && route === '/api/auth' && r.state !== 'blocked') return json(res, 200, { required: true, ok: r.state === 'ok' });
@@ -542,7 +583,7 @@ export async function startServer({ discovery, knx = null, language = null, view
       }
       if (route.startsWith('/api/')) {
         if (network && !access?.required && !(route === '/api/about' && (req.method === 'GET' || req.method === 'HEAD'))) return failure(res, 403, 'noPassword', N_('Ohne Passwort im Netzbetrieb nicht erlaubt: Zugriff auf den OpenKNX Gerätemanager. Bitte OPENKNX_PASSWORD setzen.'));
-        if (managedRoute(req, res, route) || serialRoute(req, res, route) || hardwareRoute(req, res, route) || interfaceAddressRoute(req, res, route, url) || knxRoute(req, res, route) || apduMaxRoute(req, res, route) || languageRoute(req, res, route) || viewRoutes.route(req, res, route, fail) || projectRoutes.route(req, res, route, fail) || flashLogRoutes?.route(req, res, url, fail) || flash.route(req, res, url, fail) || consoleRoutes.route(req, res, url, fail) || fileTransfer.route(req, res, url, fail) || pingRoutes.route(req, res, url, fail) || busScan.route(req, res, url, fail) || keyringRoutes.route(req, res, url, fail) || localFiles.route(req, res, url, fail) || imports.route(req, res, url, fail) || assets.route(req, res, url, fail) || images?.route(req, res, url, fail) || knxprod.route(req, res, url, fail) || catalogRoutes.route(req, res, route, fail)) return undefined;
+        if (managedRoute(req, res, route) || serialRoute(req, res, route) || hardwareRoute(req, res, route) || interfaceAddressRoute(req, res, route, url) || knxRoute(req, res, route) || apduMaxRoute(req, res, route) || languageRoute(req, res, route) || viewRoutes.route(req, res, route, fail) || projectRoutes.route(req, res, route, fail) || flashLogRoutes?.route(req, res, url, fail) || flash.route(req, res, url, fail) || consoleRoutes.route(req, res, url, fail) || loaderRoutes.route(req, res, url, fail) || fileTransfer.route(req, res, url, fail) || pingRoutes.route(req, res, url, fail) || busScan.route(req, res, url, fail) || keyringRoutes.route(req, res, url, fail) || localFiles.route(req, res, url, fail) || imports.route(req, res, url, fail) || assets.route(req, res, url, fail) || images?.route(req, res, url, fail) || knxprod.route(req, res, url, fail) || catalogRoutes.route(req, res, route, fail)) return undefined;
         if (local && route === '/api/auth' && (req.method === 'GET' || req.method === 'HEAD')) return json(res, 200, { required: false, ok: true });
         if (req.method !== 'GET' && req.method !== 'HEAD') return failure(res, 405, 'method', N_('Diese Methode ist hier nicht erlaubt'));
         if (route === '/api/discovered') return json(res, 200, snapshot());
@@ -588,8 +629,10 @@ export async function startServer({ discovery, knx = null, language = null, view
     idle: (opts) => tracker.idle(opts),
     close: () => new Promise((resolve) => {
       offChange(); offStatus(); offManaged(); offHardware(); offDrive(); offDriveStatus(); offSerial(); offSerialStatus(); for (const t of retryTimers.values()) clearTimeout(t);
+      pingRoutes.close();
       uiWatch?.close();
       flash.close();
+      loaderRoutes.close();
       busScan.close();
       fileTransfer.close().catch(() => {});
       clearTimeout(idleTimer);

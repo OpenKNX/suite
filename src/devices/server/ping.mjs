@@ -10,7 +10,7 @@ const RUN_SLOTS = 5;
 const RUN_MAX = 5000;
 const RUN_BODY = 1024 * 1024;
 
-export function createPing({ files, send = () => {}, helpers, access = null, managed = null, now = () => Date.now(), ipPing = pingIp, onFirmware = () => {} } = {}) {
+export function createPing({ files, send = () => {}, helpers, access = null, managed = null, now = () => Date.now(), ipPing = pingIp, onFirmware = () => {}, onIpSilent = () => {} } = {}) {
   const results = new Map();
 
   const record = (kind, target, reachable, fw) => {
@@ -20,6 +20,26 @@ export function createPing({ files, send = () => {}, helpers, access = null, man
     return entry;
   };
   const runs = new Map();
+  const recordIp = (ip, reachable) => {
+    const entry = record('ip', ip, reachable);
+    if (reachable === false) { try { onIpSilent(ip); } catch { } }
+    return entry;
+  };
+  const waiting = new Map();
+  const pinging = new Set();
+  let closed = false;
+  const nextAuto = () => {
+    for (const [ip, wanted] of waiting) {
+      if (pinging.size >= RUN_SLOTS) return;
+      if (pinging.has(ip)) continue;
+      waiting.delete(ip);
+      if (!wanted()) continue;
+      pinging.add(ip);
+      Promise.resolve().then(() => ipPing(ip)).catch(() => null).then((v) => { pinging.delete(ip); if (closed) return; record('ip', ip, v); nextAuto(); });
+    }
+  };
+  const autoPing = (ip, wanted = () => true) => { if (closed || pinging.has(ip)) return; waiting.set(ip, wanted); nextAuto(); };
+  const close = () => { closed = true; waiting.clear(); };
 
   const recordKnx = (ia, v, { observe = true } = {}) => {
     const fw = v?.reachable ? v.firmware : null;
@@ -47,7 +67,7 @@ export function createPing({ files, send = () => {}, helpers, access = null, man
       if (way === 'ip') {
         let v = null;
         try { v = await ipPing(item.ip); } catch { v = null; }
-        record('ip', item.ip, v);
+        recordIp(item.ip, v);
       } else recordKnx(item.ia, await files.ping(item.ia));
     };
     const worker = async () => {
@@ -115,7 +135,7 @@ export function createPing({ files, send = () => {}, helpers, access = null, man
         hasAddress ? files.ping(ia) : Promise.resolve(undefined),
       ]);
       const out = { knx: null, ip: null };
-      if (hasIp) out.ip = shape(record('ip', body.ip, ipRes.status === 'fulfilled' ? ipRes.value : null));
+      if (hasIp) out.ip = shape(recordIp(body.ip, ipRes.status === 'fulfilled' ? ipRes.value : null));
       if (hasAddress) {
         if (knxRes.status === 'fulfilled') {
           out.knx = shape(recordKnx(ia, knxRes.value));
@@ -128,5 +148,5 @@ export function createPing({ files, send = () => {}, helpers, access = null, man
     return true;
   }
 
-  return { route, recordKnx, snapshot: () => [...results.values()], runs: () => [...runs.values()].map(outRun) };
+  return { route, recordKnx, autoPing, close, snapshot: () => [...results.values()], runs: () => [...runs.values()].map(outRun) };
 }

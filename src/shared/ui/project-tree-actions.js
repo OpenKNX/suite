@@ -11,6 +11,7 @@ import { N_ } from '../core/i18n.js';
 import { gaStyleOf } from '../core/group-addresses.js';
 import { entryName } from '../core/meta.js';
 import { projectOp, stepLabel as L } from './project-step.js';
+import { randomId } from '../core/random-id.js';
 import { writeOptions, createHoldWriter } from './ga-write-menu.js';
 
 const STEP_DEVICE_DELETED = N_('Gerät „{name}“ gelöscht');
@@ -363,7 +364,7 @@ export function createProjectTreeActions(sh) {
     P.removeBusy = true;
     try {
       const infos = [];
-      const batch = globalThis.crypto.randomUUID();
+      const batch = randomId();
       await projectOp(api, { label: L(STEP_DEVICES_DELETED, { n: devs.length }), object: { kind: 'device', id: devs[0].id, text: deviceLabel(devs[0]) }, jump: deleteJump(d, devs[0]) }, async () => {
         for (const dv of devs) infos.push(await dropDevice(d, dv.id, { quiet: true, batch }));
       });

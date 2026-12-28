@@ -850,10 +850,15 @@ export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, b
           const noTask = () => { if (programQueue?.taskActive?.()) throw new DeviceError(409, 'busy'); };
           noTask();
           await deviceBus?.closeFor?.({ project });
-          const items = await programHooks.targets({ project, kind, devices: b.devices, mode, oldIas: b.oldIas, batch });
-          noTask();
-          const job = program.start({ kind, project, items, mode, keepIa: b.keepIa === true, batch, startedAt: b.startedAt, receivedAt: received, onDevice: programHooks.onDevice({ project, keepIa: b.keepIa === true }),
-            job: { tag: jobTag(req, { scope: 'project', project, meta: { kind, devices: Array.isArray(b.devices) ? b.devices.filter((x) => typeof x === 'string').slice(0, 500) : [] } }) } });
+          const release = programHooks.planning?.(project, b.devices);
+          let job;
+          try {
+            const items = await programHooks.targets({ project, kind, devices: b.devices, mode, oldIas: b.oldIas, batch });
+            noTask();
+            editGuard?.(req, project);
+            job = program.start({ kind, project, items, mode, keepIa: b.keepIa === true, batch, startedAt: b.startedAt, receivedAt: received, onDevice: programHooks.onDevice({ project, keepIa: b.keepIa === true }),
+              job: { tag: jobTag(req, { scope: 'project', project, meta: { kind, devices: Array.isArray(b.devices) ? b.devices.filter((x) => typeof x === 'string').slice(0, 500) : [] } }) } });
+          } finally { release?.(); }
           res.status(202).json(program.view(job));
         } catch (e) { fail(req, res, e); }
       });

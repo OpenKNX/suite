@@ -1,4 +1,4 @@
-import { setUiLang, uiLang, t, createLogin, uiLangForLang, installRegionMark, installOverlayScrollbars, createTooltips, createVendorImages, linkSuiteHome, setLogoTooltip, createAppContextMenu, createLogoMenu, createLogout, createStatusNotify, ask, createReloadWatch, openDialogCount, wireStoreOffline, probeVia, N_, splashDone } from './bridge/editor-ui.mjs';
+import { setUiLang, uiLang, t, createLogin, uiLangForLang, installRegionMark, installOverlayScrollbars, createTooltips, createVendorImages, linkSuiteHome, setLogoTooltip, createAppContextMenu, createLogoMenu, createLogout, createStatusNotify, ask, createReloadWatch, openDialogCount, wireStoreOffline, probeVia, N_, splashDone, startSuiteClient } from './bridge/editor-ui.mjs';
 import en from '../i18n/en/virtual.js';
 import { createApi } from './api.js';
 import { createPlantStore } from './plant-store.js';
@@ -32,7 +32,7 @@ globalThis.__splash?.lang?.(uiLang());
 splashStep(N_('Übersetzungen …'), 84);
 const logoStatus = (msg, err) => notify.setStatus(msg, err);
 const logoMenu = createLogoMenu(document.body, { onStatus: logoStatus, logout: createLogout({ api, onStatus: logoStatus, settle: () => api.watchWrites()() }) });
-api.about().then((about) => { logoMenu.update({ about }); linkSuiteHome(about); setLogoTooltip(about, 'OpenKNX Virtual'); }).catch(() => {});
+api.about().then((about) => { logoMenu.update({ about }); linkSuiteHome(about); setLogoTooltip(about, 'OpenKNX Virtual'); startSuiteClient({ suite: about?.suite === true, app: 'virtual' }); }).catch(() => {});
 document.title = t('OpenKNX Virtual');
 
 const notify = createStatusNotify({ statusEl: null, ask });

@@ -417,7 +417,6 @@ export default {
   'Suchanfragen werden nicht beantwortet (unter Tests tritt Virtual keiner Multicast-Gruppe bei).': 'Search requests are not answered (under tests Virtual never joins a multicast group).',
   'Suchanfragen können nicht beantwortet werden: {reason}': 'Search requests cannot be answered: {reason}',
   'Suchanfragen werden nicht beantwortet (nur mit einer Netzwerkkarte des LAN).': 'Search requests are not answered (only with a network card of the LAN).',
-  'Netzwerkkarte': 'Network card',
   'Netzwerkkarte für die Schnittstellen': 'Network card for the interfaces',
   'Mit dem echten KNX-Bus verbinden': 'Connect to the real KNX bus',
   'Eingeschaltet gehen Telegramme in beide Richtungen zwischen Virtual und dem echten KNX-Bus. Suche und Tunnelling funktionieren auch ohne.': 'When switched on, telegrams travel in both directions between Virtual and the real KNX bus. Search and tunnelling also work without it.',

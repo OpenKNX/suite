@@ -53,6 +53,7 @@ import { createLogin } from '../ui/login.js';
 import { resetRestoredGuards } from '../ui/nav-control.js';
 import { serverBoot } from '../ui/server-boot.js';
 import { linkSuiteHome } from '../ui/suite-home-link.js';
+import { startSuiteClient } from '../ui/suite-client.js';
 import { setLogoTooltip } from '../ui/logo-tooltip.js';
 import { isUnreachable, createApiClient, httpTransport } from '../platform/api-client.js';
 import { switchesOf, toolsOf } from '../ui/panel-switches.js';
@@ -206,7 +207,10 @@ async function start(spec, settings, preloaded = null) {
     hold: () => ctx.holdEditSessions?.(),
   });
   const logoMenu = createLogoMenu(document.body, { onStatus: logoStatus, logout });
-  serverBoot(ctx).then((sb) => { logoMenu.update({ about: sb.about }); linkSuiteHome({ suite: sb.suite }); setLogoTooltip(sb.about, APP_NAME); }).catch(() => {});
+  serverBoot(ctx).then((sb) => {
+    logoMenu.update({ about: sb.about }); linkSuiteHome({ suite: sb.suite }); setLogoTooltip(sb.about, APP_NAME);
+    ctx.clientLink = startSuiteClient({ suite: sb.suite, app: 'editor', projects: () => ctx.monitorProjects?.().map((p) => p.id) ?? [] });
+  }).catch(() => {});
 
   ctx.S = newState();
   try { ctx.session = window.sessionStorage ?? null; } catch { ctx.session = null; }

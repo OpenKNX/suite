@@ -24,7 +24,9 @@ export default {
   'Wird neu gestartet …': 'Restarting …',
   'Das Update ist heruntergeladen und wird beim Neustart installiert.': 'The update has been downloaded and is installed on restart.',
   [ctxKey('Update', 'Herunterladen')]: 'Download',
+  'Dabei fragt das System nach dem Administratorpasswort.': 'The system asks for the administrator password.',
   'Diese Version aktualisiert sich nicht selbst; „Herunterladen“ öffnet die Release-Seite.': 'This version does not update itself; "Download" opens the release page.',
+  'Diese Version aktualisiert sich nicht selbst; „Herunterladen“ öffnet die Release-Seite. Lade dort das neue {art}-Paket und installiere es.': 'This version does not update itself; "Download" opens the release page. Get the new {art} package there and install it.',
   'Das Herunterladen ist fehlgeschlagen: {reason}': 'The download failed: {reason}',
   'Das Image aktualisiert sich nicht selbst. Auf dem Docker-Rechner ausführen:': 'The image does not update itself. Run on the Docker host:',
   'In der Compose-Datei zuerst das Image-Tag latest durch test ersetzen.': 'First replace the image tag latest with test in the compose file.',
@@ -45,4 +47,6 @@ export default {
   'Lizenzen': 'Licenses',
   'Lizenzen werden geladen …': 'Loading licenses …',
   'Die Lizenzen konnten nicht geladen werden.': 'The licenses could not be loaded.',
+  'Gerade wird Firmware aufgespielt. Versuche es danach erneut.': 'Firmware is being flashed right now. Try again afterwards.',
+  'Am Rechner wird gerade gespeichert oder Firmware aufgespielt. Versuche es danach erneut.': 'The computer is saving or flashing firmware right now. Try again afterwards.',
 };

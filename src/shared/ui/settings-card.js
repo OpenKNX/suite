@@ -37,7 +37,7 @@ export function renderLanguageSection({ sectionHead: head = sectionHead, id = 's
   const section = el('section', 'settings-section', { 'data-section': 'lang' },
     head('translate', t('Bevorzugte Sprache'), reset),
     el('div', 'project-setting', {}, lab,
-      el('p', 'settings-hint', { text: t('Gilt für die Oberfläche und für Texte aus Produktdateien (knxprod). Die Oberfläche gibt es auf Deutsch und Englisch, bei anderen Sprachen auf Englisch. Enthält eine Produktdatei die gewählte Sprache nicht, wird ihre Grundsprache verwendet.') }),
+      el('p', 'settings-hint', { text: t('Gilt für die Oberfläche (Deutsch, Englisch) und Produktdateien. Fehlt die Sprache dort, gilt deren Grundsprache.') }),
       el('div', 'settings-field-inline', {}, box, ...(onReload ? [reloadBox] : [])),
       ...extraHints.map((x) => el('p', 'settings-hint', { text: x }))));
   section.select = sel;
@@ -48,7 +48,7 @@ export function renderLanguageSection({ sectionHead: head = sectionHead, id = 's
 
 const NO_THEME = { get: () => 'auto', set: () => {} };
 
-export function renderThemeSection({ sectionHead: head = sectionHead, id = 'settings-theme' } = {}) {
+export function renderThemeSection({ sectionHead: head = sectionHead, id = 'settings-theme', signal } = {}) {
   const theme = window.__theme ?? NO_THEME;
   const title = pt('Einstellungen', 'Darstellung');
   const sel = uiSelect('project-input project-select', { id },
@@ -71,7 +71,7 @@ export function renderThemeSection({ sectionHead: head = sectionHead, id = 'sett
     if (sel.isOpen()) sel.setOptions(sel.options.map((o) => ({ ...o, selected: o.value === value })));
     reset.update();
   };
-  window.addEventListener('openknx:theme', sync);
+  window.addEventListener('openknx:theme', sync, signal ? { signal } : undefined);
   section.select = sel;
   section.reset = reset;
   return section;

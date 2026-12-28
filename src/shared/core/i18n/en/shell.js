@@ -38,8 +38,8 @@ export default {
   'Die Ansicht konnte nicht vom Server geladen werden.': 'The view could not be loaded from the server.',
   'Jetzt neu laden': 'Reload Now',
   'Bevorzugte Sprache': 'Preferred Language',
-  'Gilt für die Oberfläche und für Texte aus Produktdateien (knxprod). Die Oberfläche gibt es auf Deutsch und Englisch, bei anderen Sprachen auf Englisch. Enthält eine Produktdatei die gewählte Sprache nicht, wird ihre Grundsprache verwendet.':
-    'Applies to the interface and to texts from product files (knxprod). The interface is available in German and English, other languages show English. If a product file does not contain the chosen language, its default language is used.',
+  'Gilt für die Oberfläche (Deutsch, Englisch) und Produktdateien. Fehlt die Sprache dort, gilt deren Grundsprache.':
+    'Applies to the interface (German, English) and product files. If a file lacks the language, its default is used.',
   'Gespeichert. Die Oberfläche wechselt nach dem Neuladen der Seite, Katalog und Geräte beim nächsten Öffnen.':
     'Saved. The user interface changes after reloading the page, the catalog and devices the next time they are opened.',
   'Gespeichert. Gilt für den Katalog und für Geräte, die ab jetzt geöffnet werden.': 'Saved. Applies to the catalog and to devices opened from now on.',

@@ -45,11 +45,19 @@ The command removes the quarantine flag that macOS attaches to the file on downl
 
 ## Linux
 
-The program is an AppImage (the zip contains `OpenKNX Suite.AppImage`).
+For Linux (x64) there are two packages: `.deb` (Debian, Ubuntu) and `.rpm` (Fedora). Download the one you need and install it from the download folder:
 
-1. Extract the zip and make the AppImage executable if needed: `chmod +x "OpenKNX Suite.AppImage"`.
-2. An AppImage no longer needs `libfuse2`, only FUSE (present on current distributions, `fusermount3`). Without FUSE, start it with `--appimage-extract-and-run`.
-3. For USB devices you must be a member of the group `dialout` (on Arch, Fedora and openSUSE it may be called `uucp`). Log in again afterwards.
+```sh
+sudo apt install ./OpenKNX-Suite-<version>-linux-x86_64.deb     # Debian, Ubuntu
+sudo dnf install ./OpenKNX-Suite-<version>-linux-x86_64.rpm     # Fedora
+```
+
+Afterwards the application menu shows "OpenKNX Suite" and one entry each for the Editor, the Device Manager and Virtual.
+
+- **New version:** the program tells you about it. "Download and install" fetches the new package, "Restart now" installs it; your system asks for the administrator password. If that is not possible on your system, download the package yourself and install it with the same command. Your data is kept.
+- **Removing:** `sudo apt remove openknx-suite` or `sudo dnf remove openknx-suite`. Your data is kept.
+- **USB devices:** the package grants the logged-in user access to the KNX USB interfaces and to the serial ports of the OpenKNX devices. Re-plug a device after installing. If it still cannot be opened, join the group `dialout` (`uucp` on some distributions) and log in again.
+- **Used the AppImage before?** There is no AppImage any more, and an existing one no longer reports new versions. The package does not touch it. To get rid of it, delete the file and, if present, `~/.local/share/applications/openknx-suite.desktop`. The package uses the same data.
 
 ## Docker
 

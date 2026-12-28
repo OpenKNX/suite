@@ -27,18 +27,18 @@ export function desktopActionLines(actions, appImage) {
   return lines;
 }
 
-export function desktopEntryText({ id, name, appImage, iconPath, comment, categories = 'Utility;', actions = [] }) {
+export function desktopEntryText({ id, name, names = {}, appImage, args = [], iconPath, comment, comments = {}, categories = 'Utility;', actions = [] }) {
   const aktionen = desktopActionLines(actions, appImage);
   const lines = [
-    '[Desktop Entry]', 'Type=Application', `Name=${name}`,
-    ...(comment ? [`Comment=${comment}`] : []),
-    `Exec=${quoteExecArg(appImage)} %U`, `Icon=${iconPath}`, `StartupWMClass=${id}`, 'Terminal=false', `Categories=${categories}`,
+    '[Desktop Entry]', 'Type=Application', `Name=${name}`, ...Object.entries(names).map(([lang, text]) => `Name[${lang}]=${text}`),
+    ...(comment ? [`Comment=${comment}`] : []), ...Object.entries(comments).map(([lang, text]) => `Comment[${lang}]=${text}`),
+    `Exec=${[quoteExecArg(appImage), ...(args.length ? args : ['%U'])].join(' ')}`, `Icon=${iconPath}`, `StartupWMClass=${id}`, 'Terminal=false', `Categories=${categories}`,
     ...aktionen,
   ];
   return `${lines.join('\n')}\n`;
 }
 
-export function ensureLinuxDesktopEntry({ appPath, name, comment, categories, actions, id = desktopEntryId(appPath), env = process.env, platform = process.platform, home = os.homedir(), fsApi = fs, log = () => {} }) {
+export function ensureLinuxDesktopEntry({ appPath, name, comment, id = desktopEntryId(appPath), env = process.env, platform = process.platform, home = os.homedir(), fsApi = fs, log = () => {} }) {
   if (platform !== 'linux' || !env.APPIMAGE || !id || !name) return null;
   try {
     const data = env.XDG_DATA_HOME || path.join(home, '.local', 'share');
@@ -55,7 +55,7 @@ export function ensureLinuxDesktopEntry({ appPath, name, comment, categories, ac
         changed = true;
       }
     }
-    const text = desktopEntryText({ id, name, appImage: env.APPIMAGE, iconPath, comment, categories, actions });
+    const text = desktopEntryText({ id, name, appImage: env.APPIMAGE, iconPath, comment });
     const current = fsApi.existsSync(desktopPath) ? String(fsApi.readFileSync(desktopPath, 'utf8')) : null;
     if (current !== text) {
       fsApi.mkdirSync(path.dirname(desktopPath), { recursive: true });

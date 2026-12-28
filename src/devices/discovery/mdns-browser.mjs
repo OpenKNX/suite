@@ -27,12 +27,13 @@ const defaultSocket = () => dgram.createSocket({ type: 'udp4', reuseAddr: true }
 
 export function createMdnsBrowser({
   createSocket = defaultSocket, interfaces = listInterfaces, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout,
-  queryIntervalMs = 30000, initialRepeatMs = 1000, maxTtlSeconds = 120, service = SERVICE_NAME, port = MDNS_PORT, group = MDNS_GROUP,
+  queryIntervalMs = 30000, initialRepeatMs = 1000, maxTtlSeconds = 120, confirmRepeatsMs = [1000, 2500], confirmTimeoutMs = 5000, service = SERVICE_NAME, port = MDNS_PORT, group = MDNS_GROUP,
 } = {}) {
   const instances = new Map();
   const hosts = new Map();
   const known = new Map();
   const asked = new Map();
+  const confirms = new Map();
   const listeners = { change: new Set(), status: new Set() };
   let socket = null;
   let generation = 0;
@@ -57,6 +58,8 @@ export function createMdnsBrowser({
 
   const suffix = `.${service}`.toLowerCase();
   const labelOf = (fqdn) => (fqdn.toLowerCase().endsWith(suffix) ? fqdn.slice(0, fqdn.length - suffix.length) : fqdn).replace(/\\(.)/g, '$1');
+
+  const idOf = (inst) => txtToDevice(inst.txt?.entries ?? {}).serial ?? labelOf(inst.fqdn);
 
   function derive(inst) {
     if (!inst.ptr) return null;
@@ -149,6 +152,7 @@ export function createMdnsBrowser({
     const iface = rinfo?.address ? ifaceOf(rinfo.address) : null;
     const records = [...msg.answers, ...msg.additionals];
     const seenAddrs = new Map();
+    const answered = new Set();
     for (const r of records) {
       const expires = t + ttlMs(r.ttl);
       if (r.type === TYPE.PTR && sameName(r.name, service)) {
@@ -156,12 +160,14 @@ export function createMdnsBrowser({
         if (!target.toLowerCase().endsWith(suffix)) continue;
         if (r.ttl === 0) { instances.delete(target.toLowerCase()); continue; }
         const inst = instanceFor(target, t, iface);
+        answered.add(target.toLowerCase());
         inst.ptr = { expires };
         inst.seen = t;
         if (iface) inst.iface = iface;
       } else if ((r.type === TYPE.SRV || r.type === TYPE.TXT) && r.name.toLowerCase().endsWith(suffix)) {
         if (r.ttl === 0) { const inst = instances.get(r.name.toLowerCase()); if (inst) inst[r.type === TYPE.SRV ? 'srv' : 'txt'] = null; continue; }
         const inst = instanceFor(r.name, t, iface);
+        answered.add(r.name.toLowerCase());
         if (r.type === TYPE.SRV) inst.srv = { host: r.data.target, port: r.data.port, expires };
         else inst.txt = { entries: r.data.entries, expires };
         if (inst.ptr) { inst.seen = t; if (iface) inst.iface = iface; }
@@ -190,6 +196,43 @@ export function createMdnsBrowser({
     }
     askOnce(questions.slice(0, MAX_ASK_PER_MESSAGE), t);
     refresh();
+    settleConfirms(answered, seenAddrs);
+  }
+
+  function settleConfirms(answered, addressed) {
+    if (!confirms.size) return;
+    for (const [key, inst] of instances) {
+      if (!answered.has(key) && !(inst.srv && addressed.has(inst.srv.host.toLowerCase()))) continue;
+      confirms.get(idOf(inst))?.finish(true);
+    }
+  }
+
+  function forget(id) {
+    const gone = new Set();
+    for (const [key, inst] of instances) {
+      if (idOf(inst) !== id) continue;
+      if (inst.srv) { gone.add(inst.srv.host.toLowerCase()); asked.delete(`${TYPE.A}:${inst.srv.host.toLowerCase()}`); }
+      instances.delete(key);
+      for (const type of [TYPE.SRV, TYPE.TXT]) asked.delete(`${type}:${key}`);
+    }
+    for (const inst of instances.values()) if (inst.srv) gone.delete(inst.srv.host.toLowerCase());
+    for (const host of gone) hosts.delete(host);
+    refresh();
+  }
+
+  function confirm(id) {
+    const open = confirms.get(id);
+    if (open) return open.promise;
+    if (!socket || !devices().has(id)) return Promise.resolve(false);
+    const timers = [];
+    let resolve;
+    const promise = new Promise((r) => { resolve = r; });
+    const finish = (ok) => { for (const h of timers) clearTimer(h); confirms.delete(id); resolve(ok); };
+    confirms.set(id, { promise, finish });
+    for (const ms of confirmRepeatsMs) timers.push(timer(query, ms));
+    timers.push(timer(() => { forget(id); finish(false); }, confirmTimeoutMs));
+    query();
+    return promise;
   }
 
   function askOnce(questions, t) {
@@ -304,6 +347,7 @@ export function createMdnsBrowser({
   function stop() {
     for (const h of [expiryTimer, queryTimer, repeatTimer]) if (h) clearTimer(h);
     expiryTimer = queryTimer = repeatTimer = null;
+    for (const c of [...confirms.values()]) c.finish(false);
     const s = socket;
     socket = null;
     generation += 1;
@@ -321,5 +365,5 @@ export function createMdnsBrowser({
   const on = (type, fn) => { if (!listeners[type]) throw new Error(`Unbekanntes Ereignis: ${type}`); listeners[type].add(fn); return () => listeners[type].delete(fn); };
   const list = () => [...devices().values()].sort((a, b) => (a.hostname ?? a.instance).localeCompare(b.hostname ?? b.instance) || a.id.localeCompare(b.id));
 
-  return { start, stop, query, list, status, on };
+  return { start, stop, query, confirm, list, status, on };
 }

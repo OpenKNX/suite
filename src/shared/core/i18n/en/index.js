@@ -20,6 +20,7 @@ import extensions from './extensions.js';
 import testsuite from './testsuite.js';
 import update from './update.js';
 import interfaceAddress from './interface-address.js';
+import suiteSettings from './suite-settings.js';
 
-export const PARTS = { common, shell, catalog, device, project, buildings, groups, server, start, date, color, diagnostics, desktop, onlineCatalog, select, programming, searchFolders, master, extensions, testsuite, update, interfaceAddress };
+export const PARTS = { common, shell, catalog, device, project, buildings, groups, server, start, date, color, diagnostics, desktop, onlineCatalog, select, programming, searchFolders, master, extensions, testsuite, update, interfaceAddress, suiteSettings };
 export const en = Object.assign({}, ...Object.values(PARTS));

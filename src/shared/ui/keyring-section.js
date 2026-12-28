@@ -1,5 +1,6 @@
 import { el, NO_AUTOFILL } from './dom.js';
 import { t } from './i18n.js';
+import { whenFocusFree } from './focus-free.js';
 import { askForm } from './form-dialog.js';
 import { ask } from './dialog.js';
 import { createKeyringDialog } from './keyring-dialog.js';
@@ -57,9 +58,10 @@ export function renderKeyringSection(ctx, { sectionHead }) {
     if (!a || !body.contains(a)) return null;
     const sel = a.dataset?.action ? `[data-action="${a.dataset.action}"]` : a.dataset?.field ? `[data-field="${a.dataset.field}"]` : null;
     const row = a.closest?.('[data-entry]');
-    return sel ? (row ? `[data-entry="${row.dataset.entry}"] ${sel}` : sel) : null;
+    if (!sel) return a.closest('.settings-master-table') ? 'tr.selected' : null;
+    return row ? `[data-entry="${row.dataset.entry}"] ${sel}` : sel;
   }
-  const restoreFocus = (sel) => { if (sel) body.querySelector(sel)?.focus?.(); };
+  const restoreFocus = (sel) => { if (sel) whenFocusFree(root, () => { ([...body.querySelectorAll(sel)].find((e) => !e.disabled) ?? body.querySelector('button:not(:disabled), input:not([hidden], :disabled)'))?.focus(); }); };
   const setBusy = (busy) => { st.busy = busy; for (const c of body.querySelectorAll('button, input')) c.disabled = busy; };
 
   async function formLoop(makeOpts, action) {
@@ -159,7 +161,7 @@ export function renderKeyringSection(ctx, { sectionHead }) {
   function menuButton(action, icon, label, title, items) {
     const b = el('button', 'tool-btn', { type: 'button', 'data-action': action, 'aria-haspopup': 'menu', 'aria-expanded': 'false', title },
       el('span', `mdi mdi-${icon}`), el('span', 'tool-btn-text', { text: label }), el('span', 'mdi mdi-chevron-down'));
-    b.addEventListener('click', () => menu.open({ anchor: b, owner: b, focus: true, items, onPick: (kind) => items.find((i) => i.kind === kind)?.run() }));
+    b.addEventListener('click', () => menu.open({ anchor: b, owner: b, focus: true, items, onPick: (kind) => { b.focus(); items.find((i) => i.kind === kind)?.run(); } }));
     return b;
   }
   const addMenuButton = () => menuButton('add', 'plus', t('Anlegen'), t('Zugang oder Backbone Key anlegen'), [
@@ -175,6 +177,7 @@ export function renderKeyringSection(ctx, { sectionHead }) {
   ]);
 
   function draw(focus = captureFocus()) {
+    if (ctl.signal.aborted) return;
     menu.close();
     teardownTable();
     barFit?.destroy();
@@ -364,13 +367,14 @@ export function renderKeyringSection(ctx, { sectionHead }) {
     await run(() => api().reset(), { focus });
   }
 
+  const ctl = new AbortController();
   draw();
   refresh();
   const root = el('section', 'settings-section settings-keyring', { 'data-section': 'keyring' },
     sectionHead('key-chain-variant', t('Schlüsselbund')),
     el('p', 'settings-hint', { 'data-hint': 'intro', text: t('Der Schlüsselbund ermöglicht gesicherte Verbindungen (KNX IP Secure), auch ohne das passende Projekt. Ist es gewählt, werden dessen Zugangsdaten und Backbone Key genutzt. Passwörter und Schlüssel werden nie angezeigt.') }),
     body);
-  const ctl = new AbortController();
+  root.destroy = () => ctl.abort();
   ctl.signal.addEventListener('abort', () => { menu.destroy(); ctxMenu.destroy?.(); teardownTable(); barFit?.destroy(); barFit = null; });
   const reread = () => {
     if (!root.isConnected) { ctl.abort(); return; }

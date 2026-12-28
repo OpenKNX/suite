@@ -12,6 +12,7 @@ export const ERLAUBTE_DATEIEN = [
   'src/shared/device/source.js', 'src/shared/device/structure.js', 'src/shared/device/app-title.js', 'src/shared/device/calc-hold.js',
   'src/shared/boot/splash.js', 'src/shared/boot/splash.css',
   'src/shared/platform/view-storage.js',
+  'src/shared/platform/window-identity.js', 'src/shared/platform/client-link.js',
 ];
 export const GESPERRT = [
   /^src\/shared\/ui\/project-/,

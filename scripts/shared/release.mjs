@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { buildDate, buildStamp, epochOf } from '../../src/shared/desktop-kit/stamp.mjs';
-import { ASSET_PLATTFORMEN, INSTALLER_ENDUNG, APPIMAGE_ENDUNG } from '../../src/shared/desktop-kit/release-tag.mjs';
+import { ASSET_PLATTFORMEN, ZIP_PLATTFORMEN, LINUX_PAKET_ARTEN, INSTALLER_ENDUNG, linuxPaketName } from '../../src/shared/desktop-kit/release-tag.mjs';
 import { schreibeAssets } from './release-assets.mjs';
 import { repoRoot } from '../../src/shared/repo/root.mjs';
 import { LAYOUT } from '../../src/shared/repo/layout.mjs';
@@ -13,7 +13,7 @@ import { ensureTools } from '../../src/shared/desktop-kit/tools.mjs';
 export const PLATFORMS = ASSET_PLATTFORMEN;
 
 export const RELEASE_TOOLS = [
-  { product: 'OpenKNX Suite', kind: 'desktop', dir: 'suite-desktop', prefix: 'OpenKNX-Suite', installer: true },
+  { product: 'OpenKNX Suite', kind: 'desktop', dir: 'suite-desktop', prefix: 'OpenKNX-Suite', installer: true, linuxPakete: true },
 ];
 
 export const DESKTOP_ARGS = Object.freeze(['--all', '--nur-zips']);
@@ -36,13 +36,13 @@ export function installerFileName(tool, stamp) {
   return `${tool.prefix}-${stamp.version}${INSTALLER_ENDUNG}`;
 }
 
-export function appImageFileName(tool, stamp) {
-  return `${tool.prefix}-${stamp.version}${APPIMAGE_ENDUNG}`;
+export function paketFileName(tool, stamp, art) {
+  return linuxPaketName(stamp.version, art, tool.prefix);
 }
 
 export function releaseAssets(stamp, buildDir, plattformen = PLATFORMS) {
   return RELEASE_TOOLS.flatMap((t) => [
-    ...plattformen.map((platform) => ({
+    ...plattformen.filter((platform) => !t.linuxPakete || ZIP_PLATTFORMEN.includes(platform)).map((platform) => ({
       product: t.product,
       platform,
       name: desktopZipName(t, stamp, platform),
@@ -53,10 +53,8 @@ export function releaseAssets(stamp, buildDir, plattformen = PLATFORMS) {
         { product: t.product, platform: 'windows-x64', name: installerFileName(t, stamp), source: path.join(buildDir, t.dir, installerFileName(t, stamp)) },
       ]
       : []),
-    ...(t.installer && plattformen.includes('linux-x86_64')
-      ? [
-        { product: t.product, platform: 'linux-x86_64', name: appImageFileName(t, stamp), source: path.join(buildDir, t.dir, appImageFileName(t, stamp)) },
-      ]
+    ...(t.linuxPakete && plattformen.includes('linux-x86_64')
+      ? LINUX_PAKET_ARTEN.map((art) => ({ product: t.product, platform: 'linux-x86_64', name: paketFileName(t, stamp, art), source: path.join(buildDir, t.dir, paketFileName(t, stamp, art)) }))
       : []),
   ]);
 }

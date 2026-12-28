@@ -15,7 +15,11 @@ import { targetFromSearch } from './bus-target.js';
 import { routingCardKey } from './bus-routing.js';
 import { createRoutingOwn } from './bus-routing-own.js';
 import { createBusHub, BUS_TIMING } from './bus-hub.js';
+import { connectionText, failReason, lostReason, targetText } from './connection-log.js';
 import { transportControl, createTransportClaims } from './transport-claims.js';
+
+const ACCESS_REFUSED = new Set(['secureNoAccess', 'secureLogin', 'secureServer', 'usbAccess', 'cloudKey', 'cloudAccess', 'cloudLogin', 'cloudToken', 'cloudTokenRejected']);
+const endEvent = (code) => (code === 'cloudAuto' || code === 'cloudClosed' ? code : ACCESS_REFUSED.has(code) ? 'accessStop' : 'lostStop');
 
 let bindClock = Date.now();
 const hasManual = (result, key) => { const m = /^tunnel:([\d.]+):(\d+)$/.exec(key ?? ''); return !m || (result?.devices ?? []).some((d) => !!d.connection && d.control?.ip === m[1] && d.control?.port === Number(m[2])); };
@@ -25,10 +29,11 @@ const errorOfState = (x) => Object.assign(new BusError(x.code, x.detail), x.para
 export { createRoutingSeen };
 export { BUS_TIMING };
 const FATAL = new Set(['busmonitorUnsupported', 'busmonitorRouter', 'busmonitorBusy', 'secureNoAccess', 'secureNeedsTcp', 'secureLogin', 'secureServer', 'autoNone', ...CLOUD_FINAL, ...USB_FINAL]);
+const RECONNECT_FINAL = new Set(['busmonitorUnsupported', 'busmonitorRouter', 'secureNoAccess', 'secureNeedsTcp', 'secureLogin', 'secureServer', ...CLOUD_FINAL, 'usbAccess', 'usbUnsupported', 'usbNoEmi', 'usbNoBusmonitor']);
 
 export const sameLink = (a, b, forIa = null) => typeof a?.key !== 'function' || typeof b?.key !== 'function' || a.key() === b.key(undefined, { forIa });
 
-export function createBus({ monitor, createSocket, timing = {}, mode = 'group', capacity = DEFAULT_MAX_TELEGRAMS, onGroupValue = null, targetKey = null, chosenKey = null, choiceKey = null, holder = mode, lane = null, routingSeen = createRoutingSeen(), reserved = null, telegramLog = null, routingKey = null, routingGroup = null, routingConfirmed = null, routingMissing = null, secureAccess = null, secureKeys = null, log = null, hub = null, autoKeys = null, probe = null } = {}) {
+export function createBus({ monitor, createSocket, timing = {}, mode = 'group', capacity = DEFAULT_MAX_TELEGRAMS, onGroupValue = null, targetKey = null, chosenKey = null, choiceKey = null, holder = mode, lane = null, routingSeen = createRoutingSeen(), reserved = null, telegramLog = null, routingKey = null, routingGroup = null, routingConfirmed = null, routingMissing = null, secureAccess = null, secureKeys = null, log = null, hub = null, autoKeys = null, probe = null, reconnect = true } = {}) {
   const T = { ...BUS_TIMING, ...timing };
   const busmon = mode === 'busmon';
   const H = hub ?? createBusHub({ timing, ...(createSocket && { createSocket }), secureAccess, routingSeen, routingKey, routingConfirmed, telegramLog, log });
@@ -50,6 +55,10 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
   const rec = { key: null, choice: null, group: null, manual: false, unsure: false };
   const unbind = () => { rec.key = null; rec.choice = null; rec.group = null; rec.manual = false; rec.unsure = false; };
   let absentSince = null;
+  let recon = null;
+  let ended = false;
+  let upSince = 0;
+  let lastDelay = 0;
   const known = new Map();
   let lease = null;
   let opening = null;
@@ -86,13 +95,61 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
     },
     onRouting(t, dir) { record(t, dir); },
     onBusmonRaw(cemi) { if (running && !leased) ring.push(Date.now(), TAG.in, cemi); },
-    onLoss(code, detail, soft = false) { if (soft && (job.count > 0 || leased || !running)) return; if (!soft) lease = null; error = { code, detail }; if (!soft) releaseClaims(); endRun(); },
+    quiet: (code, last) => ended || (!!recon && !!last) || (!!rec.key && running && !leased && job.count === 0 && (!recon || RECONNECT_FINAL.has(code))),
+    onLoss(code, detail, soft = false) {
+      if (soft && (job.count > 0 || leased || !running)) return;
+      if (!soft) { lease = null; releaseClaims(); }
+      lost(code, detail);
+    },
   };
+
+  function lost(code, detail) {
+    const again = reconnect && running && !leased && !!rec.key;
+    if (!again || job.count > 0) error = { code, detail };
+    if (!again) { endRun(); return; }
+    if (job.count === 0) { error = null; if (lease) leave(); }
+    if (recon) return;
+    const now = Date.now();
+    const flapping = lastDelay > 0 && now - upSince < T.reconnectStableMs;
+    recordEvent('lost');
+    recon = { since: now, until: now + T.reconnectForMs, reason: { code, detail }, delay: flapping ? Math.min(lastDelay * 2, T.reconnectMaxMs) : T.reconnectFirstMs, next: null, end: null };
+    recon.end = setTimeout(() => expire(), T.reconnectForMs);
+    recon.end.unref?.();
+    schedule();
+  }
+  function clearRecon() {
+    if (!recon) return;
+    clearTimeout(recon.next);
+    clearTimeout(recon.end);
+    recon = null;
+  }
+  function expire() { if (recon && job.count === 0) endRun(recon.reason); }
+  function schedule() {
+    if (!recon) return;
+    clearTimeout(recon.next);
+    lastDelay = recon.delay;
+    recon.next = setTimeout(() => { attempt().catch(tickFailed); }, recon.delay);
+    recon.next.unref?.();
+  }
+  async function attempt() {
+    const r = recon;
+    if (!r || !running || closed) return;
+    if (job.count === 0) {
+      if (opening) await opening;
+      else {
+        r.delay = Math.min(r.delay * 2, T.reconnectMaxMs);
+        try { await ensure(true); } finally { if (recon === r) schedule(); }
+        return;
+      }
+    }
+    if (recon === r) schedule();
+  }
 
   const targetKeyOf = (st, forIa = null) => (targetKey ? targetKey(st, { forIa }) : st.active) ?? null;
   const choiceOf = (st) => (choiceKey ? choiceKey(st) ?? null : targetKeyOf(st));
   function wantKey(st, forIa = null) {
     if (job.count > 0 && job.pinKey) return job.pinKey;
+    if (recon && rec.key) return rec.key;
     if (rec.key && running && !leased) {
       if (choiceOf(st) === rec.choice) return rec.key;
       unbind();
@@ -145,10 +202,10 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
   function endRun(why = null) {
     if (!running || leased || job.count > 0) return false;
     if (why) error = why;
+    markEnd(error);
+    clearRecon();
     runSeq++;
-    recordEvent('stop');
     stoppedAt = Date.now();
-    lostUnseen = true;
     running = false;
     setBound(undefined);
     unbind();
@@ -157,11 +214,22 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
     if (lease) leave('stop');
     return true;
   }
+  function markEnd(why) {
+    ended = true;
+    if (!rec.key) return;
+    recordEvent(endEvent(why?.code));
+    lostUnseen = true;
+    if (!log) return;
+    const expired = !!recon && why === recon.reason;
+    const reason = expired ? `${lostReason(null, why.code, why.detail)}, nicht neu verbunden` : failReason(why?.code, why?.detail);
+    try { log(connectionText('ended', { user: userName(), target: targetText(target(undefined, rec.key) ?? { name: rec.key }), reason })); } catch { }
+  }
   function setError(e) {
     if (waiting() && error && !FATAL.has(e.code)) return;
     error = e;
   }
   function tickFailed(e) {
+    if (recon && job.count === 0) return;
     try { if (!readyConn()) setError(e instanceof BusError ? { code: e.code, detail: e.detail } : { code: 'connect', detail: '' }); } catch { }
   }
 
@@ -174,29 +242,40 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
     return !!now && (!!cloudSerialOf(now) || (!!rec.choice && now !== rec.key)) && endRun({ code: 'cloudAuto', detail: '' });
   }
 
-  async function ensure() {
-    if (!running || closed || opening) return;
+  async function ensure(retry = false) {
+    if (!running || closed) return;
+    if (opening && !recon) return;
     const st = snapFor();
     if (settleCloud(st)) return;
     const c = readyConn();
     if (running && !leased && job.count === 0 && rec.key && choiceKey) {
       if (choiceOf(st) !== rec.choice) { endRun({ code: 'none', detail: '' }); return; }
-      const absent = (c?.kind === 'routing' && !!st.result?.interfaces && !target(st, rec.key)) || (rec.manual && !!st.result && !hasManual(st.result, rec.key));
+      const deleted = rec.manual && !!st.result && !hasManual(st.result, rec.key);
+      const absent = deleted || (c?.kind === 'routing' && !!st.result?.interfaces && !target(st, rec.key));
       if (!absent) absentSince = null;
-      else { absentSince ??= Date.now(); if (Date.now() - absentSince >= T.missingMs) { absentSince = null; endRun({ code: 'closed', detail: 'interface' }); return; } }
+      else {
+        absentSince ??= Date.now();
+        if (Date.now() - absentSince >= T.missingMs) {
+          absentSince = null;
+          if (deleted || !reconnect) endRun({ code: 'closed', detail: 'interface' }); else lost('closed', 'interface');
+          return;
+        }
+      }
+      if (deleted && recon) return;
     }
+    if (opening || (recon && !retry && job.count === 0)) return;
     if (job.count > 0 && c) return;
     if (c && chosenKey && chosenKey(st) === c.key && !(c.kind === 'routing' && secureChanged(c, c))) return;
     const decided = choiceOf(st);
     const want = wantKey(st);
     if (c && rec.key && want === rec.key && c.key === rec.key && !(c.kind === 'routing' && secureChanged(c, c))) return;
     const tg = target(st, want);
-    if (!tg && want && st.projects?.[linkPrj()]?.cloud && endRun({ code: 'none', detail: '' })) return;
-    if (!tg) { if (lease) leave(); setError({ code: 'none', detail: '' }); return; }
+    if (!tg && want && !recon && st.projects?.[linkPrj()]?.cloud && endRun({ code: 'none', detail: '' })) return;
+    if (!tg) { if (lease) leave(); if (recon && job.count === 0) return; setError({ code: 'none', detail: '' }); return; }
     if (c && c.key === tg.key && !(c.kind === 'routing' && (secureChanged(c, tg) || c.group !== tg.group))) return;
     if (lease && !c && lease.key === tg.key && lease.opening) return;
     if (lease) leave();
-    const auto = autoListFor(st, tg);
+    const auto = recon ? null : autoListFor(st, tg);
     if (!auto && job.count > 0 && job.pinKey === null) job.pinKey = tg.key;
     const prj = job.count > 0 ? job.project : linkPrj();
     const missing = !tg.cloud && tg.kind === 'tunnel' && !!st.projects?.[prj]?.cloud && !connectionAvailable(st.result, tg.key);
@@ -223,6 +302,8 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
     if (lease !== h) return;
     if (closed) { leave('stop'); return; }
     error = null;
+    upSince = Date.now();
+    if (recon && tg.key === rec.key) { clearRecon(); recordEvent('reconnected'); }
     if (job.count > 0 && job.pinKey === null) job.pinKey = tg.key;
     if (job.count > 0 && tg.kind === 'routing' && job.group === null) job.group = tg.group;
     if (running && !leased && !rec.key) { rec.key = tg.key; rec.choice = decided; rec.group = tg.kind === 'routing' ? tg.group : null; rec.manual = !!tg.manual; rec.unsure = !!st.projects?.[startProject]?.cloudUnknown; }
@@ -234,8 +315,12 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
   function failed(h, f) {
     if (h?.left) return;
     if (h && lease === h) lease = null;
+    if (recon && job.count === 0) { if (RECONNECT_FINAL.has(f.code)) endRun(f); return; }
     setError(f);
-    if (FATAL.has(f.code) || (running && !leased && job.count === 0)) { if (running && !leased) stoppedAt = Date.now(); running = false; setBound(undefined); unbind(); clearInterval(check); check = null; }
+    if ((recon ? RECONNECT_FINAL : FATAL).has(f.code) || (running && !leased && job.count === 0)) {
+      if (running && !leased) { stoppedAt = Date.now(); markEnd(f); }
+      clearRecon(); running = false; setBound(undefined); unbind(); clearInterval(check); check = null;
+    }
   }
 
   function autoListFor(st, tg) {
@@ -330,6 +415,8 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
       startProject = boundProject ?? null;
       startedAt = Date.now(); stoppedAt = null; lastLink = null;
       unbind();
+      clearRecon();
+      upSince = 0; lastDelay = 0; ended = false;
       check = setInterval(() => { ensure().catch(tickFailed); }, T.checkMs);
       check.unref?.();
       let done; starting = new Promise((r) => { done = r; });
@@ -354,6 +441,7 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
       lostUnseen = false;
       if (running && !leased) { recordEvent('stop'); stoppedAt = Date.now(); }
       running = false;
+      clearRecon();
       runSeq++;
       leased = false;
       setBound(undefined);
@@ -384,15 +472,16 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
         : tg.kind !== 'tunnel' && tg.kind !== 'usb' ? { key: tg.key, kind: tg.kind }
         : { key: tg.key, kind: tg.kind, name: tg.name, tunnels: tg.tunnels ?? [], addresses: tg.addresses ?? [], interfaceIa: Number.isInteger(tg.deviceIa) ? iaText(tg.deviceIa) : null, medium: tg.medium ?? null,
           ia: conn?.ready && conn.key === tg.key && Number.isInteger(conn.ia) ? iaText(conn.ia) : null });
+      const re = recon && running && !leased ? { since: new Date(recon.since).toISOString(), until: new Date(recon.until).toISOString(), reason: { ...recon.reason } } : null;
       const use = { inUse: job.count > 0 && !!rc, linkKey: rc ? rc.key : null, jobKey: job.count > 0 ? (job.pinKey ?? holdsKey()) : null, jobProject: job.count > 0 ? job.project : null };
       const bound = running && !leased && boundProject !== undefined ? { projectBound: true, project: boundProject } : {};
-      if (leased) return { mode, running: false, connected: false, connection: null, target: targetOf(), error: null, waiting: false, ...use, ...buffer, ...run, link: null, startedAt: null, stoppedAt: null };
+      if (leased) return { mode, running: false, connected: false, connection: null, target: targetOf(), error: null, waiting: false, reconnect: null, ...use, ...buffer, ...run, link: null, startedAt: null, stoppedAt: null };
       const others = lease?.entry ? lease.entry.subs.size - 1 : 0;
-      return { mode, running, connected: !!conn?.ready, waiting: waiting(), ...use, ...bound, ...(others > 0 && { shared: others }),
+      return { mode, running, connected: !!conn?.ready, waiting: waiting(), reconnect: re, ...use, ...bound, ...(others > 0 && { shared: others }),
         connection: conn ? { key: conn.key, kind: conn.kind, name: conn.name, ia: !busmon && conn.kind === 'routing' ? (ownOf(conn.card) !== null ? iaText(ownOf(conn.card)) : null) : conn.ia !== null && conn.ia !== undefined && !busmon ? iaText(conn.ia) : null,
           ...(conn.usb && { usb: conn.usb }),
           ...(conn.secure ? { secure: { synced: conn.synced, ...conn.secureStats } } : {}) } : null,
-        target: targetOf(), error, ...buffer, ...run };
+        target: targetOf(), error: re ? null : error, ...buffer, ...run };
     },
     telegrams(since = 0, limit = Infinity, { project = null } = {}) {
       let keys = null;
@@ -444,6 +533,7 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
       if (closed) throw new BusError('closed');
       const foreign = (used) => key && used && used !== key;
       if (job.count > 0 && foreign(job.pinKey)) throw new BusError('busy', job.pinKey);
+      if (recon && foreign(rec.key)) throw new BusError('busy', rec.key);
       job.count++;
       if (job.count === 1) { job.ia = forIa ?? null; job.group = forIa?.group ?? null; job.project = forIa?.project ?? null; }
       if (key && job.count === 1) job.pinKey = key;
@@ -457,7 +547,11 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
         job.pinKey = null; job.ia = null; job.group = null; job.project = null;
         releaseClaims();
         if (leased) { tail = true; haltReason = 'job'; try { this.stop(); } finally { tail = false; } }
-        else if (running) ensure().catch(() => {});
+        else if (running) {
+          if (recon && Date.now() >= recon.until) endRun(recon.reason);
+          else if (recon) { error = null; recon.delay = T.reconnectFirstMs; schedule(); }
+          ensure().catch(() => {});
+        }
       };
       try {
         while (!running && starting) await starting;
@@ -466,6 +560,7 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
           await this.start();
           if (!running && error) throw errorOfState(error);
         }
+        if (recon && !readyConn()) await ensure();
         await opening;
         if (!readyConn() && opening) await opening;
         if (signal?.aborted && !readyConn()) throw Object.assign(new Error('Abgebrochen'), { name: 'AbortError' });

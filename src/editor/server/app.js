@@ -516,7 +516,7 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
       routingSeen, routingKey: (tg) => routingSecure.key(tg), routingGroup: diagMulticast, routingConfirmed: (id2) => routingSecure.confirmed(id2), routingMissing: (tg) => routingSecure.missingFor(tg), log, timing: timing?.bus, secureAccess: secureAccess.resolve, hub, secureKeys: monitorKeysOfProject, probe: tunnelProbe });
     return inst;
   };
-  const createRunBus = ({ project, onGroupValue }) => createBus({ monitor, mode: 'group', capacity: 64, holder: 'group', onGroupValue, reserved: (prj) => reservedOf(prj), telegramLog,
+  const createRunBus = ({ project, onGroupValue }) => createBus({ monitor, mode: 'group', capacity: 64, holder: 'group', reconnect: false, onGroupValue, reserved: (prj) => reservedOf(prj), telegramLog,
     targetKey: (st, { forIa = null } = {}) => projectTargetKey(st, { forIa: { ...(forIa !== null && typeof forIa === 'object' ? forIa : { ia: forIa }), project } }),
     choiceKey: (st) => st?.projects?.[project]?.chosen ?? null,
     routingSeen, routingKey: (tg) => routingSecure.key(tg), routingGroup: () => multicastOf(project), routingConfirmed: (id2) => routingSecure.confirmed(id2), routingMissing: (tg) => routingSecure.missingFor(tg), log, timing: timing?.bus, secureAccess: secureAccess.resolve, hub, secureKeys: monitorKeysOfProject, probe: tunnelProbe });
@@ -611,7 +611,9 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
   app.locals.deviceBus = deviceBus;
   const projectDevice = (prj, dev) => projects.readProjectShared(prj).devices?.find((x) => x.id === dev) ?? null;
   const symbolsWrite = createSymbolsWrite({ deviceBus, deviceOf: projectDevice, projects });
+  const planned = new Set();
   const programHooks = {
+    planning: (project, devices) => { const rec = { project, devices: Array.isArray(devices) ? devices.filter((x) => typeof x === 'string') : [] }; planned.add(rec); return () => { planned.delete(rec); }; },
     targets: ({ project, kind, devices, mode, oldIas, batch, signal = null }) => buildProgramTargets({ projects, project, devices, kind, mode, oldIas, tablesAllDevices: settings.getSettings().tablesAllDevices === true, official: (schema) => projects.masterSource.official(schema),
       local: async ({ address } = {}) => localOfTarget(await usbLearn.learn(program.plannedTarget({ project, address, batch }), signal)) }),
     onDevice: ({ project, keepIa }) => afterDevice({ projects, project, keepIa }),
@@ -695,9 +697,10 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
     (req, appId, lang) => catalog.getTemplate(req.params.pid, appId, lang));
 
   const programJobBusy = (prj, ids) => { const j = program.latest?.(); const v = j && program.view(j); return !!v && v.state === 'running' && v.project === prj && (v.items ?? []).some((i) => ids.includes(i.id) && ['pending', 'running'].includes(i.state)); };
-  const programBusy = (prj, ids) => programJobBusy(prj, ids) || programQueue.deviceBusy(prj, ids);
+  const programPlanned = (prj, ids) => [...planned].some((r) => r.project === prj && r.devices.some((d) => ids.includes(d)));
+  const programBusy = (prj, ids) => programJobBusy(prj, ids) || programPlanned(prj, ids) || programQueue.deviceBusy(prj, ids);
   projects.prepareVeto = (prj) => projectBusy(prj);
-  const projectBusy = (prj) => online.busyFor(prj) || (() => { const j = program.latest?.(); const v = j && program.view(j); return !!v && v.state === 'running' && v.project === prj; })() || programQueue.busy(prj);
+  const projectBusy = (prj) => online.busyFor(prj) || [...planned].some((r) => r.project === prj) || (() => { const j = program.latest?.(); const v = j && program.view(j); return !!v && v.state === 'running' && v.project === prj; })() || programQueue.busy(prj);
   projectRoutes(app, {
     projectBusy,
     historyBusy: (prj, ids) => programBusy(prj, ids),

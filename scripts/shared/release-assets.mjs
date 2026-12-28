@@ -1,14 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { installerName, appImageName, zipName, programmDateien } from '../../src/shared/desktop-kit/release-tag.mjs';
+import { installerName, linuxPaketName, zipName, programmDateien } from '../../src/shared/desktop-kit/release-tag.mjs';
 import { buildAssets, parseAssets, tagParts, ASSETS_FILE, ASSET_KINDS } from '../../src/shared/server/suite/release-assets.js';
 import { isMain } from '../../src/shared/repo/main.mjs';
 
 export const auslieferungen = (version) => [
   { ...ASSET_KINDS.installer, name: installerName(version) },
   { ...ASSET_KINDS.portable, name: zipName(version, 'windows-x64') },
-  { ...ASSET_KINDS.appimage, name: appImageName(version) },
+  { ...ASSET_KINDS.deb, name: linuxPaketName(version, 'deb') },
+  { ...ASSET_KINDS.rpm, name: linuxPaketName(version, 'rpm') },
   { ...ASSET_KINDS.mac, name: zipName(version, 'mac-arm64') },
 ];
 

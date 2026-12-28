@@ -27,6 +27,7 @@ import { connectionReason } from './files/files-model.js';
 import { openBusScanDialog } from './bus-scan-dialog.js';
 import { createBusScanNotice } from './bus-scan-notice.js';
 import { flashJobFor } from './flash/flash-model.js';
+import { loaderEntry } from './loader-choice.js';
 
 const UPDATE_ICON_FILLED = UPDATE_ICON.replace(/-outline$/, '');
 
@@ -183,6 +184,7 @@ export function createDevicesView({ host, store, contextHost = null, contextSep 
         { action: 'console-net', icon: 'lan-connect', label: t('Netzwerk'), shortcut: c.net.enabled && !c.usb.enabled ? 'open' : undefined, disabled: !c.net.enabled, title: c.net.hint ?? undefined },
       ] },
       ask, pick('chipinfo'), pick('flash'),
+      loaderEntry(node, store.state, { updating: flashJobFor(node, store.state, store.jobVisible)?.running === true }),
       { action: 'files', icon: 'file-tree-outline', label: t('Dateien (KNX)'), disabled: !files.enabled, title: files.hint ?? undefined },
     ].filter(Boolean);
   }

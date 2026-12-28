@@ -343,6 +343,14 @@ export function createProjectCatalog(ctx) {
     if (kept.size) remember(`${prj}/${pid}`, { apps: [], zip: null, parts: kept, xml: xmlSizes(prj, pid), stamp: null });
   }
 
+  function productSight(prj, pid) {
+    if (typeof pid !== 'string' || !PID_RE.test(pid)) return null;
+    const key = `${prj}/${pid}`;
+    if (!exists(prj)) { cache.delete(key); throw new StoreError(404, 'Projekt nicht gefunden.'); }
+    if (!productState(prj, pid) || !publicIndex(prj).some((e) => e.id === pid)) { cache.delete(key); return null; }
+    return productView(prj, pid);
+  }
+
   function productZip(prj, entry, global) {
     try { return global ? zipView(catalog.getFile(entry.id)) : getProduct(prj, entry.id)?.zip ?? null; } catch { return null; }
   }
@@ -671,5 +679,5 @@ export function createProjectCatalog(ctx) {
     return list.some((x) => { const stamp = listStamp(prj, x.pid); const e = store[x.pid]; return !!stamp && !(e?.stamp === stamp && Object.hasOwn(e.apps, x.appId)); });
   }
 
-  return { ap2Uses, templateAhead, addToCatalog, catalogToGlobal, checkProductCapabilities, couplerCapabilitiesOf, cloudConnectOf, checkProductSchema, productZip, requireSchemaFeature, chooseFassung, cleanupCatalog, entrySchema, getCatalogEntry, getProduct, localizedTemplate, appLanguages, requireApp, residentTemplate, listCatalog, listDpts, dptBitsOf, dptBitsMissing, couplerCapsMissing, publicIndex, readIndex, readIndexShared, removeFromCatalog };
+  return { ap2Uses, templateAhead, addToCatalog, catalogToGlobal, checkProductCapabilities, couplerCapabilitiesOf, cloudConnectOf, checkProductSchema, productZip, productSight, requireSchemaFeature, chooseFassung, cleanupCatalog, entrySchema, getCatalogEntry, getProduct, localizedTemplate, appLanguages, requireApp, residentTemplate, listCatalog, listDpts, dptBitsOf, dptBitsMissing, couplerCapsMissing, publicIndex, readIndex, readIndexShared, removeFromCatalog };
 }

@@ -191,6 +191,7 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
   function saveOpen() {
     P.home?.update({ open: openIds() });
     ctx.diagnostics?.syncProjects?.();
+    ctx.clientLink?.update();
     if (RO) return;
     P.unrestored = (P.unrestored ?? []).filter((id) => !P.open.some((o) => o.id === id));
     const out = P.open.map((o) => o.id);

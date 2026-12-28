@@ -1,4 +1,4 @@
-import { el, t, createViewFrame, uiSelect, labelSelect, ask, createStatusNotify, createMasterSection, renderAboutSection, sectionHead as head, resetButton, renderLanguageSection, renderThemeSection } from './bridge/editor-ui.mjs';
+import { el, t, createViewFrame, uiSelect, labelSelect, ask, createStatusNotify, createMasterSection, renderAboutSection, sectionHead as head, resetButton, renderLanguageSection, renderThemeSection, createNetworkAccess } from './bridge/editor-ui.mjs';
 import { errorText } from './labels.js';
 import { couplingStatus } from './coupling-status.js';
 
@@ -19,6 +19,7 @@ export function createSettingsView({ host, api, store, langOverride = null, onSe
   let master = null;
   const ac = new AbortController();
   const content = el('div', 'settings-sections', {});
+  const access = createNetworkAccess({ fail: (text) => notify.setStatus(text, true) });
 
   const hint = (text, cls = '') => el('p', `settings-hint ${cls}`.trim(), { text });
   function field(id, label, control, hint, after = []) {
@@ -174,11 +175,13 @@ export function createSettingsView({ host, api, store, langOverride = null, onSe
     master = null;
     rt = null;
     current = id;
-    frame.select(id);
+    const shown = id === 'access' && !access.state ? 'general' : id;
+    frame.select(shown);
+    if (shown === 'access') { content.dataset.area = shown; access.keepFocus(() => content.replaceChildren(access.node())); return; }
     if (loadError) { content.replaceChildren(); notify.setStatus(errorText(loadError), true); return; }
     if (!settings || !net || !coupling) { content.replaceChildren(status); return; }
-    content.dataset.area = id;
-    content.replaceChildren(...areas().find((a) => a.id === id).build());
+    content.dataset.area = shown;
+    content.replaceChildren(...areas().find((a) => a.id === shown).build());
   }
 
   async function load() {
@@ -203,15 +206,21 @@ export function createSettingsView({ host, api, store, langOverride = null, onSe
     }
     if ((ev.kind === 'coupling' || ev.kind === 'enabled') && !destroyed) api.coupling().then((c) => { if (!destroyed) { coupling = c; syncRouting(); } }, () => {});
   });
+  access.listen(() => {
+    frame.setItem(access.item(), 'network');
+    if (current === 'access' && content.dataset.area !== 'access') show('access');
+  });
+  access.start();
   load();
 
   return {
     element: frame.element,
     area: () => current,
-    show() { load(); },
-    hide() {},
+    show() { access.start(); load(); },
+    hide() { access.stop(); },
     destroy() {
       destroyed = true;
+      access.stop();
       master?.destroy();
       ownNotify?.destroy();
       off();

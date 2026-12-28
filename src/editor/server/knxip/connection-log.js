@@ -25,7 +25,7 @@ export function openedDetail(c) {
 }
 
 export function connectionText(event, { user, target, detail = '', channel = null, reason = '' }) {
-  const head = { opened: 'geöffnet', closed: 'geschlossen', failed: 'fehlgeschlagen' }[event];
+  const head = { opened: 'geöffnet', closed: 'geschlossen', failed: 'fehlgeschlagen', ended: 'aufgegeben, Aufzeichnung beendet' }[event];
   const base = `KNX-Verbindung ${head}: ${user} → ${target}`;
   if (event === 'opened') return detail ? `${base} (${detail})` : base;
   const tail = reason ? ` – ${reason}` : '';

@@ -4,14 +4,16 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { browserOf } from './trusted-proxy.js';
 import { peerAllowed, isLoopbackPeer, addressText } from './peer-filter.js';
-import { givenOf, createPasswordGate, refusal } from '../access/password-gate.js';
-import { createI18n, N_ } from '../../core/i18n.js';
+import { givenOf, createPasswordGate, passwordMatches, refusal } from '../access/password-gate.js';
+import { createI18n, uiLangForLang, N_ } from '../../core/i18n.js';
 import { loginPage, LOGIN_CSP } from './login-page.js';
-import { GATEWAY_HEADER, forwardedProto } from '../access/gateway.js';
+import { GATEWAY_HEADER, NETWORK_HEADER, forwardedProto } from '../access/gateway.js';
 import { startPage, langOfAcceptLanguage, START_PATH, START_FILES } from './start-page.js';
 import { errorPage, ERROR_CSP, homeHref } from './error-page.js';
 import { ALL_APPS } from './config.js';
 import { checkHostAndOrigin } from '../access/host-guard.js';
+import { acceptWebSocket, refuseUpgrade } from './websocket-server.js';
+import { createClientRegistry, CLIENT_PING_MS } from './client-registry.js';
 
 export const SESSION_COOKIE_PREFIX = 'openknx_suite_session';
 export const sessionCookieName = (port) => `${SESSION_COOKIE_PREFIX}_${port}`;
@@ -26,12 +28,14 @@ export const HEALTH_PATH = '/_health';
 export const HEALTH_CACHE_MS = 1500;
 export const AUTH_PATH = '/api/auth';
 export const UPDATE_PATH = '/_update';
+export const LANGUAGE_PATH = '/_language';
+export const CLIENTS_PATH = '/_clients';
 const UPDATE_ACTIONS = ['download', 'cancel', 'install'];
-const NO_INSTALL = { possible: false, state: 'idle', percent: 0, error: null, installing: false };
+const NO_INSTALL = { possible: false, state: 'idle', percent: 0, error: null, installing: false, refused: null };
 export const START_CSP = "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const START_CACHE = 'no-cache';
 const NEVER_HOP = new Set(['authorization', 'x-authorization', 'cookie']);
-const FROM_BROWSER_DROPPED = new Set([GATEWAY_HEADER, 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-forwarded-prefix', 'x-forwarded-port', 'x-forwarded-server', 'x-real-ip', 'forwarded']);
+const FROM_BROWSER_DROPPED = new Set([GATEWAY_HEADER, NETWORK_HEADER, 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-forwarded-prefix', 'x-forwarded-port', 'x-forwarded-server', 'x-real-ip', 'forwarded']);
 const PLAIN = { 'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' };
 
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
@@ -53,7 +57,7 @@ function reply(res, status, body = '', extra = {}) {
 const API_PATH = /^\/(?:[a-z]+\/)?api(?:\/|$)/;
 export function wantsHtml(req) {
   const p = String(req?.url ?? '').split(/[?#]/)[0].replace(/\/{2,}/g, '/');
-  if (API_PATH.test(p) || p === HEALTH_PATH || p === UPDATE_PATH || p.startsWith(`${UPDATE_PATH}/`)) return false;
+  if (API_PATH.test(p) || p === HEALTH_PATH || p === LANGUAGE_PATH || p === UPDATE_PATH || p.startsWith(`${UPDATE_PATH}/`)) return false;
   const raw = req?.headers?.accept;
   const accept = String(Array.isArray(raw) ? raw.join(',') : raw ?? '').toLowerCase();
   if (accept.trim() === '') return true;
@@ -64,7 +68,7 @@ export function wantsHtml(req) {
 }
 function renewsCookie(req) {
   const p = String(req.url ?? '').split(/[?#]/)[0].replace(/\/{2,}/g, '/');
-  return API_PATH.test(p) || p === UPDATE_PATH || p.startsWith(`${UPDATE_PATH}/`) || /text\/html/i.test(String(req.headers.accept ?? ''));
+  return API_PATH.test(p) || p === LANGUAGE_PATH || p === UPDATE_PATH || p.startsWith(`${UPDATE_PATH}/`) || /text\/html/i.test(String(req.headers.accept ?? ''));
 }
 function addSetCookie(res, headers, cookie) {
   const isCookie = (k) => String(k).toLowerCase() === 'set-cookie';
@@ -126,7 +130,7 @@ export function rewriteLocation(loc, { prefix }) {
   return loc === prefix || loc.startsWith(`${prefix}/`) || loc.startsWith(`${prefix}?`) ? loc : `${prefix}${loc}`;
 }
 
-export function createGateway({ apps = [], password = '', loginFirst = false, throttle = true, allowedProxies = [], allowedPeers = null, publicPort = '', startDir = null, versionInfo = null, updateCheck = null, updateInstall = null, allowedHosts = [], now = () => Date.now(), sessionTtlMs = SESSION_TTL_MS, sessionMaxAgeMs = SESSION_MAX_AGE_MS, sessionKeepTtlMs = SESSION_KEEP_TTL_MS, maxSessions = MAX_SESSIONS, sessionsPerAddress = SESSIONS_PER_ADDRESS, sessionWindowMs = SESSION_WINDOW_MS, healthCacheMs = HEALTH_CACHE_MS, sessionStore = null, log = () => {} } = {}) {
+export function createGateway({ apps = [], password = '', loginFirst = false, throttle = true, allowedProxies = [], allowedPeers = null, publicPort = '', startDir = null, versionInfo = null, updateCheck = null, updateInstall = null, language = null, allowedHosts = [], now = () => Date.now(), sessionTtlMs = SESSION_TTL_MS, sessionMaxAgeMs = SESSION_MAX_AGE_MS, sessionKeepTtlMs = SESSION_KEEP_TTL_MS, maxSessions = MAX_SESSIONS, sessionsPerAddress = SESSIONS_PER_ADDRESS, sessionWindowMs = SESSION_WINDOW_MS, healthCacheMs = HEALTH_CACHE_MS, sessionStore = null, networkAccess = false, clientPingMs = CLIENT_PING_MS, log = () => {} } = {}) {
   const pw = typeof password === 'string' ? password : '';
   const cookieName = publicPort === '' || publicPort === null || publicPort === undefined ? SESSION_COOKIE_PREFIX : sessionCookieName(publicPort);
   apps = apps.map((a) => (typeof a.handler === 'function' && !a.secret ? { ...a, secret: newGatewaySecret() } : a));
@@ -135,6 +139,10 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
   const sessions = new Map();
   const startCache = new Map();
   const streams = new Set();
+  let userGate = null;
+  const windowRequests = new WeakSet();
+  const fromNetwork = (req) => networkAccess && !isLoopbackPeer(req.socket?.remoteAddress);
+  const clients = createClientRegistry({ now, pingMs: clientPingMs });
   const issued = new Map();
 
   const store = pw ? sessionStore : null;
@@ -147,7 +155,7 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
     for (const { id, ...s } of kept.slice(-maxSessions)) sessions.set(id, s);
   }
   function sessionValid(token) {
-    if (!pw || !token) return false;
+    if ((!pw && !userGate) || !token) return false;
     const key = keyOf(token);
     const s = sessions.get(key);
     if (s === undefined) return false;
@@ -157,6 +165,7 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
     store?.later(snapshot);
     return true;
   }
+  const sessionAlive = (key) => { const s = sessions.get(key); return s !== undefined && !expired(s, now()); };
   function newSession(keep = false) {
     const t = now();
     for (const [k, s] of sessions) if (expired(s, t)) sessions.delete(k);
@@ -209,9 +218,10 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
     for (const k of FROM_BROWSER_DROPPED) delete h[k];
     const { token, rest: cookies } = splitSessionCookie(h.cookie, cookieName);
     if (cookies) h.cookie = cookies; else delete h.cookie;
-    if (givenOf(h).length === 0 && sessionValid(token)) h.authorization = `Bearer ${encodeURIComponent(pw)}`;
+    if (pw && givenOf(h).length === 0 && sessionValid(token)) h.authorization = `Bearer ${encodeURIComponent(pw)}`;
     Object.assign(h, { [GATEWAY_HEADER]: app.secret, 'x-forwarded-for': browser, 'x-forwarded-proto': proto, 'x-forwarded-prefix': app.prefix });
     if (!browser) delete h['x-forwarded-for'];
+    if (fromNetwork(req)) h[NETWORK_HEADER] = '1';
     req.url = url;
     if (typeof req.originalUrl === 'string') req.originalUrl = url;
     wrapResponse(res, (loc) => rewriteLocation(loc, { prefix: app.prefix }));
@@ -251,9 +261,26 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
   }
 
   const gate = createPasswordGate({ password: pw, now, throttle });
+  function credentials(req, client, headers = req.headers) {
+    if (!networkAccess) return gate.state(client.address, headers);
+    const given = givenOf(headers);
+    if (!given.length) return { state: 'missing' };
+    const local = !fromNetwork(req);
+    if (local && pw !== '' && given.map((g) => passwordMatches(g, pw)).includes(true)) { windowRequests.add(req); return { state: 'ok' }; }
+    if (userGate) return userGate.state(client.address, headers);
+    return local ? gate.state(client.address, headers) : { state: 'wrong' };
+  }
+  function setUserPassword(matches) {
+    if (!networkAccess) return;
+    userGate = matches ? createPasswordGate({ matches, now }) : null;
+    sessions.clear();
+    store?.save(snapshot, { revoke: true });
+    for (const res of [...streams]) if (!windowRequests.has(res.req)) { res.destroy(); streams.delete(res); }
+    clients.dropWhere((c) => !c.ownWindow);
+  }
   const LOGIN_PATH = '/_login';
   const LOGOUT_PATH = '/_logout';
-  const LOGIN_BODY_MAX = 4096;
+  const SMALL_BODY_MAX = 4096;
   const authLang = (req) => langOfAcceptLanguage(req.headers['x-openknx-lang'] ?? req.headers['accept-language']);
   const authJson = (req, res, r) => {
     const f = refusal(r);
@@ -272,21 +299,24 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
   };
   const passwordHeaders = (given) => (given ? { authorization: `Bearer ${encodeURIComponent(given)}` } : {});
   const isForm = (req) => /^application\/x-www-form-urlencoded\b/i.test(String(req.headers['content-type'] ?? ''));
-  function loginPost(req, res, client, asked = null) {
-    if (req.method !== 'POST') return reply(res, 303, '', { Location: './' });
-    if (!isForm(req)) return replyError(res, 400, 'Bad Request');
+  function smallBody(req, res, done) {
     const chunks = [];
     let size = 0;
     let over = false;
-    req.on('data', (c) => { if (over) return; size += c.length; if (size > LOGIN_BODY_MAX) { over = true; chunks.length = 0; } else chunks.push(c); });
+    req.on('data', (c) => { if (over) return; size += c.length; if (size > SMALL_BODY_MAX) { over = true; chunks.length = 0; } else chunks.push(c); });
     req.on('error', () => res.destroy());
-    req.on('end', () => {
+    req.on('end', () => done(over ? null : Buffer.concat(chunks).toString('utf8')));
+  }
+  function loginPost(req, res, client, asked = null) {
+    if (req.method !== 'POST') return reply(res, 303, '', { Location: './' });
+    if (!isForm(req)) return replyError(res, 400, 'Bad Request');
+    smallBody(req, res, (body) => {
       try {
-        if (over) return replyError(res, 400, 'Bad Request', { Connection: 'close' });
-        const form = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+        if (body === null) return replyError(res, 400, 'Bad Request', { Connection: 'close' });
+        const form = new URLSearchParams(body);
         const next = asked ?? safeNext(form.get('next'));
         const keep = Boolean(store) && form.get('remember') === '1';
-        const r = gate.state(client.address, passwordHeaders(form.get('password') ?? ''));
+        const r = credentials(req, client, passwordHeaders(form.get('password') ?? ''));
         if (r.state === 'blocked') { const f = refusal(r); return sendLogin(req, res, 429, { next, keep, error: f.text, params: f.params, extra: { 'Retry-After': String(f.retryAfter) } }); }
         if (r.state !== 'ok') return sendLogin(req, res, 401, { next, keep, error: N_('Falsches Passwort.') });
         if (!sessionAllowed(client.address)) return sendLogin(req, res, 429, { next, keep, error: N_('Zu viele Anmeldungen von dieser Adresse. Bitte später erneut versuchen.') });
@@ -301,6 +331,7 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
     if (req.method !== 'POST') return replyError(res, 405, 'Method Not Allowed', { Allow: 'POST' });
     if (checkHostAndOrigin(req.method, req.headers, allowedHosts, publicPort)) return replyError(res, 403, 'Forbidden');
     if (token && sessions.delete(keyOf(token))) store?.save(snapshot, { revoke: true });
+    if (token) clients.dropWhere((c) => c.session === keyOf(token));
     return reply(res, 204, '', { 'Set-Cookie': `${cookieOf('', isHttps(req, client))}; Max-Age=0` });
   }
   function ownAuthorized(req, p, query) {
@@ -308,7 +339,7 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
     try { return t?.app.ownAuth?.({ method: req.method, originalUrl: t.url, headers: req.headers }) === true; } catch { return false; }
   }
   function admitted(req, res, p, query, client) {
-    if (!loginFirst || pw === '') return true;
+    if (!loginFirst || (pw === '' && !fromNetwork(req))) return true;
     if (p === HEALTH_PATH || p.startsWith(START_PATH)) return true;
     if (p === LOGIN_PATH) { loginPost(req, res, client); return false; }
     if (ownAuthorized(req, p, query)) return true;
@@ -321,7 +352,7 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
       let ok = sessionValid(token) && given.length === 0;
       const extra = { 'Content-Type': 'application/json; charset=utf-8' };
       if (given.length) {
-        const r = gate.state(client.address, req.headers);
+        const r = credentials(req, client);
         if (r.state === 'blocked') { authJson(req, res, r); return false; }
         ok = r.state === 'ok';
         if (ok && !sessionValid(token) && sessionAllowed(client.address)) extra['Set-Cookie'] = cookieOf(newSession(), isHttps(req, client));
@@ -330,7 +361,7 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
       return false;
     }
     if (given.length) {
-      const r = gate.state(client.address, req.headers);
+      const r = credentials(req, client);
       if (r.state === 'ok') return true;
       authJson(req, res, r);
       return false;
@@ -344,6 +375,36 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
   }
 
   const updateState = () => { try { return updateCheck?.state() ?? null; } catch { return null; } };
+
+  function pageLang(req) {
+    let chosen = '';
+    try { chosen = language?.get() ?? ''; } catch { }
+    return chosen ? uiLangForLang(chosen) : langOfAcceptLanguage(req.headers['accept-language']);
+  }
+  function languageRoute(req, res) {
+    const json = (value, status = 200, extra = {}) => reply(res, status, JSON.stringify(value), { 'Content-Type': 'application/json; charset=utf-8', ...extra });
+    if (req.method === 'GET' || req.method === 'HEAD') return json({ lang: language.get() });
+    if (req.method !== 'PUT') return replyError(res, 405, 'Method Not Allowed', { Allow: 'GET, HEAD, PUT' });
+    if (checkHostAndOrigin(req.method, req.headers, allowedHosts, publicPort)) return replyError(res, 403, 'Forbidden');
+    const fail = (status, code, text, extra) => {
+      const asked = req.headers['x-openknx-lang'];
+      return json({ error: createI18n(asked ? langOfAcceptLanguage(asked) : pageLang(req)).t(text), code }, status, extra);
+    };
+    return smallBody(req, res, (body) => {
+      try {
+        let lang;
+        try { lang = JSON.parse(body)?.lang; } catch { }
+        try { return json({ lang: language.set(lang) }); } catch (e) {
+          if (e?.name === 'LanguageError') return fail(e.status, e.status === 400 ? 'invalid' : 'unreadable', e.text, body === null ? { Connection: 'close' } : {});
+          log(`Error: gateway: language: ${e?.message ?? e}`);
+          return fail(500, 'failed', N_('Die Sprache konnte nicht gespeichert werden.'));
+        }
+      } catch (e) {
+        log(`Error: gateway: ${e?.message ?? e}`);
+        return replyError(res, 500, 'Internal Server Error');
+      }
+    });
+  }
 
   function startFile(name) {
     if (!Object.hasOwn(START_FILES, name) || !startDir) return null;
@@ -451,7 +512,7 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
       if (seg && !app && TOOL_NAMES.includes(seg[1])) return replyError(res, 404, 'Not Found', {}, { kind: 'tool-off', tool: seg[1] });
       if (p === '/') {
         if (!read) return replyError(res, 405, 'Method Not Allowed', { Allow: 'GET, HEAD' });
-        const html = startPage({ apps: apps.map((a) => a.name), about: versionInfo?.(), update: updateState(), lang: langOfAcceptLanguage(req.headers['accept-language']) });
+        const html = startPage({ apps: apps.map((a) => a.name), about: versionInfo?.(), update: updateState(), lang: pageLang(req) });
         return reply(res, 200, html, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'Content-Security-Policy': START_CSP, Vary: 'Accept-Language', 'Referrer-Policy': 'no-referrer' });
       }
       if (p.startsWith(START_PATH)) {
@@ -464,16 +525,17 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
         if (given.includes(etag) || given.includes('*')) return reply(res, 304, '', { ETag: etag, 'Cache-Control': START_CACHE });
         return reply(res, 200, body, { 'Content-Type': START_FILES[name], 'Cache-Control': START_CACHE, ETag: etag, 'Content-Length': String(body.length) });
       }
+      if (p === LANGUAGE_PATH && language) return languageRoute(req, res);
       if (p === UPDATE_PATH || p === `${UPDATE_PATH}/check` || UPDATE_ACTIONS.some((x) => p === `${UPDATE_PATH}/${x}`)) {
         const sub = p === UPDATE_PATH ? '' : p.slice(UPDATE_PATH.length + 1);
         if (sub ? req.method !== 'POST' : !read) return replyError(res, 405, 'Method Not Allowed', { Allow: sub ? 'POST' : 'GET, HEAD' });
         if (sub && checkHostAndOrigin(req.method, req.headers, allowedHosts, publicPort)) return replyError(res, 403, 'Forbidden');
         const json = (st, code = 200) => reply(res, code, JSON.stringify(st), { 'Content-Type': 'application/json; charset=utf-8' });
-        const install = () => { try { return updateInstall?.state() ?? NO_INSTALL; } catch { return NO_INSTALL; } };
+        const install = () => { try { return updateInstall?.state() || NO_INSTALL; } catch { return NO_INSTALL; } };
         const full = (st) => ({ ...st, install: install() });
         if (UPDATE_ACTIONS.includes(sub)) {
           if (!updateInstall?.possible) return json({ error: 'not-possible' }, 409);
-          try { updateInstall[sub](); } catch (e) { return json({ error: String(e?.code ?? 'failed') }, 409); }
+          try { updateInstall[sub]({ remote: fromNetwork(req) }); } catch (e) { return json({ error: String(e?.code ?? 'failed') }, 409); }
           return json(full(updateCheck ? updateCheck.state() : DISABLED_UPDATE));
         }
         if (!updateCheck) return json(full(DISABLED_UPDATE));
@@ -492,28 +554,78 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
     }
   }
 
-  return { handle, refuse, peerStatus, socketOk, health, cookieName, secretOf: (name) => byName.get(name)?.secret ?? null, sessions: { size: () => sessions.size }, endStreams: () => { for (const r of [...streams]) r.destroy(); streams.clear(); }, flush: () => store?.flush(), close: () => store?.flush() };
+  function clientAccess(req, client) {
+    const always = { session: null, ownWindow: false, authorized: () => true };
+    if (!loginFirst || (pw === '' && !fromNetwork(req))) return always;
+    if (givenOf(req.headers).length) {
+      const r = credentials(req, client);
+      return r.state === 'ok' ? { ...always, ownWindow: windowRequests.has(req) } : { refused: r };
+    }
+    const { token } = splitSessionCookie(req.headers.cookie, cookieName);
+    const session = token ? keyOf(token) : null;
+    const authorized = () => session !== null && sessionAlive(session);
+    return authorized() ? { session, ownWindow: false, authorized } : { refused: { state: 'missing' } };
+  }
+  function upgrade(req, socket, head) {
+    try {
+      const client = clientOf(req);
+      const status = peerStatus(req, client);
+      if (status !== 200) return refuseUpgrade(socket, status, status === 400 ? BAD_CHAIN_TEXT : REFUSED_TEXT);
+      const target = requestPath(req.url);
+      if (!target || (req.httpVersion === '1.1' && !req.headers.host)) return refuseUpgrade(socket, 400);
+      if (target.path !== CLIENTS_PATH) return refuseUpgrade(socket, 404);
+      if (!req.headers.origin || checkHostAndOrigin('POST', req.headers, allowedHosts, publicPort)) return refuseUpgrade(socket, 403);
+      const access = clientAccess(req, client);
+      if (access.refused) {
+        const f = refusal(access.refused);
+        return refuseUpgrade(socket, f.status, undefined, f.status === 401 ? { 'WWW-Authenticate': 'Bearer' } : { 'Retry-After': String(f.retryAfter) });
+      }
+      let entry = null;
+      const conn = acceptWebSocket(req, socket, head, { onText: (t) => entry?.onText(t), onPong: () => entry?.onPong(), onClose: () => entry?.onClose() });
+      if (!conn) return undefined;
+      entry = clients.add(conn, { ...access, address: client.address, userAgent: String(req.headers['user-agent'] ?? '').slice(0, 300) });
+      if (!entry) conn.close(1013);
+      return undefined;
+    } catch (e) {
+      log(`Error: gateway: ${e?.message ?? e}`);
+      return socket.destroy();
+    }
+  }
+
+  return { handle, refuse, peerStatus, socketOk, health, cookieName, secretOf: (name) => byName.get(name)?.secret ?? null, sessions: { size: () => sessions.size }, setUserPassword, upgrade, clients: { list: clients.list, onChange: clients.onChange }, endClients: () => clients.closeAll(), endStreams: () => { for (const r of [...streams]) r.destroy(); streams.clear(); }, flush: () => store?.flush(), close: () => store?.flush() };
 }
 
 export function startGateway({ host = '0.0.0.0', port, fallbackPort = false, ...opts }) {
   let gateway = null;
-  const server = http.createServer((req, res) => (gateway ? gateway.handle(req, res) : replyError(res, 503, 'Service Unavailable')));
-  server.requireHostHeader = false;
-  server.requestTimeout = 0;
-  server.on('checkContinue', (req, res) => {
-    if (!gateway) return replyError(res, 503, 'Service Unavailable');
-    const status = gateway.peerStatus(req);
-    if (status !== 200) return gateway.refuse(req, res, status);
-    res.writeContinue();
-    gateway.handle(req, res);
-  });
-  server.on('checkExpectation', (req, res) => {
-    if (!gateway) return replyError(res, 503, 'Service Unavailable');
-    const status = gateway.peerStatus(req);
-    if (status !== 200) return gateway.refuse(req, res, status);
-    reply(res, 417, 'Expectation Failed', { Connection: 'close' });
-  });
-  server.on('clientError', (e, socket) => { if (gateway && !gateway.socketOk(socket)) { socket.destroy(); return; } if (socket.writable) socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n'); else socket.destroy(); });
+  function newServer() {
+    const server = http.createServer({ shouldUpgradeCallback: (req) => /\bwebsocket\b/i.test(req.headers.upgrade ?? '') }, (req, res) => (gateway ? gateway.handle(req, res) : replyError(res, 503, 'Service Unavailable')));
+    server.requireHostHeader = false;
+    server.requestTimeout = 0;
+    server.on('checkContinue', (req, res) => {
+      if (!gateway) return replyError(res, 503, 'Service Unavailable');
+      const status = gateway.peerStatus(req);
+      if (status !== 200) return gateway.refuse(req, res, status);
+      res.writeContinue();
+      gateway.handle(req, res);
+    });
+    server.on('checkExpectation', (req, res) => {
+      if (!gateway) return replyError(res, 503, 'Service Unavailable');
+      const status = gateway.peerStatus(req);
+      if (status !== 200) return gateway.refuse(req, res, status);
+      reply(res, 417, 'Expectation Failed', { Connection: 'close' });
+    });
+    server.on('clientError', (e, socket) => { if (gateway && !gateway.socketOk(socket)) { socket.destroy(); return; } if (socket.writable) socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n'); else socket.destroy(); });
+    const upgraded = new Set();
+    server.on('upgrade', (req, socket, head) => {
+      upgraded.add(socket);
+      socket.once('close', () => upgraded.delete(socket));
+      if (gateway) gateway.upgrade(req, socket, head); else refuseUpgrade(socket, 503);
+    });
+    const closeHttp = server.closeAllConnections;
+    server.closeAllConnections = () => { closeHttp.call(server); for (const socket of upgraded) socket.destroy(); };
+    return server;
+  }
+  const server = newServer();
   const listenOn = (p, h) => new Promise((ok, fail) => {
     server.once('error', fail);
     server.listen(p, h, () => { server.off('error', fail); ok(); });
@@ -530,8 +642,21 @@ export function startGateway({ host = '0.0.0.0', port, fallbackPort = false, ...
     const bound = server.address().port;
     gateway = createGateway({ ...opts, publicPort: bound });
     server.on('error', (e) => opts.log?.(`Error: gateway: ${e?.message ?? e}`));
-    const close = () => new Promise((done) => { gateway.flush(); server.close(() => done()); server.closeIdleConnections(); gateway.endStreams(); });
-    const closeAll = () => { server.closeAllConnections(); gateway.close(); };
-    return { server, port: bound, host: fellBack ? '127.0.0.1' : host, fellBack, gateway, close, closeAll };
+    const extra = new Set();
+    const createServer = () => {
+      const s = newServer();
+      s.on('listening', () => extra.add(s));
+      s.on('close', () => extra.delete(s));
+      return s;
+    };
+    const close = async () => {
+      gateway.flush();
+      const ended = [server, ...extra].map((s) => new Promise((done) => { s.close(() => done()); s.closeIdleConnections(); }));
+      gateway.endStreams();
+      gateway.endClients();
+      await Promise.all(ended);
+    };
+    const closeAll = () => { for (const s of [server, ...extra]) s.closeAllConnections(); gateway.close(); };
+    return { server, port: bound, host: fellBack ? '127.0.0.1' : host, fellBack, gateway, createServer, close, closeAll };
   })();
 }

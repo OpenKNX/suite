@@ -7,7 +7,7 @@ export const FIXED_IDS = { group: 'group', busmon: 'busmon' };
 const isFixed = (id) => id === FIXED_IDS.group || id === FIXED_IDS.busmon;
 const BLOCKING = new Set(['tooMany', 'invalidId', 'invalidMode', 'modeMismatch']);
 
-export const statusOf = (r) => ({ running: !!r.running, connected: !!r.connected, waiting: !!r.waiting, connection: r.connection ?? null, target: r.target ?? null, error: r.error ?? null, received: r.received ?? null, dropped: r.dropped ?? 0,
+export const statusOf = (r) => ({ running: !!r.running, connected: !!r.connected, waiting: !!r.waiting, reconnect: r.reconnect ?? null, connection: r.connection ?? null, target: r.target ?? null, error: r.error ?? null, received: r.received ?? null, dropped: r.dropped ?? 0,
   bindSeq: r.bindSeq ?? null, startedAt: r.startedAt ?? null, stoppedAt: r.stoppedAt ?? null, host: r.host ?? '', link: r.link ?? null,
   ...(r.running && r.projectBound && { projectBound: true, project: r.project ?? null }) });
 

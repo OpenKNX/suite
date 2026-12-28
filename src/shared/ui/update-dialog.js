@@ -12,6 +12,8 @@ function actionText(code) {
     case 'no-update': return t('Es gibt keine neuere Version mehr.');
     case 'not-ready': return t('Das Update ist noch nicht heruntergeladen.');
     case 'not-possible': return t('Diese Version aktualisiert sich nicht selbst.');
+    case 'flashing': return t('Gerade wird Firmware aufgespielt. Versuche es danach erneut.');
+    case 'window-busy': return t('Am Rechner wird gerade gespeichert oder Firmware aufgespielt. Versuche es danach erneut.');
     default: return t('Die Aktion ist fehlgeschlagen.');
   }
 }
@@ -62,7 +64,10 @@ export function openUpdateDialog(status, { host = document.body, onClose, pollMs
     if (closed) return;
     const st = status.state;
     if (!hasUpdate(st)) { if (!restarting) close(); return; }
-    if (restarting && st.install && st.install.installing === false && (st.install.state === 'ready' || st.install.state === 'error')) restarting = false;
+    if (restarting && st.install && st.install.installing === false && (st.install.state === 'ready' || st.install.state === 'error')) {
+      restarting = false;
+      if (st.install.refused) actionError = actionText(st.install.refused);
+    }
     const mode = restarting ? 'restarting' : modeOf(st);
     const failed = st.install?.state === 'error' ? errorText(st.install.error) : '';
     const key = `${mode}|${st.current}|${st.latest.version}|${st.newer}|${actionError}|${failed}`;
@@ -104,6 +109,7 @@ export function openUpdateDialog(status, { host = document.body, onClose, pollMs
       buttons = [btn(t('Abbrechen'), 'is-cancel', () => run('cancel'))];
     } else if (mode === 'install-ready') {
       parts.push(textP(t('Das Update ist heruntergeladen und wird beim Neustart installiert.')));
+      if (st.distribution === 'deb' || st.distribution === 'rpm') parts.push(textP(t('Dabei fragt das System nach dem Administratorpasswort.'), 'update-text is-muted'));
       buttons = [btn(t('Jetzt neu starten'), 'is-primary', () => run('install')), btn(t('Später'), 'is-cancel', () => close())];
     } else if (mode === 'install-error') {
       parts.push(el('p', 'update-text update-error', {}, el('span', 'mdi mdi-alert-outline', { 'aria-hidden': 'true' }), el('span', '', { text: t('Das Herunterladen ist fehlgeschlagen: {reason}', { reason: failed }) })));
@@ -111,7 +117,11 @@ export function openUpdateDialog(status, { host = document.body, onClose, pollMs
     } else if (mode === 'restarting') {
       statusText = t('Wird neu gestartet …');
     } else {
-      parts.push(textP(t('Diese Version aktualisiert sich nicht selbst; „Herunterladen“ öffnet die Release-Seite.'), 'update-text is-muted'));
+      const paket = st.distribution === 'deb' || st.distribution === 'rpm' ? `.${st.distribution}` : '';
+      const hint = paket
+        ? t('Diese Version aktualisiert sich nicht selbst; „Herunterladen“ öffnet die Release-Seite. Lade dort das neue {art}-Paket und installiere es.', { art: paket })
+        : t('Diese Version aktualisiert sich nicht selbst; „Herunterladen“ öffnet die Release-Seite.');
+      parts.push(textP(hint, 'update-text is-muted'));
       buttons = [btn(pt('Update', 'Herunterladen'), 'is-primary', () => open(st.latest.url)), btn(t('Später'), 'is-cancel', () => close())];
     }
     if (actionError) parts.push(el('p', 'update-text update-error', {}, el('span', 'mdi mdi-alert-outline', { 'aria-hidden': 'true' }), el('span', '', { text: actionError })));

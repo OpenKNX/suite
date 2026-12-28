@@ -3,6 +3,38 @@
 ; in der Taskleiste zusammengehören. Die Verknüpfung „OpenKNX Suite“ legt electron-builder selbst an (menuCategory „OpenKNX“, AUMID = appId).
 ; Namen nach der Windows-Oberflächensprache: Deutsch (Sprach-ID 0x07) „Gerätemanager“, sonst Englisch „Device Manager“.
 
+; Läuft die Suite beim Installieren oder Deinstallieren, endet sie zuerst geordnet (der Editor schreibt zurück): electron-builders Standardweg beendet sie hart (Stop-Process).
+; Dazu startet das installierte Programm mit --quit (die Einzelinstanz reicht es an das laufende weiter; läuft keines, startet nichts), bis rund 40 s wird auf das Prozessende gewartet (das Ende darf 8 s für laufende Anfragen und 28 s für die Werkzeuge brauchen),
+; danach folgt der Standardweg. Nur Stände mit resources\quit.flag verstehen --quit. Weil es dieses Makro gibt, lädt die Vorlage getProcessInfo.nsh und `pid` nicht selbst.
+!include "getProcessInfo.nsh"
+Var pid
+
+!macro customCheckAppRunning
+  !insertmacro IS_POWERSHELL_AVAILABLE
+  ${If} ${FileExists} "$INSTDIR\resources\quit.flag"
+    !insertmacro FIND_PROCESS "${APP_EXECUTABLE_FILENAME}" $R0
+    ${If} $R0 == 0
+      ${IfNot} ${isUpdated}
+        MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "$(appRunning)" /SD IDOK IDOK openknxQuit
+        Quit
+        openknxQuit:
+      ${EndIf}
+      DetailPrint "$(appClosing)"
+      Exec '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" --quit'
+      StrCpy $R1 0
+      ${Do}
+        Sleep 1000
+        IntOp $R1 $R1 + 1
+        !insertmacro FIND_PROCESS "${APP_EXECUTABLE_FILENAME}" $R0
+        ${If} $R1 >= 40
+          ${ExitDo}
+        ${EndIf}
+      ${LoopUntil} $R0 != 0
+    ${EndIf}
+  ${EndIf}
+  !insertmacro _CHECK_APP_RUNNING
+!macroend
+
 !macro openknxToolNames
   System::Call 'kernel32::GetUserDefaultUILanguage() i .r0'
   IntOp $0 $0 & 0xFF

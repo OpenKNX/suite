@@ -10,6 +10,12 @@ export const START_FILES = Object.freeze({
   'editor.svg': 'image/svg+xml',
   'devices.svg': 'image/svg+xml',
   'virtual.svg': 'image/svg+xml',
+  'openknx-logo-on-light.svg': 'image/svg+xml',
+  'openknx-logo-on-dark.svg': 'image/svg+xml',
+  'image-1.svg': 'image/svg+xml',
+  'image-2.svg': 'image/svg+xml',
+  'image-3.svg': 'image/svg+xml',
+  'licenses.txt': 'text/plain; charset=utf-8',
   'theme.js': 'text/javascript; charset=utf-8',
   'start.js': 'text/javascript; charset=utf-8',
   'mdi.woff2': 'font/woff2',
@@ -28,6 +34,8 @@ const START_RULES = `body { margin: 0; }
 #ld-splash .start-foot { position: absolute; left: 0; right: 0; bottom: 0; box-sizing: border-box; height: 44px; padding: 0 14px; display: flex; align-items: center; gap: 8px; background: #3a8337; font-size: 14px; color: #fff; white-space: nowrap; }
 #ld-splash .start-links { display: flex; gap: 18px; margin-right: auto; }
 #ld-splash .start-link { display: inline-flex; align-items: center; gap: 6px; color: inherit; text-decoration: none; cursor: pointer; }
+#ld-splash button.start-link { margin: 0; padding: 0; border: 0; background: transparent; font: inherit; }
+#ld-splash .start-link[hidden] { display: none; }
 #ld-splash .start-link:hover { text-decoration: underline; }
 #ld-splash .start-link:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 #ld-splash .start-tag { display: inline-flex; align-items: center; height: 16px; padding: 0 6px; border: 1px solid rgba(255,255,255,.7); border-radius: 8px; font-size: 11px; line-height: 14px; }
@@ -66,10 +74,12 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 const linksHtml = (t) => [['Web', 'https://go.openknx.de/suite-home', 'web'], ['Wiki', 'https://go.openknx.de/suite-wiki', 'book-open-page-variant'], [t('Spenden'), 'https://go.openknx.de/suite-donate', 'hand-heart']]
   .map(([name, href, icon]) => `<a class="start-link" href="${href}" target="_blank" rel="noopener noreferrer"><span class="mdi mdi-${icon}" aria-hidden="true"></span>${esc(name)}</a>`).join('');
 
+const settingsHtml = (t, about) => `<button type="button" class="start-link" data-action="settings" data-version="${esc(about.version ?? '')}" data-hash="${esc(about.version ? '' : about.hash ?? '')}" hidden><span class="mdi mdi-cog-outline" aria-hidden="true"></span>${esc(t('Einstellungen'))}</button>`;
+
 export function startPage({ apps = [], lang = 'de', about = null, update = null } = {}) {
   const { t, lang: code } = createI18n(lang);
   const tiles = apps.filter((n) => Object.hasOwn(TITLES, n)).map((n) => `<a class="start-tool" href="${n}/"><img class="start-icon" src="_start/${n}.svg" alt="" aria-hidden="true"><span class="start-name">${esc(TITLES[n].name ?? t(TITLES[n].text))}</span></a>`);
-  const foot = about ? `<footer class="start-foot"><span class="start-links">${linksHtml(t)}</span><span class="start-version">${esc(t('Version'))}: ${esc(versionLabel(t, { ...about, version: about.version ? String(about.version).replace(/^test\//, '') : about.version }))}</span>${update?.channel === 'test' ? `<span class="start-tag" title="${esc(t('Vorabversion (Test-Release)'))}">${esc(t('Vorabversion'))}</span>` : ''}</footer>` : '';
+  const foot = about ? `<footer class="start-foot"><span class="start-links">${linksHtml(t)}${settingsHtml(t, about)}</span><span class="start-version">${esc(t('Version'))}: ${esc(versionLabel(t, { ...about, version: about.version ? String(about.version).replace(/^test\//, '') : about.version }))}</span>${update?.channel === 'test' ? `<span class="start-tag" title="${esc(t('Vorabversion (Test-Release)'))}">${esc(t('Vorabversion'))}</span>` : ''}</footer>` : '';
   return `<!doctype html>
 <html lang="${code}">
 <head>

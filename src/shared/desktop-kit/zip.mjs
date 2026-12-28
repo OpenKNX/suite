@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import AdmZip from 'adm-zip';
 import { buildOutDir } from './stamp.mjs';
-import { INSTALLER_ENDUNG, APPIMAGE_ENDUNG } from './release-tag.mjs';
+import { INSTALLER_ENDUNG } from './release-tag.mjs';
 
 export function zipNameFor(artifactName) {
   if (/-portable\.exe$/i.test(artifactName)) return artifactName.replace(/-portable\.exe$/i, '-windows-x64.zip');
@@ -72,18 +72,6 @@ export function publishInstaller(stamp, work, base) {
   fs.mkdirSync(out, { recursive: true });
   for (const n of fs.readdirSync(work).filter((f) => f.includes(`-${stamp.version}-`) && f.endsWith(INSTALLER_ENDUNG))) {
     fs.copyFileSync(path.join(work, n), path.join(out, n));
-    made.push(n);
-  }
-  return made;
-}
-
-export function publishAppImage(stamp, work, base) {
-  const made = [];
-  const out = buildOutDir(stamp, base);
-  fs.mkdirSync(out, { recursive: true });
-  for (const n of fs.readdirSync(work).filter((f) => f.includes(`-${stamp.version}-`) && f.endsWith(APPIMAGE_ENDUNG))) {
-    fs.copyFileSync(path.join(work, n), path.join(out, n));
-    fs.chmodSync(path.join(out, n), 0o755);
     made.push(n);
   }
   return made;

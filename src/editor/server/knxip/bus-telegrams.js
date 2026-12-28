@@ -10,7 +10,7 @@ export function confirmFailed(t) {
   return t.kind === 'con' && Array.isArray(t.raw) && t.raw.length > 2 + t.raw[1] && (t.raw[2 + t.raw[1]] & 1) === 1;
 }
 export const TAG = { in: 0, out: 1, event: 2 };
-export const EVENTS = ['stop'];
+export const EVENTS = ['stop', 'lost', 'reconnected', 'lostStop', 'cloudAuto', 'cloudClosed', 'accessStop'];
 
 export function createTelegramView({ ring, busmon }) {
   function secured(tg, keysOf, earlier) {

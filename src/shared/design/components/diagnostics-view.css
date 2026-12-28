@@ -56,6 +56,9 @@
 .diag-table tbody tr.diag-secure:not(.spacer) td { background: var(--color-row-secure); }
 .diag-table tbody tr.diag-secure.selected:not(.spacer) td, .diag-table tbody tr.diag-secure.selected:not(.spacer):hover td { background: var(--color-row-secure-selected); }
 .diag-table tr.diag-bad td { color: var(--color-error-border); }
+.diag-table td:has(.diag-event-note) { position: relative; }
+.diag-table .diag-event-note::after { content: attr(data-note); position: absolute; padding-left: 12px; white-space: pre; }
+.diag-table .diag-event-info { visibility: hidden; }
 .diag-table td.lead .mdi { color: var(--color-icon-line); }
 .diag-table td.lead .mdi.is-device { color: var(--color-icon-device); }
 .diag-line-box { flex: none; display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; }

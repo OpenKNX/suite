@@ -15,6 +15,7 @@ import { connectionText, closeReason, lostReason, failReason, targetText, opened
 
 const CONN_ALWAYS = new Set(['connect-refused']);
 export const BUS_TIMING = { checkMs: 3000, missingMs: 8000, probeMs: 1000, connectMs: 3000, lateConnectMs: 10000, disconnectMs: 1000, settleMs: 200, ...TUNNEL_TIMING,
+  reconnectFirstMs: 1000, reconnectMaxMs: 5000, reconnectForMs: 60000, reconnectStableMs: 10000,
   routingGapMs: 20, routingListenMs: 1500, routingProbeMs: 700, routingSyncMs: 3000, secure: IP_SECURE_TIMING };
 
 export function createBusHub({ timing = {}, createSocket = (o) => dgram.createSocket(o), openTcp = undefined, openMgmt = null, secureAccess = null, cloudConnect = null, openUsb = null, usbMakerName = null, routingSeen = createRoutingSeen(), routingKey = null, routingConfirmed = null, telegramLog = null, log = null } = {}) {
@@ -202,7 +203,7 @@ export function createBusHub({ timing = {}, createSocket = (o) => dgram.createSo
       const failed = { code: err?.code ?? 'connect', detail: err?.detail ?? String(err?.message ?? err) };
       const o = e.opener;
       const failKey = `${tg.key}|${failed.code}|${failed.detail}`;
-      if (!o || o.lastFail !== failKey) { if (o) o.lastFail = failKey; progLog('failed', tg, { user: (() => { try { return o?.user?.(); } catch { return null; } })() ?? 'Gruppenmonitor', reason: failReason(failed.code, failed.detail) }); }
+      if (!o || (o.lastFail !== failKey && !o.quiet?.(failed.code, o.lastFail))) { if (o) o.lastFail = failKey; progLog('failed', tg, { user: (() => { try { return o?.user?.(); } catch { return null; } })() ?? 'Gruppenmonitor', reason: failReason(failed.code, failed.detail) }); }
       if (o && !o.busmon && o.logs?.() && telegramLog) { try { if (telegramLog.enabled()) telegramLog.conn('open-failed', tg.key ?? '', failed); } catch { } }
     });
     return handle(e, sub);

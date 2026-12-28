@@ -1,5 +1,6 @@
 import { N_ } from '../core/i18n.js';
 import { notAdopted } from '../core/view-keys.js';
+import { randomId } from '../core/random-id.js';
 
 export const VIEW_PREFIX = 'openknx.';
 export const VIEW_FAIL_TEXT = N_('Die Ansicht konnte nicht auf dem Server gespeichert werden.');
@@ -20,11 +21,6 @@ export function handoverKeyOf(win = globalThis) {
 const bytesOf = (text) => (typeof TextEncoder === 'function' ? new TextEncoder().encode(text).length : text.length * 3);
 
 const browserStorage = () => { try { return globalThis.localStorage ?? null; } catch { return null; } };
-const newId = () => {
-  const c = globalThis.crypto;
-  if (typeof c?.randomUUID === 'function') return c.randomUUID();
-  return Array.from({ length: 4 }, () => Math.random().toString(36).slice(2, 10)).join('');
-};
 const isNetwork = (e) => e instanceof TypeError || e?.status === 0 || e?.code === 'network';
 const isAuth = (e) => e?.status === 401 || e?.code === 'auth' || e?.data?.code === 'auth';
 
@@ -38,7 +34,7 @@ export function isRootOrigin(win = globalThis) {
 }
 
 export function createViewStorage({ api, entries = {}, loaded: loadedAtStart = true, debounceMs = 400, win = globalThis, setTimer = (f, ms) => setTimeout(f, ms), clearTimer = (h) => clearTimeout(h), onFail = null, startError = null,
-  sourceId = newId(), reload = null, retrySendMs = RETRY_SEND_MS, reloadMs = RETRY_LOAD_MS, session = sessionOf(win), handoverKey = handoverKeyOf(win), now = () => Date.now() } = {}) {
+  sourceId = randomId(), reload = null, retrySendMs = RETRY_SEND_MS, reloadMs = RETRY_LOAD_MS, session = sessionOf(win), handoverKey = handoverKeyOf(win), now = () => Date.now() } = {}) {
   const map = new Map(Object.entries(entries).filter(([k, v]) => typeof v === 'string' && k.startsWith(VIEW_PREFIX)));
   const pending = { set: new Map(), remove: new Set() };
   const sending = new Set();

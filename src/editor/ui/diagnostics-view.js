@@ -81,7 +81,16 @@ const DEFAULT_DPT = 'DPST-1-1';
 const SERVICE_TEXT = { write: 'GroupValue_Write', read: 'GroupValue_Read', response: 'GroupValue_Response' };
 const PRIO_TEXT = { system: N_('System'), normal: N_('Normal'), urgent: N_('Hoch'), low: N_('Niedrig') };
 const DIR_TEXT = { in: N_('vom Bus'), out: N_('zum Bus') };
-const EVENT_TEXT = { stop: { dir: N_('Stopp'), info: N_('Aufzeichnung wurde beendet') } };
+const RECONNECT_TEXT = N_('Verbindung verloren, verbinde neu …');
+const EVENT_TEXT = {
+  stop: { dir: N_('Stopp'), info: N_('Aufzeichnung wurde beendet') },
+  lost: { dir: N_('Offline'), info: RECONNECT_TEXT },
+  reconnected: { dir: N_('Online'), info: N_('Wieder verbunden') },
+  lostStop: { dir: N_('Stopp'), info: N_('Verbindung verloren, Aufzeichnung wurde beendet') },
+  cloudAuto: { dir: N_('Stopp'), info: N_('Projekt mit KNX Cloud Connect jetzt lesbar, Aufzeichnung wurde beendet – bitte neu starten') },
+  cloudClosed: { dir: N_('Stopp'), info: CLOUD_ERROR_TEXT.cloudClosed },
+  accessStop: { dir: N_('Stopp'), info: N_('Zugang zur Schnittstelle abgelehnt, Aufzeichnung wurde beendet') },
+};
 const BUSMON_REFUSED_TEXT = N_('Die Schnittstelle lehnt eine weitere Verbindung ab – sie ist vermutlich im Busmonitor-Modus.');
 const NO_FREE_MONITOR_TEXT = N_('Kein Gruppenmonitor frei: es laufen bereits {max} Gruppenmonitore.');
 const NO_CONNECTION_TEXT = N_('Keine Verbindung frei oder verfügbar.');
@@ -726,7 +735,8 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
     if (connection) { st.connSel?.refresh?.(); return; }
     if (blocked) { redraw(); syncTabBadges(); return; }
     if (error) { noteError(error?.message ?? String(error)); return; }
-    if (st.starting !== id && !reports.starting(id)) noteStatus(st.status?.error);
+    if (st.starting !== id && !reports.starting(id)) seenStatus(id);
+    if (!!st.status?.reconnect !== !!st.reconnecting) { st.reconnecting = !!st.status?.reconnect; if (isActive()) ctx.renderProps?.(); }
     if (reset) { st.match = null; resetSelection(); if (isActive()) ctx.renderProps?.(); }
     if (changed) { redraw(reset ? 'rebuild' : 'live'); syncTabBadges(); }
   }
@@ -777,15 +787,33 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
     });
   }
 
-  async function act(fn) {
+  function seenStatus(id) {
+    const s = st.status;
+    if (st.awaitStart !== id) { noteError(''); return; }
+    if (s?.running && !s.error && !s.connected && !s.reconnect) return;
+    st.awaitStart = null;
+    if (!s?.error || s.link) { noteError(''); return; }
+    forceReport = true;
+    try { noteStatus(s.error); } finally { forceReport = false; }
+  }
+
+  async function act(fn, { starts = false } = {}) {
     const tab = st.tab;
-    try { const s = await fn(tab); if (s && st.tab === tab) { forceReport = true; try { noteStatus(st.status?.error); } finally { forceReport = false; } } } catch (e) {
+    try {
+      const s = await fn(tab);
+      if (starts && s && st.tab === tab) {
+        forceReport = true;
+        try { noteStatus(st.status?.error); } finally { forceReport = false; }
+        const now = st.status;
+        if (now?.running && !now.connected && !now.error && !now.reconnect) st.awaitStart = tab;
+      }
+    } catch (e) {
       if (st.tab === tab) failNow(createErrorText(e, st.area));
     }
     if (st.tab === tab) redraw();
     syncTabBadges();
   }
-  const start = () => { const id = st.tab; reports.begin(id); return act(startRun).finally(() => reports.end(id)); };
+  const start = () => { const id = st.tab; reports.begin(id); st.awaitStart = null; return act(startRun, { starts: true }).finally(() => reports.end(id)); };
   const startRun = async (id) => {
     st.starting = id;
     try {
@@ -798,7 +826,7 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
       return r;
     } finally { if (st.starting === id) st.starting = null; }
   };
-  const stop = () => act((id) => core.stop(id));
+  const stop = () => { st.awaitStart = null; return act((id) => core.stop(id)); };
   const clear = () => act(async (id) => { const s = await core.clear(id); st.match = null; resetSelection(); ctx.renderProps?.(); return s; });
 
   function refuse(text) { ctx.setStatus?.(text, 'hint'); }
@@ -1359,6 +1387,16 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
     const bad = isBus() && (r.tg.ack === 'nak' || r.tg.ack === 'busy' || r.ack?.ack === 'nak' || r.ack?.ack === 'busy' || r.tg.fcsOk === false || r.tg.lengthOk === false || Object.values(r.tg.status ?? {}).some((v) => v === true));
     return `diag-${r.tg.dir}${bad ? ' diag-bad' : ''}${r.tg.secure ? ' diag-secure' : ''}`;
   };
+  function eventCells(cells) {
+    const cs = columnState(storeKey(), columnsNow(), DEFAULT_SORT);
+    const shown = cs.order.filter((k) => !cs.hidden.has(k));
+    const filled = ['dir', 'time', 'id'];
+    let at = Math.max(0, shown.indexOf(filled.find((k) => shown.includes(k))));
+    for (let i = at + 1; i < shown.length && i <= at + 3; i++) if (filled.includes(shown[i])) at = i;
+    const key = shown[at];
+    if (!key || key === 'info') return cells;
+    return { ...cells, info: el('span', 'diag-event-info', { text: cells.info }), [key]: el('span', '', {}, cells[key] ?? '', el('span', 'diag-event-note', { 'data-note': cells.info })) };
+  }
   function redrawTable(mode = 'rebuild') {
     const box = q('.diag-telegrams');
     if (!box) return;
@@ -1403,7 +1441,7 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
         row: (r) => {
           const tr = el('tr', `${isMarked(r.tg.id) ? 'selected ' : ''}${rowClass(r)}`, { 'data-telegram': String(r.tg.id) });
           const lead = r.tg.event ? el('span', '', { 'aria-hidden': 'true' }) : el('span', `mdi mdi-${r.tg.dir === 'out' ? 'arrow-left-bold-outline' : 'arrow-right-bold-outline'}`, { 'aria-hidden': 'true' });
-          return { tr, cells: r.cells, lead };
+          return { tr, cells: r.tg.event ? eventCells(r.cells) : r.cells, lead };
         },
       });
       if (!n) {
@@ -2216,7 +2254,7 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
       dsec(t('cEMI'), [[t('Rahmen'), tg.raw], [t('Art'), tg.kind], [t('APCI'), tg.apci === null ? '' : `0x${tg.apci.toString(16).padStart(3, '0')}`],
         [t('Kurze Daten (≤ 6 Bit)'), tg.small ? t('Ja') : t('Nein')]]));
   }
-  const connState = (s) => (!s?.running ? t('Angehalten') : s.connected ? t('Verbunden') : s.waiting ? t('Wartet auf die Schnittstelle …') : t('Verbinde …'));
+  const connState = (s) => (!s?.running ? t('Angehalten') : s.reconnect ? t(RECONNECT_TEXT) : s.connected ? t('Verbunden') : s.waiting ? t('Wartet auf die Schnittstelle …') : t('Verbinde …'));
   const kindOf = (s) => (!s?.connection ? '' : s.connection.kind === 'routing' ? t('Routing') : s.connection.kind === 'usb' ? t('USB') : t('Tunnel'));
   const connName = (s) => (s?.connection?.kind === 'usb' && st.connSel?.nameOf?.(s.connection.key)) || (s?.connection?.name ?? '');
   const usbInfoRows = (s) => usbRows(s?.connection?.usb, usbUse(), { live: !!s?.connected });

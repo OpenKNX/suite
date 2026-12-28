@@ -1,6 +1,7 @@
 import { fileNameFromHeader } from '../core/download.js';
 import { decodeWarnings } from '../core/openknx-warnings.js';
 import { createKeyringClient } from '../core/keyring-client.js';
+import { createConnectionsClient, createApduMaxClient } from '../core/connections-client.js';
 import { createBusy } from '../core/busy.js';
 import { createWriteTracker } from '../core/write-tracker.js';
 import { createUpdateClient } from '../core/update-client.js';
@@ -960,10 +961,7 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
       patch: (change, opts) => call('PATCH', 'view', change, { background: true, ...(opts?.keepalive && { keepalive: true }) }),
       adopt: (entries) => call('POST', 'view/adopt', { entries }, { background: true }),
     },
-    apduMax: {
-      get: () => call('GET', 'apdu-max'),
-      set: (apduMax) => call('PUT', 'apdu-max', { apduMax }),
-    },
+    apduMax: createApduMaxClient(call),
     searchFolders: {
       list: () => call('GET', 'search-folders'),
       create: (data) => call('POST', 'search-folders', data),
@@ -1116,13 +1114,7 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
         get: (prj) => call('GET', `diagnostics/projects/${enc(prj)}/connection`, undefined, { background: true }),
         set: (prj, key) => call('PUT', `diagnostics/projects/${enc(prj)}/connection`, { key }),
       },
-      connections: {
-        list: () => call('GET', 'diagnostics/connections'),
-        add: (c) => call('POST', 'diagnostics/connections', c),
-        update: (id, c) => call('PUT', `diagnostics/connections/${encodeURIComponent(id)}`, c),
-        remove: (id) => call('DELETE', `diagnostics/connections/${encodeURIComponent(id)}`),
-        test: (c) => call('POST', 'diagnostics/connections/test', c),
-      },
+      connections: createConnectionsClient(call),
       interfaceAddress: {
         read: (key, project = null) => call('GET', `diagnostics/interface-address?key=${encodeURIComponent(key)}${project ? `&project=${encodeURIComponent(project)}` : ''}`),
         write: (body) => call('PUT', 'diagnostics/interface-address', body),

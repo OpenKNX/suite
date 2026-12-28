@@ -15,6 +15,7 @@ import { isProdFile } from './catalog-view.js';
 import { OK, rootOf, addressTakenText } from './project-kit.js';
 import { N_ } from '../core/i18n.js';
 import { projectOp, beginOp, stepLabel as L, stepSel, created } from './project-step.js';
+import { randomId } from '../core/random-id.js';
 
 const takeText = (todo, i) => (todo.length === 1 ? t('{name} wird übernommen …', { name: todo[0].label ?? '' }) : t('Produkt {i} von {n} wird übernommen …', { i: i + 1, n: todo.length }));
 const addText = (todo, i) => (todo.length === 1 ? t('{name} wird hinzugefügt …', { name: todo[0].label ?? '' }) : t('Gerät {i} von {n} wird hinzugefügt …', { i: i + 1, n: todo.length }));
@@ -308,7 +309,7 @@ export function createProjectCatalog(sh) {
     try {
       let failed = 0;
       let firstError = '';
-      const batch = globalThis.crypto.randomUUID();
+      const batch = randomId();
       await projectOp(api, { label: L(STEP_ENTRIES_REMOVED, { n: free.length }), object: { kind: 'catalogEntry', id: free[0].id, text: free[0].name } }, async () => {
         for (const r of free) {
           try { await api.projects.catalog.remove(d.id, r.id, { batch }); } catch (e) { failed++; firstError ||= e.message; }

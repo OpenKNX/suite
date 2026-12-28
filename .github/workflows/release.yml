@@ -135,9 +135,9 @@ jobs:
             art: exe
             schalter: ''
           - plattform: linux
-            anzeige: Linux (AppImage)
+            anzeige: Linux (deb + rpm)
             ziel: linux-x86_64
-            art: AppImage
+            art: Paket
             schalter: --linux
           - plattform: mac
             anzeige: macOS (App)
@@ -165,6 +165,15 @@ jobs:
 
       - name: Werkzeuge für electron-builder installieren (scripts/shared/electron)
         run: npm ci --prefix scripts/shared/electron --no-audit --no-fund
+
+      - name: Werkzeuge für die Linux-Pakete bereitstellen (nur Linux)
+        if: matrix.plattform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm binutils xz-utils
+          rpmbuild --version
+          ar --version | head -n 1
+          xz --version | head -n 1
 
       - name: rcodesign bereitstellen (macOS-App ad-hoc signieren)
         if: matrix.plattform == 'mac'
@@ -218,7 +227,7 @@ jobs:
           free -m
           df -h .
 
-      - name: Suite für ${{ matrix.ziel }} packen (eine Zip, Windows mit Installer)
+      - name: Suite für ${{ matrix.ziel }} packen (Zip, Installer bzw. Pakete)
         env:
           OPENKNX_SIGN_COMMAND: ${{ matrix.plattform == 'windows' && secrets.OPENKNX_SIGN_COMMAND || '' }}
           OPENKNX_SIGN_PUBLISHER: ${{ matrix.plattform == 'windows' && vars.OPENKNX_SIGN_PUBLISHER || '' }}
@@ -240,34 +249,35 @@ jobs:
           dir="build/suite-desktop"
           zip="${dir}/OpenKNX-Suite-${VERSION}-${ZIEL}.zip"
           setup="${dir}/OpenKNX-Suite-${VERSION}-windows-x64-setup.exe"
+          deb="${dir}/OpenKNX-Suite-${VERSION}-linux-x86_64.deb"
+          rpm="${dir}/OpenKNX-Suite-${VERSION}-linux-x86_64.rpm"
+          case "$ART" in exe) erwartet_zips=1; erwartet_dateien=2 ;; Paket) erwartet_zips=0; erwartet_dateien=2 ;; App) erwartet_zips=1; erwartet_dateien=1 ;; *) echo "Unbekannte Art: $ART"; exit 1 ;; esac
           anzahl="$(find "$dir" -maxdepth 1 -name '*.zip' | wc -l)"
-          if [ "$anzahl" != "1" ] || [ ! -f "$zip" ]; then echo "Erwartet genau eine Zip ${zip}, gefunden ${anzahl}"; ls -l "$dir"; exit 1; fi
+          if [ "$anzahl" != "$erwartet_zips" ]; then echo "Erwartet ${erwartet_zips} Zip(s) in ${dir}, gefunden ${anzahl}"; ls -l "$dir"; exit 1; fi
+          if [ "$erwartet_zips" = "1" ] && [ ! -f "$zip" ]; then echo "Zip fehlt: ${zip}"; ls -l "$dir"; exit 1; fi
           gesamt="$(find "$dir" -maxdepth 1 -type f | wc -l)"
-          case "$ART" in exe) erwartet_dateien=2 ;; AppImage) erwartet_dateien=2 ;; *) erwartet_dateien=1 ;; esac
           if [ "$gesamt" != "$erwartet_dateien" ]; then echo "Erwartet ${erwartet_dateien} Datei(en) in ${dir}, gefunden ${gesamt}"; ls -l "$dir"; exit 1; fi
           if [ "$ART" = "exe" ]; then
             if [ ! -f "$setup" ] || [ "$(head -c 2 "$setup")" != "MZ" ]; then echo "Installer fehlt oder ist keine Windows-Datei: ${setup}"; exit 1; fi
           fi
-          if [ "$ART" = "AppImage" ]; then
-            appimage="${dir}/OpenKNX-Suite-${VERSION}-linux-x86_64.AppImage"
-            if [ ! -f "$appimage" ] || [ "$(head -c 4 "$appimage" | tail -c 3)" != "ELF" ]; then echo "AppImage fehlt oder ist keine ELF-Datei: ${appimage}"; exit 1; fi
+          if [ "$ART" = "Paket" ]; then
+            if [ ! -f "$deb" ] || [ "$(head -c 7 "$deb")" != "!<arch>" ]; then echo "Paket fehlt oder ist kein deb: ${deb}"; exit 1; fi
+            if [ ! -f "$rpm" ] || [ "$(head -c 4 "$rpm" | od -An -tx1 | tr -d ' \n')" != "edabeedb" ]; then echo "Paket fehlt oder ist kein rpm: ${rpm}"; exit 1; fi
+            test "$(dpkg-deb -f "$deb" Package)" = "openknx-suite" || { echo "Falscher Paketname im deb"; exit 1; }
+            test "$(dpkg-deb -f "$deb" Version)" = "$VERSION" || { echo "Falsche Version im deb: $(dpkg-deb -f "$deb" Version)"; exit 1; }
+            angabe="$(rpm -qp --queryformat '%{NAME} %{VERSION}-%{RELEASE}' "$rpm")"
+            test "$angabe" = "openknx-suite $VERSION" || { echo "Falsche Angaben im rpm: ${angabe}"; exit 1; }
           fi
           ls -l "$dir"
-          eintraege="$(unzip -Z1 "$zip")"
-          case "$ART" in
-            exe) erwartet="OpenKNX Suite.exe" ;;
-            AppImage) erwartet="OpenKNX Suite.AppImage" ;;
-            App) erwartet="OpenKNX Suite.app/" ;;
-            *) echo "Unbekannte Art: $ART"; exit 1 ;;
-          esac
-          if [ "${erwartet%/}" != "$erwartet" ]; then
-            fremd="$(echo "$eintraege" | awk -v p="$erwartet" 'index($0, p) != 1')"
-          else
-            fremd="$(echo "$eintraege" | awk -v p="$erwartet" '$0 != p')"
-          fi
-          if [ -n "$fremd" ] || [ -z "$eintraege" ]; then echo "Falscher Inhalt in $zip (erwartet: $erwartet):"; echo "$eintraege" | head -n 5; exit 1; fi
-          if [ "$ART" = "AppImage" ]; then
-            unzip -Z "$zip" | grep -q '^-rwxr-xr-x' || { echo "AppImage nicht 0755:"; unzip -Z "$zip"; exit 1; }
+          eintraege=""
+          if [ "$erwartet_zips" = "1" ]; then
+            eintraege="$(unzip -Z1 "$zip")"
+            if [ "$ART" = "exe" ]; then
+              fremd="$(echo "$eintraege" | awk '$0 != "OpenKNX Suite.exe"')"
+            else
+              fremd="$(echo "$eintraege" | awk 'index($0, "OpenKNX Suite.app/") != 1')"
+            fi
+            if [ -n "$fremd" ] || [ -z "$eintraege" ]; then echo "Falscher Inhalt in $zip:"; echo "$eintraege" | head -n 5; exit 1; fi
           fi
           if [ "$ART" = "exe" ]; then
             kps="build/tmp/suite-desktop/win-unpacked/resources/kps.exe"
@@ -275,6 +285,7 @@ jobs:
           else
             fremd_kps="$(find build/tmp/suite-desktop -iname kps.exe 2>/dev/null)"
             if [ -n "$fremd_kps" ] || echo "$eintraege" | grep -qi 'kps.exe'; then echo "kps.exe darf nur in der Windows-Fassung liegen"; exit 1; fi
+            if [ "$ART" = "Paket" ] && { dpkg-deb -c "$deb"; rpm -qpl "$rpm"; } | grep -qi 'kps\.exe'; then echo "kps.exe darf nicht in den Paketen liegen"; exit 1; fi
           fi
 
       - name: Dateien als Artefakt hochladen
@@ -284,7 +295,8 @@ jobs:
           path: |
             build/suite-desktop/*.zip
             build/suite-desktop/*-setup.exe
-            build/suite-desktop/*.AppImage
+            build/suite-desktop/*.deb
+            build/suite-desktop/*.rpm
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
@@ -451,22 +463,23 @@ jobs:
             RELEASE_NOTES.md
           sparse-checkout-cone-mode: false
 
-      - name: Die Dateien holen (eine Zip je Plattform, Installer und AppImage)
+      - name: Die Dateien holen (Zips, Installer und Linux-Pakete)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: desktop-*
           merge-multiple: true
           path: zips
 
-      - name: Fünf Dateien mit der Version des Tags prüfen (drei Zips, Installer, AppImage; keine Beschreibungsdateien)
+      - name: Fünf Dateien mit der Version des Tags prüfen (zwei Zips, Installer, deb, rpm; keine Beschreibungsdateien)
         env:
           VERSION: ${{ needs.pruefen.outputs.version }}
         run: |
           n="$(find zips -maxdepth 1 -name "OpenKNX-Suite-${VERSION}-*.zip" | wc -l)"
           installer="$(find zips -maxdepth 1 -name "OpenKNX-Suite-${VERSION}-windows-x64-setup.exe" | wc -l)"
-          appimage="$(find zips -maxdepth 1 -name "OpenKNX-Suite-${VERSION}-linux-x86_64.AppImage" | wc -l)"
+          deb="$(find zips -maxdepth 1 -name "OpenKNX-Suite-${VERSION}-linux-x86_64.deb" | wc -l)"
+          rpm="$(find zips -maxdepth 1 -name "OpenKNX-Suite-${VERSION}-linux-x86_64.rpm" | wc -l)"
           total="$(find zips -maxdepth 1 -type f | wc -l)"
-          if [ "$n" != "3" ] || [ "$installer" != "1" ] || [ "$appimage" != "1" ] || [ "$total" != "5" ]; then echo "Erwartet 3 Zips, Installer und AppImage der Version ${VERSION}, gefunden ${n} Zips, ${installer} Installer, ${appimage} AppImage, ${total} Dateien"; ls -l zips; exit 1; fi
+          if [ "$n" != "2" ] || [ "$installer" != "1" ] || [ "$deb" != "1" ] || [ "$rpm" != "1" ] || [ "$total" != "5" ]; then echo "Erwartet 2 Zips, Installer, deb und rpm der Version ${VERSION}, gefunden ${n} Zips, ${installer} Installer, ${deb} deb, ${rpm} rpm, ${total} Dateien"; ls -l zips; exit 1; fi
           ls -l zips
 
       - name: assets.json erzeugen und prüfen

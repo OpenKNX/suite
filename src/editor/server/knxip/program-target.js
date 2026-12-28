@@ -60,6 +60,8 @@ const maskNumberOf = (text) => {
   return m ? Number.parseInt(m[1], 16) : null;
 };
 
+export const letEventLoopPoll = () => new Promise((resolve) => { setImmediate(() => { setImmediate(resolve); }); });
+
 export async function buildProgramTargets({ projects, project, devices, kind, mode = 'button', oldIas = null, official = null, local: localArg = null, tablesAllDevices = false }) {
   if (!Array.isArray(devices) || !devices.length || devices.length > 500 || devices.some((d) => typeof d !== 'string')) throw new ProgramError('invalidDevices');
   if (new Set(devices).size !== devices.length) throw new ProgramError('invalidDevices', { reason: 'duplicate' });
@@ -72,10 +74,12 @@ export async function buildProgramTargets({ projects, project, devices, kind, mo
     return pa.map((i) => (apps.has(i.id) ? { ...i, appStep: apps.get(i.id) } : i));
   }
   const out = [];
+  const pause = async () => { await letEventLoopPoll(); projects.readProjectShared?.(project); };
   await projects.aheadTail?.(project);
   const held = await projects.devicesAhead?.(project, devices);
   const inputs = devices.map((id) => projects.programInputs(project, id));
   if (held) held.length = 0;
+  await pause();
   const order = startOrder(kind, inputs.map((x) => ({ address: x.address ?? null, ia: x.address ? parseAddress(x.address) : null, mask: maskNumberOf(x.model?.mask ?? x.maskText), segmentCoupler: x.device?.segmentCoupler === true })));
   let local = localArg ?? null;
   if (typeof localArg === 'function') { try { local = await localArg({ address: order[0]?.address ?? null }) ?? null; } catch { local = null; } }
@@ -91,7 +95,8 @@ export async function buildProgramTargets({ projects, project, devices, kind, mo
     if (!route) return;
     try { const ctx = rfContextOf({ address: x.address, device: x.device, mask: null, ...route, requireDoa: false }); if (ctx.rf && !ctx.self) { base.rfOnline = ctx; base.local = local; const c = withCouplerSecure(ctx); if (c.couplerSecure) base.rfCouplerSecure = c.couplerSecure; } } catch { }
   };
-  for (const x of inputs) {
+  for (const [n, x] of inputs.entries()) {
+    if (n > 0) await pause();
     const base = { id: x.id, name: x.name, address: x.address, ia: x.address ? parseAddress(x.address) : null, mask: maskNumberOf(x.model?.mask ?? x.maskText), segmentCoupler: x.device?.segmentCoupler === true, serial: null, oldIa: null, plan: null,
       product: x.device?.productText ?? null, app: x.model ? { name: String(x.model.name ?? ''), version: etsVersion(x.model.version) } : null };
     const attachProxies = () => {
@@ -205,7 +210,9 @@ export async function buildProgramTargets({ projects, project, devices, kind, mo
           } catch { loadedImage = null; }
         }
         const input = { loadedImage, model: x.model, device: x.device, tree: x.tree, values: x.values, loaded: x.loaded, charset: x.charset ?? undefined, master: masterText ? parsedMaster(masterText) : null, filterProject: x.filterProject, ipMulticast: x.ipMulticast, secureState: x.secure, rfRoute: rfRouteOf(x, local), tablesAllDevices: tablesAllDevices === true, visible: x.visible };
+        await pause();
         base.plan = planDeviceProgram({ kind, ...input, preferPartial: prefer });
+        await pause();
         if (base.plan?.rf?.rf === true) base.local = local;
         if (base.plan?.rf?.rf === true) { const c = withCouplerSecure(base.plan.rf); if (c.couplerSecure) base.rfCouplerSecure = c.couplerSecure; }
         attachProxies();
@@ -236,7 +243,7 @@ export async function buildProgramTargets({ projects, project, devices, kind, mo
           base.deviceCheck = partialDeviceCheck(x.model, base.plan.mask, { plan: base.plan, downloadCounter: x.downloadCounter });
           if (base.deviceCheck) base.replanFull = () => planDeviceProgram({ kind: 'full', ...input });
           else if (base.plan.standardCheck === true) base.plan = { ...base.plan, standardCheck: undefined, upToDate: true, sub: null, fallback: null, steps: [], image: null, tables: null, parts: [], flags: { set: [], clear: [] } };
-          else if (base.plan.derived && base.plan.derived.legacyCoupler !== true) base.plan = { ...planDeviceProgram({ kind: 'full', ...input }), fallback: { requested: 'partial', used: 'all', reason: 'deviceCheckFailed' } };
+          else if (base.plan.derived && base.plan.derived.legacyCoupler !== true) { await pause(); base.plan = { ...planDeviceProgram({ kind: 'full', ...input }), fallback: { requested: 'partial', used: 'all', reason: 'deviceCheckFailed' } }; await pause(); }
         }
         break;
       }

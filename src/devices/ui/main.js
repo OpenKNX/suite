@@ -6,6 +6,7 @@ import { createDragCursor } from '../../shared/ui/drag-cursor.js';
 import { createTooltips } from '../../shared/ui/tooltip.js';
 import { createVendorImages } from '../../shared/ui/vendor-images.js';
 import { linkSuiteHome } from '../../shared/ui/suite-home-link.js';
+import { startSuiteClient } from '../../shared/ui/suite-client.js';
 import { setLogoTooltip } from '../../shared/ui/logo-tooltip.js';
 import { createCrumbBar } from './crumb-bar.js';
 import { ask } from '../../shared/ui/dialog.js';
@@ -83,7 +84,7 @@ const logout = createLogout({
   },
 });
 const logoMenu = createLogoMenu(document.body, { onStatus: logoStatus, logout });
-api.about().then((about) => { logoMenu.update({ about }); linkSuiteHome(about); setLogoTooltip(about, t('OpenKNX Gerätemanager')); editorHandoff.setSuite(about?.suite === true); aboutBoot = about?.boot ?? null; reloadWatch?.hello({ boot: aboutBoot }); }).catch(() => {});
+api.about().then((about) => { logoMenu.update({ about }); linkSuiteHome(about); setLogoTooltip(about, t('OpenKNX Gerätemanager')); editorHandoff.setSuite(about?.suite === true); startSuiteClient({ suite: about?.suite === true, app: 'devices' }); aboutBoot = about?.boot ?? null; reloadWatch?.hello({ boot: aboutBoot }); }).catch(() => {});
 useViewStorage(await loadViewStorage(api, { win: window }));
 splashStep(N_('Oberfläche wird aufgebaut …'), 88);
 const onUnlocked = () => { connectionSelect.refresh(); };

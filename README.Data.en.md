@@ -37,6 +37,7 @@ No folder and no file in the data folder starts with a dot. Extensions such as `
 │   ├── icons/vendor/           manufacturer icons (cache, can be reloaded)
 │   ├── connections.json        manual connection list for Editor and Devices (+ connections.bak.json, briefly connections.lock)
 │   ├── language.json           the one language setting "Preferred language" for Editor, Virtual and Devices (BED-29; + language.bak.json)
+│   ├── access.json             network access of the desktop program (ARB-66)
 │   └── keyring.knxkeys         shared keyring (tunnel accesses of third-party interfaces, backbone key; optionally with password; + keyring.bak.knxkeys, briefly keyring.lock; damaged: keyring.damaged-<timestamp>.knxkeys)
 ├── editor/
 │   ├── projects/<id>/          one folder per project (see "Project folder")
@@ -89,6 +90,7 @@ Viewer examples (`build/viewer-examples/`).
 | `suite/` | `update-check.json` | cache of the update notice (UPD-1): time of the last successful check and of the last attempt, ETag of the release feed, the feed tags, confirmed releases (`found`), unfinished tags (`absent`), last error code; only in the delivered program, can be deleted at any time (a new check follows) | Suite |
 | `suite/` | `sessions.json` | sign-in sessions so that they survive a restart (ARB-63), only with a fixed password: identifier (HMAC of the session token with the password), time of sign-in and of last use, `keep: true` for "Stay signed in"; neither password nor token; mode 0600; can be deleted at any time (sign in again) | Suite |
 | `shared/icons/vendor/` | `M<nnnn>.png` | manufacturer icons of ETS6 | Editor |
+| `shared/` | `access.json` | settings of the “Access” section, read and written by the desktop program only: `{ "format": 1, "network": { "enabled", "selected", "password" } }` (ARB-66: `selected` = names of the network cards or `*` = all, `password` hash only, `null` = none); mode 0600; if missing, access is off; a damaged file is kept as `access.json.damaged` | Suite |
 | `shared/` | `connections.json` | manual KNXnet/IP connections, active choice, own choice per monitor, maximum APDU length `apduMax` (GEB-16: 0 = unlimited, 15–254, default 239; if missing, `apduLimit239` from `editor/settings.json` applies) | Editor, Devices |
 | `shared/` | `keyring.knxkeys` | shared keyring in the ETS6 format: tunnel accesses of third-party secure interfaces, backbone key; optionally with password; empty password = no password (+ `keyring.bak.knxkeys` with the same password, briefly `keyring.lock`, a damaged file is set aside as `keyring.damaged-<YYYYMMDD-HHMMSS>.knxkeys`; writing as with `connections.json`, reading anew after a change) | Editor, Devices |
 | `editor/` | `settings.json` | settings (language, character set, backups, diagnostics, telegram log, `searchFolders` …) | Editor |

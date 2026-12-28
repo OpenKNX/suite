@@ -34,12 +34,13 @@ export const imageTags = (image, art, version) => imageTagNamen(art, version).ma
 export const ASSET_PROGRAMME = ['OpenKNX-Suite'];
 export const ASSET_PLATTFORMEN = ['windows-x64', 'linux-x86_64', 'mac-arm64'];
 export const INSTALLER_ENDUNG = '-windows-x64-setup.exe';
-export const APPIMAGE_ENDUNG = '-linux-x86_64.AppImage';
+export const ZIP_PLATTFORMEN = ASSET_PLATTFORMEN.filter((p) => p !== 'linux-x86_64');
+export const LINUX_PAKET_ARTEN = ['deb', 'rpm'];
 export { ASSETS_FILE } from '../server/suite/release-assets.js';
 export const zipName = (version, plattform, programm = ASSET_PROGRAMME[0]) => `${programm}-${version}-${plattform}.zip`;
 export const installerName = (version, programm = ASSET_PROGRAMME[0]) => `${programm}-${version}${INSTALLER_ENDUNG}`;
-export const appImageName = (version, programm = ASSET_PROGRAMME[0]) => `${programm}-${version}${APPIMAGE_ENDUNG}`;
-export const programmDateien = (version) => ASSET_PROGRAMME.flatMap((p) => [...ASSET_PLATTFORMEN.map((pl) => zipName(version, pl, p)), installerName(version, p), appImageName(version, p)]);
+export const linuxPaketName = (version, art, programm = ASSET_PROGRAMME[0]) => `${programm}-${version}-linux-x86_64.${art}`;
+export const programmDateien = (version) => ASSET_PROGRAMME.flatMap((p) => [...ZIP_PLATTFORMEN.map((pl) => zipName(version, pl, p)), installerName(version, p), ...LINUX_PAKET_ARTEN.map((art) => linuxPaketName(version, art, p))]);
 export const assetNamen = (version) => [...programmDateien(version), 'assets.json'];
 
 export function githubOutput(release, image) {

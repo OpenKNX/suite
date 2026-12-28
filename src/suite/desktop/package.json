@@ -4,9 +4,6 @@
   "description": "Desktop-Programm der OpenKNX Suite (Electron, ARB-55) – nur die Builder-Konfiguration; Build: npm run build:suite:desktop im Haupt-Projekt, siehe docs/shared/aufbau/desktop-kit.md. Die Werkzeuge (electron, electron-builder) liegen in scripts/shared/electron (src/shared/desktop-kit/tools.mjs).",
   "license": "EUPL-1.2",
   "build": {
-    "toolsets": {
-      "appimage": "1.0.3"
-    },
     "appId": "org.openknx.suite",
     "productName": "OpenKNX Suite",
     "electronVersion": "45.8.2",
@@ -20,8 +17,9 @@
       "package.json",
       "main.mjs",
       "icon.png",
-      "preload.cjs",
+      "devices-preload.cjs",
       "theme-preload.cjs",
+      "start-preload.cjs",
       "THIRD-PARTY-LICENSES.txt"
     ],
     "extraResources": [
@@ -135,25 +133,7 @@
       }
     },
     "linux": {
-      "target": [
-        {
-          "target": "AppImage",
-          "arch": [
-            "x64"
-          ]
-        }
-      ],
-      "artifactName": "OpenKNX-Suite-${env.OPENKNX_BUILD}-linux-${arch}.AppImage",
-      "publish": [
-        {
-          "provider": "generic",
-          "url": "https://github.com/OpenKNX/suite/releases/download/",
-          "channel": "latest",
-          "publishAutoUpdate": false
-        }
-      ],
       "executableName": "openknx-suite",
-      "syncDesktopName": true,
       "category": "Development",
       "icon": "resources/icon.png"
     }

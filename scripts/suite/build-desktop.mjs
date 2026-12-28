@@ -1,15 +1,15 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { wslPath, shQuote, nodeVersionOk, wslBuildScript, runLinuxBuilder as kitRunLinuxBuilder, macSteps as kitMacSteps, prereqProblems, assertPrereqs, buildMacViaLinux as kitBuildMacViaLinux } from '../../src/shared/desktop-kit/cross.mjs';
-import { bundlePreload, PRELOAD_NAME } from '../../src/shared/desktop-kit/preload-build.mjs';
+import { wslPath, shQuote, nodeVersionOk, macSteps as kitMacSteps, prereqProblems, assertPrereqs, buildMacViaLinux as kitBuildMacViaLinux } from '../../src/shared/desktop-kit/cross.mjs';
+import { bundlePreload } from '../../src/shared/desktop-kit/preload-build.mjs';
 import { desktopChildEntry } from '../../src/editor/server/calc-vm.js';
 import { buildDate, buildStamp, buildOutDir as kitBuildOutDir, builderArgs } from '../../src/shared/desktop-kit/stamp.mjs';
 import { assertWorkDir as kitAssertWorkDir, prepareWorkDir as kitPrepareWorkDir, prepareOutDir } from '../../src/shared/desktop-kit/workdir.mjs';
-import { zipNameFor, zipArtifact, zipBuild as kitZipBuild, copyRunnables as kitCopyRunnables, publishMacZip as kitPublishMacZip, publishInstaller as kitPublishInstaller, publishAppImage as kitPublishAppImage } from '../../src/shared/desktop-kit/zip.mjs';
+import { zipNameFor, zipArtifact, zipBuild as kitZipBuild, copyRunnables as kitCopyRunnables, publishMacZip as kitPublishMacZip, publishInstaller as kitPublishInstaller } from '../../src/shared/desktop-kit/zip.mjs';
 import { toolEnv, toolsCurrent, ensureTools as kitEnsureTools, runTool, toolBin, winTargetArgs, TOOLS_DIR, BUILDER_CLI } from '../../src/shared/desktop-kit/tools.mjs';
 import { signArgs } from '../../src/shared/desktop-kit/sign.mjs';
-import { writeAppIcons } from '../../src/shared/desktop-kit/app-icon.mjs';
+import { writeAppIcons, renderStufen, buildIco } from '../../src/shared/desktop-kit/app-icon.mjs';
 import { copyWindowIcon } from '../../src/shared/desktop-kit/window-icon.mjs';
 import { stufeSvg } from '../../src/shared/desktop-kit/werkzeug-zeichen.mjs';
 import { repoRoot } from '../../src/shared/repo/root.mjs';
@@ -19,6 +19,7 @@ import { niedrigePrioritaet } from '../../src/shared/repo/prioritaet.mjs';
 import { desktopStand, writeBuildStand } from '../../src/shared/repo/build-stand.mjs';
 import { parseStufeArgs, stufeAblauf } from '../../src/shared/desktop-kit/stufe.mjs';
 import { holeKps, pruefeKpsDatei, KPS_ZIEL } from '../devices/kps-holen.mjs';
+import { paketeBauen, paketProbleme, renderLinuxSymbole } from './linux-pakete.mjs';
 import { stageNodeHid, stageNativeProblems, nativeImPaket, nodeHidLicenses } from '../shared/node-hid-native.mjs';
 
 const root = repoRoot(import.meta.url);
@@ -27,6 +28,7 @@ export const STAGE = path.join(DESKTOP, 'app');
 export const RESOURCES = path.join(DESKTOP, 'resources');
 export const PAYLOAD = path.join(DESKTOP, 'payload');
 export const CALC_CHILD_NAME = 'calc-child.cjs';
+export const QUIT_MARKER = 'quit.flag';
 export const CALC_MEMORY_MB = 64;
 export const DESKTOP_OUT = path.join(root, 'build', 'suite-desktop');
 export const DESKTOP_WORK = path.join(root, 'build', 'tmp', 'suite-desktop');
@@ -96,6 +98,19 @@ export async function renderIcons({ resources = RESOURCES, payload = PAYLOAD } =
   fs.mkdirSync(path.join(tools, 'start'), { recursive: true });
   for (const f of ['icon.ico', 'icon.png']) fs.copyFileSync(path.join(resources, f), path.join(tools, 'start', f));
   for (const tool of ['editor', 'devices', 'virtual']) await writeAppIcons(path.join(tools, tool), (T) => stufeSvg(tool, T));
+  await renderTrayIcons(path.join(tools, 'tray'), { logo });
+  await renderLinuxSymbole(path.join(resources, 'linux'), { logo, render: renderStufen });
+}
+
+export async function renderTrayIcons(dir, { logo, render = renderStufen }) {
+  const { TRAY_STUFEN, trayStufeSvg, trayTemplateSvg } = await import('../../src/suite/desktop/symbol.mjs');
+  const tiles = await render(Object.fromEntries(TRAY_STUFEN.map(({ T }) => [T, trayStufeSvg(T, logo)])));
+  const template = await render({ 16: trayTemplateSvg(16, logo), 32: trayTemplateSvg(32, logo) });
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'icon.ico'), buildIco(TRAY_STUFEN.map(({ T }) => ({ size: T, data: tiles[T] }))));
+  fs.writeFileSync(path.join(dir, 'icon.png'), tiles[32]);
+  fs.writeFileSync(path.join(dir, 'trayTemplate.png'), template[16]);
+  fs.writeFileSync(path.join(dir, 'trayTemplate@2x.png'), template[32]);
 }
 
 export async function stagePayload({ payload = PAYLOAD, stamp = null } = {}) {
@@ -104,6 +119,7 @@ export async function stagePayload({ payload = PAYLOAD, stamp = null } = {}) {
   fs.mkdirSync(path.join(payload, 'extra'), { recursive: true });
   const built = await buildSuite({ out: path.join(payload, 'suite'), date: stamp ? new Date(stamp.iso) : undefined, ohneStart: true });
   fs.writeFileSync(path.join(payload, CALC_CHILD_NAME), desktopChildEntry(CALC_MEMORY_MB));
+  fs.writeFileSync(path.join(payload, 'extra', QUIT_MARKER), '--quit\n');
   await stageNodeHid({ payload });
   return { payload, version: built.version };
 }
@@ -116,8 +132,9 @@ export async function buildDesktopApp({ stage = STAGE, payload = PAYLOAD, icon =
   const main = await bundleMain(shown, buildTime);
   fs.writeFileSync(path.join(stage, 'main.mjs'), main.js);
   fs.writeFileSync(path.join(stage, 'THIRD-PARTY-LICENSES.txt'), Buffer.concat([main.legal, Buffer.from(`\n${nodeHidLicenses()}\n`)]));
-  fs.writeFileSync(path.join(stage, PRELOAD_NAME), await bundlePreload({ entry: path.join(root, ...LAYOUT.apps.devices.desktop.split('/'), 'preload.mjs') }));
+  fs.writeFileSync(path.join(stage, 'devices-preload.cjs'), await bundlePreload({ entry: path.join(DESKTOP, 'devices-preload.mjs') }));
   fs.writeFileSync(path.join(stage, 'theme-preload.cjs'), await bundlePreload({ entry: path.join(root, 'src/shared/desktop-kit/theme-preload.mjs') }));
+  fs.writeFileSync(path.join(stage, 'start-preload.cjs'), await bundlePreload({ entry: path.join(DESKTOP, 'start-preload.mjs') }));
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   fs.writeFileSync(path.join(stage, 'package.json'), `${JSON.stringify(appPackage(pkg, stamp ? stamp.semver : pkg.version), null, 2)}\n`);
   if (icon) await renderIcons({ payload });
@@ -165,15 +182,11 @@ export function publishInstaller(stamp, work = DESKTOP_WORK, base = DESKTOP_OUT)
   return kitPublishInstaller(stamp, work, base);
 }
 
-export function publishAppImage(stamp, work = DESKTOP_WORK, base = DESKTOP_OUT) {
-  return kitPublishAppImage(stamp, work, base);
-}
-
 export function publishMacZip(stamp, work = DESKTOP_WORK, base = DESKTOP_OUT) {
   return kitPublishMacZip(stamp, work, base);
 }
 
-const STAGE_ALLOWED = [/^package\.json$/, /^main\.mjs$/, /^icon\.png$/, /^preload\.cjs$/, /^theme-preload\.cjs$/, /^THIRD-PARTY-LICENSES\.txt$/];
+const STAGE_ALLOWED = [/^package\.json$/, /^main\.mjs$/, /^icon\.png$/, /^devices-preload\.cjs$/, /^theme-preload\.cjs$/, /^start-preload\.cjs$/, /^THIRD-PARTY-LICENSES\.txt$/];
 const STAGE_DATA = [/(^|\/)(catalog|settings)\.json$/i, /(^|\/)(products|state|data)(\/|$)/i, /\.(knxprod|knxproj|okxmem)$/i, /\.vd\d?$/i, /\.bak\.json$/i];
 export const MIN_MEAN_LINE = 200;
 const TEXT_EXT = /\.(m?js|cjs|css|html|txt|json|svg)$/i;
@@ -199,7 +212,7 @@ export function checkStage(dir, { root: repo = root, home = os.homedir() } = {})
     const rel = path.relative(dir, file).split(path.sep).join('/');
     const bad = (why) => problems.push(`${rel}: ${why}`);
     if (STAGE_DATA.some((r) => r.test(rel))) bad('Daten-/Projektdatei darf nicht in die App');
-    else if (!STAGE_ALLOWED.some((r) => r.test(rel))) bad('Datei außerhalb der erlaubten Liste (package.json, main.mjs, icon.png, preload.cjs, theme-preload.cjs, THIRD-PARTY-LICENSES.txt)');
+    else if (!STAGE_ALLOWED.some((r) => r.test(rel))) bad('Datei außerhalb der erlaubten Liste (package.json, main.mjs, icon.png, devices-preload.cjs, theme-preload.cjs, start-preload.cjs, THIRD-PARTY-LICENSES.txt)');
     if (/\.map$/i.test(rel)) bad('Source Map');
     if (!TEXT_EXT.test(rel)) continue;
     const text = fs.readFileSync(file, 'utf8');
@@ -236,9 +249,8 @@ export function assertStage(dir = STAGE, payload = PAYLOAD) {
   if (problems.length) throw new Error(`src/suite/desktop/app ist nicht verpackbar (nichts gebaut):\n- ${problems.join('\n- ')}`);
 }
 
-export { wslPath, shQuote, nodeVersionOk, wslBuildScript, prereqProblems };
+export { wslPath, shQuote, nodeVersionOk, prereqProblems };
 export const macSteps = (input) => kitMacSteps({ appName: 'OpenKNX Suite', ...input });
-const runLinuxBuilder = (args, env) => kitRunLinuxBuilder(args, env, { cwd: DESKTOP, nativeBin: bin('electron-builder'), cli: BUILDER_CLI, out: DESKTOP_WORK });
 const buildMacViaLinux = (stamp) => kitBuildMacViaLinux({ desktop: DESKTOP, out: buildOutDir(stamp), args: builderArgs(stamp), env: { OPENKNX_BUILD: stamp.version }, appName: 'OpenKNX Suite', cli: BUILDER_CLI });
 
 function run(cmd, args, env = {}) {
@@ -255,14 +267,18 @@ async function lauf() {
   if (!flags.has('--run')) niedrigePrioritaet();
   const started = Date.now();
   const all = flags.has('--all');
-  if (all && !['win32', 'linux'].includes(process.platform)) throw new Error('--all (exe, AppImage, mac-Zip) läuft unter Windows (Linux und macOS über WSL) und unter Linux (alles direkt).');
-  const step = (name, fn) => { try { fn(); } catch (e) { throw new Error(`Schritt „${name}“ fehlgeschlagen: ${e.message}`); } };
+  if (all && !['win32', 'linux'].includes(process.platform)) throw new Error('--all (exe, .deb/.rpm, mac-Zip) läuft unter Windows (Linux im Container, macOS über WSL) und unter Linux (alles direkt).');
+  const step = async (name, fn) => { try { await fn(); } catch (e) { throw new Error(`Schritt „${name}“ fehlgeschlagen: ${e.message}`); } };
   const sa = await stufeAblauf({ stufe, desktop: DESKTOP, werkzeug: 'suite', baue: (stamp) => buildDesktopApp({ buildTime: stamp.iso, stamp }), pruefe: () => assertStage() });
   if (sa.fertig) return;
   const windowsKommt = !flags.has('--run') && !flags.has('--linux') && !flags.has('--mac');
   if (windowsKommt) await stelleKpsBereit({ vorhanden: flags.has('--kps-vorhanden') });
-  ensureTools();
+  if (!(flags.has('--linux') && !all && process.platform === 'win32')) ensureTools();
   if (all) assertPrereqs();
+  if (all || flags.has('--linux')) {
+    const fehlt = paketProbleme();
+    if (fehlt.length) throw new Error(`Voraussetzungen fehlen (nichts gebaut):\n- ${fehlt.join('\n- ')}`);
+  }
   const stamp = sa.stamp;
   if (!flags.has('--run')) prepareWorkDir();
   if (!flags.has('--run') && !flags.has('--dir')) prepareOutDir(DESKTOP_OUT, stamp.version, { all });
@@ -284,7 +300,10 @@ async function lauf() {
     if (fehlt.length) throw new Error(`Windows-Fassung unvollständig: ${fehlt.join(', ')}`);
     if (!flags.has('--dir')) for (const n of publishInstaller(stamp)) console.log(`  ${path.relative(root, path.join(outDir, n))}  (Installer)`);
   };
-  const linux = () => { setzeKps({ mit: false }); runLinuxBuilder(['--projectDir', '.', '--linux', 'AppImage', '--x64', ...builderArgs(stamp), '--publish', 'never'], env); };
+  const linux = async () => { setzeKps({ mit: false });
+    const pakete = await paketeBauen({ desktop: DESKTOP, work: DESKTOP_WORK, out: outDir, tools: TOOLS_DIR, stamp, symbole: path.join(RESOURCES, 'linux'), lizenz: fs.readFileSync(path.join(root, 'LICENSE'), 'utf8') });
+    for (const n of pakete) console.log(`  ${path.relative(root, path.join(outDir, n))}  ${(fs.statSync(path.join(outDir, n)).size / 1048576).toFixed(1)} MB`);
+  };
   const mac = () => (setzeKps({ mit: false }), process.platform === 'darwin'
     ? (run(bin('electron-builder'), ['--projectDir', '.', '--mac', 'zip', '--arm64', ...builderArgs(stamp), '--publish', 'never'], env), publishMacZip(stamp))
     : buildMacViaLinux(stamp));
@@ -292,12 +311,12 @@ async function lauf() {
     setzeKps({ mit: fs.existsSync(KPS_ZIEL) });
     run(bin('electron'), ['app']);
   } else if (all) {
-    step('Windows (portable exe und Installer)', windows);
-    step('Linux (AppImage)', linux);
-    step('macOS (Zip)', mac);
-    step('Zips zum Weitergeben', () => { zipBuild(stamp); if (!flags.has('--nur-zips')) copyRunnables(stamp); publishAppImage(stamp); });
-    console.log(`\nAlle drei Versionen gebaut (Version ${stamp.version}, ${Math.round((Date.now() - started) / 1000)} s). Zum Weitergeben in ${path.relative(root, outDir)}/ (je Plattform eine Zip):`);
-    for (const f of fs.readdirSync(outDir).filter((n) => n.includes(`-${stamp.version}-`) && /-(windows-x64|linux-x86_64|mac-arm64)\.zip$|-windows-x64-setup\.exe$|-linux-x86_64\.AppImage$/.test(n))) {
+    await step('Windows (portable exe und Installer)', windows);
+    await step('Linux (.deb und .rpm)', linux);
+    await step('macOS (Zip)', mac);
+    await step('Zips zum Weitergeben', () => { zipBuild(stamp); if (!flags.has('--nur-zips')) copyRunnables(stamp); });
+    console.log(`\nAlle drei Versionen gebaut (Version ${stamp.version}, ${Math.round((Date.now() - started) / 1000)} s). Zum Weitergeben in ${path.relative(root, outDir)}/:`);
+    for (const f of fs.readdirSync(outDir).filter((n) => n.includes(`-${stamp.version}-`) && /-(windows-x64|mac-arm64)\.zip$|-windows-x64-setup\.exe$|-linux-x86_64\.(deb|rpm)$/.test(n))) {
       console.log(`  ${f}  ${(fs.statSync(path.join(outDir, f)).size / 1048576).toFixed(1)} MB`);
     }
     console.log(`Arbeitsordner (Zwischenstände, wird je Build geleert): ${path.relative(root, DESKTOP_WORK)}/`);
@@ -305,12 +324,11 @@ async function lauf() {
     mac();
     console.log(`macOS-Zip gebaut: ${path.relative(root, outDir)}/`);
   } else if (flags.has('--linux')) {
-    linux();
-    step('Zip zum Weitergeben', () => { zipBuild(stamp); if (!flags.has('--nur-zips')) copyRunnables(stamp); publishAppImage(stamp); });
-    console.log(`Linux-AppImage gebaut: Zip in ${path.relative(root, outDir)}/, AppImage in ${path.relative(root, DESKTOP_WORK)}/`);
+    await linux();
+    console.log(`Linux-Pakete gebaut: ${path.relative(root, outDir)}/`);
   } else {
     windows();
-    if (!flags.has('--dir')) step('Zip zum Weitergeben', () => { zipBuild(stamp); publishAppImage(stamp); for (const e of flags.has('--nur-zips') ? [] : copyRunnables(stamp)) console.log(`  ${path.relative(root, e)}  (zum Starten)`); });
+    if (!flags.has('--dir')) await step('Zip zum Weitergeben', () => { zipBuild(stamp); for (const e of flags.has('--nur-zips') ? [] : copyRunnables(stamp)) console.log(`  ${path.relative(root, e)}  (zum Starten)`); });
     console.log(flags.has('--dir') ? `Desktop-Programm entpackt: ${path.relative(root, DESKTOP_WORK)}/` : `Desktop-Programm gebaut: Zip in ${path.relative(root, outDir)}/, Zwischenstände in ${path.relative(root, DESKTOP_WORK)}/`);
   }
 }

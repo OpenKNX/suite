@@ -33,7 +33,7 @@ import { instanceModelFor } from './derive.js';
 
 export function createProgramming(ctx) {
   const serverCalc = createServerCalc(calcOptionsFor(ctx.calcSpawn));
-  const { publicIndex, comFacts, fastAckSlots, getCatalogEntry, historyProgrammed, autoGroupKeys, boxOf, checkpoint, deviceModels, dirOf, findDevice, getProduct, loadDeviceModel, localizedTemplate, planLinks, putDeviceState, rawInfo, readProject, readProjectShared, readState, saveProject, stateFile, withCertificates, ipSecureFacts, proxyFacts, activeEnsure, activeFor } = late(ctx, 'activeEnsure', 'activeFor', 'comFacts', 'fastAckSlots', 'getCatalogEntry', 'historyProgrammed', 'autoGroupKeys', 'boxOf', 'checkpoint', 'deviceModels', 'dirOf', 'findDevice', 'getProduct', 'loadDeviceModel', 'localizedTemplate', 'planLinks', 'putDeviceState', 'rawInfo', 'readProject', 'readProjectShared', 'readState', 'saveProject', 'stateFile', 'withCertificates', 'ipSecureFacts', 'proxyFacts', 'publicIndex');
+  const { publicIndex, comFacts, fastAckSlots, getCatalogEntry, historyProgrammed, autoGroupKeys, boxOf, checkpoint, deviceModels, dirOf, findDevice, getProduct, productSight, loadDeviceModel, localizedTemplate, planLinks, putDeviceState, rawInfo, readProject, readProjectShared, readState, saveProject, stateFile, withCertificates, ipSecureFacts, proxyFacts, activeEnsure, activeFor } = late(ctx, 'activeEnsure', 'activeFor', 'comFacts', 'fastAckSlots', 'getCatalogEntry', 'historyProgrammed', 'autoGroupKeys', 'boxOf', 'checkpoint', 'deviceModels', 'dirOf', 'findDevice', 'getProduct', 'productSight', 'loadDeviceModel', 'localizedTemplate', 'planLinks', 'putDeviceState', 'rawInfo', 'readProject', 'readProjectShared', 'readState', 'saveProject', 'stateFile', 'withCertificates', 'ipSecureFacts', 'proxyFacts', 'publicIndex');
 
   function memoryTarget(prj, dev) {
     const p = readProject(prj);
@@ -93,28 +93,28 @@ export function createProgramming(ctx) {
     if (d.appId) model = loadDeviceModel(prj, d, { lang: st?.lang, values: st?.values ?? {} });
     let maskText = model?.mask ?? null;
     let masterXml = null;
-    const product = d.pid ? getProduct(prj, d.pid) : null;
-    if (!maskText && product) maskText = product.apps?.[0]?.mask ?? null;
+    const product = d.pid ? productSight(prj, d.pid) : null;
+    if (!maskText && product) maskText = getProduct(prj, d.pid)?.apps?.[0]?.mask ?? null;
     try {
-      const e = product?.zip.getEntries().find((x) => /(^|\/)knx_master\.xml$/i.test(x.entryName));
+      const e = product?.getEntries().find((x) => /(^|\/)knx_master\.xml$/i.test(x.entryName));
       const text = e ? e.getData().toString('utf8') : null;
       if (text && text.includes('HawkConfigurationData')) masterXml = text;
     } catch { masterXml = null; }
     let hasAp2 = null;
     let hw = null;
-    try { if (product && d.appId) { hw = hardwareOf(product.zip); hasAp2 = hardwareHasAp2(product.zip, d.appId, hw); } } catch { hasAp2 = null; }
+    try { if (product && d.appId) { hw = hardwareOf(product); hasAp2 = hardwareHasAp2(product, d.appId, hw); } } catch { hasAp2 = null; }
     const rfEntries = new Map();
     let ap2 = null;
     if (hasAp2 === true) {
       try { ap2 = ap2Of(prj, product, d, hw, st?.lang); } catch { ap2 = { appId: null, unavailable: true }; }
     }
     let segmentCoupler = null;
-    try { const caps = product && d.appId ? hardwareCouplerCapabilities(product.zip, d.appId, hw ?? undefined) : null; segmentCoupler = caps ? caps.includes('SegmentCoupler') : null; } catch { segmentCoupler = null; }
+    try { const caps = product && d.appId ? hardwareCouplerCapabilities(product, d.appId, hw ?? undefined) : null; segmentCoupler = caps ? caps.includes('SegmentCoupler') : null; } catch { segmentCoupler = null; }
     let downloadPlugin = model?.downloadPlugin === true;
-    try { if (!downloadPlugin && product && d.appId) downloadPlugin = hardwareNoDownloadWithoutPlugin(product.zip, d.appId, hw ?? undefined); } catch { }
+    try { if (!downloadPlugin && product && d.appId) downloadPlugin = hardwareNoDownloadWithoutPlugin(product, d.appId, hw ?? undefined); } catch { }
     let applicationNotLoadable = false;
     let ipEnabled = false;
-    try { const f = product && d.product?.productRefId ? hardwareFlagsOfProduct(product.zip, d.product.productRefId, hw ?? undefined) : null; applicationNotLoadable = f ? !f.downloadApplicationProgram || (!f.hasApplicationProgram && !d.appId) : false; ipEnabled = f?.ipEnabled === true; } catch { }
+    try { const f = product && d.product?.productRefId ? hardwareFlagsOfProduct(product, d.product.productRefId, hw ?? undefined) : null; applicationNotLoadable = f ? !f.downloadApplicationProgram || (!f.hasApplicationProgram && !d.appId) : false; ipEnabled = f?.ipEnabled === true; } catch { }
     const proxy = proxyFacts?.(prj, p, d) ?? { proxy: false, entries: [] };
     const init = model ? initialValues(model) : null;
     const values = model ? { ...init, ...(st?.values ?? {}) } : null;
@@ -143,13 +143,15 @@ export function createProgramming(ctx) {
   }
 
   function ap2Of(prj, product, d, hw, lang) {
-    const hp = hardware2ProgramOf(product.zip, { h2pId: d.product?.hardware2ProgramRefId ?? null, appId: d.appId }, hw ?? undefined);
+    const hp = hardware2ProgramOf(product, { h2pId: d.product?.hardware2ProgramRefId ?? null, appId: d.appId }, hw ?? undefined);
     let missing = null;
     for (const id of hp?.appIds ?? []) {
       if (id === d.appId) continue;
       let model = null;
       try {
-        const pid = product.apps?.some((a) => a.id === id) ? d.pid : (publicIndex(prj) ?? []).find((e) => (e.apps ?? []).some((a) => a.id === id))?.id ?? null;
+        const has = (e) => (e.apps ?? []).some((a) => a.id === id);
+        const entries = publicIndex(prj) ?? [];
+        const pid = (entries.find((e) => e.id === d.pid && has(e)) ?? entries.find(has))?.id ?? null;
         model = pid ? loadDeviceModel(prj, { pid, appId: id }, { lang, values: {} }) : null;
       } catch { model = null; }
       if (!model) { missing ??= id; continue; }
@@ -211,8 +213,8 @@ export function createProgramming(ctx) {
 
   function couplerCapsOf(prj, d, memo) {
     let e = memo.get(d.pid);
-    if (!e) { const product = getProduct(prj, d.pid); e = { product, hw: product ? hardwareOf(product.zip) : null }; memo.set(d.pid, e); }
-    return e.product ? hardwareCouplerCapabilities(e.product.zip, d.appId, e.hw) : null;
+    if (!e) { const product = productSight(prj, d.pid); e = { product, hw: product ? hardwareOf(product) : null }; memo.set(d.pid, e); }
+    return e.product ? hardwareCouplerCapabilities(e.product, d.appId, e.hw) : null;
   }
 
   function hasDeviceAt(prj, address) {
@@ -290,7 +292,7 @@ export function createProgramming(ctx) {
   function rememberDeviceApdu(prj, address, apdu) { return rememberDeviceApdus(prj, [{ address, apdu }]) > 0; }
 
   function deviceHasAp2(prj, d) {
-    try { const product = d?.pid ? getProduct(prj, d.pid) : null; return product && d.appId ? hardwareHasAp2(product.zip, d.appId) : null; } catch { return null; }
+    try { const product = d?.pid ? productSight(prj, d.pid) : null; return product && d.appId ? hardwareHasAp2(product, d.appId) : null; } catch { return null; }
   }
 
   function paramInputs(prj, tpl, st, { image, charset, params }, d = null) {
