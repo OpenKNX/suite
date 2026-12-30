@@ -287,7 +287,7 @@ export default {
   'Rohes Programm-Image (.bin), {size}': 'Raw program image (.bin), {size}',
   'Beschädigte UF2-Datei': 'Damaged UF2 file',
   'Unbekannte Datei': 'Unknown file',
-  'Die Datei trägt die Firmware-Nummer {expected}, auf dem Gerät läuft {actual}. Das ist eine andere Firmware – wirklich aufspielen?': 'The file carries firmware number {expected}, the device runs {actual}. This is a different firmware – really flash it?',
+  'Andere Firmware: {neu} statt {alt}. Wirklich aufspielen?': 'Different firmware: {neu} instead of {alt}. Really flash it?',
   'Die Datei ist keine gültige UF2-Datei ({reason}).': 'The file is not a valid UF2 file ({reason}).',
   'Diese Datei ist keine Firmware, die Devices kennt (erwartet: .uf2, .bin oder .bin.gz).': 'This file is not a firmware that Devices knows (expected: .uf2, .bin or .bin.gz).',
   'Das ist ein ESP32-Image, keine Firmware für einen RP2040/RP2350. Wähle eine .uf2.': 'This is an ESP32 image, not firmware for an RP2040/RP2350. Choose a .uf2.',

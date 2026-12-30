@@ -26,7 +26,7 @@ function problemText({ problem, selected, port, addresses }) {
   }
 }
 
-export function createNetworkCard(id, initial, { bridge, onChange, fail }) {
+export function createNetworkCard(id, initial, { bridge, onChange, fail, sectionHead: head = sectionHead }) {
   let state = initial;
   let seen = { enabled: state.enabled, selected: state.selected };
   let own = new Set(state.selected === ALL_CARDS ? [] : state.selected);
@@ -48,7 +48,7 @@ export function createNetworkCard(id, initial, { bridge, onChange, fail }) {
   const risk = el('div', 'suite-net-warning', { role: 'note' }, el('span', 'mdi mdi-alert-outline', { 'aria-hidden': 'true' }), el('div', '', {},
     el('strong', '', { text: t('Nur in geschützten Netzwerken einschalten') }),
     el('span', '', { text: t('Wer sich anmeldet, hat praktisch Vollzugriff auf diesen Rechner und kann zum Beispiel Dateien lesen, ändern und löschen. Die Verbindung ist nicht verschlüsselt: In einem ungeschützten Netzwerk können andere das Passwort und alle Daten mitlesen.') })));
-  const main = el('section', 'settings-section', { 'data-section': 'network-access' }, sectionHead('lan', t('Netzwerkzugriff')), warning, risk,
+  const main = el('section', 'settings-section', { 'data-section': 'network-access' }, head('lan', t('Netzwerkzugriff')), warning, risk,
     el('div', 'project-setting', {}, check(toggle, t('Zugriff aus dem Netzwerk erlauben'))),
     el('div', 'project-setting', {}, el('span', 'project-setting-label', { id: `${id}-cards`, text: t('Netzwerkkarten') }), list, needCard),
     el('div', 'project-setting', {}, el('label', 'project-setting-label', { for: `${id}-pw`, text: t('Passwort') }), password, reason),
@@ -214,7 +214,7 @@ export function createNetworkPoll({ bridge, doc = document, pollMs = 5000, onSta
   };
 }
 
-export function createNetworkAccess({ bridge = globalThis.openknxNetwork, doc = document, pollMs = 5000, fail } = {}) {
+export function createNetworkAccess({ bridge = globalThis.openknxNetwork, doc = document, pollMs = 5000, fail, sectionHead: head } = {}) {
   let card = null;
   let listener = null;
   const poll = createNetworkPoll({ bridge, doc, pollMs, onState: (state) => { card?.update(state); listener?.(state); } });
@@ -224,7 +224,7 @@ export function createNetworkAccess({ bridge = globalThis.openknxNetwork, doc = 
     get pending() { return !!bridge && !poll.state; },
     item: () => ({ id: 'access', icon: networkIcon(poll.state), title: pt('Einstellungen', 'Zugriff') }),
     node() {
-      card ??= createNetworkCard(id, poll.state, { bridge, fail, onChange: (next) => poll.set(next) });
+      card ??= createNetworkCard(id, poll.state, { bridge, fail, sectionHead: head, onChange: (next) => poll.set(next) });
       return card.node;
     },
     keepFocus(build) {

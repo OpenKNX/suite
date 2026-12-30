@@ -23,7 +23,7 @@ export { createMasterSection } from '../../../shared/ui/master-section.js';
 export { renderAboutSection } from '../../../shared/ui/about-section.js';
 export { createUpdateClient } from '../../../shared/ui/update-client.js';
 export { createNetworkAccess } from '../../../shared/ui/network-access-section.js';
-export { sectionHead, resetButton, renderLanguageSection, renderThemeSection } from '../../../shared/ui/settings-card.js';
+export { sectionHead, globalHead, resetButton, renderLanguageSection, renderThemeSection } from '../../../shared/ui/settings-card.js';
 export { uiSelect, labelSelect } from '../../../shared/ui/ui-select.js';
 export { createSplitter } from '../../../shared/ui/splitter.js';
 export { createTabFit } from '../../../shared/ui/tab-fit.js';

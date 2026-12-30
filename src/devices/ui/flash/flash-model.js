@@ -125,12 +125,14 @@ export const detectedText = (analysis) => {
 
 const reject = (code, text) => ({ ok: false, reject: { code, text }, warn: null, notes: [], plan: null });
 
-const mismatchWarn = (analysis) => (analysis.check?.result === 'mismatch'
-  ? { code: 'mismatch', text: t('Die Datei trägt die Firmware-Nummer {expected}, auf dem Gerät läuft {actual}. Das ist eine andere Firmware – wirklich aufspielen?', { expected: analysis.check.expectedText, actual: analysis.check.actualText }) }
-  : null);
+const mismatchWarn = (analysis, appName) => {
+  if (analysis.check?.result !== 'mismatch') return null;
+  const named = (number) => { const name = appName(number); return name ? `${name} (${number})` : number; };
+  return { code: 'mismatch', text: t('Andere Firmware: {neu} statt {alt}. Wirklich aufspielen?', { neu: named(analysis.check.expectedText), alt: named(analysis.check.actualText) }) };
+};
 
-export function judge(way, analysis, { deviceChip = null } = {}) {
-  const r = judgeFile(way, analysis);
+export function judge(way, analysis, { deviceChip = null, appName = () => null } = {}) {
+  const r = judgeFile(way, analysis, appName);
   const target = effectiveChip(way, deviceChip);
   const file = analysis?.kind === 'esp-complete' ? 'esp' : fileChipOf(analysis);
   if (r.ok && !chipsFit(file, target)) {
@@ -139,7 +141,7 @@ export function judge(way, analysis, { deviceChip = null } = {}) {
   return r;
 }
 
-function judgeFile(way, analysis) {
+function judgeFile(way, analysis, appName) {
   if (!analysis) return { ok: false, reject: null, warn: null, notes: [], plan: null };
   const k = analysis.kind;
   const notes = [];
@@ -152,7 +154,7 @@ function judgeFile(way, analysis) {
     if (way.id === 'rp-drive' && way.chip && analysis.chip && way.chip.toLowerCase() !== analysis.chip) {
       return reject('chip', t('Die Datei ist für einen {file}, das Gerät ist ein {device}.', { file: analysis.chip.toUpperCase(), device: way.chip }));
     }
-    return { ok: true, reject: null, warn: way.id === 'rp-usb' ? mismatchWarn(analysis) : null, notes, plan: { mode: 'rp' } };
+    return { ok: true, reject: null, warn: way.id === 'rp-usb' ? mismatchWarn(analysis, appName) : null, notes, plan: { mode: 'rp' } };
   }
 
   if (way.id === 'knx') {
@@ -163,19 +165,19 @@ function judgeFile(way, analysis) {
   }
 
   if (way.id === 'ota') {
-    if (k === 'esp-complete' && analysis.otaApp) return { ok: true, reject: null, warn: mismatchWarn(analysis), notes: [t('Per Netzwerk wird nur die Applikation aus dem Factory-Image aufgespielt (Partition ota_0). Bootloader und Partitionstabelle bleiben unverändert.')], plan: { mode: 'ota', chip: 'esp' } };
+    if (k === 'esp-complete' && analysis.otaApp) return { ok: true, reject: null, warn: mismatchWarn(analysis, appName), notes: [t('Per Netzwerk wird nur die Applikation aus dem Factory-Image aufgespielt (Partition ota_0). Bootloader und Partitionstabelle bleiben unverändert.')], plan: { mode: 'ota', chip: 'esp' } };
     if (k === 'esp-complete') return reject('complete-for-ota', t('Ein komplettes ESP32-Image (*.factory.bin) lässt sich nicht per OTA aufspielen – nur das Applikations-Image (firmware.bin). Das komplette Image geht per USB.'));
-    if (k === 'esp-app') return { ok: true, reject: null, warn: mismatchWarn(analysis), notes, plan: { mode: 'ota', chip: 'esp' } };
+    if (k === 'esp-app') return { ok: true, reject: null, warn: mismatchWarn(analysis, appName), notes, plan: { mode: 'ota', chip: 'esp' } };
     if (k === 'uf2') {
       notes.push(t('Die UF2 wird in das OTA-Image (.bin, gzip) umgewandelt und hochgeladen; das Gerät muss ein RP2040/RP2350 sein.'));
-      return { ok: true, reject: null, warn: mismatchWarn(analysis), notes, plan: { mode: 'ota', chip: analysis.chip } };
+      return { ok: true, reject: null, warn: mismatchWarn(analysis, appName), notes, plan: { mode: 'ota', chip: analysis.chip } };
     }
     return { ok: true, reject: null, warn: null, notes: [...notes, t('Das Gerät muss ein RP2040/RP2350 sein; die Datei wird gzip-komprimiert hochgeladen.')], plan: { mode: 'ota', chip: 'rp2040' } };
   }
 
   if (k === 'uf2') return reject('uf2-for-esp', t('Das ist eine UF2-Datei für einen RP2040/RP2350, keine Firmware für einen ESP32. Wähle eine .bin.'));
-  if (k === 'esp-app') return { ok: true, reject: null, warn: mismatchWarn(analysis), notes, plan: { mode: 'esp', kind: 'app' } };
-  if (k === 'esp-complete') return { ok: true, reject: null, warn: mismatchWarn(analysis), notes: [t('Das komplette Image wird ab Adresse 0x0 geschrieben und ersetzt Bootloader, Partitionstabelle und Applikation.')], plan: { mode: 'esp', kind: 'factory' } };
+  if (k === 'esp-app') return { ok: true, reject: null, warn: mismatchWarn(analysis, appName), notes, plan: { mode: 'esp', kind: 'app' } };
+  if (k === 'esp-complete') return { ok: true, reject: null, warn: mismatchWarn(analysis, appName), notes: [t('Das komplette Image wird ab Adresse 0x0 geschrieben und ersetzt Bootloader, Partitionstabelle und Applikation.')], plan: { mode: 'esp', kind: 'factory' } };
   return reject('not-esp', t('Das ist kein ESP32-Image (erwartet: firmware.bin oder *.factory.bin).'));
 }
 

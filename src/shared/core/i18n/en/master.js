@@ -7,6 +7,9 @@ export default {
   'Der KNX-Master (knx_master.xml) enthält die Stammdaten (Datentypen, Medien, Hersteller …) für den Download der Testgeräte als ETS-Fassung; je Projektschema gibt es einen. Er wird bei Bedarf automatisch von update.knx.org geladen; bringt eine eingelesene knxprod einen neueren mit, wird dieser übernommen. Hier lässt er sich aus dem Internet laden, hochladen, herunterladen oder entfernen.':
     'The KNX master (knx_master.xml) holds the master data (data types, media, manufacturers …) for downloading the test devices as an ETS version; there is one per project schema. It is loaded automatically from update.knx.org when needed; if an imported knxprod brings a newer one, it is adopted. Here it can be loaded from the internet, uploaded, downloaded or removed.',
   'Aus Internet laden': 'Load from internet',
+  'Aus Internet aktualisieren': 'Update from internet',
+  'Alle vorhandenen Master von update.knx.org aktualisieren': 'Update all existing master files from update.knx.org',
+  'Schema {n}: {reason}': 'Schema {n}: {reason}',
   'Hochladen': 'Upload',
   [ctxKey('Master', 'Herunterladen')]: 'Download',
   'Master eines Schemas von update.knx.org laden (ein vorhandener wird ersetzt)': 'Load the master of a schema from update.knx.org (an existing one is replaced)',

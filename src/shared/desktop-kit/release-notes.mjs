@@ -10,7 +10,7 @@ const SPALTEN = [
   ['macOS (Apple Silicon)', [['-mac-arm64.zip', 'app']]],
 ];
 
-export const releaseTitel = (version) => `OpenKNX Suite ${version}`;
+export const releaseTitel = (version, prerelease) => `OpenKNX Suite ${version}${prerelease ? ' (Test)' : ''}`;
 
 export const releaseNoteText = (roh) => String(roh ?? '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').trim();
 
@@ -18,7 +18,7 @@ export function releaseNotes({ version, tag, prerelease, repo, image, assets, te
   const dateien = assets ?? assetNamen(version);
   const base = `https://github.com/${repo}/releases/download/${tag}`;
   const blob = `https://github.com/${repo}/blob/${tag}`;
-  const title = releaseTitel(version);
+  const title = releaseTitel(version, prerelease);
   const zelle = (prog, links) => links.map(([endung, art]) => {
     const name = dateien.find((d) => d.startsWith(`${prog}-`) && d.endsWith(endung));
     return name ? `[${art}](${base}/${name})` : null;

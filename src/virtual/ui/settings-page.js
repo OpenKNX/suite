@@ -1,6 +1,8 @@
-import { el, t, createViewFrame, uiSelect, labelSelect, ask, createStatusNotify, createMasterSection, renderAboutSection, sectionHead as head, resetButton, renderLanguageSection, renderThemeSection, createNetworkAccess } from './bridge/editor-ui.mjs';
+import { el, t, createViewFrame, uiSelect, labelSelect, ask, createStatusNotify, createMasterSection, renderAboutSection, sectionHead as head, globalHead, resetButton, renderLanguageSection, renderThemeSection, createNetworkAccess } from './bridge/editor-ui.mjs';
 import { errorText } from './labels.js';
 import { couplingStatus } from './coupling-status.js';
+
+const suiteHead = globalHead('suite');
 
 const cardText = (c) => `${c.name} – ${c.address}/${c.prefix}`;
 
@@ -19,7 +21,7 @@ export function createSettingsView({ host, api, store, langOverride = null, onSe
   let master = null;
   const ac = new AbortController();
   const content = el('div', 'settings-sections', {});
-  const access = createNetworkAccess({ fail: (text) => notify.setStatus(text, true) });
+  const access = createNetworkAccess({ fail: (text) => notify.setStatus(text, true), sectionHead: suiteHead });
 
   const hint = (text, cls = '') => el('p', `settings-hint ${cls}`.trim(), { text });
   function field(id, label, control, hint, after = []) {
@@ -51,7 +53,7 @@ export function createSettingsView({ host, api, store, langOverride = null, onSe
   }
 
   function langCard() {
-    const card = renderLanguageSection({ sectionHead: head, id: 'virtual-settings-lang', value: () => settings.lang,
+    const card = renderLanguageSection({ sectionHead: suiteHead, id: 'virtual-settings-lang', value: () => settings.lang,
       extraHints: langOverride ? [t('Die Adresse enthält ?lang={lang}; diese Angabe gilt vorrangig, solange die Seite so geöffnet ist.', { lang: langOverride })] : [],
       onChange: async (v, s) => {
         await save({ lang: v }, { restore: () => { s.value = settings.lang; } });
@@ -65,7 +67,7 @@ export function createSettingsView({ host, api, store, langOverride = null, onSe
   }
 
   function masterCard() {
-    master = createMasterSection({ api: api.master, sectionHead: head, errorText, showError: (text) => notify.setStatus(text, true), purpose: 'virtual' });
+    master = createMasterSection({ api: api.master, sectionHead: suiteHead, errorText, showError: (text) => notify.setStatus(text, true), purpose: 'virtual' });
     return master.element;
   }
 
@@ -157,7 +159,7 @@ export function createSettingsView({ host, api, store, langOverride = null, onSe
   }
 
   const areas = () => [
-    { id: 'general', icon: 'cog-outline', title: t('Allgemein'), build: () => [langCard(), aboutCard(), renderThemeSection({ sectionHead: head, id: 'virtual-settings-theme' }), ...(api.master ? [masterCard()] : [])] },
+    { id: 'general', icon: 'cog-outline', title: t('Allgemein'), build: () => [langCard(), aboutCard(), renderThemeSection({ sectionHead: suiteHead, id: 'virtual-settings-theme' }), ...(api.master ? [masterCard()] : [])] },
     { id: 'network', icon: 'ethernet', title: t('Netzwerk'), build: () => [networkCard(), routingCard()] },
   ];
 

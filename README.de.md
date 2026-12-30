@@ -4,6 +4,8 @@
 
 Die OpenKNX Suite ist eine Sammlung von Programmen für KNX und OpenKNX-Geräte. Du kannst sie als Programm für deinen Rechner oder als Docker-Image nutzen.
 
+**Nur für den lokalen Betrieb:** Die OpenKNX Suite ist ein lokales Projekt. Sie darf niemals aus dem Internet erreichbar sein. So meldest du Sicherheitsprobleme vertraulich: [SECURITY.md](SECURITY.md).
+
 ## Was ist drin?
 
 - **OpenKNX Editor** ist eine Alternative zur offiziellen ETS. Hier kannst du KNX-Projekte (`.knxproj`) mit der gewohnten Parameteransicht bearbeiten, Geräte über KNXnet/IP programmieren und den Bus mit der Diagnose prüfen. Der Editor orientiert sich eng an der ETS und speichert deine Projekte kompatibel, sodass du jederzeit zur ETS zurückkehren kannst.

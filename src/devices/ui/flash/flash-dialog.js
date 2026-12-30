@@ -42,10 +42,12 @@ export function createFlashDialog({ host = document.body, store, deviceName = ''
   let offStore = () => {};
   const aim = () => {
     const tg = fromCat() ? source.target() : null;
-    return { targetVersion: tg?.raw || undefined, targetFirmware: (fromCat() ? source.targetFirmware() : null) || undefined, deviceName: deviceName || undefined, deviceSn: deviceSn || undefined, release: fromCat() && !cat.imported ? cat.release?.tag || undefined : undefined };
+    return { targetVersion: tg?.raw || undefined, targetFirmware: (fromCat() ? source.targetFirmware() : fileKnx()?.firmwareNumberText) || undefined, deviceName: deviceName || undefined, deviceSn: deviceSn || undefined, release: fromCat() && !cat.imported ? cat.release?.tag || undefined : undefined };
   };
   const attachedVersion = () => { const v = S.attached.targetVersion || S.attached.exportRef?.version; return v ? versionText(v) : ''; };
   const aimTarget = () => (fromCat() ? source.target() : S.attached ? { app: S.attached.exportRef?.app ?? '', version: attachedVersion() } : null);
+  const fileNumber = () => normalizeAppId(S.attached ? (S.attached.exportRef?.app ? null : S.attached.targetFirmware) : fileKnx()?.firmwareNumberText) || '';
+  const fileApp = () => { const n = fileNumber(); return n ? source.appName(n) ?? t('Firmware {number}', { number: n }) : ''; };
   const attachedSummary = () => {
     const x = S.attached.exportRef;
     if (!x?.app) return S.attached.release || attachedVersion();
@@ -82,7 +84,7 @@ export function createFlashDialog({ host = document.body, store, deviceName = ''
   frame.body.append(content);
   const fileInput = el('input', 'flash-file-input', { type: 'file', accept: '.uf2,.bin,.gz', hidden: true, tabindex: '-1' });
 
-  const verdict = () => (S.analysis && S.way ? judge(S.way, S.analysis, { deviceChip: source.deviceChip() }) : null);
+  const verdict = () => (S.analysis && S.way ? judge(S.way, S.analysis, { deviceChip: source.deviceChip(), appName: source.appName }) : null);
   const canNext = () => S.phase === 'choose' && S.step === 1 && Boolean(S.analysis) && !S.inspecting && !S.inspectError && !noWay() && !source.importing();
   const needStep2 = () => S.forceStep2 === true || waysShown().length > 1 || S.way?.id === 'ota' || (S.way?.id === 'esp-usb' && !S.way.local && !S.way.granted && !S.way.portName) || S.knxIssues.length > 0
     || Boolean(S.analysis && (!verdict()?.ok || verdict().warn));
@@ -424,8 +426,9 @@ export function createFlashDialog({ host = document.body, store, deviceName = ''
     const tg = aimTarget();
     const verify = r.verify ?? (S.analysis?.loader ? { state: 'skipped', loader: true } : null);
     const loader = Boolean(verify?.loader || S.analysis?.loader);
-    const vv = view.ok ? verifyView(verify, { app: tg?.app ?? '', version: tg?.version ?? '', needsRestart: r.needsRestart === true, knx: mode === 'knx' }) : null;
-    S.result = { loader, version: r.verify?.version ?? null, verified: vv?.warn === false && r.verify?.state === 'ok' && own === null, bootloader, warn: vv?.warn === true, logId: r.logId ?? S.logId ?? null, ok: view.ok, unconfirmed: view.unconfirmed === true, text: own ?? vv?.text ?? view.text, hint: vv ? null : view.hint, loaderHint: view.loaderHint ?? null, inLoader: r.inLoader === true, trace: error?.trace ?? r.trace ?? null, lastStep: error?.lastStep ?? r.lastStep ?? null, error: error ? { code: error.code, detail: error.detail } : r.error ? { code: r.error, detail: r.message } : null };
+    const verifyNow = () => (view.ok ? verifyView(verify, { app: tg?.app || fileApp(), version: tg?.version ?? '', needsRestart: r.needsRestart === true, knx: mode === 'knx' }) : null);
+    const vv = verifyNow();
+    S.result = { loader, version: r.verify?.version ?? null, verified: vv?.warn === false && r.verify?.state === 'ok' && own === null, bootloader, warn: vv?.warn === true, logId: r.logId ?? S.logId ?? null, ok: view.ok, unconfirmed: view.unconfirmed === true, get text() { return own ?? verifyNow()?.text ?? view.text; }, hint: vv ? null : view.hint, loaderHint: view.loaderHint ?? null, inLoader: r.inLoader === true, trace: error?.trace ?? r.trace ?? null, lastStep: error?.lastStep ?? r.lastStep ?? null, error: error ? { code: error.code, detail: error.detail } : r.error ? { code: r.error, detail: r.message } : null };
     S.mode = mode;
     S.phase = 'done';
     askAppInfo();
@@ -648,7 +651,7 @@ export function createFlashDialog({ host = document.body, store, deviceName = ''
     const tg = aimTarget();
     const ver = S.result?.version ? versionText(S.result.version) : '';
     if (tg?.app) return `${tg.app}${ver || tg.version ? ` ${ver || tg.version}` : ''}`;
-    const name = source.running().name;
+    const name = fileApp();
     return name && ver ? `${name} ${ver}` : '';
   }
   function wayLine() {
@@ -852,6 +855,12 @@ export function createFlashDialog({ host = document.body, store, deviceName = ''
   frame.open(host);
   focusFirst();
   if (hasCatalog && !busy) source.init();
+  if (busy && fileNumber()) source.loadNames().then(() => {
+    if (closed || S.phase !== 'done') return;
+    const onFoot = frame.foot.contains(document.activeElement);
+    draw();
+    if (onFoot) frame.focusDefault();
+  });
   if (hasCatalog && !busy && !(presetFirmware ?? firmware) && knxAddress && !store.state?.knxKeyMissing && typeof store.files?.firmware === 'function') {
     fwAbort = new AbortController();
     Promise.resolve(store.files.firmware(knxAddress, { signal: fwAbort.signal })).then((r) => { if (!closed && S.phase === 'choose' && r?.firmware) source.suggest(r.firmware); }, () => {});

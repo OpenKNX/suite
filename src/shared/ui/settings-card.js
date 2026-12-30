@@ -1,14 +1,23 @@
 import { el } from './dom.js';
-import { t, pt } from './i18n.js';
+import { t, pt, N_ } from './i18n.js';
 import { uiSelect, labelSelect } from './ui-select.js';
 import { languageOptions } from '../core/ui-language.js';
 
-export function sectionHead(icon, title, action = null) {
-  return el('header', 'settings-section-head', {},
+const SCOPE_TIPS = {
+  suite: N_('Globale Einstellung: gilt für alle Werkzeuge der OpenKNX Suite'),
+  shared: N_('Globale Einstellung: gilt für OpenKNX Editor und OpenKNX Gerätemanager'),
+};
+
+export function sectionHead(icon, title, action = null, { scope = null } = {}) {
+  const tip = scope ? t(SCOPE_TIPS[scope]) : null;
+  return el('header', tip ? 'settings-section-head has-scope' : 'settings-section-head', {},
     el('span', `settings-section-icon mdi mdi-${icon}`, { 'aria-hidden': 'true' }),
     el('h3', 'settings-section-title', { text: title }),
+    tip ? el('span', 'settings-scope mdi mdi-earth', { title: tip, role: 'img', 'aria-label': tip }) : null,
     action);
 }
+
+export const globalHead = (scope) => (icon, title, action = null) => sectionHead(icon, title, action, { scope });
 
 export function resetButton(action, isDefault, run, { plural = false } = {}) {
   const title = plural ? t('Auf Standardwerte zurücksetzen') : t('Auf Standardwert zurücksetzen');

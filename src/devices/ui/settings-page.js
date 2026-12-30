@@ -3,7 +3,7 @@ import { t } from '../../shared/ui/i18n.js';
 import { uiLangForLang } from '../../shared/ui/ui-language.js';
 import { descriptionMode } from './description-mode.js';
 import { renderDeviceNameSection } from '../../shared/ui/device-name-section.js';
-import { sectionHead, resetButton, renderLanguageSection, renderThemeSection } from '../../shared/ui/settings-card.js';
+import { sectionHead, globalHead, resetButton, renderLanguageSection, renderThemeSection } from '../../shared/ui/settings-card.js';
 import { errorText } from './labels.js';
 import { createViewFrame } from '../../shared/ui/side-nav.js';
 import { renderKeyringSection } from '../../shared/ui/keyring-section.js';
@@ -14,12 +14,15 @@ import { createNetworkAccess } from '../../shared/ui/network-access-section.js';
 import { renderFlashLogSection } from './flash-log-section.js';
 import { signHintShown, setSignHintShown } from './sign-hint.js';
 
+const suiteHead = globalHead('suite');
+const sharedHead = globalHead('shared');
+
 function languageCard(api, { setStatus }) {
   const slot = el('div', '', { hidden: true });
   const browser = () => (navigator.languages?.length ? navigator.languages : [navigator.language].filter(Boolean));
   api.language.get().then(({ lang }) => {
     let stored = lang ?? '';
-    const card = renderLanguageSection({ sectionHead, id: 'devices-settings-lang', value: () => stored, onReload: () => location.reload(),
+    const card = renderLanguageSection({ sectionHead: suiteHead, id: 'devices-settings-lang', value: () => stored, onReload: () => location.reload(),
       onChange: async (v, sel) => {
         const before = stored;
         try {
@@ -37,7 +40,7 @@ function languageCard(api, { setStatus }) {
       } });
     slot.replaceWith(card);
   }).catch((e) => {
-    slot.replaceWith(el('section', 'settings-section', { 'data-section': 'lang' }, sectionHead('translate', t('Bevorzugte Sprache'))));
+    slot.replaceWith(el('section', 'settings-section', { 'data-section': 'lang' }, suiteHead('translate', t('Bevorzugte Sprache'))));
     setStatus(errorText(e), true);
   });
   return slot;
@@ -76,11 +79,11 @@ export function createSettingsPage({ host, api, setStatus = () => {} }) {
   const ctx = { config: { api: { keyring: api.keyring, apduMax: api.apduMax, diagnostics: api.diagnostics, about: api.about, update: api.update } }, setStatus };
   let current = 'general';
   const content = el('div', 'settings-sections');
-  const access = createNetworkAccess({ fail: (text) => setStatus(text, true) });
+  const access = createNetworkAccess({ fail: (text) => setStatus(text, true), sectionHead: suiteHead });
 
   const areas = () => [
-    { id: 'general', icon: 'cog-outline', title: t('Allgemein'), build: () => [languageCard(api, { setStatus }), ...(api.about ? [renderAboutSection(ctx, { sectionHead })] : []), renderThemeSection({ sectionHead, id: 'devices-settings-theme' }), deviceNameCard(api, { sectionHead, setStatus }), exportCard({ setStatus })] },
-    { id: 'connections', icon: 'ethernet-cable', title: t('Verbindungen'), build: () => [renderConnectionsSection(ctx, { sectionHead }), renderKeyringSection(ctx, { sectionHead }), renderApduMaxSection(ctx, { sectionHead })] },
+    { id: 'general', icon: 'cog-outline', title: t('Allgemein'), build: () => [languageCard(api, { setStatus }), ...(api.about ? [renderAboutSection(ctx, { sectionHead })] : []), renderThemeSection({ sectionHead: suiteHead, id: 'devices-settings-theme' }), deviceNameCard(api, { sectionHead: sharedHead, setStatus }), exportCard({ setStatus })] },
+    { id: 'connections', icon: 'ethernet-cable', title: t('Verbindungen'), build: () => [renderConnectionsSection(ctx, { sectionHead: sharedHead }), renderKeyringSection(ctx, { sectionHead: suiteHead }), renderApduMaxSection(ctx, { sectionHead: sharedHead })] },
     ...(access.state ? [{ ...access.item(), build: () => [access.node()] }] : []),
     ...(api.flashLog ? [{ id: 'diagnostics', icon: 'stethoscope', title: t('Diagnose'), build: () => [renderFlashLogSection({ api, setStatus }, { sectionHead })] }] : []),
   ];

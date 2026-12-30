@@ -476,16 +476,21 @@ export function createFlashSource({ store, firmware = null, runningFirmware = nu
     return list.length ? list.includes(want) : null;
   }
 
-  function running() {
-    const number = normalizeAppId(fw);
-    if (!number) return { name: null, number: null };
-    const hit = cat.model ? defaultApp(cat.model, fw) : null;
+  function appName(value) {
+    const number = normalizeAppId(value);
+    if (!number) return null;
+    const hit = cat.model ? defaultApp(cat.model, value) : null;
     const imp = hit ? null : firmwareImports().find((i) => (i.appIds ?? []).some((id) => normalizeAppId(id) === number));
-    return { name: hit?.app?.label ?? (imp ? impApp(imp) : null), number };
+    return hit?.app?.label ?? (imp ? impApp(imp) : null);
+  }
+  const running = () => ({ name: appName(fw), number: normalizeAppId(fw) || null });
+  async function loadNames() {
+    await Promise.allSettled([Promise.resolve().then(() => (store.state?.catalog?.releases ? null : store.loadCatalog?.())), Promise.resolve().then(() => store.loadImports?.())]);
+    if (!destroyed) cat.model = catalogOf(store.state?.catalog);
   }
 
   return {
-    cat, init, parts, running, summary, exportRef, hasAppNumber, mode: () => cat.mode, setMode, selectEntry, suggest, observe, targetFirmware: () => (cat.appKnown ? fw : null), selectVersion, loadAsset, selectVariant, selectFile, refilter, shownWays, variantManual, clearVariant, target,
+    cat, init, parts, running, appName, loadNames, summary, exportRef, hasAppNumber, mode: () => cat.mode, setMode, selectEntry, suggest, observe, targetFirmware: () => (cat.appKnown ? fw : null), selectVersion, loadAsset, selectVariant, selectFile, refilter, shownWays, variantManual, clearVariant, target,
     importZip, importing: () => Boolean(cat.importing), entryKey: () => cat.entry, deviceChip, destroy() { destroyed = true; run += 1; archRun += 1; offStore(); },
   };
 }

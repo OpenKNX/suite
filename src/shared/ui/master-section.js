@@ -22,7 +22,10 @@ export function createMasterSection({ api, sectionHead, errorText = defaultError
   let table = null;
   let destroyed = false;
   let seq = 0;
+  let updating = false;
   const loading = new Map();
+  const pending = new Map();
+  const removing = new Set();
   const menu = createContextMenu();
   const toolMenu = createToolMenu();
 
@@ -36,24 +39,27 @@ export function createMasterSection({ api, sectionHead, errorText = defaultError
   const btn = (action, icon, label, title) => el('button', 'tool-btn', { type: 'button', 'data-action': action, title: title ?? label, 'aria-label': label }, el('span', `mdi mdi-${icon}`), el('span', 'tool-btn-text', { text: label }));
   const loadBtn = el('button', 'tool-btn', { type: 'button', 'data-action': 'master-load', 'aria-haspopup': 'menu', title: t('Master eines Schemas von update.knx.org laden (ein vorhandener wird ersetzt)') },
     el('span', 'mdi mdi-cloud-download-outline'), el('span', 'tool-btn-text', { text: t('Aus Internet laden') }), el('span', 'mdi mdi-chevron-down'));
-  const uploadBtn = btn('master-upload', 'upload-outline', t('Hochladen'), t('knx_master.xml hochladen (das Schema wird aus der Datei erkannt)'));
-  const downloadBtn = btn('master-download', 'download-outline', pt('Master', 'Herunterladen'), t('Master als Datei speichern'));
+  const uploadBtn = btn('master-upload', 'file-upload-outline', t('Hochladen'), t('knx_master.xml hochladen (das Schema wird aus der Datei erkannt)'));
+  const downloadBtn = btn('master-download', 'file-download-outline', pt('Master', 'Herunterladen'), t('Master als Datei speichern'));
   const removeBtn = btn('master-remove', 'delete-outline', t('Entfernen'));
+  const updateBtn = btn('master-update', 'cloud-refresh-outline', t('Aus Internet aktualisieren'), t('Alle vorhandenen Master von update.knx.org aktualisieren'));
   const fileInput = el('input', '', { type: 'file', accept: '.xml', hidden: '', 'data-action': 'master-file' });
-  const toolbar = el('div', 'cat-toolbar', {}, loadBtn, uploadBtn, downloadBtn, el('span', 'tool-sep'), removeBtn, fileInput);
+  const toolbar = el('div', 'cat-toolbar', {}, loadBtn, updateBtn, el('span', 'tool-sep'), uploadBtn, downloadBtn, el('span', 'tool-sep'), removeBtn, fileInput);
   const bar = el('div', 'cat-top settings-keyring-bar', {}, toolbar);
-  [loadBtn.dataset.fitPrio, uploadBtn.dataset.fitPrio, downloadBtn.dataset.fitPrio, removeBtn.dataset.fitPrio] = ['3', '2', '1', '0'];
+  [loadBtn.dataset.fitPrio, updateBtn.dataset.fitPrio, uploadBtn.dataset.fitPrio, downloadBtn.dataset.fitPrio, removeBtn.dataset.fitPrio] = ['4', '3', '2', '1', '0'];
   const toolFit = createToolbarFit(toolbar, { room: () => bar.clientWidth });
   const box = el('div', 'settings-master-table');
   const list = el('div', 'settings-master-list', {}, bar, box);
 
   const can = (r) => ({ load: !!r && !busy(r), download: has(r) && !busy(r), remove: has(r) && !busy(r) });
+  const canUpdate = () => !updating && rows.some(has);
   const schemaLabel = (n) => { const v = etsVersionText(n, t); return v ? t('Schema {n} (ETS {version})', { n, version: v }) : t('Schema {n}', { n }); };
   const loadItems = () => [...rows].sort((a, b) => a.schema - b.schema).map((r) => ({ kind: `load-${r.schema}`, action: `load-${r.schema}`, icon: 'database-outline', label: schemaLabel(r.schema), disabled: loading.has(r.schema) }));
   function sync() {
     const c = can(current());
     downloadBtn.disabled = !c.download;
     removeBtn.disabled = !c.remove;
+    updateBtn.disabled = !canUpdate();
   }
 
   const stateCell = (r) => {
@@ -99,23 +105,44 @@ export function createMasterSection({ api, sectionHead, errorText = defaultError
     const i = rows.findIndex((r) => r.schema === entry.schema);
     if (i >= 0) rows[i] = entry; else rows.push(entry);
   };
-  async function load(n) {
-    if (loading.has(n)) return;
+  function load(n, onError = report) {
+    if (loading.has(n)) return pending.get(n);
     const item = createProgressItem([{ id: 'dl', label: 'Laden' }]);
     setProgressStep(item, 'dl', { state: 'running', text: t('wird geladen …') });
     loading.set(n, item);
     redraw();
-    try {
-      const entry = await api.load(n);
+    const run = (async () => {
+      try {
+        const entry = await api.load(n);
+        if (destroyed) return;
+        ++seq;
+        if (entry) setRow(entry);
+      } catch (e) {
+        if (destroyed) return;
+        onError(e);
+      }
+      loading.delete(n);
+      pending.delete(n);
+      redraw();
+    })();
+    pending.set(n, run);
+    return run;
+  }
+  async function updateAll() {
+    if (!canUpdate()) return;
+    const todo = rows.filter(has).map((r) => r.schema).sort((a, b) => a - b);
+    const failed = [];
+    updating = true;
+    sync();
+    for (const n of todo) {
       if (destroyed) return;
-      ++seq;
-      if (entry) setRow(entry);
-    } catch (e) {
-      if (destroyed) return;
-      report(e);
+      if (!has(row(n)) || loading.has(n) || removing.has(n)) continue;
+      await load(n, (e) => { if (e?.data?.code !== 'older') failed.push(t('Schema {n}: {reason}', { n, reason: errorText(e) })); });
     }
-    loading.delete(n);
-    redraw();
+    if (destroyed) return;
+    updating = false;
+    sync();
+    if (failed.length) showError(failed.join('\n'));
   }
   async function upload(file) {
     if (maxBytes != null && file.size > maxBytes) { showError(t('Die Datei ist zu groß (höchstens {max}).', { max: fmtSize(maxBytes) })); return; }
@@ -142,13 +169,16 @@ export function createMasterSection({ api, sectionHead, errorText = defaultError
     if (!has(row(n)) || loading.has(n)) return;
     const yes = await ask(t('Master für Schema {n} entfernen? Er wird bei Bedarf neu geladen.', { n }), { title: t('Master entfernen'), kind: 'danger', icon: 'alert-outline', buttons: [{ label: t('Ja'), value: true }, { label: t('Nein'), value: false, primary: true }] });
     if (!yes || destroyed) return;
+    removing.add(n);
     try {
+      await pending.get(n);
+      if (destroyed) return;
       await api.remove(n);
       if (destroyed) return;
       ++seq;
       setRow({ schema: n, present: false });
       redraw();
-    } catch (e) { report(e); }
+    } catch (e) { report(e); } finally { removing.delete(n); }
   }
 
   const menuItems = (r) => {
@@ -158,8 +188,9 @@ export function createMasterSection({ api, sectionHead, errorText = defaultError
       : { icon: 'cloud-download-outline', label: t('Aus Internet laden'), items: loadItems().map((i) => ({ action: i.action, icon: i.icon, label: i.label, disabled: i.disabled })) };
     return [
       loadItem,
+      ...(r ? [] : [{ action: 'update', icon: 'cloud-refresh-outline', label: t('Aus Internet aktualisieren'), disabled: !canUpdate() }]),
       { separator: true },
-      { action: 'download', icon: 'download-outline', label: pt('Master', 'Herunterladen'), disabled: !c.download },
+      { action: 'download', icon: 'file-download-outline', label: pt('Master', 'Herunterladen'), disabled: !c.download },
       { separator: true },
       { action: 'remove', icon: 'delete-outline', label: t('Entfernen'), shortcut: 'delete', disabled: !c.remove },
     ];
@@ -167,6 +198,7 @@ export function createMasterSection({ api, sectionHead, errorText = defaultError
   function run(action) {
     const r = current();
     if (action?.startsWith('load-')) { load(Number(action.slice(5))); return; }
+    if (action === 'update') { updateAll(); return; }
     if (!r) return;
     if (action === 'load') load(r.schema);
     else if (action === 'download') download(r.schema);
@@ -183,6 +215,7 @@ export function createMasterSection({ api, sectionHead, errorText = defaultError
   const ac = new AbortController();
   const on = (target, type, fn) => target.addEventListener(type, fn, { signal: ac.signal });
   on(loadBtn, 'click', () => { const items = loadItems(); if (items.length) toolMenu.open({ anchor: loadBtn, owner: loadBtn, focus: true, items, onPick: (k) => load(Number(k.slice(5))) }); });
+  on(updateBtn, 'click', () => updateAll());
   on(uploadBtn, 'click', () => fileInput.click());
   on(downloadBtn, 'click', () => run('download'));
   on(removeBtn, 'click', () => run('remove'));

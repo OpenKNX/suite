@@ -717,7 +717,8 @@ function relativeStand(plan, obj, src, reported, diff, { table = false, params =
       const wider = !table && to > Math.max(src.allocSize ?? 0, src.data.length);
       const onlyParams = params && src.param;
       const diffed = onlyParams || (!src.known && plan.part && src.param && (Array.isArray(diff) ? diff.includes(obj) : wider));
-      if (!src.known && !wider && !diffed && (to > src.data.length || crc16Mcb(src.device.subarray(at, to)) !== e.crc)) return null;
+      const differential = !table && Array.isArray(diff) && diff.includes(obj);
+      if (!src.known && !wider && !diffed && !differential && (to > src.data.length || crc16Mcb(src.device.subarray(at, to)) !== e.crc)) return null;
       const view = diffed ? partKnownOf(plan, obj, src, { old: !onlyParams }) : src;
       let first = -1;
       let last = -1;

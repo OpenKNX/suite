@@ -16,7 +16,7 @@ import { renderSearchFoldersSection } from './search-folders-section.js';
 import { createViewFrame } from './side-nav.js';
 import { uiSelect, labelSelect } from './ui-select.js';
 import { renderLogCard } from './log-card.js';
-import { sectionHead, resetButton, renderLanguageSection, renderThemeSection } from './settings-card.js';
+import { sectionHead, globalHead, resetButton, renderLanguageSection, renderThemeSection } from './settings-card.js';
 import { createNetworkAccess } from './network-access-section.js';
 import { N_, uiLangForLang, langOfSettings } from '../core/i18n.js';
 import { LANGUAGES } from '../core/ui-language.js';
@@ -69,7 +69,10 @@ export function releaseSettingsView(host) {
 }
 
 export function renderSettingsView(host, ctx) {
-  if (!accesses.has(host)) accesses.set(host, createNetworkAccess({ fail: (text) => ctx.setStatus(text, true) }));
+  const editor = !!ctx.config?.features?.projects;
+  const suiteHead = editor ? globalHead('suite') : sectionHead;
+  const sharedHead = editor ? globalHead('shared') : sectionHead;
+  if (!accesses.has(host)) accesses.set(host, createNetworkAccess({ fail: (text) => ctx.setStatus(text, true), sectionHead: suiteHead }));
   const access = accesses.get(host);
   const s = loadSettings();
   const save = (patch, sel, stored) => saveSettings(patch, (ok, failText) => {
@@ -105,13 +108,13 @@ export function renderSettingsView(host, ctx) {
       langSection.reset.update();
     });
   };
-  const langSection = renderLanguageSection({ sectionHead, id: 'settings-lang', value: () => langSetting(loadSettings()), onChange: onLang,
+  const langSection = renderLanguageSection({ sectionHead: suiteHead, id: 'settings-lang', value: () => langSetting(loadSettings()), onChange: onLang,
     onReload: async () => {
       let ok = false;
       try { ok = (await ctx.flushSaves?.()) !== false; } catch { ok = false; }
       if (ok) location.reload();
     } });
-  const descSection = renderDeviceNameSection({ sectionHead, checked: descriptionInNameOn(), onChange: (box) => saveSettings({ descriptionInName: box.checked ? true : null }, (ok, failText) => {
+  const descSection = renderDeviceNameSection({ sectionHead: sharedHead, checked: descriptionInNameOn(), onChange: (box) => saveSettings({ descriptionInName: box.checked ? true : null }, (ok, failText) => {
     if (!ok) ctx.setStatus(failText, true);
     if (!ok) box.checked = descriptionInNameOn();
     else ctx.onDescriptionInNameChanged?.();
@@ -168,9 +171,9 @@ export function renderSettingsView(host, ctx) {
 
   const areas = [
     { id: 'general', icon: 'cog-outline', title: t('Allgemein'),
-      build: () => [langSection, charsetSection, ...((ctx.config?.features?.projects || ctx.config?.features?.about) && ctx.config.api?.about ? [renderAbout(ctx, { sectionHead })] : []), renderThemeSection({ sectionHead }), descSection, ...(ctx.config?.features?.welcome ? [welcomeSection] : []), ...(developerModeSelectable(ctx) ? [developerSection] : []), ...(ctx.config?.features?.projects ? [renderIdleLockSection(ctx)] : []), ...(ctx.config?.features?.projects && ctx.config.api?.modelCache ? [renderModelCacheSection(ctx, { sectionHead })] : []), ...(ctx.config?.features?.projects && ctx.config?.api?.master ? [masterCard()] : [])] },
+      build: () => [langSection, charsetSection, ...((ctx.config?.features?.projects || ctx.config?.features?.about) && ctx.config.api?.about ? [renderAbout(ctx, { sectionHead })] : []), renderThemeSection({ sectionHead: suiteHead }), descSection, ...(ctx.config?.features?.welcome ? [welcomeSection] : []), ...(developerModeSelectable(ctx) ? [developerSection] : []), ...(ctx.config?.features?.projects ? [renderIdleLockSection(ctx)] : []), ...(ctx.config?.features?.projects && ctx.config.api?.modelCache ? [renderModelCacheSection(ctx, { sectionHead })] : []), ...(ctx.config?.features?.projects && ctx.config?.api?.master ? [masterCard()] : [])] },
     ctx.config?.features?.diagnostics && ctx.config.api?.diagnostics?.connections
-      ? { id: 'connections', icon: 'ethernet-cable', title: t('Verbindungen'), build: () => [renderConnectionsSection(ctx, { sectionHead }), ...(ctx.config.api?.keyring ? [renderKeyringSection(ctx, { sectionHead })] : []), ...(ctx.config.api?.apduMax ? [renderApduMaxSection(ctx, { sectionHead })] : []), renderProgrammingSection(ctx, { sectionHead })] } : null,
+      ? { id: 'connections', icon: 'ethernet-cable', title: t('Verbindungen'), build: () => [renderConnectionsSection(ctx, { sectionHead: sharedHead }), ...(ctx.config.api?.keyring ? [renderKeyringSection(ctx, { sectionHead: suiteHead })] : []), ...(ctx.config.api?.apduMax ? [renderApduMaxSection(ctx, { sectionHead: sharedHead })] : []), renderProgrammingSection(ctx, { sectionHead })] } : null,
     ctx.config?.features?.projects && ctx.config.api?.searchFolders
       ? { id: 'search-folders', icon: 'folder-search-outline', title: t('Suchordner'), build: () => [renderSearchFoldersSection(ctx, { sectionHead })] } : null,
     ctx.config?.features?.onlineCatalog && ctx.config.api?.productSearch
@@ -197,7 +200,7 @@ export function renderSettingsView(host, ctx) {
   const content = el('div', 'settings-sections', {});
   let master = null;
   const masterCard = () => {
-    master = createMasterSection({ api: ctx.config.api.master, sectionHead, showError: (text) => ctx.setStatus?.(text, true) });
+    master = createMasterSection({ api: ctx.config.api.master, sectionHead: suiteHead, showError: (text) => ctx.setStatus?.(text, true) });
     return master.element;
   };
   const show = (id) => {

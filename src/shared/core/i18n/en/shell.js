@@ -38,6 +38,8 @@ export default {
   'Die Ansicht konnte nicht vom Server geladen werden.': 'The view could not be loaded from the server.',
   'Jetzt neu laden': 'Reload Now',
   'Bevorzugte Sprache': 'Preferred Language',
+  'Globale Einstellung: gilt für alle Werkzeuge der OpenKNX Suite': 'Global setting: applies to all tools of the OpenKNX Suite',
+  'Globale Einstellung: gilt für OpenKNX Editor und OpenKNX Gerätemanager': 'Global setting: applies to OpenKNX Editor and OpenKNX Device Manager',
   'Gilt für die Oberfläche (Deutsch, Englisch) und Produktdateien. Fehlt die Sprache dort, gilt deren Grundsprache.':
     'Applies to the interface (German, English) and product files. If a file lacks the language, its default is used.',
   'Gespeichert. Die Oberfläche wechselt nach dem Neuladen der Seite, Katalog und Geräte beim nächsten Öffnen.':
