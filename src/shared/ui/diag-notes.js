@@ -1,27 +1,25 @@
 import { el } from './dom.js';
 import { t } from './i18n.js';
 import { maskInfo } from '../core/line-scan.js';
-import { deviceLabel } from '../core/device-label.js';
 
 const ICON = { warning: 'alert-outline', error: 'alert-circle-outline' };
 
-const idOf = (id) => (id ? { 'data-note': id } : {});
-const parts = (n) => [el('span', `mdi mdi-${ICON[n.level] ?? ICON.warning}`, { 'aria-hidden': 'true' }), el('span', 'diag-note-text', { text: n.text })];
+const ORDER = ['start-blocked', 'usb-bus', 'unreachable', 'conflict:', 'usb-device', 'progmode-same', 'progmode', 'tunnel-dup:'];
+const rank = (id = '') => {
+  const i = ORDER.findIndex((key) => (key.endsWith(':') ? id.startsWith(key) : id === key));
+  return i < 0 ? ORDER.length : i;
+};
+export const pickNote = (list = []) => list.reduce((best, n) => (!best || rank(n.id) < rank(best.id) ? n : best), null);
 
 export function createNotes() {
   const element = el('div', 'diag-notes', { hidden: true });
   return {
     element,
     set(list = []) {
-      const boxes = [];
-      for (const n of list) {
-        const last = boxes.at(-1);
-        if (n.group && last?.[0].group === n.group && last[0].level === n.level) last.push(n); else boxes.push([n]);
-      }
-      element.replaceChildren(...boxes.map((box) => (box.length === 1 ? el('div', `diag-note is-${box[0].level}`, { role: 'alert', ...idOf(box[0].id) }, ...parts(box[0]))
-        : el('div', `diag-note is-${box[0].level} is-list`, { role: 'alert', ...idOf(box[0].group) }, ...box.map((n) => el('div', 'diag-note-line', idOf(n.id), ...parts(n)))))));
-      element.classList.toggle('is-limited', list.some((n) => n.group));
-      element.hidden = list.length === 0;
+      const n = pickNote(list);
+      element.replaceChildren(...(n ? [el('div', `diag-note is-${n.level}`, { role: 'alert', ...(n.id ? { 'data-note': n.id } : {}) },
+        el('span', `mdi mdi-${ICON[n.level] ?? ICON.warning}`, { 'aria-hidden': 'true' }), el('span', 'diag-note-text', { text: n.text }))] : []));
+      element.hidden = !n;
     },
   };
 }
@@ -41,16 +39,6 @@ export const conflictNotes = (rows = []) => rows.filter((r) => r.conflict).map((
 
 export function tunnelNotes(check) {
   const out = [];
-  for (const d of check?.projectDevices ?? []) {
-    if (d.tunnel) {
-      out.push({ level: 'warning', id: `tunnel:${d.address}`, text: t('Die Tunnel-Adresse {address} der Schnittstelle ist im Projekt der Tunnel „{name}“ von Gerät „{device}“.', { address: d.address, name: d.tunnel.name, device: d.tunnel.device }) });
-      continue;
-    }
-    const name = d.label || deviceLabel(d);
-    out.push({ level: 'warning', id: `tunnel:${d.address}`, text: d.assigned
-      ? t('Die Tunnel-Adresse {address} der Schnittstelle ist im Projekt das Gerät „{name}“ – der Scan lässt die eigene Adresse aus und findet dieses Gerät nicht.', { address: d.address, name })
-      : t('Die Tunnel-Adresse {address} der Schnittstelle gehört im Projekt zum Gerät „{name}“.', { address: d.address, name }) });
-  }
   for (const d of check?.duplicates ?? []) {
     const all = d.total > 0 && d.count >= d.total;
     const args = { router: d.router, address: d.address, count: d.count };

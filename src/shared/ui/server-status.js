@@ -1,6 +1,8 @@
 import { el } from './dom.js';
 import { t } from './i18n.js';
 
+export { createBusy } from '../core/busy.js';
+
 export const SERVER_STATUS_MIN_MS = 250;
 
 export function createServerStatus(host, busy) {
@@ -8,8 +10,10 @@ export function createServerStatus(host, busy) {
   host.hidden = false;
   let timer = null;
   let shown = '';
+  let linked = null;
+  let offLink = null;
   const titles = () => ({
-    '': t('Server: keine Anfrage'),
+    '': linked === null ? t('Server: keine Anfrage') : linked ? t('Mit dem Server verbunden') : t('Keine Verbindung zum Server'),
     'is-read': t('Server: Daten werden gelesen …'),
     'is-write': busy.label || t('Server: wird gespeichert …'),
     'is-off': t('Server nicht erreichbar.'),
@@ -18,7 +22,10 @@ export function createServerStatus(host, busy) {
     shown = st;
     host.classList.remove('is-read', 'is-write', 'is-off');
     if (st) host.classList.add(st);
-    const text = titles()[st];
+    describe();
+  };
+  const describe = () => {
+    const text = titles()[shown];
     host.title = text;
     host.setAttribute('aria-label', text);
   };
@@ -39,5 +46,19 @@ export function createServerStatus(host, busy) {
     if (shown !== 'is-read' && shown !== 'is-write') { paint(wanted()); return; }
     timer = setTimeout(() => { timer = null; if (!busy.count) paint(wanted()); }, Math.max(0, SERVER_STATUS_MIN_MS - (Date.now() - since)));
   });
-  return { destroy() { clearTimeout(timer); timer = null; off?.(); } };
+  return {
+    attach(link) {
+      if (!link?.subscribe) return;
+      offLink?.();
+      offLink = link.subscribe((value) => {
+        linked = value;
+        host.classList.toggle('is-linked', value === true);
+        host.classList.toggle('is-unlinked', value === false);
+        describe();
+        if (value === true) busy.reached?.(true);
+      });
+    },
+    refresh: describe,
+    destroy() { clearTimeout(timer); timer = null; off?.(); offLink?.(); offLink = null; },
+  };
 }

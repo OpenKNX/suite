@@ -173,7 +173,7 @@ export function createStepForm({ step, names, project = '', readonly = false, on
       const proj = typeOf();
       syncBtn.hidden = !(proj && proj !== have);
     }
-    const field = createTestsuiteGaField({ names, project, ga: cur.ga, label: t('Gruppenadresse'), onCommit: (ga) => {
+    const field = createTestsuiteGaField({ names, project, ga: cur.ga, lost: cur.gaLost === true, label: t('Gruppenadresse'), onCommit: (ga) => {
       if (ga === null) return;
       const changes = gaPatch(names, cur, ga);
       patch(changesOf(changes));

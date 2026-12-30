@@ -5,6 +5,7 @@ import { viewStorage } from '../../shared/platform/view-storage.js';
 import { createRunToggle } from './run-toggle.js';
 
 export const RUN_STATE_KEY = 'openknx.testsuite.run';
+const sigOf = (steps) => JSON.stringify(steps, (k, v) => (k === 'gaRef' ? undefined : v));
 const WAIT_MS = 20000;
 const RETRY_MS = 2000;
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -58,7 +59,7 @@ export function createTestRunControl({ api, registry, setStatus = () => {}, note
       }
       writeSaved(P.prj, null);
       if (stand.error && P.shownError !== stand.id) { P.shownError = stand.id; setStatus(runErrorText(stand.error), true); }
-      if (!P.sig && P.testId) { const steps = currentSteps(P.prj, P.testId); if (steps) P.sig = JSON.stringify(steps); }
+      if (!P.sig && P.testId) { const steps = currentSteps(P.prj, P.testId); if (steps) P.sig = sigOf(steps); }
       dropHandle(P);
     }
     notify();
@@ -130,7 +131,7 @@ export function createTestRunControl({ api, registry, setStatus = () => {}, note
         return false;
       }
       if (!steps.length) return false;
-      const sig = JSON.stringify(steps);
+      const sig = sigOf(steps);
       let stand = await runs.start(prj, steps);
       writeSaved(prj, { run: stand.id, test: testId });
       const stopped = P.cancelStart;
@@ -170,7 +171,7 @@ export function createTestRunControl({ api, registry, setStatus = () => {}, note
     if (P.testId !== testId) return { run: null, locked: false, running: false, blocked: busy };
     if (busy) return { run: P.stand ? shown(P) : null, locked: true, running: true, blocked: false };
     const steps = currentSteps(prj, testId);
-    if (steps && P.sig && JSON.stringify(steps) !== P.sig) { P.stand = null; P.sig = ''; return { run: null, locked: false, running: false, blocked: false }; }
+    if (steps && P.sig && sigOf(steps) !== P.sig) { P.stand = null; P.sig = ''; return { run: null, locked: false, running: false, blocked: false }; }
     return { run: P.stand ? shown(P) : null, locked: false, running: false, blocked: false };
   }
   const shown = (P) => (P.stand.state === 'running' ? P.stand.steps : P.stand.steps.filter((s) => s.state !== 'pending'));

@@ -9,14 +9,17 @@ import { recentGas, rememberGa, suggestItems } from './recent-gas.js';
 
 export function gaPatch(names, step, ga) {
   const proj = names.dptOf(ga) || '';
-  return { ga, ...(proj && proj !== (step.dpt ?? '') && { dpt: proj }) };
+  const ref = names.ready && names.refOf ? { gaRef: names.refOf(ga) ?? (names.has(ga) ? undefined : null) } : null;
+  return { ga, ...(proj && proj !== (step.dpt ?? '') && { dpt: proj }), ...ref, ...(step.gaLost && { gaLost: undefined }) };
 }
 
-export function createTestsuiteGaField({ names, project, ga = null, onCommit, label }) {
+export function createTestsuiteGaField({ names, project, ga = null, lost = false, onCommit, label }) {
   let current = Number.isInteger(ga) ? ga : null;
+  let gone = lost;
   let recentSet = new Set();
   const style = () => names.style;
   const textOf = (n) => (Number.isInteger(n) ? gaAddressText(n, style()) : '');
+  const isGone = (n) => gone && n === current;
   function parse(text) {
     const v = String(text ?? '').trim();
     const full = style() === 'TwoLevel' ? /^\d+\/\d+$/.test(v) : style() === 'Free' ? /^\d+$/.test(v) : /^\d+\/\d+\/\d+$/.test(v);
@@ -26,7 +29,7 @@ export function createTestsuiteGaField({ names, project, ga = null, onCommit, la
   const items = () => suggestItems({ gas: names.gas, recent: recentGas(project) });
 
   const input = createGaInput({ style: style(), value: textOf(current), onInput: () => paint(), drop: { title: t('Liste öffnen'), onClick: () => { if (pick.isOpen()) pick.close(); else openList(); } },
-    gaDrop: { resolve: (id) => { for (const [n, x] of names.gas) if (x.id === id) return n; return null; }, onDrop: () => { paint(); commit(); } } });
+    gaDrop: { resolve: (id) => { for (const [n, x] of names.gas) if (x.id === id) return n; return null; }, onDrop: () => { paint(); commit(true); } } });
   input.element.classList.add('test-ga');
   if (label) input.element.setAttribute('aria-label', label);
 
@@ -36,12 +39,12 @@ export function createTestsuiteGaField({ names, project, ga = null, onCommit, la
     const full = style() === 'TwoLevel' ? /^\d+\/\d+$/.test(v) : style() === 'Free' ? /^\d+$/.test(v) : /^\d+\/\d+\/\d+$/.test(v);
     const n = parse(text);
     input.setInvalid(full && n === null);
-    input.setWarning(n !== null && names.ready && !names.has(n));
+    input.setWarning(n !== null && names.ready && (!names.has(n) || isGone(n)));
   }
   setTip(input.element, () => {
     const n = parse(input.getValue());
     if (n === null) return null;
-    if (names.ready && !names.has(n)) return t('Diese Gruppenadresse steht nicht (mehr) im Projekt.');
+    if (names.ready && (!names.has(n) || isGone(n))) return t('Diese Gruppenadresse steht nicht (mehr) im Projekt.');
     return names.gas.get(n)?.name?.trim() || null;
   }, { at: 'element' });
 
@@ -65,31 +68,32 @@ export function createTestsuiteGaField({ names, project, ga = null, onCommit, la
     const hit = suggestFilter(query, SUGGEST_GA_FIELDS, style());
     return (o) => hit((k) => (k === 'ga' ? o.value : names.gas.get(parseGroupAddress(o.value))?.name || undefined));
   };
-  function commit() {
+  function commit(explicit = false) {
     const n = parse(input.getValue());
     if (n === null) { if (input.getValue() !== textOf(current)) input.setValue(textOf(current)); paint(); onCommit(null); return; }
-    if (n === current) return;
+    if (n === current && !(gone && explicit)) return;
     current = n;
+    gone = false;
     rememberGa(project, n);
     onCommit(n);
   }
   const pick = createUiSelect(null, { anchor: input.element, attrs: { 'aria-label': label || t('Gruppenadresse') }, filter, popCls: 'diag-ga-pop', popMinWidth: 280,
-    onSubmit: (query) => { const n = parse(query); if (n === null) return false; input.setValue(textOf(n)); paint(); commit(); return true; },
+    onSubmit: (query) => { const n = parse(query); if (n === null) return false; input.setValue(textOf(n)); paint(); commit(true); return true; },
     emptyText: (q) => (q.trim() === '' ? t('Suchbegriff eingeben') : t('Keine Treffer')),
-    onChange: (addr) => { input.setValue(addr); paint(); commit(); }, onRefocus: () => input.focus(),
+    onChange: (addr) => { input.setValue(addr); paint(); commit(true); }, onRefocus: () => input.focus(),
     onLeave: (query) => { const n = parse(query); if (n === null) return; input.setValue(textOf(n)); paint(); commit(); },
     onOpen: () => input.setDropOpen(true), onClose: () => input.setDropOpen(false) });
   input.setDropDisabled(!items().length);
   input.element.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown' && !e.defaultPrevented && !pick.isOpen()) { e.preventDefault(); openList(); }
-    if (e.key === 'Enter' && !pick.isOpen()) commit();
+    if (e.key === 'Enter' && !pick.isOpen()) commit(true);
   });
   input.element.addEventListener('focusout', (e) => { if (!input.element.contains(e.relatedTarget) && !pick.isOpen()) commit(); });
   paint();
 
   return {
     element: input.element,
-    setGa(n) { current = Number.isInteger(n) ? n : null; input.setValue(textOf(current)); paint(); },
+    setGa(n) { gone = false; current = Number.isInteger(n) ? n : null; input.setValue(textOf(current)); paint(); },
     sync() { paint(); input.setDropDisabled(!items().length); },
     focus: () => input.focus(),
     destroy() { pick.destroy(); input.destroy?.(); },

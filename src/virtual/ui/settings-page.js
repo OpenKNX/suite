@@ -164,7 +164,7 @@ export function createSettingsView({ host, api, store, langOverride = null, onSe
   ];
 
   const frame = createViewFrame({
-    icon: 'cog-outline', title: t('Einstellungen'), items: areas(), selected: current, cls: 'settings-frame virtual-settings',
+    icon: 'cog-outline', title: t('Einstellungen'), items: areas(), selected: current, cls: 'settings-frame virtual-settings', tabbed: true,
     onSelect: (id) => { show(id); },
   });
   frame.main.append(el('div', 'settings-page', {}, content));

@@ -63,7 +63,7 @@ export function createDevicePage(ctx, deps) {
     if (!st.notes) return;
     const s = current();
     const failed = !!s && !s.reachable && st.stateKey === st.target?.key;
-    const tunnel = deps.project() && st.target?.kind === 'tunnel' ? tunnelCheck(st.target, deps.names().devices ?? new Map(), deps.names().deviceLabels) : null;
+    const tunnel = deps.project() && st.target?.kind === 'tunnel' ? tunnelCheck(st.target, deps.names().deviceLabels) : null;
     st.notes.set([...(s && !s.reachable ? [{ level: 'warning', id: 'unreachable', text: t('{address}: nicht erreichbar', { address: s.address }) }] : []), ...(s ? conflictNotes([{ address: s.address, conflict: s.conflict ?? null }]) : []), ...tunnelNotes(tunnel), ...(deps.usbNotes?.(st.target, { last: failed }) ?? []), ...progModeNotes(s?.progModeDevices ?? [])]);
   }
   async function refreshTarget() {

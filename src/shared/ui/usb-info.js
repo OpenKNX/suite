@@ -38,7 +38,7 @@ export const usbDetails = (info, context = null, options = {}) =>
 
 export function usbNotes(info, context = null, { live = true } = {}) {
   const out = [];
-  const add = (id, text) => out.push({ level: 'warning', id: `usb-${id}`, text, group: 'usb' });
+  const add = (id, text) => out.push({ level: 'warning', id: `usb-${id}`, text });
   if (live && info?.busConnected === false) add('bus', t('An der KNX-USB-Schnittstelle ist kein KNX-Bus angeschlossen.'));
   const conflict = usbConflictText(info, context);
   if (conflict) add('device', conflict);

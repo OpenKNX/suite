@@ -1,5 +1,5 @@
 import { TESTSUITE_ADDIN_ID, TESTS_ENTRY, LEGACY_SUITE_ENTRY, testEntryName, parseSuite, parseTest, serializeEntry, entryFits, emptySuite, emptyTest, addFolder as addFolderOp, renameFolder as renameFolderOp,
-  removeFolder as removeFolderOp, testIdsOfFolder, addTest as addTestOp, addTestAfter as addTestAfterOp, copySteps, renameTest as renameTestOp, removeTest as removeTestOp, findTest, newId } from '../core/testsuite.js';
+  removeFolder as removeFolderOp, testIdsOfFolder, addTest as addTestOp, addTestAfter as addTestAfterOp, copySteps, renameTest as renameTestOp, removeTest as removeTestOp, findTest, newId, PINS_ENTRY, parseEntry, applyPins, adoptRefs } from '../core/testsuite.js';
 import { historyLabel } from './testsuite-text.js';
 
 const messageOf = (e) => (typeof e?.message === 'string' && e.message ? e.message : String(e ?? ''));
@@ -24,6 +24,7 @@ export function createTestsuiteRegistry({ api, onError = () => {}, unlock = null
     let queue = Promise.resolve(true);
     let epoch = 0;
     let gone = false;
+    let index = null;
     const notify = () => { for (const fn of [...subs]) fn(); };
 
     async function readSuite() {
@@ -63,7 +64,21 @@ export function createTestsuiteRegistry({ api, onError = () => {}, unlock = null
       const bytes = await data().get(prj, TESTSUITE_ADDIN_ID, testEntryName(id));
       if (bytes === null) return { state: 'ready', test: emptyTest(id) };
       const parsed = parseTest(bytes, id);
-      return parsed ? { state: 'ready', test: parsed } : { state: 'unreadable', test: null };
+      return parsed ? { state: 'ready', test: await withRefs(parsed) } : { state: 'unreadable', test: null };
+    }
+    async function withRefs(test) {
+      let next = test;
+      if (test.steps.some((s) => s.ga !== undefined && s.ga !== null && (s.gaRef === undefined || s.gaRef === null))) {
+        const bytes = await data().get(prj, TESTSUITE_ADDIN_ID, PINS_ENTRY);
+        const steps = bytes === null ? test.steps : applyPins(test.steps, parseEntry(bytes)?.pins);
+        next = { ...test, steps };
+      }
+      return index ? adoptRefs(next, index) : next;
+    }
+    function adopt(next) {
+      if (!next) return;
+      index = next;
+      for (const [id, cell] of tests) if (cell.state === 'ready') { const test = adoptRefs(cell.test, index); if (test !== cell.test) tests.set(id, { state: 'ready', test }); }
     }
 
     async function refresh() {
@@ -189,7 +204,7 @@ export function createTestsuiteRegistry({ api, onError = () => {}, unlock = null
       editable: canEdit,
       testOf: (id) => tests.get(id) ?? null,
       subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
-      load, loadedTest, reload: () => reload(), refresh, flush, busy,
+      load, loadedTest, reload: () => reload(), refresh, flush, busy, adopt,
       async addFolder(name) {
         if (!canEdit()) return null;
         const id = newId();

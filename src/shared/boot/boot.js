@@ -210,6 +210,7 @@ async function start(spec, settings, preloaded = null) {
   serverBoot(ctx).then((sb) => {
     logoMenu.update({ about: sb.about }); linkSuiteHome({ suite: sb.suite }); setLogoTooltip(sb.about, APP_NAME);
     ctx.clientLink = startSuiteClient({ suite: sb.suite, app: 'editor', projects: () => ctx.monitorProjects?.().map((p) => p.id) ?? [] });
+    ctx.serverStatus?.attach(ctx.clientLink);
   }).catch(() => {});
 
   ctx.S = newState();

@@ -65,7 +65,7 @@ export const SECTIONS_DIAGNOSE = [
       body.append(row(
         sample('mit Projekt „Wohnhaus“: Namen, Datentypen, Werte; Telegramm 4 gesendet („zum Bus“), Telegramm 1 gewählt', frame('sg-fixed sg-flex', 'width:980px;height:300px', view({ sel: 1 }, true))),
         sample('ohne Projekt: Rohdaten', frame('sg-fixed sg-flex', 'width:980px;height:300px', view({}, false)))),
-      row(sample('KNX-USB-Schnittstelle mit Einschränkungen: ein Hinweiskasten direkt über der Tabelle, je Hinweis eine Zeile (nur im laufenden Monitor)', frame('sg-fixed sg-flex', 'width:980px;height:360px', view({}, false, usbStatus)))),
+      row(sample('KNX-USB-Schnittstelle mit Einschränkungen: Hinweisstreifen über die volle Breite direkt über der Tabelle mit höchstens einer Meldung, der wichtigsten (nur im laufenden Monitor)', frame('sg-fixed sg-flex', 'width:980px;height:360px', view({}, false, usbStatus)))),
       row(sample('Busmonitor: Rahmen 1 mit ACK, 3 mit NAK, 5 mit Paritätsfehler (rot), Rahmen 6 = BUSY; Rahmen 1 gewählt; Zeitstempel und Rahmen ausgeblendet', frame('sg-fixed sg-flex', 'width:980px;height:300px', busView()))),
       row(sample('Schnittstelle je Monitor (nur Editor, letztes Element der Leiste, 200 px, Höhe 24 px = Suchfeld): Automatisch verbunden (st-on, grün) · in Benutzung (st-busy, lan-pending, Akzentfarbe) · nicht verbunden (st-idle, grau) · gestört (st-err, rot) · eigene Wahl verbunden · eigene Wahl nicht verfügbar, Automatisch gilt (is-auto, kursiv) · keine Verbindung (is-none, auto-fix, grau-kursiv)', frame('sg-wide', '',
         ...[['lan-connect', 'Automatisch', 'st-on', false], ['lan-pending', 'Automatisch', 'st-busy', false], ['lan-connect', 'Automatisch', 'st-idle', false], ['lan-disconnect', 'Automatisch', 'st-err', false],

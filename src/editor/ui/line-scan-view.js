@@ -218,7 +218,7 @@ export function createLineScanView(ctx, deps) {
     st.selection?.sync();
     syncAdopt();
   }
-  const tunnelStatus = () => (deps.project() && st.target?.kind === 'tunnel' ? tunnelCheck(st.target, deps.names().devices ?? new Map(), deps.names().deviceLabels) : { addresses: [], duplicates: [], projectDevices: [] });
+  const tunnelStatus = () => (deps.project() && st.target?.kind === 'tunnel' ? tunnelCheck(st.target, deps.names().deviceLabels) : { addresses: [], duplicates: [] });
   function redrawNotes() {
     if (!st.notes) return;
     const list = rows();

@@ -403,9 +403,8 @@ export async function main(argv, { resolveApp, defaultManifest = null, out = (t)
   for (const r of sim.ipDevices ?? []) out(`IP device ${r.sim.iaText}: own interface ${r.advertise}:${r.port} (${transportText(r.sim)}), tunnel ${r.tunnelIas.map(iaText).join(', ') || '–'}`);
   for (const r of sim.rfInterfaces ?? []) out(rfInterfaceLine(r).trim());
   for (const r of sim.routers) out(`IP router ${r.sim.iaText}: own interface ${r.advertise}:${r.port} (${transportText(r.sim)}), tunnel ${r.tunnelIas.map(iaText).join(', ')}`);
-  if (sim.port !== 3671) out('Note: The Editor searches by unicast on port 3671 only – start the simulator on 3671 for it.');
-  if (/^127\./.test(sim.host)) out('Note: The Editor does not search loopback targets (127.x) – start with --host lan for it and enter the displayed address under "Addresses".');
-  else out(`In the Editor: Diagnostics → Search → Addresses: ${sim.advertise}${sim.routers.length ? ' (IP router: port per endpoint.port; the Editor searches by unicast on 3671 only – put a router on 3671 for it, then use --port for the central interface)' : ''}`);
+  if (/^127\./.test(sim.host)) out('Note: The Editor does not accept loopback addresses (127.x) as a tunnel – start with --host lan for it.');
+  else out(`In the Editor: Settings → Connections → Custom Tunnels: add a tunnel with address ${sim.advertise} and port ${sim.port}${sim.routers.length ? ' (IP router: its address and port as listed above)' : ''}`);
   if (searchLine(sim.search)) out(searchLine(sim.search));
   out('Quit with Ctrl+C.');
 

@@ -89,7 +89,7 @@ export function createPlantView({ host, api, store, restore = null, onNav = () =
   buttons.restart.dataset.fitPrio = '1';
   buttons.factory.dataset.fitPrio = '0';
   const toolbar = el('div', 'cat-toolbar view-toolbar virtual-headbar', {}, pathbar);
-  const element = el('div', 'view-frame virtual-frame', {}, el('div', 'cat-top', {}, toolbar), body);
+  const element = el('div', 'view-frame virtual-frame', {}, el('div', 'cat-top virtual-navbar', {}, toolbar), body);
   const powerSwitch = createPowerSwitch({ api, store, notify });
   toolbar.append(mainActions, powerSwitch.element);
   host.append(element);

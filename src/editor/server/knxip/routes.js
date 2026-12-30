@@ -111,7 +111,7 @@ function fixedRegistry(bus, busmonitor) {
   };
 }
 
-export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, busmonitor, monitors = null, toolBus = null, toolsBus = null, toolLanes = null, lineScan, device = null, progModeSearch = null, deviceTarget = null, deviceBus = null, deviceBusTarget = null, infoTarget = null, program = null, programHooks = null, programQueue = null, symbolsWrite = null, projectLocked = null, lockedError = null, serverId = null, lastValues = null, projectExists = null, cloudSend = null, groupSend = null, groupSendTargets = null, groupObjects = null, connectionTest = null, routingSecure = null, secureAccess = null, online = null, onlineTarget = null, editGuard = null, log = null, projectConnections = null, multicastOf = null, cloudTokens = null, createRunBus = null, openSecure = null, usbInfo = null }) {
+export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, busmonitor, monitors = null, toolBus = null, toolsBus = null, toolLanes = null, lineScan, device = null, progModeSearch = null, deviceTarget = null, deviceBus = null, deviceBusTarget = null, infoTarget = null, program = null, programHooks = null, programQueue = null, symbolsWrite = null, projectLocked = null, lockedError = null, serverId = null, lastValues = null, projectExists = null, cloudSend = null, groupSend = null, groupSendTargets = null, groupObjects = null, connectionTest = null, routingSecure = null, secureAccess = null, online = null, onlineTarget = null, editGuard = null, log = null, projectConnections = null, multicastOf = null, cloudTokens = null, createRunBus = null, bindTestSteps = null, openSecure = null, usbInfo = null }) {
   const json = express.json({ limit: '16kb', type: 'application/json' });
   const registry = monitors ?? fixedRegistry(bus, busmonitor);
   let testRuns = null;
@@ -537,7 +537,7 @@ export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, b
       sendOf({ monitorInst: inst, monitorMode: 'group', testRun: true, body, t, secureValue: (v) => { value = v; } }, res).then(() => resolve({ status: 500, body: { code: 'internal' } }), reject);
     });
     const describeError = (x, t) => busFailure({ t }, Object.assign(new BusError(x.code, x.detail), x.params ? { params: x.params } : {}))?.error ?? t('Fehler bei der Verbindung zum Bus ({detail}).', { detail: x.detail || x.code });
-    const runs = createTestRuns({ createRunBus, sendVia, open: openSecure, projectExists, describeError, log,
+    const runs = createTestRuns({ createRunBus, sendVia, open: openSecure, projectExists, bind: bindTestSteps, describeError, log,
       onValue: lastValues && ((project, tg, dir) => { lastValues.receive(project, tg, dir, openSecure); if (tg?.service === 'response') lastValues.cancelRead(project, tg.dst); }) });
     testRuns = runs;
     app.locals.testRuns = runs;

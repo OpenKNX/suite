@@ -26,17 +26,17 @@ export function createPlantStore(api) {
   }
 
   let productsLatest = Promise.resolve();
-  function refreshProducts() {
+  function refreshProducts(options) {
     const mine = ++productsSeq;
     const run = (async () => {
       try {
-        const products = await api.products();
+        const products = await api.products(options);
         if (stopped) return;
         if (mine !== productsSeq) { await productsLatest; return; }
         state.products = products;
         emit({ kind: 'products' });
         clearTimeout(pendingTimer); pendingTimer = null;
-        if ((products?.products ?? []).some((p) => p.reconstruct?.pending)) pendingTimer = setTimeout(() => { pendingTimer = null; if (!stopped) refreshProducts(); }, PENDING_POLL);
+        if ((products?.products ?? []).some((p) => p.reconstruct?.pending)) pendingTimer = setTimeout(() => { pendingTimer = null; if (!stopped) refreshProducts({ background: true }); }, PENDING_POLL);
       } catch { }
     })();
     productsLatest = run;
@@ -125,7 +125,7 @@ export function createPlantStore(api) {
       state.externPorts = ep ? [...list, ep] : list;
       emit({ kind: 'externPort', bus });
     },
-    refreshProducts,
+    refreshProducts: () => refreshProducts(),
     stop() { stopped = true; clearTimeout(pendingTimer); events?.close(); listeners.clear(); },
     reload: () => load(),
   };

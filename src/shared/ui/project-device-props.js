@@ -247,7 +247,8 @@ export function createProjectDeviceProps(sh) {
   function liveIpOf(dv) {
     const ser = String(dv.serialNumber ?? '').toUpperCase();
     const norm = (x) => String(x ?? '').replace(':', '').toUpperCase();
-    const hit = liveIp.devices.find((x) => ser && norm(x.serial) === ser) ?? (dv.address ? liveIp.devices.find((x) => x.individualAddress === dv.address) : null);
+    const preferCard = (list) => list.find((x) => x.found?.some((a) => a !== 'unicast')) ?? list[0];
+    const hit = preferCard(liveIp.devices.filter((x) => ser && norm(x.serial) === ser)) ?? (dv.address ? preferCard(liveIp.devices.filter((x) => x.individualAddress === dv.address)) : null);
     if (!hit) return null;
     const ip = hit.ipCurConfig?.ip && hit.ipCurConfig.ip !== '0.0.0.0' ? hit.ipCurConfig.ip : hit.control?.ip;
     return { ip: ip || undefined, mac: hit.mac ? String(hit.mac).replace(/:/g, '-').toUpperCase() : undefined };

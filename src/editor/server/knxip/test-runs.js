@@ -22,7 +22,7 @@ function outcomeOf({ status, body }) {
     ...(rest.detail !== undefined && { detail: rest.detail }), ...(rest.device !== undefined && { device: rest.device }), ...(rest.returnCode !== undefined && { returnCode: rest.returnCode }) };
 }
 
-export function createTestRuns({ createRunBus, sendVia, open = null, projectExists = null, onValue = null, describeError = null, timers = REAL_TIMERS, now = Date.now, newId = defaultId, log = null }) {
+export function createTestRuns({ createRunBus, sendVia, open = null, projectExists = null, bind = null, onValue = null, describeError = null, timers = REAL_TIMERS, now = Date.now, newId = defaultId, log = null }) {
   const runs = new Map();
   const byProject = new Map();
 
@@ -70,11 +70,15 @@ export function createTestRuns({ createRunBus, sendVia, open = null, projectExis
       const prev = byProject.get(project);
       if (prev && runs.get(prev)?.run.running()) throw new TestRunError(409, 'busy', t('Im Projekt läuft bereits ein Test.'));
       const test = normalizeTest({ steps });
+      let resolved = test.steps;
+      if (bind) {
+        try { resolved = bind(project, test.steps); } catch (e) { throw new TestRunError(e?.status ?? 500, e?.extra?.code ?? 'internal', e?.translate?.(t) ?? String(e?.message ?? e)); }
+      }
       const id = newId();
       const e = { project, t, inst: null, listeners: new Set(), run: null, aborted: null, abortNow: null, driven: null };
       e.aborted = new Promise((r) => { e.abortNow = r; });
       e.run = createTestRun({
-        id, project, steps: test.steps,
+        id, project, steps: resolved,
         send: async (request) => outcomeOf(await sendVia(e.inst, { ...request, project, ...(request.service === 'read' ? { readFor: project } : { writeFor: project }) }, t)),
         timers, now,
         onChange: (v) => { for (const fn of [...e.listeners]) { try { fn(v); } catch { } } },

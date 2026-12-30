@@ -15,7 +15,7 @@ import { droppedGas } from './testsuite-drop.js';
 import { isComDrag } from '../../shared/ui/topology-tree.js';
 import { dsec } from '../../shared/ui/props-panel.js';
 import { kindIcon, kindLabel, copyName } from './testsuite-text.js';
-import { GA_STEP_KINDS, KIND, KINDS, STEPS_MAX, resolveStep, canAddSteps, convertStep, copySteps, findTest, insertSteps, moveSteps, moveStepsBy, newStep, removeSteps, stepData, updateStep, validateStep } from '../core/testsuite.js';
+import { GA_STEP_KINDS, KIND, KINDS, STEPS_MAX, resolveStep, bindTest, canAddSteps, convertStep, copySteps, findTest, insertSteps, moveSteps, moveStepsBy, newStep, removeSteps, stepData, updateStep, validateStep } from '../core/testsuite.js';
 import { ROOT_ICON, treeNodes, expandedOf, treeFreeItems, folderItems, testItems, stepItems, flowFreeItems, dropKindItems } from './testsuite-menus.js';
 import { readViewState, saveViewState } from './testsuite-view-state.js';
 
@@ -111,7 +111,15 @@ export function createTestsuiteView(ctx, { registry, names: namesSource, clipboa
   const suite = () => stand?.suite ?? null;
   const testCell = () => (vs.open ? stand?.testOf(vs.open) ?? null : null);
   const curTest = () => (testCell()?.state === 'ready' ? testCell().test : null);
-  const steps = () => curTest()?.steps ?? [];
+  let bound = { test: null, index: null, out: null };
+  const gaIndexNow = () => names?.index ?? null;
+  const boundTest = () => {
+    const test = curTest();
+    const index = gaIndexNow();
+    if (bound.test !== test || bound.index !== index) bound = { test, index, out: test && bindTest(test, index) };
+    return bound.out;
+  };
+  const steps = () => boundTest()?.steps ?? [];
   const runState = () => (vs.open ? ctx.testRun?.stateOf?.(prj, vs.open) ?? null : null);
   const locked = () => !editable() || testCell()?.state !== 'ready' || !!runState()?.locked;
   const saveVs = () => saveViewState(prj, slot, vs);
@@ -160,6 +168,7 @@ export function createTestsuiteView(ctx, { registry, names: namesSource, clipboa
   function render() {
     if (destroyed || !stand) return;
     const s = suite();
+    stand.adopt?.(gaIndexNow());
     syncSel();
     if (s && vs.open && !findTest(s, vs.open)) { vs.open = null; if (vs.key?.startsWith('t:')) vs.key = null; saveVs(); }
     if (s && vs.key?.startsWith('f:') && !s.folders.some((f) => `f:${f.id}` === vs.key)) { vs.key = null; saveVs(); }
@@ -297,7 +306,12 @@ export function createTestsuiteView(ctx, { registry, names: namesSource, clipboa
     else if (action === 'remove') removeNode(n);
   }
 
-  const edit = (fn, action, n = 1) => (vs.open ? stand.editTest(vs.open, fn, { action, n }) : Promise.resolve(false));
+  const onBound = (fn) => (raw) => {
+    const base = bindTest(raw, gaIndexNow());
+    const next = fn(base);
+    return !next || next === base || JSON.stringify(next) === JSON.stringify(base) ? raw : next;
+  };
+  const edit = (fn, action, n = 1) => (vs.open ? stand.editTest(vs.open, onBound(fn), { action, n }) : Promise.resolve(false));
   async function insert(kind, target) {
     const test = curTest();
     if (locked() || !test || !canAddSteps(test)) return;
@@ -347,7 +361,7 @@ export function createTestsuiteView(ctx, { registry, names: namesSource, clipboa
       origin = await stand.loadedTest(clip.testId);
       if (destroyed || vs.open !== to || !canPaste() || clipboard.get(prj) !== clip) return;
     }
-    const now = new Map((origin?.test?.steps ?? []).map((x) => [x.id, x]));
+    const now = new Map((origin?.test ? bindTest(origin.test, gaIndexNow()).steps : []).map((x) => [x.id, x]));
     const source = clip.steps.map((x) => now.get(x.id) ?? x);
     const old = source.map((x) => x.id);
     const made = copySteps(source, steps());
@@ -414,7 +428,7 @@ export function createTestsuiteView(ctx, { registry, names: namesSource, clipboa
   const propsChanged = () => ctx.renderProps?.();
   function setGa(id, ga) {
     const step = resolved(stepOf(id));
-    if (!step || !GA_STEP_KINDS.includes(step.kind) || locked() || !Number.isInteger(ga) || ga === step.ga) return;
+    if (!step || !GA_STEP_KINDS.includes(step.kind) || locked() || !Number.isInteger(ga) || (ga === step.ga && !step.gaLost)) return;
     rememberGa(prj, ga);
     const patch = stepChanges(names, step, gaPatch(names, step, ga));
     edit((test) => updateStep(test, id, patch), 'ga');

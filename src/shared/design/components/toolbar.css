@@ -51,6 +51,10 @@
 .server-status.is-read .dir.down, .server-status.is-write .dir.up { display: block; animation: server-status-blink .5s steps(2, jump-none) infinite; }
 .server-status.is-off { color: var(--color-error-border); }
 .server-status.is-off > .mdi::before { content: "\F048F"; }
+.server-status.is-linked::after, .server-status.is-unlinked::after { content: ''; position: absolute; right: 1px; top: 3px; box-sizing: border-box; width: var(--size-server-dot); height: var(--size-server-dot);
+  border: 1px solid var(--color-surface-chrome); border-radius: 50%; }
+.server-status.is-linked::after { background: var(--color-openknx-green); }
+.server-status.is-unlinked::after { background: var(--color-error-border); }
 @keyframes server-status-blink { 50% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .server-status * { animation: none !important; } }
 .is-fit-conn [data-fit-conn] { flex: none !important; width: var(--size-conn-sel-compact-w) !important; min-width: var(--size-conn-sel-compact-w) !important; max-width: var(--size-conn-sel-compact-w) !important; }

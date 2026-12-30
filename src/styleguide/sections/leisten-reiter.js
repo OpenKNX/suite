@@ -160,8 +160,9 @@ export const SECTIONS_LEISTEN_REITER = [
               uiSelect('tool-select', { title: 'Applikation' }, [{ value: 'app', label: 'Musterseite (1 · 1.0)' }])),
             el('span', 'spacer')))),
         sample('Katalog mit Fehlermeldung in der Statuszeile (status.error)', frame('sg-wide', '', bar('Katalog', 'Import fehlgeschlagen: Server nicht erreichbar.', true))),
-        sample('Server-Symbol (nur Editor, ganz rechts): Ruhe (ausgegraut) · Lesen (is-read, nur der Pfeil ↓ in Akzentfarbe blinkt, Symbol bleibt grau) · Schreiben (is-write, Pfeil ↑) · nicht erreichbar (is-off, mdi-server-off, rot)', frame('sg-wide', '',
-          ...[['', 'Server: keine Anfrage'], ['is-read', 'Server: Daten werden gelesen …'], ['is-write', 'Server: wird gespeichert …'], ['is-off', 'Server nicht erreichbar.']].map(([cls, tip]) =>
+        sample('Server-Symbol (Editor, Gerätemanager, Virtual; ganz rechts): Ruhe (ausgegraut) · Lesen (is-read, nur der Pfeil ↓ in Akzentfarbe blinkt, Symbol bleibt grau) · Schreiben (is-write, Pfeil ↑) · nicht erreichbar (is-off, mdi-server-off, rot) · verbunden (is-linked, grüner Punkt) · nicht verbunden (is-unlinked, roter Punkt)', frame('sg-wide', '',
+          ...[['', 'Server: keine Anfrage'], ['is-read', 'Server: Daten werden gelesen …'], ['is-write', 'Server: wird gespeichert …'], ['is-off', 'Server nicht erreichbar.'],
+            ['is-linked', 'Mit dem Server verbunden'], ['is-unlinked', 'Keine Verbindung zum Server']].map(([cls, tip]) =>
             el('div', 'shell-toolbar', {}, el('span', 'toolbar-context', { text: tip }), el('span', 'spacer'),
               el('span', 'server-status' + (cls ? ' ' + cls : ''), { role: 'img', title: tip, 'aria-label': tip },
                 el('span', 'mdi mdi-server', { 'aria-hidden': 'true' }), el('span', 'mdi dir down mdi-arrow-down-bold', { 'aria-hidden': 'true' }),

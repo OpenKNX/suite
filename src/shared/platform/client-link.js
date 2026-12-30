@@ -29,7 +29,17 @@ export function createClientLink({ url, app, identity, projects = () => [], doc 
   let stable = null;
   let silent = null;
   let forget = null;
+  let linked = null;
+  const subs = new Set();
 
+  function tell(fn) {
+    try { fn(linked); } catch { }
+  }
+  function setLinked(value) {
+    if (linked === value) return;
+    linked = value;
+    for (const fn of [...subs]) tell(fn);
+  }
   const visible = () => doc?.visibilityState !== 'hidden';
   function projectIds() {
     try { return [...new Set(projects())].filter((id) => typeof id === 'string' && id !== '' && id.length <= MAX_ID).slice(0, MAX_PROJECTS); } catch { return []; }
@@ -75,12 +85,12 @@ export function createClientLink({ url, app, identity, projects = () => [], doc 
   }
   function listen() {
     clearTimeout(silent);
-    silent = setTimeout(() => { close(release()); reconnect(); }, SILENT_MS);
+    silent = setTimeout(() => { close(release()); setLinked(false); reconnect(); }, SILENT_MS);
   }
   function connect() {
     retry = null;
     let next;
-    try { next = new WebSocketImpl(url); } catch { return; }
+    try { next = new WebSocketImpl(url); } catch { setLinked(false); return; }
     socket = next;
     next.onopen = () => {
       if (socket !== next) return;
@@ -88,12 +98,14 @@ export function createClientLink({ url, app, identity, projects = () => [], doc 
       stable = setTimeout(() => { step = 0; }, STABLE_MS);
       listen();
       greet(next);
+      setLinked(true);
     };
     next.onmessage = () => { if (socket === next) listen(); };
     next.onerror = () => { };
     next.onclose = () => {
       if (socket !== next) return;
       release();
+      setLinked(false);
       reconnect();
     };
   }
@@ -110,6 +122,12 @@ export function createClientLink({ url, app, identity, projects = () => [], doc 
   };
 
   return {
+    get linked() { return linked; },
+    subscribe(fn) {
+      subs.add(fn);
+      if (linked !== null) tell(fn);
+      return () => subs.delete(fn);
+    },
     start() {
       if (started || !url || typeof WebSocketImpl !== 'function') return;
       started = true;
@@ -126,6 +144,7 @@ export function createClientLink({ url, app, identity, projects = () => [], doc 
       win?.removeEventListener('pagehide', onHide);
       win?.removeEventListener('pageshow', onShow);
       forget?.();
+      subs.clear();
       halt();
     },
   };

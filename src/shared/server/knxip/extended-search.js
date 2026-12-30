@@ -14,10 +14,16 @@ export async function askFrame({ open, bytes, wanted, ip, port, timeoutMs, signa
   let socket;
   let timer = null;
   let onAbort = null;
+  const aborted = new Promise((resolve) => {
+    onAbort = () => resolve(null);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
   try {
     if (signal?.aborted) return null;
-    socket = await open();
-    if (signal?.aborted) return null;
+    const opening = Promise.resolve(open());
+    opening.then((s) => { if (signal?.aborted) { try { s.close(); } catch { } } }, () => {});
+    socket = await Promise.race([opening, aborted]);
+    if (!socket || signal?.aborted) return null;
     socket.on('error', () => {});
     const answered = new Promise((resolve) => {
       socket.on('message', (msg) => {
@@ -27,14 +33,13 @@ export async function askFrame({ open, bytes, wanted, ip, port, timeoutMs, signa
       socket.on('lost', () => resolve(null));
       timer = setTimeout(() => resolve(null), timeoutMs);
       timer.unref?.();
-      onAbort = () => resolve(null);
-      signal?.addEventListener('abort', onAbort, { once: true });
+      aborted.then(resolve);
     });
     await new Promise((resolve, reject) => { socket.send(Buffer.from(bytes), port, ip, (e) => (e ? reject(e) : resolve())); });
     return await answered;
   } catch { return null; } finally {
     clearTimeout(timer);
-    if (onAbort) signal?.removeEventListener('abort', onAbort);
+    signal?.removeEventListener('abort', onAbort);
     try { socket?.close(); } catch { }
   }
 }

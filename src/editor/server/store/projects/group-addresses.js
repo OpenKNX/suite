@@ -15,7 +15,7 @@ import { runInUnit } from './unit-scope.js';
 const LENGTHS_MAX = 100;
 
 export function createGroupAddresses(ctx) {
-  const { associationModels, appSecure, autoGroupKeys, busInterfaceRefs, historyLabel, dptBitsOf, readProject, readProjectShared, requireSchemaFeature, saveProject } = late(ctx, 'associationModels', 'appSecure', 'autoGroupKeys', 'busInterfaceRefs', 'historyLabel', 'dptBitsOf', 'readProject', 'readProjectShared', 'requireSchemaFeature', 'saveProject');
+  const { associationModels, pinTestsuiteGas, appSecure, autoGroupKeys, busInterfaceRefs, historyLabel, dptBitsOf, readProject, readProjectShared, requireSchemaFeature, saveProject } = late(ctx, 'associationModels', 'pinTestsuiteGas', 'appSecure', 'autoGroupKeys', 'busInterfaceRefs', 'historyLabel', 'dptBitsOf', 'readProject', 'readProjectShared', 'requireSchemaFeature', 'saveProject');
 
   function getGroupAddresses(prj) { return readProject(prj).groupAddresses; }
 
@@ -261,6 +261,7 @@ export function createGroupAddresses(ctx) {
 
   function updateGroupAddress(prj, id, input = {}) {
     const { name, description, address, dpt, central, security, comment, unfiltered, mixedDpt } = input;
+    if ([address, input.parent, input.start, input.end].some((x) => x !== undefined)) pinTestsuiteGas(prj);
     const p = readProject(prj);
     if (gaStyleOf(p.groupAddresses) === 'Free') return updateFreeNode(prj, p, id, input);
     if (input.parent !== undefined || input.start !== undefined || input.end !== undefined) throw new StoreError(400, 'Verschieben und Bereichsgrenzen gibt es nur in der freien Gruppenadressansicht.');
@@ -320,6 +321,7 @@ export function createGroupAddresses(ctx) {
   }
 
   function removeGroupAddress(prj, id) {
+    pinTestsuiteGas(prj);
     const p = readProject(prj);
     const free = gaStyleOf(p.groupAddresses) === 'Free';
     const found = findGaOr404(p, id);
@@ -404,6 +406,7 @@ export function createGroupAddresses(ctx) {
     return copy;
   }
   function moveGroupAddress(prj, id, { parent } = {}) {
+    pinTestsuiteGas(prj);
     const p = readProject(prj);
     const found = findGaOr404(p, id);
     const pl = gaPlacement(p, found, parent);

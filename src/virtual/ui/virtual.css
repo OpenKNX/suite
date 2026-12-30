@@ -23,12 +23,12 @@
 .virtual-params-body > .empty-hint { margin: 12px 16px; }
 .virtual-params-foot { flex: none; display: flex; align-items: center; height: var(--size-catalog-bottom-h); padding: 0 10px; background: var(--color-surface-panel); border-top: 1px solid var(--color-line); color: var(--color-text-muted); font-size: var(--font-size-xs); }
 .virtual-params-foot[hidden] { display: none; }
-.virtual-frame > .cat-top > .cat-toolbar.virtual-headbar { padding: 0; gap: 0; overflow: hidden; }
+.cat-top.virtual-navbar > .cat-toolbar.virtual-headbar { padding: 0; gap: 0; overflow: hidden; }
 .virtual-tools { flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: var(--size-toolbar-gap); overflow: hidden; align-self: stretch; }
 .device-tabs > .virtual-tools { align-self: flex-start; height: var(--size-search-h); margin: var(--size-bar-inset) 0 0 8px; }
 .virtual-tools > .tool-btn, .virtual-tools > .tool-sep { flex: none; }
 .virtual-tools > .tool-sep { margin-left: var(--size-sep-m-bar); margin-right: var(--size-sep-m-bar); }
-.virtual-frame > .cat-top { height: var(--size-toolbar-h); border-bottom-color: var(--color-splitter-edge); }
+.cat-top.virtual-navbar { height: var(--size-toolbar-h); border-bottom-color: var(--color-splitter-edge); }
 .virtual-nav { display: flex; flex-direction: column; overflow: hidden; }
 .virtual-nav > .virtual-tree { flex: 1 1 auto; min-height: 0; overflow: auto; }
 .virtual-treebar-top { height: var(--size-bar-tool-h); border-right: 0; }
@@ -122,7 +122,14 @@
 .power-switch:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
 .power-switch:disabled { cursor: default; opacity: .5; }
 
-.virtual-frame.virtual-frame:has(> .cat-body > .cat-main.is-last-region) > .cat-top > .cat-toolbar.virtual-headbar::after { content: none; }
+.virtual-frame.is-monitor > .cat-top > .cat-toolbar .tool-select { height: var(--size-search-h); }
+.virtual-frame.is-monitor > .cat-top > .cat-toolbar > .diag-line-box:first-child { margin-left: 0; }
+.virtual-frame.is-monitor > .cat-top > .cat-toolbar > .diag-line-box:first-child > .diag-label { margin-left: 0; }
+
+.virtual-headbar > .server-status { margin-right: var(--size-toolbar-pad); }
+.virtual-headbar > .power-switch:has(+ .server-status) { margin-right: var(--size-toolbar-gap); }
+
+.view-frame.view-frame:has(> .cat-body > .cat-main.is-last-region) > .cat-top > .cat-toolbar.virtual-headbar::after { content: none; }
 .virtual-frame > .cat-body > :is(.cat-tree-pane, .cat-main).is-last-region::after { content: ''; }
 .virtual-props .virtual-backbone-key-hint { margin: 4px 0 0; }
 .virtual-props .virtual-backbone-key-actions { margin: 6px 0 0; }

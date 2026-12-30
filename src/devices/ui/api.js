@@ -3,6 +3,7 @@ import { createWriteTracker } from '../../shared/core/write-tracker.js';
 import { t } from '../../shared/ui/i18n.js';
 import { fileNameFromHeader } from '../../shared/core/download.js';
 import { createKeyringClient } from '../../shared/core/keyring-client.js';
+import { createConnectionsClient } from '../../shared/core/connections-client.js';
 import { createBusy } from '../../shared/core/busy.js';
 import { createUpdateClient } from '../../shared/core/update-client.js';
 import { pageIdentity } from '../../shared/platform/window-identity.js';
@@ -154,12 +155,7 @@ export function createApi({ fetchImpl: rawFetchImpl = (...a) => fetch(...a), aut
     return { blob: await res.blob(), name: fileNameFromHeader(res.headers.get('Content-Disposition')) ?? fallback };
   }
   const keyring = createKeyringClient({ call: sharedCall, download: downloadFile });
-  const knxConnectionsApi = {
-    list: () => sharedCall('GET', 'diagnostics/connections'),
-    add: (fields) => sharedCall('POST', 'diagnostics/connections', fields),
-    update: (key, fields) => sharedCall('PUT', `diagnostics/connections/${enc(key)}`, fields),
-    remove: (key) => sharedCall('DELETE', `diagnostics/connections/${enc(key)}`),
-  };
+  const knxConnectionsApi = createConnectionsClient(sharedCall);
   const addressCall = async (method, path, body) => {
     try { return await call(`${API}${path}`, method, body); } catch (e) {
       if (!(e instanceof ApiError)) throw e;

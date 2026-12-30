@@ -184,6 +184,8 @@ export default {
   'Das Projekt wurde nach {minutes} Minuten ohne Bedienung gesperrt.': 'The project was locked after {minutes} minutes without operation.',
   'Aufgaben': 'Tasks',
   'Server: keine Anfrage': 'Server: no request',
+  'Mit dem Server verbunden': 'Connected to the server',
+  'Keine Verbindung zum Server': 'No connection to the server',
   'Server: Daten werden gelesen …': 'Server: reading data …',
   'Server: wird gespeichert …': 'Server: saving …',
   'Oberfläche wird geladen …': 'Loading interface …',

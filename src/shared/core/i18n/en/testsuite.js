@@ -37,6 +37,7 @@ export default {
   'Dieses Element kennt diese Version nicht.': 'This version does not know this element.',
   'Unbekannte Art': 'unknown kind',
   'keine Gruppenadresse': 'no group address',
+  'die Gruppenadresse steht nicht (mehr) im Projekt, unter ihrer Nummer steht jetzt eine andere': 'the group address is not (any longer) in the project, its number now belongs to another one',
   'kein Datenpunkttyp': 'no datapoint type',
   'Ein Test läuft gerade': 'A test is running',
   'Der Test konnte nicht geladen werden.': 'The test could not be loaded.',

@@ -1,4 +1,4 @@
-import { el, t, ask, createTabScroller, createShellTab, renderShellTabs } from './bridge/editor-ui.mjs';
+import { el, t, ask, createTabScroller, createShellTab, renderShellTabs, createServerStatus, createCrumbPath } from './bridge/editor-ui.mjs';
 import { errorText } from './labels.js';
 import { createPlantView } from './plant-view.js';
 import { createTelegramView } from './telegram-view.js';
@@ -23,11 +23,38 @@ export function createAppShell({ api, store, tabsHost, viewsHost, langOverride =
   const navBack = el('button', 'nav-btn', { type: 'button', id: 'nav-back', disabled: true }, el('span', 'mdi mdi-arrow-left'));
   const navForward = el('button', 'nav-btn', { type: 'button', id: 'nav-forward', disabled: true }, el('span', 'mdi mdi-arrow-right'));
   const navTools = el('span', 'nav-tools', { id: 'nav-tools' }, navBack, navForward);
-  function placeNav() {
+  const serverEl = el('span', 'server-status', { id: 'server-status', role: 'img', hidden: true });
+  const serverStatus = createServerStatus(serverEl, api.busy);
+
+  const crumbs = el('div', 'project-crumbs');
+  const pathbar = el('nav', 'project-bar virtual-pathbar', {}, crumbs);
+  const pageBar = el('div', 'cat-top virtual-navbar', {}, el('div', 'cat-toolbar view-toolbar virtual-headbar', {}, pathbar));
+  const crumbPath = createCrumbPath(crumbs);
+  let crumbSig = '';
+  function drawPageBar() {
+    const view = FIXED.find((f) => f.key === active);
+    const sig = JSON.stringify([active, view.title()]);
+    if (sig === crumbSig) return;
+    crumbSig = sig;
+    pathbar.setAttribute('aria-label', t('Pfad'));
+    crumbPath.update([{ label: view.title(), icon: view.icon }]);
+  }
+
+  function placeBar(focused) {
     navBack.title = t('Zurück');
     navForward.title = t('Vor');
-    const bar = active === 'plant' ? views.get(active)?.element?.querySelector('.cat-toolbar') : null;
-    if (bar) bar.prepend(navTools); else navTools.remove();
+    const view = views.get(active)?.element;
+    let bar = null;
+    if (active === 'plant') bar = view?.querySelector('.virtual-headbar');
+    else if (view) {
+      drawPageBar();
+      if (view.firstElementChild !== pageBar) view.prepend(pageBar);
+      bar = pageBar.firstElementChild;
+    }
+    if (!bar) { navTools.remove(); serverEl.remove(); return; }
+    if (bar.firstElementChild !== navTools) bar.prepend(navTools);
+    if (bar.lastElementChild !== serverEl) bar.append(serverEl);
+    if (focused && document.activeElement !== focused) focused.focus({ preventScroll: true });
   }
   const nav = createVirtualNav({
     back: navBack, forward: navForward, signal: ac.signal,
@@ -52,12 +79,13 @@ export function createAppShell({ api, store, tabsHost, viewsHost, langOverride =
 
   function show() {
     const ready = store.state.loaded;
+    const focused = navTools.contains(document.activeElement) ? document.activeElement : null;
     failure.hidden = ready || !store.state.error;
     if (!ready) { for (const v of views.values()) v.element.hidden = true; return; }
     if (!views.has(active)) { const v = build(active); if (v) views.set(active, v); }
     for (const [key, v] of views) { v.element.hidden = key !== active; if (key !== active) v.hide?.(); }
     views.get(active)?.show?.();
-    placeNav();
+    placeBar(focused);
   }
 
   const titleOf = (key) => {
@@ -88,6 +116,8 @@ export function createAppShell({ api, store, tabsHost, viewsHost, langOverride =
   function relabel() {
     if (!alive) return;
     tabSig = '';
+    serverStatus.refresh();
+    crumbSig = '';
     for (const [key, v] of [...views]) {
       const keep = { feed: v.feed ?? null, area: v.area?.(), plant: key === 'plant' ? v.state?.() : null };
       v.destroy({ keepFeed: !!v.feed });
@@ -132,11 +162,14 @@ export function createAppShell({ api, store, tabsHost, viewsHost, langOverride =
 
   return {
     open,
+    attachLink: (link) => serverStatus.attach(link),
     relabel,
     destroy() {
       alive = false;
       ac.abort();
       off();
+      serverStatus.destroy();
+      crumbPath.destroy();
       for (const v of views.values()) v.destroy();
       views.clear();
       scroller.destroy();

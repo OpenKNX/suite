@@ -39,6 +39,7 @@ import { createProgramming } from './projects/programming.js';
 import { createRawData } from './projects/raw-data.js';
 import { createEtsApps } from './projects/ets-apps.js';
 import { createAddinData } from './projects/addin-data.js';
+import { createTestsuiteGa } from './projects/testsuite-ga.js';
 import { createSecurity } from './projects/security.js';
 import { createXmlRead } from './projects/xml-read.js';
 import { createXmlWrite } from './projects/xml-write.js';
@@ -174,6 +175,7 @@ export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linked
     createRawData,
     createEtsApps,
     createAddinData,
+    createTestsuiteGa,
     createSecurity,
     createXmlRead,
     createXmlWrite,
@@ -195,7 +197,7 @@ export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linked
     updateTodo, removeTodo, removeProject, duplicateProject, stageImport, findByEtsId, importPlan, assertOverwriteAllowed, uniqueCopyName,
     newEtsProjectId, exportPaths, lockState, lockedError, unlockProject, lockProject, setPassword, zipPassword, getCover, setCover, coverTag, listCatalog,
     getCatalogEntry, catalogHardware, addToCatalog, removeFromCatalog, cleanupCatalog, catalogToGlobal, getProduct, localizedTemplate, listDevices, getDevice, addDevice,
-    updateDevice, certificateList, importKeyring, addDeviceCertificate, addProjectCertificate, removeDeviceCertificate, secureImpact, secureAccess, blockingProxies, secureCouplerAccess, proxyFacts, interfaceAccessOfAsync, retiredTunnelAccess, warmInterfaceAccess, cloudDevices, deviceSerials, cloudToolKey, cloudTunnelAccess, monitorKeys, groupSendTargets, getDevicePasswords, backboneKeyOf, backboneSecureOf, backboneModeOf, duplicateDevice, getDeviceState, getDeviceKoTree, putDeviceState, updateDeviceCom, updateDeviceTunnel, updateTunnelGroups, getTunnelPassword, tunnelUserOfSlot, listEtsApps, listAttachments, attachmentFile, addAttachment, removeAttachment, setAttachmentComment, etsAppIcon, listAddinData, getAddinData, setAddinData, deleteAddinData, batchAddinData,
+    updateDevice, certificateList, importKeyring, addDeviceCertificate, addProjectCertificate, removeDeviceCertificate, secureImpact, secureAccess, blockingProxies, secureCouplerAccess, proxyFacts, interfaceAccessOfAsync, retiredTunnelAccess, warmInterfaceAccess, cloudDevices, deviceSerials, cloudToolKey, cloudTunnelAccess, monitorKeys, groupSendTargets, getDevicePasswords, backboneKeyOf, backboneSecureOf, backboneModeOf, duplicateDevice, getDeviceState, getDeviceKoTree, putDeviceState, updateDeviceCom, updateDeviceTunnel, updateTunnelGroups, getTunnelPassword, tunnelUserOfSlot, listEtsApps, listAttachments, attachmentFile, addAttachment, removeAttachment, setAttachmentComment, etsAppIcon, listAddinData, getAddinData, setAddinData, deleteAddinData, batchAddinData, bindTestSteps,
     memoryTarget, infoTarget, programInputs, getImage, setLoaded, routerApduOf, hasDeviceAt, segmentCouplers, rememberRouterApdu, hasLine, backboneAddresses, backboneConnection, backboneMulticast,
     rememberDeviceApdu, rememberDeviceApdus, reconstructDevice, reconstructDeviceCalc, removeDevice, changeApplication, checkApplication, changeWithTicket, changeWithTicketPaced, raiseSchema, raiseCheck, upgradeEts6, beginExport, repairProducts,
     listSnapshots, createBackup, backupFile, removeBackup, removeCheckpoint, restoreSnapshot, runScheduled, settlePrune, checkpoint, noteClosed, closedFor, closedError, acquireEdit, heartbeatEdit, releaseEdit, guardEdit, isHolderOrFree, editHolder, touchActivity, idleSweep, activityNow,
@@ -219,7 +221,7 @@ export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linked
     cleanupCatalog: guarded('removeCatalogEntry', cleanupCatalog), catalogToGlobal, getProduct, localizedTemplate,
     listDevices, getDevice, addDevice, updateDevice, certificateList, importKeyring, addDeviceCertificate, addProjectCertificate, removeDeviceCertificate, secureImpact, secureAccess, blockingProxies, secureCouplerAccess, proxyFacts, interfaceAccessOfAsync, retiredTunnelAccess, warmInterfaceAccess, cloudDevices, deviceSerials, cloudToolKey, cloudTunnelAccess, monitorKeys, groupSendTargets, getDevicePasswords, backboneKeyOf, backboneSecureOf, backboneModeOf, duplicateDevice, getDeviceState, getDeviceKoTree, putDeviceState,
     updateDeviceCom, updateDeviceTunnel, updateTunnelGroups, getTunnelPassword, tunnelUserOfSlot, listEtsApps, listAttachments, attachmentFile, addAttachment, setAttachmentComment,
-    listAddinData, getAddinData, setAddinData, deleteAddinData, batchAddinData,
+    listAddinData, getAddinData, setAddinData, deleteAddinData, batchAddinData, bindTestSteps,
     removeAttachment: guarded('removeAttachment', removeAttachment), etsAppIcon, memoryTarget, infoTarget, programInputs, getImage, setLoaded, routerApduOf, hasDeviceAt, segmentCouplers, rememberRouterApdu, hasLine, backboneAddresses, backboneConnection, backboneMulticast, rememberDeviceApdu, rememberDeviceApdus, reconstructDevice, reconstructDeviceCalc,
     removeDevice: guardedBatch('removeDevice', removeDevice), changeApplication: guarded('changeApplication', changeApplication),
     checkApplication, changeWithTicket, changeWithTicketPaced,

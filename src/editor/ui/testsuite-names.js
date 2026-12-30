@@ -1,6 +1,7 @@
 import { t, uiLang } from '../../shared/ui/i18n.js';
 import { normalizeDpt } from '../../shared/core/dpt-spec.js';
 import { monitorNames } from '../core/group-monitor.js';
+import { gaIndexOf } from '../core/testsuite.js';
 import { stepName, stepReason, readText, resultInfo } from './testsuite-text.js';
 
 export function createNamesSource(ctx) {
@@ -13,11 +14,12 @@ export function createNamesSource(ctx) {
     let names = monitorNames(null);
     let model = null;
     let dpts = null;
+    let index = null;
     let ready = false;
     let loading = false;
     let asking = false;
     const notify = () => { for (const fn of [...subs]) fn(); };
-    const apply = (project) => { names = monitorNames(project, t); ready = true; notify(); };
+    const apply = (project) => { names = monitorNames(project, t); index = null; ready = true; notify(); };
     async function fetchOnce() {
       if (loading || !prj || ctx.projectPending?.(prj)) return;
       loading = true;
@@ -33,6 +35,8 @@ export function createNamesSource(ctx) {
       get style() { return names.style ?? 'ThreeLevel'; },
       get gas() { return names.gas; },
       get dpts() { return dpts; },
+      get index() { if (!ready) return null; index ??= gaIndexOf([...names.gas].map(([n, x]) => [n, x.ref])); return index; },
+      refOf: (ga) => names.gas.get(ga)?.ref ?? null,
       refresh() {
         const m = prj ? ctx.projectModel?.(prj) ?? null : null;
         if (m) { if (m !== model) { model = m; apply(m); } if (!dpts && !asking && !loading) { asking = true; ctx.config.api.projects.dpts(prj).then((l) => { dpts = l; notify(); }).catch(() => {}).finally(() => { asking = false; }); } return; }

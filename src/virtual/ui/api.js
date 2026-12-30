@@ -1,4 +1,4 @@
-import { createAuth, AUTH_HEADER, t, createUpdateClient, createWriteTracker } from './bridge/editor-ui.mjs';
+import { createAuth, AUTH_HEADER, t, createUpdateClient, createWriteTracker, createBusy } from './bridge/editor-ui.mjs';
 
 export class ApiError extends Error {
   constructor(status, error = {}) {
@@ -44,15 +44,25 @@ export function createApi({ auth = createAuth() } = {}) {
   const dev = (sn) => `${API}devices/${enc(sn)}`;
   const writes = createWriteTracker();
 
-  async function send(method, path, body, headers = {}, { raw = false } = {}) {
+  const busy = createBusy();
+  function tracked(path, init, { background = false } = {}) {
+    if (background) return fetch(path, init);
+    const done = busy.begin(undefined, init.method === undefined || init.method === 'GET' || init.method === 'HEAD' ? 'read' : 'write');
+    return fetch(path, init).then(
+      (res) => { busy.reached(![502, 503, 504].includes(res.status)); done(); return res; },
+      (e) => { busy.reached(false); done(); throw e; },
+    );
+  }
+
+  async function send(method, path, body, headers = {}, { raw = false, background = false } = {}) {
     const sent = auth.header()[AUTH_HEADER] ?? null;
     let res;
     try {
-      const sending = fetch(path, {
+      const sending = tracked(path, {
         method, credentials: 'same-origin', cache: 'no-store',
         headers: { ...auth.header(), ...headers, ...(body !== undefined && !raw ? { 'Content-Type': 'application/json' } : {}) },
         ...(body !== undefined && { body: raw ? body : JSON.stringify(body) }),
-      });
+      }, { background });
       if (method !== 'GET') writes.track(sending);
       res = await sending;
     } catch {
@@ -70,8 +80,8 @@ export function createApi({ auth = createAuth() } = {}) {
 
   const models = new Map();
 
-  async function request(method, path, body) {
-    const { res, sent } = await send(method, path, body);
+  async function request(method, path, body, options) {
+    const { res, sent } = await send(method, path, body, {}, options);
     let data = null;
     try { data = await res.json(); } catch { }
     if (!res.ok) {
@@ -82,12 +92,13 @@ export function createApi({ auth = createAuth() } = {}) {
   }
 
   return {
+    busy,
     watchWrites: () => writes.watch(),
     auth: {
       async status({ password } = {}) {
         const headers = password !== undefined ? { [AUTH_HEADER]: enc(String(password)) } : {};
         let res;
-        try { res = await fetch(`${API}auth`, { credentials: 'same-origin', cache: 'no-store', headers: { ...(password === undefined ? auth.header() : {}), ...headers } }); } catch { throw new ApiError(0, { code: 'network' }); }
+        try { res = await tracked(`${API}auth`, { credentials: 'same-origin', cache: 'no-store', headers: { ...(password === undefined ? auth.header() : {}), ...headers } }); } catch { throw new ApiError(0, { code: 'network' }); }
         let data = null;
         try { data = await res.json(); } catch { }
         if (!res.ok) throw failure(res, data);
@@ -103,7 +114,7 @@ export function createApi({ auth = createAuth() } = {}) {
     snapshot: () => request('GET', `${API}snapshot`),
     devices: async () => (await request('GET', `${API}devices`)).devices,
     tunnels: async () => (await request('GET', `${API}tunnels`)).interfaces,
-    products: () => request('GET', `${API}products`),
+    products: ({ background = false } = {}) => request('GET', `${API}products`, undefined, { background }),
     async importKnxprod(file) {
       const { res, sent } = await send('POST', `${API}products`, file, { 'Content-Type': 'application/octet-stream', 'X-File-Name': enc(file.name ?? 'upload.knxprod') }, { raw: true });
       let data = null;
@@ -196,7 +207,7 @@ export function createApi({ auth = createAuth() } = {}) {
     settings: () => request('GET', `${API}settings`),
     updateSettings: (patch) => request('PUT', `${API}settings`, patch),
     about: () => request('GET', `${API}about`),
-    update: createUpdateClient((method, sub) => send(method, `../_update${sub}`).then(({ res }) => res)),
+    update: createUpdateClient((method, sub) => send(method, `../_update${sub}`, undefined, {}, { background: method === 'GET' }).then(({ res }) => res)),
     network: () => request('GET', `${API}network`),
     coupling: () => request('GET', `${API}coupling`),
     enabled: () => request('GET', `${API}enabled`),
@@ -209,7 +220,7 @@ export function createApi({ auth = createAuth() } = {}) {
     backboneKey: () => request('GET', `${API}backbone-key`),
     unlockKeyring: (password) => request('POST', `${API}keyring/unlock`, { password }),
     lockKeyring: () => request('POST', `${API}keyring/lock`, {}),
-    telegrams: ({ line = null, since = 0, limit, kind = 'all' } = {}) => request('GET', `${API}telegrams${query({ line, since, limit, kind })}`),
+    telegrams: ({ line = null, since = 0, limit, kind = 'all' } = {}) => request('GET', `${API}telegrams${query({ line, since, limit, kind })}`, undefined, { background: true }),
     addDevice: async (spec) => (await request('POST', `${API}devices`, spec)).device,
     addCoupler: async (spec) => (await request('POST', `${API}couplers`, spec)).device,
     tables: (sn) => request('GET', `${dev(sn)}/tables`),

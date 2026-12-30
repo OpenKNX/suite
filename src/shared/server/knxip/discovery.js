@@ -123,11 +123,18 @@ async function searchOn(ifc, res, { timeoutMs, target, createSocket, describe, d
   return res;
 }
 
-async function searchUnicast(addresses, res, { timeoutMs, createSocket, port, batch, pauseMs, signal, onChange, openTcp, describeTimeoutMs }) {
+function unicastTargets(addresses, connections, port) {
+  const out = new Map(addresses.map((ip) => [`${ip}:${port}`, { ip, port, own: false, protocol: 'auto' }]));
+  for (const c of connections) out.set(`${c.ip}:${c.port}`, { ip: c.ip, port: c.port, own: true, protocol: c.protocol ?? 'auto' });
+  return out;
+}
+
+async function searchUnicast(targets, res, { timeoutMs, createSocket, batch, pauseMs, signal, onChange, openTcp, describeTimeoutMs }) {
   let opened;
   try { opened = await openSocket('0.0.0.0', createSocket); } catch (e) { res.error = errorOf(e, 'bind'); return res; }
   const { socket } = opened;
-  const asked = new Set(addresses);
+  const list = [...targets.values()];
+  const asked = new Set(list.map((t) => t.ip));
   const extSeen = new Set();
   socket.on('error', () => { });
   socket.on('message', (msg, rinfo) => {
@@ -141,26 +148,43 @@ async function searchUnicast(addresses, res, { timeoutMs, createSocket, port, ba
     res.devices.set(key, dev);
     onChange();
   });
+  const tcpAsked = new Map();
+  const askTcp = ({ ip, port }) => {
+    const key = `${ip}:${port}`;
+    if (tcpAsked.has(key) || signal?.aborted) return;
+    tcpAsked.set(key, (async () => {
+      const r = await askFrame({ open: () => openTcp({ ip, port, timing: { connectMs: describeTimeoutMs } }), bytes: extendedSearchBytes().tcp,
+        wanted: SERVICE.SEARCH_RESPONSE_EXTENDED, ip, port, timeoutMs: describeTimeoutMs, signal });
+      if (!r || signal?.aborted) return;
+      const dev = mergeDevice(res.devices.get(key), { ...r, control: { ip, port } }, UNICAST_VIA);
+      dev.sourceIp ??= ip; dev.described = true;
+      res.devices.set(key, dev);
+      onChange();
+    })());
+  };
   try {
+    for (const t of list) if (t.protocol === 'tcp') askTcp(t);
     const req = Buffer.from(buildDescriptionRequestNat());
     const ext = Buffer.from(extendedSearchBytes().udp);
     let firstError = null;
-    for (let i = 0; i < addresses.length && !signal?.aborted; i++) {
-      try { await send(socket, req, port, addresses[i]); } catch (e) { firstError ??= e; }
-      try { await send(socket, ext, port, addresses[i]); } catch { }
-      if ((i + 1) % batch === 0 && i + 1 < addresses.length) await wait(pauseMs, signal);
+    for (let i = 0; i < list.length && !signal?.aborted; i++) {
+      const { ip, port } = list[i];
+      try { await send(socket, req, port, ip); } catch (e) { firstError ??= e; }
+      try { await send(socket, ext, port, ip); } catch { }
+      if ((i + 1) % batch === 0 && i + 1 < list.length) await wait(pauseMs, signal);
     }
-    if (firstError && res.devices.size === 0 && addresses.length === 1) res.error = errorOf(firstError, 'send');
-    await wait(timeoutMs, signal);
-    if (!signal?.aborted) {
-      await Promise.all([...res.devices].filter(([key, dev]) => !extSeen.has(key) && (dev.families ?? []).some((f) => f.id === FAMILY.CORE && f.version >= 2)).map(async ([, dev]) => {
-        const r = await askFrame({ open: () => openTcp({ ip: dev.control.ip, port: dev.control.port, timing: { connectMs: describeTimeoutMs } }), bytes: extendedSearchBytes().tcp,
-          wanted: SERVICE.SEARCH_RESPONSE_EXTENDED, ip: dev.control.ip, port: dev.control.port, timeoutMs: describeTimeoutMs });
-        if (!r || signal?.aborted) return;
-        mergeDevice(dev, { ...r, control: dev.control }, UNICAST_VIA);
-        onChange();
-      }));
+    const fallback = list.filter((t) => t.own && t.protocol === 'auto');
+    const grace = fallback.length ? timeoutMs / 2 : 0;
+    if (fallback.length) {
+      await wait(grace, signal);
+      for (const t of fallback) if (!res.devices.has(`${t.ip}:${t.port}`)) askTcp(t);
     }
+    await wait(timeoutMs - grace, signal);
+    for (const [key, dev] of res.devices) {
+      if (!extSeen.has(key) && targets.get(key)?.protocol !== 'udp' && (dev.families ?? []).some((f) => f.id === FAMILY.CORE && f.version >= 2)) askTcp(dev.control);
+    }
+    await Promise.all(tcpAsked.values());
+    if (firstError && res.devices.size === 0 && targets.size === 1) res.error = errorOf(firstError, 'send');
   } finally {
     closeQuietly(socket);
   }
@@ -170,7 +194,7 @@ async function searchUnicast(addresses, res, { timeoutMs, createSocket, port, ba
 
 function mergeUnicast(merged, uni) {
   for (const [key, dev] of uni.devices) {
-    const prevKey = [...merged].find(([k, d]) => (dev.serial && d.serial === dev.serial) || k === key)?.[0];
+    const prevKey = uni.own.has(key) ? (merged.has(key) ? key : undefined) : [...merged].find(([k, d]) => (dev.serial && d.serial === dev.serial) || k === key)?.[0];
     if (prevKey === undefined) { merged.set(key, { ...dev, found: [...dev.found] }); continue; }
     const prev = merged.get(prevKey);
     mergeDevice(prev, { device: deviceInfoOf(dev), control: prev.control, families: dev.families, secured: dev.secured, tunnelling: dev.tunnelling, extended: dev.extended,
@@ -272,8 +296,7 @@ export function createDiscovery(options = {}) {
       if (!p.ok) throw new InvalidTargets(p);
       targets = p.addresses;
     }
-    const manualIps = connections.filter((c) => c.port === unicastPort).map((c) => c.ip);
-    if (manualIps.length) targets = [...new Set([...(targets ?? []), ...manualIps])];
+    const unicast = unicastTargets(targets ?? [], connections, unicastPort);
     if (busy) throw new DiscoveryBusy('busy')
     busy = true;
     let finished = false;
@@ -284,7 +307,8 @@ export function createDiscovery(options = {}) {
       if (Array.isArray(only)) { const want = new Set(only.map(String)); list = list.filter((i) => want.has(i.name) || want.has(i.address)); }
       const usable = list.filter((i) => i.usable);
       const runs = usable.map((i) => ({ interface: i, devices: new Map() }));
-      const uni = targets ? { requested: targets.length, answered: 0, devices: new Map() } : null;
+      const own = new Set(connections.map((c) => `${c.ip}:${c.port}`));
+      const uni = unicast.size ? { requested: unicast.size, answered: 0, devices: new Map(), own } : null;
       const assemble = (final) => resultOf({ list, runs, uni, connections: final ? connections : [], started, ms, partial: !final });
       let queued = false;
       const onChange = () => {
@@ -294,7 +318,7 @@ export function createDiscovery(options = {}) {
       };
       await Promise.all([
         Promise.all(runs.map((run) => searchOn(run.interface, run, { timeoutMs: ms, target, createSocket, describe, describeTimeoutMs, signal, onChange }))),
-        uni ? searchUnicast(targets, uni, { timeoutMs: ms, createSocket, port: unicastPort, batch: unicastBatch, pauseMs: unicastPauseMs, signal, onChange, openTcp, describeTimeoutMs }) : null,
+        uni ? searchUnicast(unicast, uni, { timeoutMs: ms, createSocket, batch: unicastBatch, pauseMs: unicastPauseMs, signal, onChange, openTcp, describeTimeoutMs }) : null,
       ]);
       if (signal?.aborted) throw new DiscoveryAborted('aborted');
       if (uni) uni.answered = uni.devices.size;

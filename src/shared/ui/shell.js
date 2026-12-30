@@ -263,7 +263,10 @@ export function createShell(ctx) {
 
   const busyApi = ctx.config.api?.busy && ctx.config.api.transport === 'http' ? ctx.config.api.busy : null;
   const serverEl = busyApi ? $('#server-status') : null;
-  if (serverEl) createServerStatus(serverEl, busyApi);
+  if (serverEl) {
+    ctx.serverStatus = createServerStatus(serverEl, busyApi);
+    ctx.serverStatus.attach(ctx.clientLink);
+  }
 
   let scroller = null;
   let scrollerHost = null;

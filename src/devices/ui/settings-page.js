@@ -95,7 +95,7 @@ export function createSettingsPage({ host, api, setStatus = () => {} }) {
   }
 
   const frame = createViewFrame({
-    icon: 'cog-outline', title: t('Einstellungen'), items: areas(), selected: current, cls: 'settings-frame devices-settings',
+    icon: 'cog-outline', title: t('Einstellungen'), items: areas(), selected: current, cls: 'settings-frame devices-settings', tabbed: true,
     onSelect: (id) => { current = id; frame.select(id); draw(); },
   });
   frame.main.append(el('div', 'settings-page', {}, content));

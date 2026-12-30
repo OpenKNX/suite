@@ -110,6 +110,7 @@ function checkName(step, ga, ctx) {
 export function stepName(rawStep, ctx) {
   const { t } = ctx;
   const step = resolveStep(rawStep);
+  if (step?.gaLost) ctx = { ...ctx, gaName: null };
   switch (step?.kind) {
     case 'send':
       if (!hasGa(step)) return t('Schreibe auf – (keine Gruppenadresse)');
@@ -134,6 +135,7 @@ export function stepName(rawStep, ctx) {
 const INVALID_TEXT = {
   unknownKind: N_('Unbekannte Art'),
   noGa: N_('keine Gruppenadresse'),
+  gaGone: N_('die Gruppenadresse steht nicht (mehr) im Projekt, unter ihrer Nummer steht jetzt eine andere'),
   noDpt: N_('kein Datenpunkttyp'),
   noValue: N_('kein Wert'),
   badValue: N_('Wert passt nicht zum Datenpunkttyp'),

@@ -1,10 +1,12 @@
 import { dptInfo, dptRange } from '../../shared/core/dpt-spec.js';
+import { gaNumber, walkGa } from '../../shared/core/group-addresses.js';
 import { encodeDpt, decodeDpt } from './dpt-codec.js';
 
 export const TESTSUITE_ADDIN_ID = 'OpenKNX-Testsuite';
 export const TESTS_ENTRY = 'tests';
 export const LEGACY_SUITE_ENTRY = 'suite';
 export const TEST_ENTRY_PREFIX = 'test-';
+export const PINS_ENTRY = 'ga-pins';
 export const FORMAT_VERSION = 1;
 
 export const KIND = Object.freeze({ send: 'send', check: 'check', read: 'read', pause: 'pause' });
@@ -111,8 +113,77 @@ export function parseEntry(bytes) {
 }
 export const parseSuite = (bytes, rand) => normalizeSuite(parseEntry(bytes), rand);
 export const parseTest = (bytes, id = '', rand) => normalizeTest(parseEntry(bytes), id, rand);
-export const serializeEntry = (obj) => new TextEncoder().encode(JSON.stringify(obj));
+export const serializeEntry = (obj) => new TextEncoder().encode(JSON.stringify(obj, (k, v) => (k === 'gaLost' ? undefined : v)));
 export const entryFits = (bytes) => bytes.length <= ENTRY_MAX_BYTES;
+
+export function gaRefOf(node) {
+  const puid = node?.ets?.puid;
+  if (Number.isInteger(puid) && puid > 0) return puid;
+  const id = node?.ets?.id;
+  return typeof id === 'string' && id ? id.replace(/^P-[0-9A-Fa-f]+-\d+_/, '') : null;
+}
+export function gaIndexOf(pairs) {
+  const byRef = new Map();
+  const byNumber = new Map();
+  for (const [number, ref] of pairs) {
+    byNumber.set(number, ref ?? null);
+    if (ref !== null && ref !== undefined) byRef.set(ref, number);
+  }
+  return { byRef, byNumber };
+}
+export function gaIndex(tree) {
+  const pairs = [];
+  walkGa(tree, (n, level, main, middle) => {
+    const number = level === 'ga' ? (main ? gaNumber(main, middle, n) : n.address) : null;
+    if (Number.isInteger(number)) pairs.push([number, gaRefOf(n)]);
+  });
+  return gaIndexOf(pairs);
+}
+const hasNumber = (step) => Number.isInteger(step?.ga) && step.ga >= 0 && step.ga <= GA_MAX;
+const hasRef = (step) => step.gaRef !== undefined && step.gaRef !== null;
+export function resolveGa(step, index) {
+  if (!hasNumber(step)) return { ga: step?.ga ?? null, state: 'none' };
+  const hit = hasRef(step) ? index.byRef.get(step.gaRef) : undefined;
+  if (hit !== undefined) return { ga: hit, state: 'ok' };
+  if (!index.byNumber.has(step.ga)) return { ga: step.ga, state: 'missing' };
+  return { ga: step.ga, state: hasRef(step) ? 'replaced' : 'plain' };
+}
+export function bindStep(step, index) {
+  if (!index || !isObj(step) || !GA_STEP_KINDS.includes(step.kind)) return step;
+  const { ga, state } = resolveGa(step, index);
+  const lost = state === 'replaced';
+  if (ga === (step.ga ?? null) && lost === (step.gaLost === true)) return step;
+  const { gaLost: _old, ...out } = step;
+  return { ...out, ga, ...(lost && { gaLost: true }) };
+}
+const mapSteps = (test, fn) => {
+  const steps = test.steps.map(fn);
+  return steps.every((x, i) => x === test.steps[i]) ? test : { ...test, steps };
+};
+export const bindTest = (test, index) => mapSteps(test, (s) => bindStep(s, index));
+export const adoptRefs = (test, index) => mapSteps(test, (s) => {
+  if (!GA_STEP_KINDS.includes(s.kind) || s.gaRef !== undefined || !hasNumber(s)) return s;
+  const ref = index.byNumber.get(s.ga);
+  return ref === null || ref === undefined ? s : { ...s, gaRef: ref };
+});
+export function applyPins(steps, pins) {
+  if (!isObj(pins)) return steps;
+  return steps.map((s) => {
+    const pin = Object.hasOwn(pins, s.id) ? pins[s.id] : null;
+    const open = s.gaRef === undefined || (s.gaRef === null && pin?.late === true);
+    return pin && open && pin.ga === s.ga ? { ...s, gaRef: pin.ref } : s;
+  });
+}
+export function pinSteps(pins, steps, index) {
+  let out = pins;
+  for (const s of steps) {
+    if (!GA_STEP_KINDS.includes(s.kind) || hasRef(s) || !hasNumber(s)) continue;
+    const ref = index.byNumber.get(s.ga);
+    if (ref === null || ref === undefined || out[s.id]?.ga === s.ga) continue;
+    out = { ...out, [s.id]: { ga: s.ga, ref, ...(s.gaRef === null && { late: true }) } };
+  }
+  return out;
+}
 
 const mapFolders = (suite, fn) => ({ ...suite, folders: suite.folders.map(fn) });
 
@@ -238,7 +309,10 @@ const hasHex = (input) => isObj(input) && (Array.isArray(input.hex) || ArrayBuff
 export function validateStep(step) {
   const errors = [];
   if (!isObj(step) || !KINDS.includes(step.kind)) return ['unknownKind'];
-  const needGa = () => { if (!(isInt(step.ga) && step.ga >= 0 && step.ga <= GA_MAX)) errors.push('noGa'); };
+  const needGa = () => {
+    if (!(isInt(step.ga) && step.ga >= 0 && step.ga <= GA_MAX)) errors.push('noGa');
+    else if (step.gaLost === true) errors.push('gaGone');
+  };
   const needTimeout = () => {
     if (step.wait === true && !(isInt(step.timeoutMs) && step.timeoutMs >= READ_TIMEOUT_SEC_MIN * 1000 && step.timeoutMs <= READ_TIMEOUT_SEC_MAX * 1000)) errors.push('badTimeout');
   };
