@@ -10,12 +10,15 @@ const SECURITY_OBJECT = 17;
 const IP_OBJECT = 11;
 export const SECURED_FAMILIES = [3, 4, 5];
 const PID = { securityMode: 51, toolKey: 56, passwordHashes: 93, secureFamilies: 94, deviceAuthCode: 92, tunnellingUsers: 97 };
-const IP_MASKS = new Set([0x091a, 0x57b0]);
+export const IP_MASKS = new Set([0x091a, 0x57b0]);
 const E_DATA_VOID = 0xf8;
+const isLinkLoss = (e) => !!e && !(e instanceof ProgModeError) && ['closed', 'timeout', 'status'].includes(e.code);
+const E_ERROR = 0xff;
 const E_ADDRESS_VOID = 0xfd;
 
-export async function deactivateOnDevice({ link, ia, mask = null, ipSecure = false, secure, signal = null, timing = {}, sleep, maxWay = null, onIssue = null }) {
+export async function deactivateOnDevice({ link: startLink, ia, mask = null, ipSecure = false, ipLoaded = true, secure, signal = null, timing = {}, sleep, maxWay = null, onIssue = null, relink = null }) {
   const T = { ...PROG_TIMING, repeats: 3, ...timing };
+  let link = startLink;
   const fdsk = secure.keys().fdsk;
   const build = ({ fdskFirst = false, plain = false } = {}) => {
     const sec = secureLink(link, { ia, access: { keys: secure.keys, sequence: () => secure.sequence, persist: secure.onSecure }, timing: { secureSyncMs: timing.secureSyncMs, secureSyncGapMs: timing.secureSyncGapMs, secureNow: timing.secureNow }, maxWay });
@@ -24,7 +27,8 @@ export async function deactivateOnDevice({ link, ia, mask = null, ipSecure = fal
     const l = plain ? link : { ...sec.link, secureFor: () => prov };
     const queue = createSendQueue({ link: l, conMs: T.conMs, signal });
     const session = createDeviceSession({ link: l, ia, own: l.ia, timing: T, maxApdu: 15, signal, sleep, queue });
-    return { sec, prov, queue, session, close: async () => { await session.close().catch(() => {}); queue.dispose(); sec.finish(); } };
+    let ended = false;
+    return { sec, prov, queue, session, close: async () => { if (ended) return; ended = true; await session.close().catch(() => {}); queue.dispose(); sec.finish(); } };
   };
   const step = (name, r) => { if (!r || r.returnCode) throw new DeviceResetError('secureDeactivate', { step: name, returnCode: r?.returnCode ?? 'noReply' }); };
   const noSync = (e) => e instanceof SecureOpenError && e.code === 'secureNoSync';
@@ -35,7 +39,11 @@ export async function deactivateOnDevice({ link, ia, mask = null, ipSecure = fal
     const old = via === 'fdsk';
     const order = [old, ...(noReply ? [old] : []), ...(old ? [] : [true])];
     let first = null;
-    for (const fdskFirst of order) {
+    const renew = async (wait) => { const fresh = (await relink?.({ wait })) ?? null; if (fresh) link = fresh; return !!fresh; };
+    await c.close();
+    let renewed = await renew(false);
+    for (let i = 0; i < order.length; i++) {
+      const fdskFirst = order[i];
       await c.close();
       c = build({ fdskFirst });
       try {
@@ -43,6 +51,7 @@ export async function deactivateOnDevice({ link, ia, mask = null, ipSecure = fal
         return fdskFirst ? 'fdsk' : 'toolKey';
       } catch (e) {
         if (signal?.aborted) throw abortError();
+        if (!renewed && await renew(isLinkLoss(e))) { renewed = true; i--; continue; }
         if (!noSync(e) && !(noReply && e instanceof ProgModeError && e.code === 'noReply')) throw e;
         first ??= e;
       }
@@ -86,7 +95,7 @@ export async function deactivateOnDevice({ link, ia, mask = null, ipSecure = fal
       via = await reopenAfterReset(via, !r0);
     }
     const { session, prov, sec } = c;
-    const ipCleared = cl && ipSecure && await clearIpSecureCl(session, fdsk, step);
+    const ipCleared = cl && ipSecure && await clearIpSecureCl(session, fdsk, step, ipLoaded);
     if (IP_MASKS.has(mask)) {
       try {
         for (const family of SECURED_FAMILIES) step(`family${family}`, await session.functionPropertyExt(IP_OBJECT, 1, PID.secureFamilies, [0, 0, family, 0]));
@@ -115,11 +124,11 @@ export async function deactivateOnDevice({ link, ia, mask = null, ipSecure = fal
   }
 }
 
-async function clearIpSecureCl(session, fdsk, step) {
+async function clearIpSecureCl(session, fdsk, step, ipLoaded) {
   const missing = new Set();
   for (const family of SECURED_FAMILIES) {
     const r = await session.clFunctionPropertyExt(IP_OBJECT, 1, PID.secureFamilies, [0, 0, family, 0]);
-    if (r?.returnCode === E_ADDRESS_VOID && family === SECURED_FAMILIES[0]) return false;
+    if (family === SECURED_FAMILIES[0] && (r?.returnCode === E_ADDRESS_VOID || (r?.returnCode === E_ERROR && !ipLoaded))) return false;
     if (r?.returnCode === E_DATA_VOID) missing.add(family); else step(`family${family}`, r);
   }
   const write = async (name, pid, data, opts) => step(name, await session.clWritePropExt(IP_OBJECT, 1, pid, data, opts));

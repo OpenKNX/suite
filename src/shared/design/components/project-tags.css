@@ -30,5 +30,5 @@
 .tag-suggest { position: fixed; z-index: 1000; width: max-content; max-width: 60vw; box-sizing: border-box; box-shadow: var(--shadow-popup); max-height: var(--size-tag-suggest-max-h); overflow: auto;
   border: 1px solid var(--color-border-tab); background: var(--color-surface-chrome); color: var(--color-text-tab); }
 .tag-suggest-item { display: flex; align-items: center; gap: 6px; padding: 3px 6px; cursor: default; white-space: nowrap; }
-.tag-suggest-item:hover, .tag-suggest-item.is-active { background: var(--color-surface-hover); }
+.tag-suggest-item.is-active { background: var(--color-surface-hover); }
 .tag-suggest-item.is-new { color: var(--color-text-muted); font-style: italic; }

@@ -5,7 +5,7 @@ import { dataLayout } from '../../../shared/repo/data-layout.mjs';
 
 const KEY_RE = /^tunnel:[0-9.]{7,15}:\d{1,5}$/;
 
-export function createSecureAccess({ dataDir, projectAccess = null, keyring = null, ram = createSecureAccessRam(), log = (m) => console.warn(m) } = {}) {
+export function createSecureAccess({ dataDir, projectAccess = null, retiredAccess = null, keyring = null, ram = createSecureAccessRam(), log = (m) => console.warn(m) } = {}) {
   if (!dataDir) throw new Error('createSecureAccess: dataDir fehlt');
   const FILE = dataLayout(dataDir).editor.secureAccess;
 
@@ -23,6 +23,9 @@ export function createSecureAccess({ dataDir, projectAccess = null, keyring = nu
   return createSharedSecureAccess({
     keyring, ram, log,
     projectSource: (tg) => (tg?.serial && projectAccess ? projectAccess(tg.serial, { purpose: tg.purpose ?? null }) : null),
-    legacySources: () => [(tg) => load()[tg?.key] ?? null],
+    legacySources: () => [
+      (tg) => load()[tg?.key] ?? null,
+      (tg) => (retiredAccess && tg?.serial && tg.purpose !== 'management' && !ram.get(tg) ? retiredAccess(tg.serial) : null),
+    ],
   });
 }

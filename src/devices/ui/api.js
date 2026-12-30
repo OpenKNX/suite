@@ -95,7 +95,7 @@ export async function readEvents(body, onEvent) {
   }
 }
 
-const BACKGROUND = /(?:^|\/)(?:events|diagnostics\/state|console\/(?:keys|line|check))(?:[?#]|$)/;
+const BACKGROUND = /(?:^|\/)(?:events|discovered\/search|diagnostics\/state|console\/(?:keys|line|check))(?:[?#]|$)/;
 
 const READ_POST = /(?:^|\/)(?:ping(?:\/all)?|busscan(?:\/cancel)?|files\/(?:list|version|exists|info)|serial\/ask|console\/(?:open|info)|local\/(?:roots|list|info)|flash\/esp-info)(?:[?#]|$)/;
 
@@ -247,7 +247,7 @@ export function createApi({ fetchImpl: rawFetchImpl = (...a) => fetch(...a), aut
       get active() { return auth.active; },
       header: () => auth.header(),
     },
-    busy, windowId: () => identity.windowId, discovered: () => get(`${API}discovered`), about: () => get(`${API}about`), update, openEvents,
+    busy, windowId: () => identity.windowId, discovered: () => get(`${API}discovered`), searchDevices: () => call(`${API}discovered/search`, 'POST', {}), about: () => get(`${API}about`), update, openEvents,
     managed: () => get(`${API}managed`),
     projects: () => get(`${API}projects`),
     selectProject: (id, password) => call(`${API}projects/select`, 'POST', { id, ...(password === undefined ? {} : { password }) }),

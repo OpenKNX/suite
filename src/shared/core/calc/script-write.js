@@ -10,6 +10,7 @@ export const WRITE_INVALID = N_('Der Wert „{value}“ ist für den Parameter �
 export const WRITE_CALC_FAILED = N_('Der Parameter „{name}“ kann nicht gesetzt werden, da eine Berechnung fehlgeschlagen ist.');
 export const WRITE_TOO_LONG = N_('Der Text ist für den Parameter „{name}“ zu lang.');
 export const WRITE_PATTERN = N_('Eingabewert entspricht nicht dem angegebenen Format');
+export const WRITE_ABORTED = 'AbortActivityCalculationException';
 const problem = (key, params) => ({ key, params, text: format(key, params) });
 
 export const NO_VALUE = Symbol('nicht darstellbar');
@@ -70,12 +71,15 @@ export function convertScriptValue(model, values, ref, raw, charset = effectiveC
   }
 }
 
-export function createScriptWriter(model, values, { validate, calculate, active = null, charset }) {
+export function createScriptWriter(model, values, { validate, calculate, active = null, charset, links = null }) {
   const act = new Set(active ?? activeParamRefs(model, values));
+  const base = links && { values: { ...values }, history: assignHistory(values), act: new Set(act) };
+  let answer = null;
+  let restored = false;
   let settled = false;
 
-  async function write(ref, raw) {
-    const fx = { ref, raw, error: null, set: [], on: [], off: [], history: assignHistory(values) };
+  async function write(ref, raw, { ask = true } = {}) {
+    const fx = { ref, raw, error: null, set: [], on: [], off: [], history: assignHistory(values), settled };
     const name = model.params[ref]?.name ?? ref;
     const { text, none, error } = convertScriptValue(model, values, ref, raw, charset);
     if (error) { fx.error = error; return fx; }
@@ -121,7 +125,43 @@ export function createScriptWriter(model, values, { validate, calculate, active 
       for (const r of fx.on) act.add(r);
       for (const r of fx.off) act.delete(r);
     }
+    if (links && answer !== true) {
+      const hidden = links.hidden(values, branches);
+      if (hidden.length) {
+        if (answer === null) {
+          if (!ask) { undo(fx); return null; }
+          const from = Date.now();
+          const reply = await links.confirm(hidden);
+          if (reply === null) return drop(fx);
+          answer = reply === true;
+          fx.waited = Date.now() - from;
+        }
+        if (!answer) decline(fx);
+      }
+    }
     return fx;
+  }
+
+  function drop(fx) {
+    undo(fx);
+    return Object.assign(fx, { set: [], on: [], off: [], error: { text: WRITE_ABORTED } });
+  }
+
+  function decline(fx) {
+    drop(fx).declined = true;
+    if (restored) return;
+    for (const r of Object.keys(values)) {
+      if (values[r] === base.values[r]) continue;
+      fx.set.push([r, values[r]]);
+      if (base.values[r] === undefined) delete values[r]; else values[r] = base.values[r];
+    }
+    setAssignHistory(values, base.history);
+    for (const r of base.act) if (!act.has(r)) fx.on.push(r);
+    for (const r of act) if (!base.act.has(r)) fx.off.push(r);
+    for (const r of fx.on) act.add(r);
+    for (const r of fx.off) act.delete(r);
+    settled = false;
+    fx.restored = restored = true;
   }
 
   function undo(fx) {
@@ -132,6 +172,8 @@ export function createScriptWriter(model, values, { validate, calculate, active 
     setAssignHistory(values, fx.history);
     for (const r of fx.on) act.delete(r);
     for (const r of fx.off) act.add(r);
+    settled = fx.settled;
+    if (fx.restored) restored = false;
   }
 
   function wire(fx) {
@@ -161,7 +203,7 @@ const assumed = ([r, v]) => ({ e: null, c: [r], n: [v], on: [], off: [] });
 export async function replayHandler(writer, run, { maxRounds = 200, maxMs = 30000 } = {}) {
   const done = [];
   let known = [];
-  const start = Date.now();
+  let start = Date.now();
   let last = start;
   const stop = (rounds) => ({ effects: [], error: null, over: false, rounds, stopped: true });
   for (let rounds = 1; ; rounds++) {
@@ -175,7 +217,9 @@ export async function replayHandler(writer, run, { maxRounds = 200, maxMs = 3000
     while (done.length > k) writer.undo(done.pop());
     let wrong = -1;
     for (let i = k; i < writes.length; i++) {
-      const fx = await writer.write(writes[i][0], writes[i][1]);
+      const fx = await writer.write(writes[i][0], writes[i][1], { ask: wrong < 0 });
+      if (!fx) break;
+      if (fx.waited) { start += fx.waited; last += fx.waited; }
       const w = writer.wire(fx);
       done.push(fx);
       known.push(w);

@@ -1,11 +1,18 @@
 import dgram from 'node:dgram';
 import os from 'node:os';
-import { MDNS_PORT, MDNS_GROUP, SERVICE_NAME, TYPE, buildQuery, buildMessage, parseMessage, sameName, txtToDevice, isEncodableName } from './mdns-codec.mjs';
+import { MDNS_PORT, MDNS_GROUP, SERVICE_NAME, TYPE, buildQueries, parseMessage, sameName, txtToDevice, isEncodableName } from './mdns-codec.mjs';
 
 const SEEN_REFRESH_MS = 10000;
-const ASK_AGAIN_MS = 5000;
+const SECOND = 1000;
+const MAX_INTERVAL_MS = 60 * 60 * SECOND;
+const FIRST_DELAY_MS = [20, 120];
+const SEARCH_AGAIN_MS = 10 * SECOND;
+const INTERFACES_MS = 30 * SECOND;
+const ASLEEP_MS = 10 * SECOND;
+const CARE_AT = [0.80, 0.85, 0.90, 0.95];
+const CARE_JITTER = 0.02;
 const MAX_ENTRIES = 256;
-const MAX_ASK_PER_MESSAGE = 16;
+const MAX_ASK = 16;
 
 const ipToInt = (ip) => String(ip).split('.').reduce((n, p) => ((n << 8) | (Number(p) & 255)) >>> 0, 0);
 
@@ -26,22 +33,25 @@ export function listInterfaces({ networkInterfaces = os.networkInterfaces } = {}
 const defaultSocket = () => dgram.createSocket({ type: 'udp4', reuseAddr: true });
 
 export function createMdnsBrowser({
-  createSocket = defaultSocket, interfaces = listInterfaces, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout,
-  queryIntervalMs = 30000, initialRepeatMs = 1000, maxTtlSeconds = 120, confirmRepeatsMs = [1000, 2500], confirmTimeoutMs = 5000, service = SERVICE_NAME, port = MDNS_PORT, group = MDNS_GROUP,
+  createSocket = defaultSocket, interfaces = listInterfaces, now = Date.now, random = Math.random, setTimer = setTimeout, clearTimer = clearTimeout,
+  maxTtlSeconds = 120, confirmRepeatsMs = [1000, 3000], confirmTimeoutMs = 5000, service = SERVICE_NAME, port = MDNS_PORT, group = MDNS_GROUP,
 } = {}) {
   const instances = new Map();
   const hosts = new Map();
   const known = new Map();
   const asked = new Map();
   const confirms = new Map();
+  const doubts = new Set();
   const listeners = { change: new Set(), status: new Set() };
   let socket = null;
   let generation = 0;
   let joined = [];
   let errors = [];
-  let expiryTimer = null;
-  let queryTimer = null;
-  let repeatTimer = null;
+  let careTimer = null;
+  let ifaceTimer = null;
+  let searchTimer = null;
+  let searchBegan = -Infinity;
+  let searched = -Infinity;
 
   const status = () => ({ running: !!socket, interfaces: joined.map(({ name, address }) => ({ name, address })), errors: errors.map(({ interface: i, message }) => ({ interface: i, message })) });
   const emit = (type, payload) => { for (const fn of [...listeners[type]]) { try { fn(payload); } catch { } } };
@@ -54,7 +64,8 @@ export function createMdnsBrowser({
   };
   const clearErrors = (iface, kind) => { const n = errors.length; errors = errors.filter((x) => !(x.interface === iface && x.kind === kind)); return errors.length !== n; };
   const timer = (fn, ms) => { const h = setTimer(fn, ms); h?.unref?.(); return h; };
-  const ttlMs = (ttl) => Math.min(ttl, maxTtlSeconds) * 1000;
+  const lifeMs = maxTtlSeconds * SECOND;
+  const stamp = (ttl, t, jitter) => ({ expires: t + ttl, ttl, checks: CARE_AT.map((part, i) => t + ttl * (part + jitter[i])).filter((at) => at >= t + SECOND) });
 
   const suffix = `.${service}`.toLowerCase();
   const labelOf = (fqdn) => (fqdn.toLowerCase().endsWith(suffix) ? fqdn.slice(0, fqdn.length - suffix.length) : fqdn).replace(/\\(.)/g, '$1');
@@ -86,18 +97,42 @@ export function createMdnsBrowser({
 
   const fingerprint = (d) => JSON.stringify({ ...d, lastSeen: 0 });
 
+  function drop(keys) {
+    const gone = new Set();
+    for (const key of keys) {
+      const host = instances.get(key)?.srv?.host.toLowerCase();
+      if (host) gone.add(host);
+      instances.delete(key);
+    }
+    for (const inst of instances.values()) if (inst.srv) gone.delete(inst.srv.host.toLowerCase());
+    for (const host of gone) hosts.delete(host);
+  }
+
+  function expire(t) {
+    const lapsed = new Set();
+    for (const [host, addrs] of hosts) {
+      let any = false;
+      for (const [a, v] of addrs) if (v.expires <= t) { addrs.delete(a); any = true; }
+      if (addrs.size) continue;
+      hosts.delete(host);
+      if (any) lapsed.add(host);
+    }
+    const gone = [];
+    let lost = false;
+    for (const [key, inst] of instances) {
+      const dead = inst.srv && (inst.srv.expires <= t || lapsed.has(inst.srv.host.toLowerCase()));
+      if (dead && inst.ptr) lost = true;
+      if (inst.ptr && inst.ptr.expires <= t) inst.ptr = null;
+      if (inst.txt && inst.txt.expires <= t) inst.txt = null;
+      if (dead || (!inst.srv && (inst.bare + lifeMs <= t || (!inst.ptr && !inst.txt)))) gone.push(key);
+    }
+    drop(gone);
+    return lost;
+  }
+
   function refresh() {
     const t = now();
-    for (const [key, inst] of instances) {
-      if (inst.ptr && inst.ptr.expires <= t) inst.ptr = null;
-      if (inst.srv && inst.srv.expires <= t) inst.srv = null;
-      if (inst.txt && inst.txt.expires <= t) inst.txt = null;
-      if (!inst.ptr && !inst.srv && !inst.txt) instances.delete(key);
-    }
-    for (const [host, addrs] of hosts) {
-      for (const [a, v] of addrs) if (v.expires <= t) addrs.delete(a);
-      if (!addrs.size) hosts.delete(host);
-    }
+    const lost = expire(t);
     const current = devices();
     for (const [id, d] of known) {
       if (!current.has(id)) { known.delete(id); emit('change', { type: 'removed', device: d.device }); }
@@ -111,17 +146,61 @@ export function createMdnsBrowser({
         emit('change', { type: 'updated', device: d });
       }
     }
-    scheduleExpiry();
+    if (!socket) return;
+    if (lost) search();
+    const { questions, more } = missingQuestions(t);
+    sendQuestions([...careQuestions(t), ...questions]);
+    schedule(more ? t + SECOND : Infinity);
   }
 
-  function scheduleExpiry() {
-    if (expiryTimer) { clearTimer(expiryTimer); expiryTimer = null; }
-    if (!socket) return;
-    let next = Infinity;
-    for (const inst of instances.values()) for (const e of [inst.ptr, inst.srv, inst.txt]) if (e) next = Math.min(next, e.expires);
+  function careQuestions(t) {
+    const out = [];
+    const due = (rec) => { let hit = false; while (rec?.checks.length && rec.checks[0] <= t) { rec.checks.shift(); hit = true; } return hit; };
+    for (const inst of instances.values()) {
+      if (!inst.ptr) continue;
+      if (due(inst.ptr)) out.push({ name: service, type: TYPE.PTR });
+      if (due(inst.srv)) out.push({ name: inst.fqdn, type: TYPE.SRV });
+      if (due(inst.txt)) out.push({ name: inst.fqdn, type: TYPE.TXT });
+      for (const v of addressesOf(inst)) if (due(v)) out.push({ name: inst.srv.host, type: TYPE.A });
+    }
+    return out;
+  }
+
+  function missingQuestions(t) {
+    const need = new Map();
+    const add = (key, q) => { if (isEncodableName(q.name)) need.set(key, q); };
+    for (const [key, inst] of [...instances].sort((a, b) => b[1].seen - a[1].seen)) {
+      if (!inst.ptr) { add(`${TYPE.PTR}:${key}`, { name: service, type: TYPE.PTR }); continue; }
+      if (!inst.srv) add(`${TYPE.SRV}:${key}`, { name: inst.fqdn, type: TYPE.SRV });
+      if (!inst.txt) add(`${TYPE.TXT}:${key}`, { name: inst.fqdn, type: TYPE.TXT });
+      if (inst.srv && !hosts.has(inst.srv.host.toLowerCase())) add(`${TYPE.A}:${inst.srv.host.toLowerCase()}`, { name: inst.srv.host, type: TYPE.A });
+    }
+    for (const key of asked.keys()) if (!need.has(key)) asked.delete(key);
+    const questions = [];
+    for (const [key, q] of need) {
+      const before = asked.get(key);
+      if (before && before.at + before.wait > t) continue;
+      if (questions.length >= MAX_ASK) return { questions, more: true };
+      asked.set(key, { at: t, wait: before ? Math.min(before.wait * 2, MAX_INTERVAL_MS) : SECOND });
+      questions.push(q);
+    }
+    return { questions, more: false };
+  }
+
+  const addressesOf = (inst) => (inst.srv ? [...(hosts.get(inst.srv.host.toLowerCase())?.values() ?? [])] : []);
+
+  function schedule(next) {
+    if (careTimer) clearTimer(careTimer);
+    careTimer = null;
+    for (const inst of instances.values()) {
+      next = Math.min(next, inst.srv ? inst.srv.expires : inst.bare + lifeMs);
+      for (const rec of [inst.ptr, inst.txt]) if (rec) next = Math.min(next, rec.expires);
+      if (inst.ptr) for (const rec of [inst.ptr, inst.srv, inst.txt, ...addressesOf(inst)]) if (rec?.checks.length) next = Math.min(next, rec.checks[0]);
+    }
     for (const addrs of hosts.values()) for (const v of addrs.values()) next = Math.min(next, v.expires);
+    for (const { at, wait } of asked.values()) next = Math.min(next, at + wait);
     if (next === Infinity) return;
-    expiryTimer = timer(() => { expiryTimer = null; refresh(); }, Math.min(Math.max(next - now(), 50), 2 ** 31 - 1));
+    careTimer = timer(() => { careTimer = null; refresh(); }, Math.min(Math.max(Math.ceil(next - now()), 1), 2 ** 31 - 1));
   }
 
   const ifaceOf = (address) => {
@@ -135,7 +214,7 @@ export function createMdnsBrowser({
     let inst = instances.get(key);
     if (!inst) {
       if (instances.size >= MAX_ENTRIES) instances.delete(instances.keys().next().value);
-      inst = { fqdn: name, ptr: null, srv: null, txt: null, seen: t, iface }; instances.set(key, inst);
+      inst = { fqdn: name, ptr: null, srv: null, txt: null, seen: t, iface, bare: t }; instances.set(key, inst);
     }
     return inst;
   }
@@ -153,23 +232,25 @@ export function createMdnsBrowser({
     const records = [...msg.answers, ...msg.additionals];
     const seenAddrs = new Map();
     const answered = new Set();
+    const jitter = CARE_AT.map(() => random() * CARE_JITTER);
+    const full = (r) => stamp(r.ttl * SECOND, t, jitter);
+    const capped = (r) => stamp(Math.min(r.ttl * SECOND, lifeMs), t, jitter);
     for (const r of records) {
-      const expires = t + ttlMs(r.ttl);
       if (r.type === TYPE.PTR && sameName(r.name, service)) {
         const target = r.data.target;
         if (!target.toLowerCase().endsWith(suffix)) continue;
         if (r.ttl === 0) { instances.delete(target.toLowerCase()); continue; }
         const inst = instanceFor(target, t, iface);
         answered.add(target.toLowerCase());
-        inst.ptr = { expires };
+        inst.ptr = full(r);
         inst.seen = t;
         if (iface) inst.iface = iface;
       } else if ((r.type === TYPE.SRV || r.type === TYPE.TXT) && r.name.toLowerCase().endsWith(suffix)) {
-        if (r.ttl === 0) { const inst = instances.get(r.name.toLowerCase()); if (inst) inst[r.type === TYPE.SRV ? 'srv' : 'txt'] = null; continue; }
+        if (r.ttl === 0) { const inst = instances.get(r.name.toLowerCase()); if (inst && r.type === TYPE.TXT) inst.txt = null; else if (inst?.srv) { inst.srv = null; inst.bare = t; } continue; }
         const inst = instanceFor(r.name, t, iface);
         answered.add(r.name.toLowerCase());
-        if (r.type === TYPE.SRV) inst.srv = { host: r.data.target, port: r.data.port, expires };
-        else inst.txt = { entries: r.data.entries, expires };
+        if (r.type === TYPE.SRV) inst.srv = { host: r.data.target, port: r.data.port, ...capped(r) };
+        else inst.txt = { entries: r.data.entries, ...full(r) };
         if (inst.ptr) { inst.seen = t; if (iface) inst.iface = iface; }
       } else if (r.type === TYPE.A) {
         const key = r.name.toLowerCase();
@@ -179,7 +260,7 @@ export function createMdnsBrowser({
           if (hosts.size >= MAX_ENTRIES) hosts.delete(hosts.keys().next().value);
           addrs = new Map(); hosts.set(key, addrs);
         }
-        addrs.set(r.data.address, { expires, seen: t });
+        addrs.set(r.data.address, { ...capped(r), seen: t });
         if (!seenAddrs.has(key)) seenAddrs.set(key, new Set());
         seenAddrs.get(key).add(r.data.address);
         if (r.cacheFlush) {
@@ -187,14 +268,6 @@ export function createMdnsBrowser({
         }
       }
     }
-    const questions = [];
-    for (const inst of instances.values()) {
-      if (!inst.ptr) continue;
-      if (!inst.srv) questions.push({ name: inst.fqdn, type: TYPE.SRV });
-      if (!inst.txt) questions.push({ name: inst.fqdn, type: TYPE.TXT });
-      if (inst.srv && !hosts.has(inst.srv.host.toLowerCase())) questions.push({ name: inst.srv.host, type: TYPE.A });
-    }
-    askOnce(questions.slice(0, MAX_ASK_PER_MESSAGE), t);
     refresh();
     settleConfirms(answered, seenAddrs);
   }
@@ -208,16 +281,20 @@ export function createMdnsBrowser({
   }
 
   function forget(id) {
-    const gone = new Set();
-    for (const [key, inst] of instances) {
-      if (idOf(inst) !== id) continue;
-      if (inst.srv) { gone.add(inst.srv.host.toLowerCase()); asked.delete(`${TYPE.A}:${inst.srv.host.toLowerCase()}`); }
-      instances.delete(key);
-      for (const type of [TYPE.SRV, TYPE.TXT]) asked.delete(`${type}:${key}`);
-    }
-    for (const inst of instances.values()) if (inst.srv) gone.delete(inst.srv.host.toLowerCase());
-    for (const host of gone) hosts.delete(host);
+    drop([...instances].filter(([, inst]) => idOf(inst) === id).map(([key]) => key));
+    search();
     refresh();
+  }
+
+  function askDevice(id) {
+    const questions = [];
+    for (const inst of instances.values()) {
+      if (idOf(inst) !== id) continue;
+      questions.push({ name: inst.fqdn, type: TYPE.SRV });
+      if (inst.srv) questions.push({ name: inst.srv.host, type: TYPE.A });
+    }
+    const askable = questions.filter((q) => isEncodableName(q.name));
+    sendQuestions(askable.length ? askable : [{ name: service, type: TYPE.PTR }]);
   }
 
   function confirm(id) {
@@ -229,22 +306,10 @@ export function createMdnsBrowser({
     const promise = new Promise((r) => { resolve = r; });
     const finish = (ok) => { for (const h of timers) clearTimer(h); confirms.delete(id); resolve(ok); };
     confirms.set(id, { promise, finish });
-    for (const ms of confirmRepeatsMs) timers.push(timer(query, ms));
+    for (const ms of confirmRepeatsMs) timers.push(timer(() => askDevice(id), ms));
     timers.push(timer(() => { forget(id); finish(false); }, confirmTimeoutMs));
-    query();
+    askDevice(id);
     return promise;
-  }
-
-  function askOnce(questions, t) {
-    const fresh = questions.filter((q) => {
-      if (!isEncodableName(q.name)) return false;
-      const k = `${q.type}:${q.name.toLowerCase()}`;
-      if ((asked.get(k) ?? -Infinity) > t - ASK_AGAIN_MS) return false;
-      asked.set(k, t);
-      return true;
-    });
-    if (fresh.length) sendAll(buildMessage({ response: false, questions: fresh }));
-    if (asked.size > 200) for (const [k, v] of asked) if (v < t - ASK_AGAIN_MS) asked.delete(k);
   }
 
   const sendQueue = [];
@@ -270,23 +335,70 @@ export function createMdnsBrowser({
     } catch (e) { fail(e); next(); }
   }
 
-  function sendAll(packet) {
-    if (!socket) return;
-    for (const iface of joined.length ? joined : [null]) sendQueue.push({ packet, iface, gen: generation });
+  function sendAll(packets) {
+    if (!socket || !packets.length) return;
+    for (const iface of joined.length ? joined : [null]) for (const packet of packets) sendQueue.push({ packet, iface, gen: generation });
     pump();
   }
 
-  function query() { sendAll(buildQuery(service)); }
+  function knownAnswers() {
+    const t = now();
+    const out = [];
+    for (const [key, inst] of instances) {
+      if (!inst.ptr || !inst.srv || !isEncodableName(inst.fqdn)) continue;
+      const id = idOf(inst);
+      if (confirms.has(id) || [...doubts].some((d) => d.id === id || d.keys.has(key))) continue;
+      const rest = inst.ptr.expires - t;
+      if (rest * 2 >= inst.ptr.ttl) out.push({ name: service, type: TYPE.PTR, ttl: Math.floor(rest / SECOND), data: { target: inst.fqdn } });
+    }
+    return out;
+  }
+
+  function sendQuestions(questions) {
+    const unique = new Map(questions.map((q) => [`${q.type}:${q.name.toLowerCase()}`, q]));
+    const list = [...unique.values()].sort((a, b) => (b.type === TYPE.PTR) - (a.type === TYPE.PTR));
+    if (list.length) sendAll(buildQueries({ questions: list, known: list[0].type === TYPE.PTR ? knownAnswers() : [] }));
+  }
+
+  function beginSearch() {
+    if (!socket) return;
+    if (searchTimer) clearTimer(searchTimer);
+    const t = now();
+    searchBegan = t;
+    let wait = SECOND;
+    const ask = () => {
+      searched = now();
+      searchTimer = timer(ask, wait);
+      wait = Math.min(wait * 2, MAX_INTERVAL_MS);
+      sendQuestions([{ name: service, type: TYPE.PTR }]);
+    };
+    const [min, max] = FIRST_DELAY_MS;
+    searchTimer = timer(ask, Math.max(min + random() * (max - min), searched + SECOND - t));
+  }
+
+  function search() {
+    if (!socket || now() - searchBegan < SEARCH_AGAIN_MS) return false;
+    beginSearch();
+    return true;
+  }
+
+  function query(id = null) {
+    const doubt = { id, keys: new Set([...instances].filter(([, inst]) => idOf(inst) === id).map(([key]) => key)) };
+    if (id !== null && socket) doubts.add(doubt);
+    beginSearch();
+    return () => { doubts.delete(doubt); };
+  }
 
   function syncInterfaces() {
     const s = socket;
     let changed = false;
+    let added = false;
     let wanted;
     try {
       wanted = typeof interfaces === 'function' ? interfaces() : interfaces;
       changed = clearErrors(null, 'iface');
     } catch (e) {
-      return noteError(null, e, 'iface');
+      return { changed: noteError(null, e, 'iface'), added };
     }
     const byAddress = new Map(wanted.map((i) => [i.address, i]));
     for (const i of [...joined]) {
@@ -298,7 +410,7 @@ export function createMdnsBrowser({
     }
     for (const i of wanted) {
       if (joined.some((j) => j.address === i.address)) continue;
-      try { s.addMembership(group, i.address); joined.push(i); clearErrors(i.name, 'join'); changed = true; } catch (e) { changed = noteError(i.name, e, 'join') || changed; }
+      try { s.addMembership(group, i.address); joined.push(i); clearErrors(i.name, 'join'); changed = added = true; } catch (e) { changed = noteError(i.name, e, 'join') || changed; }
     }
     const names = new Set(wanted.map((i) => i.name));
     const before = errors.length;
@@ -306,16 +418,19 @@ export function createMdnsBrowser({
     const renewed = joined.map((j) => byAddress.get(j.address) ?? j);
     if (renewed.some((j, k) => j.name !== joined[k].name)) changed = true;
     joined = renewed;
-    return changed || errors.length !== before;
+    return { changed: changed || errors.length !== before, added };
   }
 
-  function loop() {
-    queryTimer = timer(() => {
+  function watchInterfaces() {
+    const expected = now() + INTERFACES_MS;
+    ifaceTimer = timer(() => {
       if (!socket) return;
-      if (syncInterfaces()) emit('status', status());
-      query();
-      loop();
-    }, queryIntervalMs);
+      const asleep = now() - expected > ASLEEP_MS;
+      const { changed, added } = syncInterfaces();
+      watchInterfaces();
+      if (added || asleep) beginSearch();
+      if (changed) emit('status', status());
+    }, INTERFACES_MS);
   }
 
   async function start() {
@@ -337,16 +452,17 @@ export function createMdnsBrowser({
     s.on('error', (e) => { if (socket === s && noteError(null, e)) emit('status', status()); });
     try { s.setMulticastTTL(255); } catch (e) { noteError(null, e); }
     syncInterfaces();
-    query();
-    repeatTimer = timer(() => { repeatTimer = null; query(); }, initialRepeatMs);
-    loop();
+    beginSearch();
+    watchInterfaces();
     emit('status', status());
     return status();
   }
 
   function stop() {
-    for (const h of [expiryTimer, queryTimer, repeatTimer]) if (h) clearTimer(h);
-    expiryTimer = queryTimer = repeatTimer = null;
+    for (const h of [careTimer, ifaceTimer, searchTimer]) if (h) clearTimer(h);
+    careTimer = ifaceTimer = searchTimer = null;
+    searchBegan = searched = -Infinity;
+    doubts.clear();
     for (const c of [...confirms.values()]) c.finish(false);
     const s = socket;
     socket = null;
@@ -365,5 +481,5 @@ export function createMdnsBrowser({
   const on = (type, fn) => { if (!listeners[type]) throw new Error(`Unbekanntes Ereignis: ${type}`); listeners[type].add(fn); return () => listeners[type].delete(fn); };
   const list = () => [...devices().values()].sort((a, b) => (a.hostname ?? a.instance).localeCompare(b.hostname ?? b.instance) || a.id.localeCompare(b.id));
 
-  return { start, stop, query, confirm, list, status, on };
+  return { start, stop, search, query, confirm, list, status, on };
 }

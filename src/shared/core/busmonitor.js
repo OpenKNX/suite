@@ -240,13 +240,14 @@ export function serviceInfo(tg) {
 
 export function syncDetail(secure) {
   if (!secure) return null;
-  const seqHex = (n) => n.toString(16).padStart(12, '0');
+  const seqHex = (n) => n.toString(16).toUpperCase().padStart(12, '0');
   if (secure.kind === 'syncReq' && Number.isFinite(secure.seq)) {
     return { info: `${pairsText([['SyncReq SourceSeqNr', seqHex(secure.seq)], ['TargetSerNo', secure.serial ?? null]])} (encrypted)`, rows: [['SourceSeqNr', secure.seq], ['TargetSerialNumber', secure.serial ?? null]] };
   }
   if (secure.kind === 'syncRes' && secure.status === 'ok' && Number.isFinite(secure.seq) && Number.isFinite(secure.targetSeq) && secure.challenge) {
-    return { info: `SyncRes SourceSeqNr=${seqHex(secure.seq)} TargetSeqNr=${seqHex(secure.targetSeq)} Challenge=${secure.challenge} (encrypted)`,
-      rows: [['SourceSeqNr', secure.seq], ['TargetSeqNr', secure.targetSeq], ['Challenge', secure.challenge]] };
+    const challenge = secure.challenge.toUpperCase();
+    return { info: `SyncRes SourceSeqNr=${seqHex(secure.seq)} TargetSeqNr=${seqHex(secure.targetSeq)} Challenge=${challenge} (encrypted)`,
+      rows: [['SourceSeqNr', secure.seq], ['TargetSeqNr', secure.targetSeq], ['Challenge', challenge]] };
   }
   return null;
 }

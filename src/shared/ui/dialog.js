@@ -70,8 +70,11 @@ export function createDialog(host, { text = '', content = null, icon, kind = nul
 
 export const YES_NO_SAFE = () => [{ label: t('Ja'), value: true }, { label: t('Nein'), value: false, primary: true }];
 
-export function ask(text, { icon, kind = null, title = null, buttons = defaultButtons(), content = null, check = null } = {}) {
-  return createDialog(document.body, { text, content, icon, kind, title, buttons, check }).result;
+export function ask(text, { icon, kind = null, title = null, buttons = defaultButtons(), content = null, check = null, signal = null } = {}) {
+  const d = createDialog(document.body, { text, content, icon, kind, title, buttons, check });
+  if (signal?.aborted) d.destroy();
+  else if (signal) { signal.addEventListener('abort', d.destroy, { once: true }); d.result.then(() => signal.removeEventListener('abort', d.destroy)); }
+  return d.result;
 }
 
 export function messageBox(text, { title = '', kind = null, icon = null } = {}) {

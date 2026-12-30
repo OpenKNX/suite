@@ -189,6 +189,8 @@ export function installOverlayScrollbars(opts = {}) {
   const grabSize = () => parseFloat(getComputedStyle(root).getPropertyValue('--size-overlay-scrollbar-grab')) || 12;
   const insetSize = () => parseFloat(getComputedStyle(root).getPropertyValue('--space-overlay-scrollbar-inset')) || 0;
 
+  const endSize = () => parseFloat(getComputedStyle(root).getPropertyValue('--space-overlay-scrollbar-end')) || 0;
+
   function layout(f) {
     const { el, overlay } = f;
     const need = { v: canScroll(el, 'v'), h: canScroll(el, 'h') };
@@ -204,6 +206,7 @@ export function installOverlayScrollbars(opts = {}) {
     overlay.style.width = `${Math.max(w, 0)}px`;
     overlay.style.height = `${Math.max(h, 0)}px`;
     const grab = grabSize() + insetSize();
+    const end = endSize();
     const min = minThumb();
     for (const a of ['v', 'h']) {
       const b = f.bars[a];
@@ -212,7 +215,7 @@ export function installOverlayScrollbars(opts = {}) {
       b.bar.hidden = !b.active;
       b.bar.classList.toggle('has-corner', corner);
       if (!b.active) continue;
-      const track = (a === 'v' ? h : w) - (corner ? grab : 0);
+      const track = (a === 'v' ? h : w) - end - (corner ? grab : end);
       const view = el[ax.client];
       const total = el[ax.size];
       const len = Math.max(0, Math.min(track, Math.max(min, Math.round((view / total) * track))));

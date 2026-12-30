@@ -7,6 +7,8 @@ export const CLASS_IN = 1;
 const CACHE_FLUSH = 0x8000;
 const MAX_JUMPS = 64;
 const MAX_NAME = 255;
+const TRUNCATED = 0x0200;
+const QUERY_BYTES = 1400;
 export const MAX_MESSAGE = 9000;
 
 export class MdnsParseError extends Error {
@@ -90,9 +92,31 @@ export function buildQuery(name = SERVICE_NAME, { type = TYPE.PTR, unicast = fal
   return buildMessage({ response: false, questions: [{ name, type, unicast }] });
 }
 
-export function buildMessage({ response = true, questions = [], answers = [], additionals = [] } = {}) {
+export function buildQueries({ questions, known = [], maxBytes = QUERY_BYTES }) {
+  const groups = [];
+  let size = Infinity;
+  for (const q of questions) {
+    const n = question(q).length;
+    if (size + n > maxBytes) { groups.push({ questions: [], answers: [], truncated: false }); size = 12; }
+    groups.at(-1).questions.push(q);
+    size += n;
+    if (groups.length === 1) groups[0].size = size;
+  }
+  if (!groups.length) return [];
+  const chain = [groups[0]];
+  size = groups[0].size;
+  for (const rec of known) {
+    const n = record(rec).length;
+    if (size + n > maxBytes) { chain.at(-1).truncated = true; chain.push({ questions: [], answers: [], truncated: false }); size = 12; }
+    chain.at(-1).answers.push(rec);
+    size += n;
+  }
+  return [...chain, ...groups.slice(1)].map((g) => buildMessage({ response: false, truncated: g.truncated, questions: g.questions, answers: g.answers }));
+}
+
+export function buildMessage({ response = true, truncated = false, questions = [], answers = [], additionals = [] } = {}) {
   const head = Buffer.alloc(12);
-  head.writeUInt16BE(response ? 0x8400 : 0, 2);
+  head.writeUInt16BE((response ? 0x8400 : 0) | (truncated ? TRUNCATED : 0), 2);
   head.writeUInt16BE(questions.length, 4);
   head.writeUInt16BE(answers.length, 6);
   head.writeUInt16BE(additionals.length, 10);

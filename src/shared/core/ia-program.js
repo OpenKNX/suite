@@ -127,7 +127,7 @@ async function finish(ctx, ia, { restart, onState, progModeOff = false, masterRe
         if (cur.on) await writeProgMode(session, access, false, cur);
       }
     }
-    if (ctx.beforeRestart) await ctx.beforeRestart(session, { ia, mask });
+    if (ctx.beforeRestart) session = (await ctx.beforeRestart(session, { ia, mask }))?.session ?? session;
     if (restart && masterReset) {
       onState({ phase: 'restarting', ia });
       try {

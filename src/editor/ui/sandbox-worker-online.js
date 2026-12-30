@@ -77,7 +77,9 @@ const API = `
     send({ type: 'write', n: n, ref: ref, v: v, x: x });
     var done = false;
     try {
-      var r = rpc('writeEffect', '[' + Str(n) + ']'), w = apply(hasOwn, r, ['effect']) ? r.effect : null;
+      var r;
+      do { r = rpc('writeEffect', '[' + Str(n) + ']'); } while (apply(hasOwn, r, ['pending']) && r.pending === true);
+      var w = apply(hasOwn, r, ['effect']) ? r.effect : null;
       if (typeof w !== 'object' || w === null) fail('reply', '', 'Ungültige Antwort der Online-Sitzung');
       var e = apply(hasOwn, w, ['e']) ? w.e : null, out = create(null);
       if (e !== null && typeof e !== 'string') fail('reply', '', 'Ungültige Antwort der Online-Sitzung');

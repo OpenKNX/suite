@@ -1071,7 +1071,7 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
         },
         online: {
           start: (project, device, { mode = 'ConnectionOriented' } = {}) => call('POST', 'diagnostics/device/online/jobs', { project, device, mode }),
-          heartbeat: (id) => call('POST', `diagnostics/device/online/jobs/${encodeURIComponent(id)}/heartbeat`, undefined, { background: true }),
+          heartbeat: (id, ask) => call('POST', `diagnostics/device/online/jobs/${encodeURIComponent(id)}/heartbeat`, ask, { background: true }),
           cancel: (id) => call('POST', `diagnostics/device/online/jobs/${encodeURIComponent(id)}/cancel`),
           end: (id) => call('DELETE', `diagnostics/device/online/jobs/${encodeURIComponent(id)}`),
           get: (id) => call('GET', `diagnostics/device/online/jobs/${encodeURIComponent(id)}`, undefined, { background: true }),

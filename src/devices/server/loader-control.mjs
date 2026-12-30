@@ -22,7 +22,7 @@ async function replyOf(res) {
 
 export function createLoaderRoutes({
   discovery, json, readJson, network = false, access = null, netOptions = {}, webConsoleState = () => null, consoleOpen = () => false, updateRunning = () => false, releaseInfo = () => {},
-  openLink = null, fetchImpl = globalThis.fetch, timeoutMs = LOADER_TIMEOUT_MS, pollMs = 500, queryMs = 2000, replyTimeoutMs = 5000, now = () => Date.now(), timers = { setTimeout, clearTimeout },
+  openLink = null, fetchImpl = globalThis.fetch, timeoutMs = LOADER_TIMEOUT_MS, pollMs = 500, replyTimeoutMs = 5000, now = () => Date.now(), timers = { setTimeout, clearTimeout },
 }) {
   const running = new Map();
   const addressOk = netOptions.addressOk ?? isDeviceAddress;
@@ -50,25 +50,23 @@ export function createLoaderRoutes({
       const seen = discovery.list().filter((d) => !d.loader && d.lastSeen > since && d.addresses?.length);
       return seen.find((d) => serial && normalizeKnxSerial(d.serial) === serial) ?? seen.find((d) => d.addresses.includes(host)) ?? null;
     };
-    let asked = null;
-    while (!signal.aborted) {
-      if (asked === null || now() - asked >= queryMs) {
-        asked = now();
-        try { discovery.query?.(); } catch { }
+    const release = discovery.query?.(device.id);
+    try {
+      while (!signal.aborted) {
+        if (back()) return;
+        if (now() - since >= timeoutMs) throw new ManagedError(504, 'bootTimeout', N_('Das Gerät hat sich nicht mit seiner Firmware zurückgemeldet. Es steht möglicherweise noch im Loader.'));
+        await new Promise((resolve) => {
+          const done = () => { timers.clearTimeout(timer); signal.removeEventListener('abort', done); resolve(); };
+          const timer = timers.setTimeout(done, pollMs);
+          signal.addEventListener('abort', done, { once: true });
+        });
       }
-      if (back()) return;
-      if (now() - since >= timeoutMs) throw new ManagedError(504, 'bootTimeout', N_('Das Gerät hat sich nicht mit seiner Firmware zurückgemeldet. Es steht möglicherweise noch im Loader.'));
-      await new Promise((resolve) => {
-        const done = () => { timers.clearTimeout(timer); signal.removeEventListener('abort', done); resolve(); };
-        const timer = timers.setTimeout(done, pollMs);
-        signal.addEventListener('abort', done, { once: true });
-      });
-    }
+    } finally { release?.(); }
   }
 
   async function start(device, host, signal) {
     try {
-      await switchToLoader({ discovery, device, host, openLink, netOptions, signal, timeoutMs, pollMs, queryMs, now, timers });
+      await switchToLoader({ discovery, device, host, openLink, netOptions, signal, timeoutMs, pollMs, now, timers });
     } catch (e) {
       if (e?.code === 'loaderConsole') throw new ManagedError(502, 'loaderConsole', N_('Die Webkonsole des Geräts ist nicht erreichbar, der Befehl „loader“ wurde nicht gesendet.'));
       if (e?.code === 'loaderTimeout') throw new ManagedError(504, 'loaderTimeout', N_('Der OpenKNX-Firmware-Loader hat sich nicht gemeldet. Das Gerät kann schon im Loader stehen und ist ohne WLAN dann nur über dessen Access Point erreichbar.'));

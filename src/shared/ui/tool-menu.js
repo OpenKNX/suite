@@ -1,5 +1,5 @@
 import { el } from './dom.js';
-import { isDeleteKey, isRenameKey } from './keys.js';
+import { isDeleteKey, isRenameKey, typing } from './keys.js';
 import { withoutStraySeparators } from './context-menu.js';
 
 export function createToolMenu() {
@@ -99,7 +99,7 @@ export function createToolMenu() {
       else if (e.key === 'ArrowUp') { e.preventDefault(); byKey = true; setActive(active < 0 ? rows.length - 1 : active - 1); }
       else if (e.key === 'Home') { e.preventDefault(); byKey = true; setActive(0); }
       else if (e.key === 'End') { e.preventDefault(); byKey = true; setActive(rows.length - 1); }
-      else if ((e.key === 'Enter' || e.key === ' ') && active >= 0) { e.preventDefault(); e.stopPropagation(); if (!picks[active].disabled) pick(picks[active].kind); }
+      else if ((e.key === 'Enter' || e.key === ' ') && (active >= 0 || !typing(e.target))) { e.preventDefault(); e.stopPropagation(); if (active >= 0 && !picks[active].disabled) pick(picks[active].kind); }
       else if (isRenameKey(e) && byKey && active >= 0 && picks[active].extra && !picks[active].disabled) { e.preventDefault(); e.stopPropagation(); extra(picks[active]); }
       else if (isDeleteKey(e) && byKey && active >= 0 && picks[active].remove) { e.preventDefault(); e.stopPropagation(); remove(picks[active].kind); }
       else if (e.key === 'Tab') doClose();

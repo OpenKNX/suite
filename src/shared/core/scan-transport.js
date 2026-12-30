@@ -216,6 +216,14 @@ export function createTlConnection({ ia, own, queue, timing = {}, now = () => Da
     } finally { sinks.delete(sink); }
   }
 
+  function drop() {
+    if (conn.closed) return;
+    conn.closed = true;
+    conn.closedBy = 'self';
+    for (const s of [...sinks]) s(null, { type: 'disconnect' });
+    wake();
+  }
+
   async function close() {
     if (conn.closed) return;
     conn.closed = true;
@@ -225,7 +233,7 @@ export function createTlConnection({ ia, own, queue, timing = {}, now = () => Da
     } catch { }
   }
 
-  return Object.assign(conn, { connect, request, onFrame, close });
+  return Object.assign(conn, { connect, request, onFrame, close, drop });
 }
 
 export function createSlots(n) {

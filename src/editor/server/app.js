@@ -419,7 +419,7 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
   const keyring = sharedKeyring ?? createKeyringStore({ file: dataLayout(dataDir).shared.keyring, bak: dataLayout(dataDir).shared.keyringBak, lock: dataLayout(dataDir).shared.keyringLock, damaged: dataLayout(dataDir).shared.keyringDamaged, rename: renameSync });
   app.locals.keyring = keyring;
   keyringRoutes(app, createKeyringApi(keyring));
-  const secureAccess = createSecureAccess({ dataDir, keyring, projectAccess: (serial, opts) => projects.interfaceAccessOfAsync(serial, opts) });
+  const secureAccess = createSecureAccess({ dataDir, keyring, projectAccess: (serial, opts) => projects.interfaceAccessOfAsync(serial, opts), retiredAccess: (serial) => projects.retiredTunnelAccess(serial) });
   setTimeout(() => { projects.warmInterfaceAccess().catch(() => {}); }, 2000).unref?.();
   const maxTelegrams = () => normalizeDiagnostics(settings.getSettings().diagnostics).maxTelegrams;
   const routingSeen = createRoutingSeen({ fixed: (key) => connections.routingOwn('editor', key) });

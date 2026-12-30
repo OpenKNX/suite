@@ -210,6 +210,7 @@ export function createBusHub({ timing = {}, createSocket = (o) => dgram.createSo
   }
 
   return {
+    drop: (c) => lose(c, 'closed', 'address'),
     attach,
     async settled() { let waited = false; while (closing.size) { waited = true; await Promise.all([...closing].map((e) => e.promise)); } if (waited) await wait(T.settleMs); },
     releasing(key) { for (const e of closing) if (e.key === key) return true; return false; },
@@ -220,6 +221,7 @@ export function createBusHub({ timing = {}, createSocket = (o) => dgram.createSo
     routing,
     entries: () => [...entries.values()].map((e) => ({ id: e.id, key: e.key, kind: e.kind, busmon: e.busmon, state: e.state, subs: e.subs.size, ready: !!e.conn?.ready })),
     connectionsOf: (key) => connectionsOf(key),
+    noteReset(key, o) { tunnelLink.noteReset(key, o); },
     probe: (tg) => tunnelProbe({ ip: tg?.ip, port: tg?.port, protocol: tg?.protocol ?? null }),
     holds(key) { for (const e of entries.values()) if (e.key === key && e.kind !== 'routing' && (e.state === 'open' || e.state === 'opening')) return true; return false; },
     T,

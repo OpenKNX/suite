@@ -843,6 +843,7 @@ const rec = (event, ...bytes) => Uint8Array.from({ length: 10 }, (_, i) => (i ==
 function wrapError(err) {
   if (err instanceof LoadRunError || err?.name === 'AbortError') return err;
   if (err instanceof ProgModeError) {
+    if (err.code === 'ownAddressChanged') { const moved = new LoadRunError('tunnelAddressChanged', { from: err.from, to: err.to }); moved.cause = err; return moved; }
     const code = { noReply: 'noReply', closed: 'connectionClosed', verify: 'verifyMismatch', refused: 'refused', unsupported: 'unsupported', blockTooLong: 'blockTooLong' }[err.code] ?? 'busError';
     const e = new LoadRunError(code, { detail: err.detail });
     e.cause = err;
@@ -1030,7 +1031,7 @@ export async function runProcedure(steps, session, options = {}) {
       const err = withApduUnknown(c, wrapError(raw));
       if (err?.name === 'AbortError') return abortResult(c, result, true);
       const at = err?.judgedAt ?? null;
-      const handled = at ? err : handleStepError(c, entry, err);
+      const handled = at || err.code === 'tunnelAddressChanged' ? err : handleStepError(c, entry, err);
       if (handled !== true) {
         await cleanupAfterError(c, handled);
         handled.stepIndex = at?.index ?? entry.index;
@@ -1063,6 +1064,8 @@ function restartLostToSecuredTunnel(c, e, err) {
   c.linkLost = true;
   return true;
 }
+
+const addressesOf = (data) => Array.from({ length: (data?.length ?? 0) >> 1 }, (_, i) => (data[2 * i] << 8) | data[2 * i + 1]);
 
 function handleStepError(c, entry, err, errorMap = c.errorMap) {
   const j = judgeStepError(entry, err, errorMap);
@@ -1148,7 +1151,7 @@ async function abortResult(c, result, midStep = false) {
   return result({ aborted: true, ok: false, cleanup, midStep });
 }
 
-const NO_CLEANUP_CODES = new Set(['noReply', 'connectionClosed', 'busError', 'targetInUse']);
+const NO_CLEANUP_CODES = new Set(['noReply', 'connectionClosed', 'busError', 'targetInUse', 'tunnelAddressChanged']);
 const RETURN_LENGTH_EXCEEDS_APDU = 0xf4;
 
 async function cleanupAfterError(c, err) {
@@ -2251,6 +2254,14 @@ const HANDLERS = {
     if (!loc.ext && !sameBytes(Uint8Array.from(back), want)) fail('verifyMismatch', { object: loc.index, pid: s.PropId, ...mismatchOctets(s, want, Uint8Array.from(back)) });
   },
   async WriteProp(c, e0) {
+    const type = e0.step.object?.type ?? e0.step.ObjType ?? e0.step.target?.objectType;
+    const tunnelList = e0.step.PropId === 53 && (type === undefined || type === 11) && typeof c.session.watchOwnAddress === 'function';
+    const checkOwn = async () => {
+      if (!tunnelList) return;
+      await c.session.sent();
+      const moved = c.session.ownAddressChange();
+      if (moved) fail('tunnelAddressChanged', moved);
+    };
     if (e0.secureStep) return writeSecureTable(c, e0, fail);
     const elem = e0.locate && !c.propTypes ? null : await runtimeElementSize(c, e0, true);
     const e = elem ? recomputeProperty(c, e0, elem) : runtimeProperty(c, e0);
@@ -2259,7 +2270,12 @@ const HANDLERS = {
     let object;
     if (e.locate) {
       const loc = await locateTarget(c, e);
-      if (loc.ext) { await writePropExt(c, e, loc.ext); return; }
+      if (loc.ext) {
+        if (tunnelList) c.session.watchOwnAddress(addressesOf(e.data));
+        await writePropExt(c, e, loc.ext);
+        await checkOwn();
+        return;
+      }
       object = loc.index;
     } else object = indexOf(c, e);
     const w = propertyWriteData(e.data, e.writeMask ?? null, elem);
@@ -2271,10 +2287,12 @@ const HANDLERS = {
     const perRequest = Math.max(1, Math.min(PROP_MAX_COUNT, Math.floor((usableApdu(c) - 5) / Math.max(1, each))));
     if (w.mode === 'rmw') data = mergeWithDevice(data, w.mask, await readForMerge((start, count) => c.session.readPropRange(s.PropId, object, start, count).then((r) => r?.data ?? null), start0, w.count, perRequest));
     c.wrote = true;
+    if (tunnelList) c.session.watchOwnAddress(addressesOf(data));
     for (let from = 0; from < total; from += perRequest) {
       const n = Math.min(perRequest, total - from);
       const part = total > perRequest ? data.subarray(from * each, (from + n) * each) : data;
       const back = await c.session.writeProp(s.PropId, part, { object, count: n, start: start0 + from });
+      await checkOwn();
       if (!back?.length) fail('resourceNotFound', { object, pid: s.PropId });
       if (s.Verify === true && !sameBytes(Uint8Array.from(back), part)) fail('verifyMismatch', { object, pid: s.PropId, ...mismatchOctets(s, part, back), ...(s.proxyTable ? { ga: s.proxyTable.map((x) => x.ga) } : {}) });
     }

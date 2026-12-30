@@ -79,10 +79,12 @@ ${ext.pre ?? ''}
   G.ApplicationProgram = { getMessage: getMessage };
   // Eigene Fehler (Online-Zugriff, nicht unterstützte Methode): fester Code statt Text – der Hauptthread übersetzt. Erkannt wird der Fehler an seiner
   // Identität (ownErr), nie an Eigenschaften, die ein Skript setzen könnte; fängt das Skript ihn und wirft etwas anderes, geht nur dessen Text zurück.
-  var ownErr = null, ownCode = '', ownName = '';
+  // refused: Ausnahmen abgelehnter Schreibzugriffe des Laufs – fängt das Skript eine, räumt auf (weitere Ablehnungen) und wirft sie erneut, bleibt sie erkennbar.
+  var ownErr = null, ownCode = '', ownName = '', refused = [];
   function fail(code, name, text) {
     ownCode = code; ownName = name;
     ownErr = new Err(text !== undefined ? text : code === 'offline' ? 'Online-Zugriff (Geräteverbindung) ist hier nicht möglich' : name + '() wird hier nicht unterstützt');
+    if (code === 'write') add(refused, { e: ownErr, name: name });
     throw ownErr;
   }
   // Objekte, die ein Skript benutzt (device/online/progress): unbekannte Methoden liefern eine klare Meldung statt eines TypeError
@@ -106,6 +108,7 @@ ${ext.pre ?? ''}
   // Antwort auf einen Handler-Fehler: eigener Fehler → fester Code (ohne Text des Skripts), sonst der Text des Skriptfehlers
   var errReply = function (id, e) {
     if (ownErr !== null && e === ownErr) return { type: 'result', id: id, error: 'Fehler', code: ownCode, name: ownName };
+    for (var i = 0; i < refused.length; i++) if (refused[i].e === e) return { type: 'result', id: id, error: 'Fehler', code: 'write', name: refused[i].name };
     return textReply('result', id, e, false);
   };
 ${ext.api ?? ''}
@@ -158,7 +161,7 @@ ${ext.init ?? ''}
       // device-Objekt wie in der ETS: Parameter nach Name / Referenz-Id, mit .value (lesen/schreiben), .parameterRefId, .isActive
       var refs = m.refs, vals = m.vals, act = m.act, nms = m.names;
       msgs = m.msgs || [];
-      ownErr = null;
+      ownErr = null; refused = [];
       var idx = create(null), byName = create(null), objs = create(null);
       for (var i = 0; i < refs.length; i++) {
         idx[refs[i]] = i;
@@ -184,10 +187,11 @@ ${ext.init ?? ''}
         if (j < 0) { vals[i] = v; return; }
         at = j + 1;
         var w = fx[j], q;`}
-        if (w.e !== null) fail('write', Str(count - 1), w.e);
+        // erst anwenden, dann werfen: „Nein“ auf die Rückfrage nimmt frühere Zugriffe zurück, das Skript sieht den Stand vor dem Klick (sonst ändert ein abgelehnter Zugriff nichts)
         for (q = 0; q < w.c.length; q++) if (idx[w.c[q]] !== undefined) vals[idx[w.c[q]]] = w.n[q];
         for (q = 0; q < w.on.length; q++) if (idx[w.on[q]] !== undefined) act[idx[w.on[q]]] = 1;
         for (q = 0; q < w.off.length; q++) if (idx[w.off[q]] !== undefined) act[idx[w.off[q]]] = 0;
+        if (w.e !== null) fail('write', Str(count - 1), w.e);
       };
 ${ext.effect ? '' : `      var protocol = function () { return { refs: wref, vals: wv, odd: wx, used: wu, over: over }; };
 `}      var obj = function (i) {

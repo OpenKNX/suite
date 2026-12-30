@@ -56,7 +56,7 @@ thead th.drop-after { box-shadow: inset -2px 0 var(--color-accent); }
 
 .col-menu { position: fixed; z-index: 200; box-sizing: content-box; min-width: var(--size-col-menu-w); background: var(--color-surface-chrome); border: 1px solid var(--color-border-tab); box-shadow: 1px 1px 2px var(--color-shadow-menu); color: var(--color-text); font-size: var(--font-size); user-select: none; }
 .col-menu-item { display: flex; align-items: center; height: var(--size-col-menu-item-h); padding-right: 24px; cursor: default; white-space: nowrap; }
-.col-menu-item:hover, .col-menu-item.is-active { background: var(--color-surface-hover); }
+:where(.col-menu:not(:has(.is-active))) .col-menu-item:hover, .col-menu-item.is-active { background: var(--color-surface-hover); }
 .col-menu-item.is-disabled { color: var(--color-text-disabled); }
 .col-menu-item.is-disabled:hover { background: transparent; }
 .col-menu-head { display: flex; align-items: center; height: var(--size-col-menu-item-h); color: var(--color-text-muted); cursor: default; white-space: nowrap; }

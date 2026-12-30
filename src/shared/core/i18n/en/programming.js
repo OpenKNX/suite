@@ -217,6 +217,7 @@ export default {
   'Es läuft bereits ein anderer Programmiervorgang.': 'Another programming operation is already running.',
   'Die Verbindung zum Gerät wurde beendet, bevor die Programmierung abgeschlossen war.': 'The connection to the device was closed before programming was completed.',
   'Die Ladeprozedur der Applikation (ProductProcedure) enthält nur Einschübe mit MergeId, aber keinen eigenen Ablauf – es wurde nichts an das Gerät gesendet.': 'The load procedure of the application (ProductProcedure) contains only inserts with a MergeId but no procedure of its own – nothing was sent to the device.',
+  'Die Schnittstelle hat während des Ladens ihre Tunneladresse gewechselt. Bitte erneut programmieren.': 'The interface changed its tunnel address during the download. Please program again.',
   'Beim Zugriff auf den Bus ist ein Fehler aufgetreten.': 'An error occurred while accessing the bus.',
   'Beim Zugriff auf den Bus ist ein Fehler aufgetreten: {message}': 'An error occurred while accessing the bus: {message}',
   'Meldung der Applikation: {message}': 'Message of the application: {message}',

@@ -417,3 +417,25 @@ export function createEffectPrep(gilt) {
     destroy() { stop?.(); stop = null; queue.clear(); },
   };
 }
+
+const keysOf = (hidden) => hidden.flatMap((k) => k.gas.map((id) => JSON.stringify([k.com, id])));
+
+export function createLinkAnswer(g, st) {
+  let given = null;
+  return {
+    async confirm(hidden, { signal } = {}) {
+      const key = JSON.stringify(hidden.map((k) => [k.com, k.gas]));
+      if (given?.key === key) return given.yes;
+      const yes = (await g.confirm([{ st, hidden }], ...(signal ? [{ signal }] : []))) === true;
+      given = { key, yes, links: new Set(keysOf(hidden)), known: g.links ? new Set(keysOf(g.links(st))) : null, fresh: true };
+      return yes;
+    },
+    settle(hidden) {
+      if (given?.fresh && given.yes) for (const k of keysOf(hidden)) if (!given.known || given.known.has(k)) given.links.add(k);
+      if (given) given.fresh = false;
+    },
+    covers: (hidden) => !!given?.yes && keysOf(hidden).every((k) => given.links.has(k)),
+    asked: () => !!given,
+    reset() { given = null; },
+  };
+}

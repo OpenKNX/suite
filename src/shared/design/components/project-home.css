@@ -39,12 +39,12 @@
 .tile-journal-note { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .home-menu { min-width: var(--size-menu-tile-min-w); color: var(--color-text-tab); }
 .home-menu .home-menu-item { padding-right: var(--size-menu-tile-pad-r); }
-.home-menu .home-menu-item:hover { background: var(--color-menu-open); color: var(--color-menu-open-text); }
+.home-menu:where(:not(:has(.is-active))) .home-menu-item:hover { background: var(--color-menu-open); color: var(--color-menu-open-text); }
 .home-menu .home-menu-item[aria-disabled="true"], .home-menu .home-menu-item[aria-disabled="true"] .home-menu-icon { color: var(--color-menu-disabled); }
 .home-menu .home-menu-label { flex: 1; }
 .home-menu .home-menu-key { margin-left: 16px; color: var(--color-text-muted); }
 .home-menu .home-menu-item[aria-disabled="true"] .home-menu-key { color: var(--color-menu-disabled); }
-.home-menu .home-menu-item:hover .home-menu-key { color: inherit; }
+.home-menu:where(:not(:has(.is-active))) .home-menu-item:hover .home-menu-key, .home-menu .home-menu-item.is-active .home-menu-key { color: inherit; }
 .home-menu-icon.is-danger { color: var(--color-menu-danger); }
 .home-menu .home-menu-item.is-active, .home-menu .home-menu-item.is-open { background: var(--color-menu-open); color: var(--color-menu-open-text); }
 .home-menu .home-menu-item.is-disabled { opacity: 1; }

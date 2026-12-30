@@ -73,6 +73,9 @@ export function createDeviceSession({ link, ia, own = link?.ia, timing = {}, max
   const seen = new Map();
   let conflict = false;
   let heard = false;
+  let watched = null;
+  let movedTo = null;
+  const checkMoved = () => { if (movedTo !== null) throw Object.assign(new ProgModeError('ownAddressChanged'), { from: ownNow, to: movedTo }); };
   let ddHops = null;
 
   function conflictKey(f, c) {
@@ -101,6 +104,7 @@ export function createDeviceSession({ link, ia, own = link?.ia, timing = {}, max
     if (!f) return;
     for (const tap of taps) tap(f);
     const c = classify(f);
+    if (watched && movedTo === null && f.kind === 'con' && ownNow !== null && f.src !== ownNow && watched.has(f.src)) { movedTo = f.src; conn.drop(); }
     if (f.kind === 'con' && ownNow === null && f.dst === ia && f.tpci === 0x80 && f.src) ownNow = f.src;
     if (f.kind === 'ind' && !f.group && ownNow !== null && f.dst !== ownNow) return;
     if (f.kind === 'ind' && !f.group && f.src === ia) heard = true;
@@ -136,7 +140,8 @@ export function createDeviceSession({ link, ia, own = link?.ia, timing = {}, max
   }
   const shut = () => (conn.closedBy === 'device' ? new ProgModeError('closed') : new ProgModeError('noReply'));
   async function call(build, match = null, opts = undefined) {
-    const { replyApdu = 0, ...tl } = opts ?? {};
+    const { replyApdu = 0, appRetries = T.appRetries, ...tl } = opts ?? {};
+    checkMoved();
     if (conn.closed && !canReconnect()) throw withApdu(new ProgModeError('closed'), 0);
     let mine = 0;
     const frame = (s) => { const cemi = secure ? secure.seal(build(s)) : build(s); sentApdu = apduOf(cemi); mine = sentApdu; return cemi; };
@@ -151,9 +156,10 @@ export function createDeviceSession({ link, ia, own = link?.ia, timing = {}, max
         if (!(e instanceof ProgModeError) || reconnecting || !['noReply', 'closed'].includes(e.code)) throw e;
         failure = e;
       }
+      checkMoved();
       if (r) { okApdu = Math.max(okApdu, sentApdu, r.f?.apdu.length ?? 0); return r; }
       if (conn.closed || failure) lost = true;
-      if (n >= T.appRetries || ((conn.closed || failure) && !canReconnect())) {
+      if (n >= appRetries || ((conn.closed || failure) && !canReconnect())) {
         if (failure) throw withApdu(failure, Math.max(mine, replyApdu), { acked: false });
         const acked = !conn.closed;
         if (acked) okApdu = Math.max(okApdu, sentApdu);
@@ -372,6 +378,7 @@ export function createDeviceSession({ link, ia, own = link?.ia, timing = {}, max
     let unacked = false;
     const r = await conn.request(sealed((s) => mgmtFrames.restart(ia, s)), null, { ackMs: Math.min(T.restartAckMs ?? T.ackMs, T.ackMs), repeats: 0, onCon: (conOk) => { early = true; if (conOk) unacked = announceRestart(true); }, onNoAck: (conOk) => { if (conOk && !early) unacked = announceRestart(true); } });
     touched();
+    checkMoved();
     if (r) announceRestart();
     try {
       if (wait && (next === 'none' || next === 'device')) {
@@ -410,6 +417,7 @@ export function createDeviceSession({ link, ia, own = link?.ia, timing = {}, max
     let unacked = false;
     const r = await conn.request(sealed((s) => mgmtFrames.masterReset(ia, s, eraseCode, channel)), reply('restart'), { ackMs: Math.min(T.masterResetAckMs ?? T.restartAckMs ?? T.ackMs, T.ackMs), repeats: 0, onCon: (conOk) => { early = true; if (conOk) unacked = announceRestart(true); }, onNoAck: (conOk) => { if (conOk && !early) unacked = announceRestart(true); } });
     touched();
+    checkMoved();
     const settle = async (ms) => {
       announceRestart();
       try { await afterRestart(ms, wait); } catch (e) { if (!isLinkLoss(e)) throw e; lostAfterRestart = true; }
@@ -426,7 +434,7 @@ export function createDeviceSession({ link, ia, own = link?.ia, timing = {}, max
     return { errorCode: m.errorCode, error: m.error, processTime: m.processTime, processTimeCapped: capped };
   }
   async function masterResetUnnumbered(eraseCode, channel = 0, { wait = true } = {}) {
-    const r = await askUnnumbered((dst) => individualFrame(dst, APCI.restart | 0x01, [eraseCode, channel]), (m) => m.type === 'restart', { waitMs: T.masterResetAckMs ?? T.restartAckMs ?? T.replyMs, secured: true });
+    const r = await askUnnumbered((dst) => individualFrame(dst, APCI.restart | 0x01, [eraseCode, channel]), (m) => m.type === 'restart', { waitMs: T.masterResetAckMs ?? T.restartAckMs ?? T.replyMs, secured: true, onCon: () => announceRestart(true) });
     touched();
     if (!r) return null;
     if (r.m.errorCode === 0) {
@@ -466,7 +474,7 @@ export function createDeviceSession({ link, ia, own = link?.ia, timing = {}, max
     const m = parseMgmt(r.f);
     return { count: m.count, returnCode: m.returnCode };
   }
-  async function askUnnumbered(build, test, { waitMs = T.replyMs, secured = false } = {}) {
+  async function askUnnumbered(build, test, { waitMs = T.replyMs, secured = false, onCon = null } = {}) {
     const sec = secured && secure ? secure : null;
     let off = null;
     let timer = null;
@@ -482,7 +490,8 @@ export function createDeviceSession({ link, ia, own = link?.ia, timing = {}, max
       if (signal) { onAbort = () => resolve(null); signal.addEventListener('abort', onAbort, { once: true }); }
     });
     try {
-      await q.send(sec ? sec.seal(build(ia)) : build(ia));
+      const sent = await q.send(sec ? sec.seal(build(ia)) : build(ia));
+      if (sent?.ok === true) onCon?.();
       return await got;
     } finally {
       off?.();
@@ -602,7 +611,11 @@ export function createDeviceSession({ link, ia, own = link?.ia, timing = {}, max
   const api = {
     open, close,
     conn,
+    watchOwnAddress(list) { watched = new Set([...(watched ?? []), ...[...list].filter((x) => x > 0 && x < 0xffff)]); },
+    sent: () => q.idle(),
+    ownAddressChange: () => (movedTo === null ? null : { from: ownNow, to: movedTo }),
     isClosed: () => conn.closed,
+    lastSentAt: () => conn.lastSentAt,
     linkLost: () => lostAfterRestart,
     reconnects: () => reconnects,
     canReconnect,
@@ -617,8 +630,8 @@ export function createDeviceSession({ link, ia, own = link?.ia, timing = {}, max
     confirmedApdu: () => okApdu,
     lastRefusal: () => refusal,
     limits: () => ({ read: { ...limits }, write: { ...wlimits } }),
-    async deviceDescriptor() {
-      const r = await call((s) => mgmtFrames.deviceDescriptorRead(ia, s), reply('deviceDescriptor'));
+    async deviceDescriptor(opts = undefined) {
+      const r = await call((s) => mgmtFrames.deviceDescriptorRead(ia, s), reply('deviceDescriptor'), opts);
       return parseMgmt(r.f).mask;
     },
     readPropRange,

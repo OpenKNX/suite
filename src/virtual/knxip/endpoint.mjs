@@ -445,9 +445,10 @@ export async function startEndpoint(options, topo, spec) {
       ch.offLine = tool.listen((cemi) => { if (cemi[0] === CEMI.L_DATA_CON) sendToClient(ch, toClient(cemi)); });
       ch.off = (spec.rf && tool.observe ? tool.observe : line.observe)((ind, meta) => {
         const f = parseLData(ind);
+        if (spec.tunnelIaLive === 'sofort') ch.ia = liveSlotIa(ch);
         if (!f || f.src === ch.ia) return;
         if (typeof spec.lineDomain === 'function' && meta?.domain !== undefined && !meta.system && meta.domain !== spec.lineDomain()) return;
-        if (!f.group && f.dst !== ch.ia) return;
+        if (!f.group && f.dst !== ch.ia && !(f.dst === ch.formerIa && f.src === ifaceNow())) return;
         if ((f.extended || spec.rf) && f.apdu.length > maxApdu) return;
         sendToClient(ch, toClient(ind));
       });
@@ -514,8 +515,15 @@ export async function startEndpoint(options, topo, spec) {
     busOverride.connected = !!on;
     for (const c of [...channels]) featureInfo(c, FEATURE.BUS_CONNECTION_STATUS);
   }
+  const liveSlotIa = (ch) => (ch.kind === 'tunnel' && ch.slot !== null ? tunnelNow()[ch.slot] ?? ch.ia : ch.ia);
   function handleCemi(ch, raw) {
     if (ch.layer !== TUNNEL_LAYER.LINK) return;
+    if (spec.tunnelIaLive) {
+      const next = liveSlotIa(ch);
+      if (spec.tunnelIaLive === 'folgend' && next !== ch.ia) ch.formerIa = ch.ia;
+      ch.ia = next;
+      if (ch.tool.ia !== ch.ia) { ch.off?.(); ch.offLine?.(); attachTunnel(ch); }
+    }
     const cemi = spec.rf ? rfFromClient(raw) : Uint8Array.from(raw);
     if (cemi[0] !== CEMI.L_DATA_REQ) return;
     const lf = parseLData(cemi);

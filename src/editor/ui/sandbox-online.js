@@ -28,7 +28,7 @@ export function acceptProgress(m) {
 }
 
 export async function runOnlineEventHandler(model, values, btn, setRef, activeRefs, session = {}) {
-  const { endpoint, token, lang = 'de', onProgress, signal, onCancel, graceMs = ONLINE_CANCEL_GRACE_MS, deliver, charset } = session;
+  const { endpoint, token, lang = 'de', onProgress, signal, onCancel, graceMs = ONLINE_CANCEL_GRACE_MS, deliver, charset, links, onAsk } = session;
   const result = (extra) => ({ changed: [], updates: [], error: null, canceled: false, partial: false, ...extra });
   if (!model.script || !btn.handler) return result();
   if (signal?.aborted) return result({ canceled: true });
@@ -54,14 +54,22 @@ export async function runOnlineEventHandler(model, values, btn, setRef, activeRe
   };
   const base = copyValues(values);
   const copy = copyValues(values);
-  const writer = scriptWriter(model, copy, { active: activeRefs, charset });
+  let current = 0;
+  const asking = new AbortController();
+  const confirm = async (hidden) => {
+    if (asking.signal.aborted) return null;
+    const closed = new Promise((resolve) => { asking.signal.addEventListener('abort', () => resolve(false), { once: true }); });
+    onAsk?.(current);
+    try { return await Promise.race([links.confirm(hidden, { signal: asking.signal }), closed]); } finally { onAsk?.(null); }
+  };
+  const writer = scriptWriter(model, copy, { active: activeRefs, charset, links: links && { hidden: links.hidden, confirm } });
   const effects = [];
   let writes = 0;
   let chars = 0;
   let queue = Promise.resolve();
   let broken = null;
   let over = false;
-  const stop = (e) => { if (over || broken) return; broken = e; runner.dispose(); };
+  const stop = (e) => { if (over || broken) return; broken = e; asking.abort(); runner.dispose(); };
   const write = (m) => {
     if (over || broken) return;
     const w = acceptWrite(model, m.ref, m.v, m.x);
@@ -72,6 +80,7 @@ export async function runOnlineEventHandler(model, values, btn, setRef, activeRe
       return;
     }
     queue = queue.then(async () => {
+      current = m.n;
       const fx = await writer.write(...w);
       const { e, c, n, on, off } = writer.wire(fx);
       effects.push(fx);
@@ -81,6 +90,7 @@ export async function runOnlineEventHandler(model, values, btn, setRef, activeRe
   };
   const written = async () => {
     over = true;
+    asking.abort();
     await queue;
     const updates = updatesOf(effects, base, copy);
     return { updates, changed: updates.map(([ref]) => ref), history: { start: assignHistory(base), end: assignHistory(copy) } };
@@ -88,6 +98,7 @@ export async function runOnlineEventHandler(model, values, btn, setRef, activeRe
   const runner = createRunner(model.script, { url: ONLINE_WORKER_URL, init: false, onProgress: progress, onWrite: write, codeError });
   const onAbort = () => {
     canceled = true;
+    asking.abort();
     Promise.resolve().then(() => onCancel?.()).catch(() => { });
     graceTimer = setTimeout(() => runner.dispose(), graceMs);
   };
@@ -103,6 +114,7 @@ export async function runOnlineEventHandler(model, values, btn, setRef, activeRe
     return result(done);
   } catch (err) {
     const part = { ...(await written()), partial: true };
+    if (!broken && effects[err?.write]?.declined) return result({ partial: true, canceled, declined: true });
     const e = broken ?? denied(err, effects);
     if (canceled) return result({ ...part, canceled: true, ...(e?.timeout ? {} : { scriptError: String(e?.message ?? e).slice(0, 500) }) });
     return result({ ...part, error: String(e?.message ?? e).slice(0, 500), ...errorKeyOf(e) });

@@ -32,6 +32,7 @@ export function createConsoleProbe({
   const running = new Set();
   const confirming = new Set();
   const aborts = new Set();
+  const retries = new Map();
   let closed = false;
   const shutdown = new AbortController();
 
@@ -107,8 +108,22 @@ export function createConsoleProbe({
     if (entries.get(id) === entry) {
       Object.assign(entry, { state, at: now(), previous: null, silent: false });
       emit(id);
+      retryLater(id);
     } else if (entries.get(id)?.state === 'checking') queue.push(id);
     pump();
+  }
+
+  function retryLater(id) {
+    clearTimer(retries.get(id));
+    retries.delete(id);
+    if (!['unreachable', 'refused'].includes(entries.get(id)?.state)) return;
+    const h = setTimer(() => {
+      retries.delete(id);
+      const device = closed ? null : discovery.list().find((d) => d.id === id);
+      if (device) seen(device);
+    }, RETRY_AFTER_MS + 1);
+    h?.unref?.();
+    retries.set(id, h);
   }
 
   function request(id, ip, signature) {
@@ -154,6 +169,7 @@ export function createConsoleProbe({
       closed = true;
       off();
       queue.length = 0;
+      for (const h of retries.values()) clearTimer(h);
       for (const ac of aborts) ac.abort();
       shutdown.abort();
     },

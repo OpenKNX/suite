@@ -143,7 +143,7 @@ export async function startSim(options = {}) {
       const defaults = () => (Array.isArray(wanted) ? wanted.map(parseIa) : routerTunnelIas(dev.ia, wanted ?? 4));
       const cur = { seen: -1, extra: [] };
       const tunnelList = () => {
-        if (cur.seen !== dev.restarts) { cur.seen = dev.restarts; cur.extra = dev.coupler.additionalAddresses(); }
+        if (eo.tunnelIaLive || cur.seen !== dev.restarts) { cur.seen = dev.restarts; cur.extra = dev.coupler.additionalAddresses(); }
         return cur.extra.length ? cur.extra : defaults();
       };
       tunnelList();
@@ -156,7 +156,7 @@ export async function startSim(options = {}) {
         ackTimeoutMs: options.ackTimeoutMs, mgmtAckTimeoutMs: options.mgmtAckTimeoutMs, mgmt: eo.mgmt ?? options.mgmt, faults: eo.faults, onIpLog: logOf(`IP router ${iaText(dev.ia)}`), tcpIdleMs: options.tcpIdleMs, tcpConnections: options.tcpConnections,
         secureAuthTimeoutMs: options.secureAuthTimeoutMs, secureIdleTimeoutMs: options.secureIdleTimeoutMs, secureSessions: options.secureSessions }, topo, {
         families: () => serviceFamilies(ipServicesOf(dev, eo, 'router')), medium: 0x02, busmonitor: false, ipConfig: ipConfigOf(dev), mask: () => dev.mask, busConnected: () => dev.powered, name: () => dev.coupler?.friendlyName?.() ?? eo.name ?? routerName(dev.ia), line: busOf(c.secondary), lineBase: () => dev.ia & 0xff00, ifaceIa: () => dev.ia, tunnelIas: tunnelList,
-        serial: dev.serialBytes, mac, programmingMode: () => dev.snapshot().progMode, owner: false, secure: () => dev.ipSecure ?? null, localDevice: dev,
+        serial: dev.serialBytes, mac, programmingMode: () => dev.snapshot().progMode, owner: false, secure: () => dev.ipSecure ?? null, localDevice: dev, tunnelIaLive: eo.tunnelIaLive,
       }); } catch (e) {
         if (e && typeof e === 'object') e.endpoint = { kind: 'ipRouter', ia: iaText(dev.ia), serial: dev.serial, host: currentHost ?? '127.0.0.1', port: wantPort };
         if (tolerate && tolerable(e)) return closeEndpoint(dev, e, () => startRouter(c, { tolerate, n }));
@@ -175,7 +175,7 @@ export async function startSim(options = {}) {
     const ias = (spec.tunnels ?? []).map((x) => (typeof x === 'string' ? parseIa(x) : x));
     const tunnelState = { seen: -1, extra: [] };
     const tunnelList = () => {
-      if (tunnelState.seen !== dev.restarts) { tunnelState.seen = dev.restarts; tunnelState.extra = dev.ipObject?.additionalAddresses() ?? []; }
+      if (eo.tunnelIaLive || tunnelState.seen !== dev.restarts) { tunnelState.seen = dev.restarts; tunnelState.extra = dev.ipObject?.additionalAddresses() ?? []; }
       return tunnelState.extra.length ? tunnelState.extra : ias;
     };
     tunnelList();
@@ -188,7 +188,7 @@ export async function startSim(options = {}) {
       ackTimeoutMs: options.ackTimeoutMs, mgmtAckTimeoutMs: options.mgmtAckTimeoutMs, mgmt: eo.mgmt ?? options.mgmt, faults: eo.faults, onIpLog: logOf(`IP device ${iaText(dev.ia)}`), tcpIdleMs: options.tcpIdleMs, tcpConnections: options.tcpConnections,
         secureAuthTimeoutMs: options.secureAuthTimeoutMs, secureIdleTimeoutMs: options.secureIdleTimeoutMs, secureSessions: options.secureSessions }, topo, {
       families: () => serviceFamilies(ipServicesOf(dev, eo, 'ipDevice')), medium: 0x20, ipConfig: ipConfigOf(dev), mask: () => dev.mask, busConnected: () => dev.powered, name: () => dev.ipObject?.friendlyName() ?? eo.name ?? ipDeviceName(dev), line: busOf(BACKBONE), lineDomain: () => dev.routingDomain(), lineBase: () => 0, ifaceIa: () => dev.ia, tunnelIas: tunnelList,
-      serial: dev.serialBytes, mac, programmingMode: () => dev.snapshot().progMode, owner: false, secure: () => dev.ipSecure ?? null, localDevice: dev,
+      serial: dev.serialBytes, mac, programmingMode: () => dev.snapshot().progMode, owner: false, secure: () => dev.ipSecure ?? null, localDevice: dev, tunnelIaLive: eo.tunnelIaLive,
     }); } catch (e) {
       if (e && typeof e === 'object') e.endpoint = { kind: 'ipDevice', ia: iaText(dev.ia), serial: dev.serial, host: currentHost ?? '127.0.0.1', port: wantPort };
       if (tolerate && tolerable(e)) return closeEndpoint(dev, e, () => startIpDevice(spec, { tolerate, n }));

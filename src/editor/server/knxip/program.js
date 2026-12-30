@@ -24,7 +24,7 @@ import { BusError } from './bus.js';
 import { openToolLink, guardLink, forTarget } from './tool-link.js';
 import { secureLink, SecureOpenError } from './secure-link.js';
 import { attachSecure, attachSecureCl, secureGap } from '../../core/load-secure.js';
-import { deactivateOnDevice } from './secure-off.js';
+import { deactivateOnDevice, IP_MASKS } from './secure-off.js';
 import { openProxyWhiteList } from './proxy-white.js';
 import { createOperationLinks } from './operation-links.js';
 import { CLOUD_FINAL } from '../../../shared/core/cloud-connect.js';
@@ -51,6 +51,7 @@ const toolText = (l) => (l?.medium ? `${l.medium}${l.address ? ` ${l.address}` :
 
 export const isRfSlowLoad = (rfp) => !!(rfp?.rf === true && rfp.slow === true && rfp.coupler && rfp.direct !== true && isRfMultiPath(rfp));
 
+const TUNNEL_RELEASE_MS = 20000;
 function errorOf(e) {
   const r = errorBase(e);
   return e?.addressSet === true ? { ...r, addressSet: true, ipConfig: true } : r;
@@ -64,6 +65,7 @@ function errorBase(e) {
   if (e instanceof LoadRunError) return { code: e.code, params: e.params, stepIndex: e.stepIndex, op: e.op, wrote: e.wrote, unloaded: e.unloaded, deviceUnloaded: e.deviceUnloaded };
   if (e instanceof IaProgramError || e instanceof RfCouplerError || e instanceof DeviceResetError || e instanceof ProgramError) return { code: e.code, params: e.params };
   if (e instanceof BusError) return { code: e.code, detail: e.detail, ...(e.params && { params: e.params }) };
+  if (e instanceof ProgModeError) return { code: e.code, detail: e.detail, ...(e.params && { params: e.params }) };
   return { code: e?.code === 'ownAddress' ? 'closed' : 'connect', detail: String(e?.detail ?? e?.message ?? e) };
 }
 
@@ -340,7 +342,9 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
           const { way, info } = await negotiate(spec, ctx, signal, meta);
           item.apdu = info;
           logApdu(ctx, spec, info, way);
-          opts.beforeRestart = async (session, { mask }) => {
+          opts.beforeRestart = async (first, { mask }) => {
+            let session = first;
+            let renewed = null;
             const bad = stepsUnsupported(spec.ipConfig.steps, mask, spec.ipConfig.expect);
             if (bad) { ipSkip('unsupported', bad); return; }
             collectIssues(ctx, spec.ipConfig.issues ?? []);
@@ -354,10 +358,24 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
                 if (r.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
                 ctx.action?.device('ip-config', { device: spec.address ?? null, steps: r.steps, bytes: r.bytes, apdu: r.apdu?.used ?? '' });
                 ipConfigDone = true;
-                return;
+                return renewed ? { session: renewed } : undefined;
               } catch (e) {
                 if (e?.name === 'AbortError') throw e;
                 collectIssues(ctx, e?.issues);
+                if (e instanceof LoadRunError && e.code === 'tunnelAddressChanged') {
+                  await session.close().catch(() => {});
+                  try {
+                    if (!await ctx.renewTunnel(e.params)) throw markIpFailure(e);
+                    session = renewed = createDeviceSession({ link: ctx.link, ia, own: ctx.link.ia, timing: opts.timing, maxApdu: APDU_STD, repeats: 3 });
+                    await session.open();
+                    await session.deviceDescriptor();
+                  } catch (e2) {
+                    await renewed?.close().catch(() => {});
+                    if (signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+                    throw e2 === e ? e2 : markIpFailure(e);
+                  }
+                  continue;
+                }
                 const used = session.maxApdu();
                 item.apdu = { ...item.apdu, used };
                 if (e instanceof LoadRunError && !fellBack && apduRetryReason(e, session) && e.stepIndex !== undefined && etsFallbackApdu(used) !== null && !signal?.aborted) {
@@ -385,7 +403,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
             : meta.mode === 'overwrite' ? await overwriteIa({ ...opts, oldIa: spec.oldIa })
               : await programIaByButton({ ...opts, ...(spec.systemBroadcast?.systemBroadcast === true ? { serialInProgMode: { systemBroadcast: true } } : {}), ...(spec.couplerSnp === true ? { couplerSnp: { doa: spec.couplerDoa ?? null } } : {}), ...rfOf({ checkDoa: true }) });
         if (r.linkLost && r.via !== 'serial' && !(r.serial && serialUsable(r.serial))) ctx.action?.device('serial-skipped', { device: spec.address ?? null, reason: 'linkLost' });
-        const serial = r.via === 'serial' ? r.serial : (r.serial && serialUsable(r.serial) ? r.serial : null) ?? (r.linkLost ? null : await readSerial(link, ia, signal));
+        const serial = r.via === 'serial' ? r.serial : (r.serial && serialUsable(r.serial) ? r.serial : null) ?? (r.linkLost ? null : await readSerial(ctx.link, ia, signal));
         return { ...r, serial, configLoaded: !spec.ipConfig || ipConfigDone };
       }
       case 'unloadIa': {
@@ -775,10 +793,17 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
             action?.note('interface-apdu', { ms: now() - t0, apdu: l.maxApdu ?? '', via: l.maxApduVia ?? (Number.isInteger(l.maxApdu) ? 'dib' : 'standard'), ...(l.interfaceTimedOut && { timeout: 1 }), ...(l.interfaceLast && { last: 1 }) });
           }
           action?.note('prepare', { phase: 'end' });
-          return { ...l, restartConfirmed: (o) => { if (o?.unacked && !mayBeInterface(current?.ia)) return false; guard.expectLoss(); return true; } };
+          return { ...l, restartConfirmed: (o) => { if (o?.unacked && !mayBeInterface(current?.ia)) return false; guard.expectLoss(); resetWatch?.sent(); return true; } };
         };
         let current = null;
         const mayBeInterface = (ia) => ctx.link?.routing !== true && (Number.isInteger(ctx.link?.interfaceIa) ? ctx.link.interfaceIa === ia : true);
+        let resetWatch = null;
+        const watchReset = (it, keepIa, { ipCleared = false } = {}) => {
+          let seen = false;
+          const note = (emptyUsers = keepIa) => { if (mayBeInterface(it.ia)) { try { b.hub?.()?.noteReset?.(linkKey(b), { emptyUsers }); } catch { } } };
+          resetWatch = { sent() { seen = true; note(); }, end() { resetWatch = null; if (seen || guard.failure()) note(); else if (ipCleared) note(false); } };
+          return resetWatch;
+        };
         const reconnectLink = async (address) => {
           const fresh = await reconnect(b, { reserved, signal: guard.signal, project }, action, address);
           ctx.link = await prepare(fresh.link);
@@ -786,10 +811,10 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
           return fresh;
         };
         ctx.link = await prepare(opened.link);
-        ctx.relink = async () => {
+        ctx.relink = async ({ wait = true } = {}) => {
           if (guard.failure() || guard.signal.aborted || !guard.expected()) return null;
           let seen = guard.lost() !== null;
-          if (!seen && mayBeInterface(current?.ia)) seen = await guard.awaitLoss(reconnectTiming().lossMs);
+          if (!seen && wait && mayBeInterface(current?.ia)) seen = await guard.awaitLoss(reconnectTiming().lossMs);
           if (!seen) return null;
           lostLinks.set(linkKey(b), { at: now() });
           action?.device('link-lost-after-restart', { device: current?.address });
@@ -797,6 +822,24 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
           meta.source = fresh.source;
           ctx.relinked = true;
           return ctx.link;
+        };
+        ctx.renewTunnel = async (change) => {
+          if (ctx.renewed || guard.failure() || guard.signal.aborted || ctx.link?.endpoint?.cloud === true) return false;
+          ctx.renewed = true;
+          action?.device('tunnel-address-changed', { device: current?.address, ...(change?.from && { from: iaText(change.from) }), ...(change?.to && { to: iaText(change.to) }) });
+          const key = linkKey(b);
+          guard.expectLoss();
+          lostLinks.set(key, { at: now() });
+          b.renew();
+          const fresh = await reconnectLink(current?.address);
+          meta.source = { ...meta.source, ...fresh.source };
+          await awaitRelease(current?.ia);
+          return true;
+        };
+        const awaitRelease = async (ia) => {
+          if (!Number.isInteger(ia)) return;
+          const probe = createDeviceSession({ link: ctx.link, ia, own: ctx.link.ia, timing: { ...PROGRAM_SESSION_TIMING, ...(timing.session ?? {}), restartMs: timing.reconnect?.releaseMs ?? TUNNEL_RELEASE_MS, readyMinMs: 0 }, maxApdu: APDU_STD, signal: guard.signal });
+          try { await probe.waitReady(); } finally { await probe.close().catch(() => {}); }
         };
         const all = items.map((_, n) => n);
         const phases = kind === 'unloadAll'
@@ -823,6 +866,8 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
           let error = null;
           let aborted = false;
           let retried = false;
+          ctx.renewed = false;
+          let before = null;
           for (;;) {
             result = null;
             error = null;
@@ -838,7 +883,9 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
               if (item.secureOff && !item.secureOff.done && (meta.kind === 'full' || meta.kind === 'partial')) {
                 const sl = (interfaceLink ? await ifLink(ctx, ctx.link, guard.signal).catch((e) => { if (guard.signal.aborted) throw e; return ctx.link; }) : ctx.link);
                 action?.device('secure-off', { device: item.address });
-                const off = await deactivateOnDevice({ link: sl, ia: item.ia, mask: item.mask, ipSecure: item.secureOff.ipSecure === true, secure: item.secureOff, signal: guard.signal, timing: { ...(timing.session ?? {}), ...(timing.reset ?? {}), secureSyncMs: timing.secureSyncMs, secureSyncGapMs: timing.secureSyncGapMs, secureNow: timing.secureNow }, maxWay, onIssue: (i) => collectIssues(ctx, [i]) });
+                const ipCleared = IP_MASKS.has(item.mask);
+                const watch = ipCleared || item.secureOff.ipSecure === true ? watchReset(item, true, { ipCleared }) : null;
+                const off = await deactivateOnDevice({ link: sl, ia: item.ia, mask: item.mask, ipSecure: item.secureOff.ipSecure === true, ipLoaded: item.secureOff.ipLoaded !== false, secure: item.secureOff, signal: guard.signal, timing: { ...(timing.session ?? {}), ...(timing.reset ?? {}), secureSyncMs: timing.secureSyncMs, secureSyncGapMs: timing.secureSyncGapMs, secureNow: timing.secureNow }, maxWay, onIssue: (i) => collectIssues(ctx, [i]), relink: ctx.relink }).finally(() => watch?.end());
                 item.secureOff.done = true;
                 if (off?.alreadyPlain) collectIssues(ctx, [{ code: 'secureAlreadyPlain', via: off.via }]);
                 if (off?.restarted !== false && guard.expected() && !guard.failure() && !guard.signal.aborted) {
@@ -860,7 +907,9 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
               ctx.openWhite = ownWhite ? openWhite : null;
               const whiteOpts = ['restart', 'factoryReset', 'unloadApp'].includes(meta.kind) ? { broadcast: false } : meta.kind === 'unloadIa' ? { sbc: false } : {};
               const white = ownWhite ? null : await openWhite(item.ia, whiteOpts);
-              try { result = await runItem(item, view, ctx, guard.signal, meta); } finally { await white?.close(); }
+              const resets = !!item.secureOps && (meta.kind === 'factoryReset' || (meta.kind === 'unloadIa' && item.unloadViaReset === true) || (meta.kind === 'unloadApp' && item.unloadAppViaReset === true));
+              const watch = resets ? watchReset(item, meta.kind === 'unloadApp' || (meta.kind === 'factoryReset' && meta.keepIa === true)) : null;
+              try { result = await runItem(item, view, ctx, guard.signal, meta); } finally { watch?.end(); await white?.close(); }
               if (ctx.relinked && result) result.linkLostAfterRestart = true;
               collectIssues(ctx, result?.issues);
               if (result) { const notes = visibleNotes(ctx.issues); if (notes.length) result.notes = notes; }
@@ -878,6 +927,17 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
                 if (e?.addressSet === true) Object.assign(error, { addressSet: true, ipConfig: true });
               } else if (e?.name === 'AbortError') aborted = true;
               else { error = errorOf(e); untouched = !(e instanceof LoadRunError && (e.wrote === true || e.unloaded === true)); }
+            }
+            if (error?.code === 'tunnelAddressChanged') {
+              before = { wrote: error.wrote, unloaded: error.unloaded, deviceUnloaded: error.deviceUnloaded };
+              try {
+                if (await ctx.renewTunnel(error.params)) continue;
+              } catch (e) { if (!guard.signal.aborted) guard.fail(e); }
+              if (signal.aborted) { aborted = true; error = null; }
+            } else if (error && before && !error.wrote) Object.assign(error, before);
+            if (before && (aborted || result?.aborted === true)) {
+              const done = result?.wrote === true && result?.unloaded !== true;
+              result = { ...(result ?? { ok: false, aborted: true }), wrote: result?.wrote === true || before.wrote === true, ...((result?.unloaded === true || (before.unloaded === true && !done)) && { unloaded: true }) };
             }
             const secureRestartLost = error?.code === 'secureRestartLinkLost' && !retried && !guard.failure() && !guard.signal.aborted && guard.expected()
               && (guard.lost() !== null || await guard.awaitLoss(reconnectTiming().lossMs));

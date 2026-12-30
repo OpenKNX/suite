@@ -119,6 +119,7 @@ export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linked
   const preparing = new Set();
   const aheadEpochs = new Map();
   const aheadTurns = new Map();
+  const retiredAccess = new Map();
   const prepareFailed = new Set();
 
   const ctx = {
@@ -126,7 +127,7 @@ export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linked
     cache, modelDisk, parCache, dptCache, dptBits, couplerCaps, masterCache, rawCache, infoCache, openProjects, writtenProjects, writeCount,
     replacesCache, schemaCache, tunnelAppCache,
     xmlFiles, xmlEnds, keys, closedAt, closeNow, factsChecked, rekeying, restoring, upgrading, exporting, copying,
-    reservedNames, primePending, unitScope, aheadEpochs, aheadTurns, prepareChecked, prepareFailed, preparing, appTickets, appChanging, appChangeRun, upgradeRun, editLocks, editNow: now, histories, koTable, historyLimits,
+    reservedNames, primePending, unitScope, aheadEpochs, aheadTurns, prepareChecked, prepareFailed, preparing, appTickets, appChanging, appChangeRun, upgradeRun, editLocks, editNow: now, histories, koTable, historyLimits, retiredAccess,
     journalMs,
     koStats,
     parStats,
@@ -194,7 +195,7 @@ export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linked
     updateTodo, removeTodo, removeProject, duplicateProject, stageImport, findByEtsId, importPlan, assertOverwriteAllowed, uniqueCopyName,
     newEtsProjectId, exportPaths, lockState, lockedError, unlockProject, lockProject, setPassword, zipPassword, getCover, setCover, coverTag, listCatalog,
     getCatalogEntry, catalogHardware, addToCatalog, removeFromCatalog, cleanupCatalog, catalogToGlobal, getProduct, localizedTemplate, listDevices, getDevice, addDevice,
-    updateDevice, certificateList, importKeyring, addDeviceCertificate, addProjectCertificate, removeDeviceCertificate, secureImpact, secureAccess, blockingProxies, secureCouplerAccess, proxyFacts, interfaceAccessOfAsync, warmInterfaceAccess, cloudDevices, deviceSerials, cloudToolKey, cloudTunnelAccess, monitorKeys, groupSendTargets, getDevicePasswords, backboneKeyOf, backboneSecureOf, backboneModeOf, duplicateDevice, getDeviceState, getDeviceKoTree, putDeviceState, updateDeviceCom, updateDeviceTunnel, updateTunnelGroups, getTunnelPassword, tunnelUserOfSlot, listEtsApps, listAttachments, attachmentFile, addAttachment, removeAttachment, setAttachmentComment, etsAppIcon, listAddinData, getAddinData, setAddinData, deleteAddinData, batchAddinData,
+    updateDevice, certificateList, importKeyring, addDeviceCertificate, addProjectCertificate, removeDeviceCertificate, secureImpact, secureAccess, blockingProxies, secureCouplerAccess, proxyFacts, interfaceAccessOfAsync, retiredTunnelAccess, warmInterfaceAccess, cloudDevices, deviceSerials, cloudToolKey, cloudTunnelAccess, monitorKeys, groupSendTargets, getDevicePasswords, backboneKeyOf, backboneSecureOf, backboneModeOf, duplicateDevice, getDeviceState, getDeviceKoTree, putDeviceState, updateDeviceCom, updateDeviceTunnel, updateTunnelGroups, getTunnelPassword, tunnelUserOfSlot, listEtsApps, listAttachments, attachmentFile, addAttachment, removeAttachment, setAttachmentComment, etsAppIcon, listAddinData, getAddinData, setAddinData, deleteAddinData, batchAddinData,
     memoryTarget, infoTarget, programInputs, getImage, setLoaded, routerApduOf, hasDeviceAt, segmentCouplers, rememberRouterApdu, hasLine, backboneAddresses, backboneConnection, backboneMulticast,
     rememberDeviceApdu, rememberDeviceApdus, reconstructDevice, reconstructDeviceCalc, removeDevice, changeApplication, checkApplication, changeWithTicket, changeWithTicketPaced, raiseSchema, raiseCheck, upgradeEts6, beginExport, repairProducts,
     listSnapshots, createBackup, backupFile, removeBackup, removeCheckpoint, restoreSnapshot, runScheduled, settlePrune, checkpoint, noteClosed, closedFor, closedError, acquireEdit, heartbeatEdit, releaseEdit, guardEdit, isHolderOrFree, editHolder, touchActivity, idleSweep, activityNow,
@@ -216,7 +217,7 @@ export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linked
     lockState, lockedError, unlockProject, lockProject, setPassword, zipPassword, getCover, setCover, coverTag,
     listCatalog, getCatalogEntry, catalogHardware, addToCatalog: guarded('importCatalog', addToCatalog), removeFromCatalog: guardedBatch('removeCatalogEntry', removeFromCatalog),
     cleanupCatalog: guarded('removeCatalogEntry', cleanupCatalog), catalogToGlobal, getProduct, localizedTemplate,
-    listDevices, getDevice, addDevice, updateDevice, certificateList, importKeyring, addDeviceCertificate, addProjectCertificate, removeDeviceCertificate, secureImpact, secureAccess, blockingProxies, secureCouplerAccess, proxyFacts, interfaceAccessOfAsync, warmInterfaceAccess, cloudDevices, deviceSerials, cloudToolKey, cloudTunnelAccess, monitorKeys, groupSendTargets, getDevicePasswords, backboneKeyOf, backboneSecureOf, backboneModeOf, duplicateDevice, getDeviceState, getDeviceKoTree, putDeviceState,
+    listDevices, getDevice, addDevice, updateDevice, certificateList, importKeyring, addDeviceCertificate, addProjectCertificate, removeDeviceCertificate, secureImpact, secureAccess, blockingProxies, secureCouplerAccess, proxyFacts, interfaceAccessOfAsync, retiredTunnelAccess, warmInterfaceAccess, cloudDevices, deviceSerials, cloudToolKey, cloudTunnelAccess, monitorKeys, groupSendTargets, getDevicePasswords, backboneKeyOf, backboneSecureOf, backboneModeOf, duplicateDevice, getDeviceState, getDeviceKoTree, putDeviceState,
     updateDeviceCom, updateDeviceTunnel, updateTunnelGroups, getTunnelPassword, tunnelUserOfSlot, listEtsApps, listAttachments, attachmentFile, addAttachment, setAttachmentComment,
     listAddinData, getAddinData, setAddinData, deleteAddinData, batchAddinData,
     removeAttachment: guarded('removeAttachment', removeAttachment), etsAppIcon, memoryTarget, infoTarget, programInputs, getImage, setLoaded, routerApduOf, hasDeviceAt, segmentCouplers, rememberRouterApdu, hasLine, backboneAddresses, backboneConnection, backboneMulticast, rememberDeviceApdu, rememberDeviceApdus, reconstructDevice, reconstructDeviceCalc,

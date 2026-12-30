@@ -9,6 +9,7 @@ import { step14to20 } from './steps/step14to20.js';
 import { step20to21 } from './steps/step20to21.js';
 import { bump21to22 } from './steps/bump21to22.js';
 import { bump22to23 } from './steps/bump22to23.js';
+import { bump23to24 } from './steps/bump23to24.js';
 
 export const STEPS = [
   {
@@ -45,6 +46,10 @@ export const STEPS = [
   { id: 'bump21to22', from: 21, to: 22, scopes: ['project', 'product'], hashes: false, description: 'nur Namensraum; Hersteller: RFTxCapabilities=ReadyFast entfällt (nicht abbildbar, gemeldet)', run: () => bump21to22 },
   { id: 'bump22to23', from: 22, to: 23, scopes: ['project', 'product'], hashes: false, description: 'nur Namensraum', run: () => bump22to23 },
 ];
+
+export const PREPARED_STEPS = Object.freeze([
+  Object.freeze({ id: 'bump23to24', from: 23, to: 24, scopes: Object.freeze(['project', 'product']), hashes: false, description: 'nur Namensraum', run: () => bump23to24 }),
+]);
 
 export const listSteps = () => STEPS.map(({ id, from, to, scopes, description }) => ({ id, from, to, scopes: [...scopes], description }));
 

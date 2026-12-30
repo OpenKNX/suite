@@ -3,6 +3,7 @@ import { copyValues } from '../platform/sandbox.js';
 import { adoptUpdates, sameValues } from '../core/calc/script-write.js';
 import { effectiveCharset } from '../core/charset.js';
 import { activeParamRefs } from '../core/memory.js';
+import { createLinkAnswer } from './param-apply.js';
 import * as i18n from './i18n.js';
 
 export const fractionOf = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.min(1, v / 100) : null);
@@ -79,12 +80,16 @@ export function createParamOnline(ctx, { redrawOf }) {
       const openOp = () => { runOp ??= ctx.deviceUndo?.opFor?.(st, { label, jump, mergeKey: runKey, keep: true, ambient: true }) ?? null; };
       openOp();
       const start = { appId: st.appId, values: copyValues(st.values) };
+      const g = ctx.linkGuard;
+      const answer = createLinkAnswer(g, st);
+      const memo = {};
+      const links = g?.has(st) ? { hidden: (values, branches) => g.hidden(st, values, start.values, { branches, memo }), confirm: answer.confirm } : null;
       let res;
       let lastText = '';
       try {
         res = await bridge.runOnlineButton({
           api: ctx.config.api, project: st.prj, device: st.dev, model: st.model, values: start.values, btn: n,
-          activeRefs: activeParamRefs(st.model, start.values), charset: (ctx.charsetOf ? ctx.charsetOf(st) : effectiveCharset(st.model)).charset, lang: i18n.uiLang() === 'en' ? 'en' : 'de',
+          activeRefs: activeParamRefs(st.model, start.values), charset: (ctx.charsetOf ? ctx.charsetOf(st) : effectiveCharset(st.model)).charset, links, lang: i18n.uiLang() === 'en' ? 'en' : 'de',
           onSession: (sess) => { if (sess?.source) row?.progress({ connection: sess.source }); },
           onState: (sess) => { if (Number.isInteger(sess?.maxApdu) && sess.maxApdu > 0) row?.progress({ apdu: sess.maxApdu }); },
           onProgress: (p) => { if (typeof p.text === 'string') lastText = p.text; row?.progress({ ...(p.text !== undefined && { text: p.text }), ...(p.value !== undefined && { fraction: fractionOf(p.value) }) }); }, signal: mine.ctl.signal,
@@ -112,6 +117,7 @@ export function createParamOnline(ctx, { redrawOf }) {
         else if (why) { done('error', t(why)); fail(t(why)); }
         else done('done', t('Abgeschlossen'));
       };
+      if (res.declined && !res.canceled && !res.lost) { release(); row?.finish({ state: 'cancelled', text: t('Abgebrochen. Bereits gesendete Befehle sind ausgeführt.') }); return; }
       if (!updates.length) { release(); report(false); return; }
 
       const busy = () => !gone() && !!(st.busy || ctx.programOps?.busy?.(st.prj, st.dev));
@@ -135,23 +141,22 @@ export function createParamOnline(ctx, { redrawOf }) {
         adoptUpdates(st.model, st.values, updates, res.history);
       };
       const failed = (e) => { release(); report(false, e?.refused ?? null); if (!e?.refused) fail(String(e?.message ?? e)); };
-      const g = ctx.linkGuard;
-      let agreed = null;
+      const hiddenNow = () => (g?.has(st) ? g.hidden(st, { ...st.values, ...Object.fromEntries(updates) }) : []);
+      if (answer.asked()) answer.settle(hiddenNow());
       for (;;) {
         const why = (await whenFree()) ? refused() : NOT_APPLIED;
         if (why) { release(); report(false, why); return; }
         openOp();
-        const hidden = g?.has(st) ? g.hidden(st, { ...st.values, ...Object.fromEntries(updates) }) : [];
+        const hidden = hiddenNow();
         if (!hidden.length) break;
-        const key = JSON.stringify(hidden.map((k) => [k.com, k.gas]));
-        if (key !== agreed) {
-          if (!(await g.confirm([{ st, hidden }]))) {
+        if (!answer.covers(hidden)) {
+          if (!(await answer.confirm(hidden))) {
             release(true);
             report(false);
             if (ok) say(t(NOT_APPLIED), 'note');
             return;
           }
-          agreed = key;
+          answer.settle(hidden);
         }
         if (busy()) continue;
         try {

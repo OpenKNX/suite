@@ -23,7 +23,7 @@
 .project-actions--fixed { flex: none; }
 .tool-menu { z-index: 200; padding: 0; }
 .tool-menu-item { display: flex; align-items: center; gap: 8px; height: var(--size-tool-menu-item-h); padding: 0 12px 0 8px; white-space: nowrap; cursor: default; }
-.tool-menu-item:hover { background: var(--color-surface-hover); }
+:where(.tool-menu:not(:has(.is-active))) .tool-menu-item:hover { background: var(--color-surface-hover); }
 .tool-menu-extra { flex: none; display: flex; align-items: center; justify-content: center; box-sizing: border-box; width: var(--size-tool-menu-extra); height: var(--size-tool-menu-extra); margin: 0 0 0 auto; padding: 0; border: 0; border-radius: 0; background: transparent; cursor: pointer; color: var(--color-text); font-size: var(--size-icon); }
 .tool-menu-extra:hover { background: var(--color-surface-pressed); }
 .tool-menu-icon { width: var(--size-icon); font-size: var(--size-icon); line-height: var(--size-icon); text-align: center; }
@@ -33,7 +33,7 @@
 .tool-menu-split .tool-menu-item.is-selected { font-weight: var(--font-weight-semibold); }
 .tool-menu.tool-menu-panels { border-left: 0; border-right: 0; }
 .tool-menu-panels .tool-menu-item { gap: var(--size-panel-pick-gap); padding-left: calc(var(--size-panel-pick-pad) + var(--size-bar-inset)); }
-.tool-menu-panels .tool-menu-item:hover, .tool-menu-panels .tool-menu-item.is-active { background: var(--color-menu-open); color: var(--color-menu-open-text); }
+.tool-menu-panels:where(:not(:has(.is-active))) .tool-menu-item:hover, .tool-menu-panels .tool-menu-item.is-active { background: var(--color-menu-open); color: var(--color-menu-open-text); }
 .tool-menu-panels .tool-menu-item.is-selected { font-weight: var(--font-weight-semibold); }
 .tool-menu-sep { height: 1px; margin: 3px 0; background: var(--color-border-tab); }
 

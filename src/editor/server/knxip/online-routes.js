@@ -79,8 +79,10 @@ export function onlineRoutes(app, { online, onlineTarget, busFailure, editGuard 
     if (!s) return gone(req, res);
     res.json(online.view(s));
   });
-  app.post(`${JOBS}/:job/heartbeat`, (req, res) => {
-    const s = online.heartbeat(req.params.job);
+  app.post(`${JOBS}/:job/heartbeat`, json, (req, res) => {
+    const { asking = null, hidden = false } = bodyOf(req);
+    if ((asking !== null && !(Number.isSafeInteger(asking) && asking > 0)) || typeof hidden !== 'boolean') return fail(req, res, new OnlineError(400, 'invalid'));
+    const s = online.heartbeat(req.params.job, { asking, hidden });
     if (!s) return gone(req, res);
     res.set('Cache-Control', 'no-store').json(online.view(s));
   });

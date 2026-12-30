@@ -47,7 +47,7 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
   const {
     flashRp = defaultFlashRp, uploadOta = defaultUploadOta, localAddressFor = defaultLocalAddressFor, inspect = inspectFirmware, maxBytes = MAX_FIRMWARE,
     flashEspLocal = defaultFlashEspLocal, readEspInfoLocal = defaultReadEspInfoLocal, espLocalAvailable: espLocalPlatform = () => canFlashLocally(),
-    openLink = null, loaderTimeoutMs = LOADER_TIMEOUT_MS, loaderPollMs = 500, loaderQueryMs = 2000,
+    openLink = null, loaderTimeoutMs = LOADER_TIMEOUT_MS, loaderPollMs = 500,
     restartTimeoutMs = RESTART_TIMEOUT_MS, restartPollMs = RESTART_POLL_MS, restartSettleMs = 3000, restartAskMs = 5000, restartSilentMs = 30000, ackKeepMs = ACK_KEEP_MS, now = () => Date.now(), timers = { setTimeout, clearTimeout },
   } = deps;
   const espLocalAvailable = () => espLocalPlatform();
@@ -251,18 +251,19 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
       const seen = discovery.list().filter((d) => d.loader && d.lastSeen > t0 + restartSettleMs);
       return seen.find(same) ?? seen.find((d) => d.addresses?.includes(job.host));
     };
+    let release = null;
     return waitRestart({
       signal, prev: loader ? {} : { version: device.version ?? null, firmware: device.firmware ?? null }, target: loader ? { version: loader.version } : target,
       timeoutMs: restartTimeoutMs, pollMs: restartPollMs, now, timers,
       probe: async () => {
-        try { discovery.query?.(); } catch { }
+        if (!release && now() >= t0 + restartSettleMs) release = discovery.query?.(device.id) ?? (() => {});
         const d = find();
         if (!d || !(d.lastSeen > t0 + restartSettleMs)) return null;
         if (loader) return { present: true, version: d.loaderVersion ?? null, firmware: null, fresh: true };
         if (d.loader) return null;
         return { present: true, version: d.version ?? null, firmware: d.firmware ?? null, fresh: true };
       },
-    });
+    }).finally(() => release?.());
   };
 
   const knownMounts = () => [...new Map([...(drives?.status()?.seen ?? []).map((s) => [s.mount, s.result]), ...(drives?.list() ?? []).map((d) => [d.mount, d.kind])].filter(([m]) => m)).entries()].map(([mount, result]) => ({ mount, result }));
@@ -395,7 +396,7 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
     await releaseConsole(dest.seen.id);
     const found = await switchToLoader({
       discovery, device: dest.seen, host: dest.host, openLink, netOptions, signal: job.ac.signal,
-      timeoutMs: loaderTimeoutMs, pollMs: loaderPollMs, queryMs: loaderQueryMs, now, timers,
+      timeoutMs: loaderTimeoutMs, pollMs: loaderPollMs, now, timers,
     });
     const hostAddress = discovery.status().interfaces?.find((i) => i.name === found.device.interface)?.address ?? dest.hostAddress;
     job.host = found.host;
@@ -452,7 +453,7 @@ export function createFlash({ closeConsole = async () => {}, catalogFile = null,
             onProgress: (p) => emit(job, { phase: p.phase, done: p.sent ?? null, total: p.total ?? null }),
           });
         } catch (e) { if (dest.otaLoader && e) e.extra = failed; throw e; }
-        if (r.status === 'ok') { try { discovery.query?.(); } catch { } }
+        if (r.status === 'ok') discovery.query?.();
         return { ok: r.status === 'ok', error: r.status === 'ok' ? null : r.status, message: r.message, hint: r.hint, bytes: r.sent ?? null, ...(dest.otaLoader ? { extra: r.status === 'ok' ? { inLoader: false } : failed } : {}) };
       }, { verify: dest.seen ? otaVerify(dest.seen, targetOf(q, fi.knx), fi.loader) : null, loader: Boolean(fi.loader) });
     } catch (e) { release(job); throw e; }

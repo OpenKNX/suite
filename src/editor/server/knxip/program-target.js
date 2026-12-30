@@ -220,7 +220,7 @@ export async function buildProgramTargets({ projects, project, devices, kind, mo
           const access = projects.secureAccess(project, x.id);
           if (access.keys().fdsk) {
             const ipSecure = isSecureApplication(x.model) && ipToolManaged({ mask: base.mask, ipEnabled: x.device?.ipEnabled === true, ipConfig: x.model?.ipConfig ?? null });
-            base.secureOff = { keys: access.keys, sequence: access.sequence(), onSecure: access.persist, ipSecure };
+            base.secureOff = { keys: access.keys, sequence: access.sequence(), onSecure: access.persist, ipSecure, ipLoaded: access.loadedIp?.() !== false };
           }
         }
         if (base.plan.expect?.secure && typeof projects.secureAccess === 'function') {

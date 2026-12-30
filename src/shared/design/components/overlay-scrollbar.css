@@ -8,8 +8,8 @@
 .os-bar { position: absolute; pointer-events: none; }
 .os-field.is-visible .os-bar { pointer-events: auto; }
 .os-bar[hidden] { display: none; }
-.os-bar--v { right: var(--space-overlay-scrollbar-inset); top: 0; bottom: 0; width: var(--size-overlay-scrollbar-grab); }
-.os-bar--h { left: 0; bottom: var(--space-overlay-scrollbar-inset); right: 0; height: var(--size-overlay-scrollbar-grab); }
+.os-bar--v { right: var(--space-overlay-scrollbar-inset); top: var(--space-overlay-scrollbar-end); bottom: var(--space-overlay-scrollbar-end); width: var(--size-overlay-scrollbar-grab); }
+.os-bar--h { left: var(--space-overlay-scrollbar-end); bottom: var(--space-overlay-scrollbar-inset); right: var(--space-overlay-scrollbar-end); height: var(--size-overlay-scrollbar-grab); }
 .os-bar--v.has-corner { bottom: calc(var(--size-overlay-scrollbar-grab) + var(--space-overlay-scrollbar-inset)); }
 .os-bar--h.has-corner { right: calc(var(--size-overlay-scrollbar-grab) + var(--space-overlay-scrollbar-inset)); }
 .os-thumb { position: absolute; }

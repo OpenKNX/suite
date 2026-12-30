@@ -6,6 +6,7 @@ import { NATURAL } from './collator.js';
 import { viewStorage } from '../platform/view-storage.js';
 import { fitColumns, truncateText } from './column-fit.js';
 import { appendOperation } from './key-chips.js';
+import { typing } from './keys.js';
 import { markedText, markTextNodes, markable } from './search-highlight.js';
 
 const MIN_W = 12;
@@ -1177,7 +1178,7 @@ function openColumnMenu(x, y, cols, hidden, onToggle, extras = [], onClose, host
     else if (e.key === 'ArrowUp') { e.preventDefault(); mark(active < 0 ? -1 : active - 1); }
     else if (e.key === 'Home') { e.preventDefault(); mark(0); }
     else if (e.key === 'End') { e.preventDefault(); mark(-1); }
-    else if ((e.key === 'Enter' || e.key === ' ') && active >= 0) { e.preventDefault(); e.stopPropagation(); const it = picks()[active]; it?.click(); if (back?.isConnected) back.focus?.(); }
+    else if ((e.key === 'Enter' || e.key === ' ') && (active >= 0 || !typing(e.target))) { e.preventDefault(); e.stopPropagation(); if (active >= 0) { picks()[active]?.click(); if (back?.isConnected) back.focus?.(); } }
     else if (e.key === 'Tab') close();
   }, opts(true));
   window.addEventListener('blur', close, opts(false));

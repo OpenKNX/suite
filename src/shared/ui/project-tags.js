@@ -92,6 +92,7 @@ export function createTagField(host, props = {}) {
   const inputId = p.id ?? `${uid}-text`;
   const recent = Array.isArray(p.recent) ? p.recent : [];
   let active = -1;
+  let hover = null;
   let auto = false;
   let list = [];
   let alive = true;
@@ -154,10 +155,16 @@ export function createTagField(host, props = {}) {
     }
     text.setAttribute('aria-expanded', String(on));
   }
+  const marked = () => hover ?? active;
+  function paint() {
+    [...suggest.children].forEach((item, i) => { const on = i === marked(); item.classList.toggle('is-active', on); item.setAttribute('aria-selected', String(on)); });
+  }
+  const pointTo = (item, i) => item.addEventListener('pointermove', () => { if (hover !== i) { hover = i; paint(); } });
   function renderSuggest() {
     if (!suggest) return;
     suggest.replaceChildren();
     list = [];
+    hover = null;
     const q = text.value.trim().toLowerCase();
     const matches = suggestFilter(text.value.trim(), SUGGEST_TEXT_FIELDS);
     if (document.activeElement === text) {
@@ -167,16 +174,19 @@ export function createTagField(host, props = {}) {
       if (auto && q) { const exact = list.findIndex((x) => x.text.toLowerCase() === q); if (exact >= 0) active = exact; }
       active = Math.min(active, list.length - 1);
       list.forEach((x, i) => {
-        const item = el('div', `tag-suggest-item${i === active ? ' is-active' : ''}`, { role: 'option', 'aria-selected': String(i === active), title: x.color }, dotOf(x.color, 'tag-dot'), el('span', '', { text: x.text }));
+        const item = el('div', 'tag-suggest-item', { role: 'option', title: x.color }, dotOf(x.color, 'tag-dot'), el('span', '', { text: x.text }));
         item.addEventListener('mousedown', (e) => { e.preventDefault(); addTag(x.text, x.color); });
+        pointTo(item, i);
         suggest.append(item);
       });
       if (q && !list.some((x) => x.text.toLowerCase() === q)) {
         const fresh = el('div', 'tag-suggest-item is-new', { role: 'option', text: t('„{text}“ neu anlegen – Farbe rechts wählen', { text: text.value.trim() }) });
         fresh.addEventListener('mousedown', (e) => { e.preventDefault(); picker.open(); });
+        pointTo(fresh, list.length);
         suggest.append(fresh);
       }
     }
+    paint();
     showSuggest(!!suggest.children.length);
   }
 
@@ -185,16 +195,17 @@ export function createTagField(host, props = {}) {
       'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': `${uid}-list`, ...NO_AUTOFILL });
     suggest = el('div', 'tag-suggest', { id: `${uid}-list`, role: 'listbox' });
     picker = createColorPicker(null, { value: p.restore?.color || TAG_DEFAULT_COLOR, presets: 'tags', recent, ariaLabel: t('Farbe des Tags'), title: t('Farbe des Tags wählen') });
+    suggest.addEventListener('pointerleave', () => { hover = null; paint(); });
     add = el('button', 'project-action tag-add', { type: 'button', text: '+', title: t('Hinzufügen'), 'aria-label': t('Hinzufügen') });
     element.append(el('div', 'tag-add-row', {}, el('div', 'tag-text-box', {}, text), picker.element, add));
     text.addEventListener('input', () => { active = -1; auto = true; renderSuggest(); updateAdd(); });
     text.addEventListener('focus', renderSuggest);
     text.addEventListener('blur', () => setTimeout(() => { if (alive) renderSuggest(); }, 0));
     text.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowDown') { auto = false; active = Math.min(active + 1, list.length - 1); renderSuggest(); e.preventDefault(); }
-      else if (e.key === 'ArrowUp') { auto = false; active = Math.max(active - 1, -1); renderSuggest(); e.preventDefault(); }
-      else if (e.key === 'Enter') { e.preventDefault(); if (list[active]) addTag(list[active].text, list[active].color); else addTag(text.value, picker.value); }
-      else if (e.key === 'Escape' && suggest.isConnected) { e.stopPropagation(); showSuggest(false); }
+      if (e.key === 'ArrowDown') { auto = false; active = Math.min(marked() + 1, list.length - 1); renderSuggest(); e.preventDefault(); }
+      else if (e.key === 'ArrowUp') { auto = false; active = Math.max(marked() - 1, -1); renderSuggest(); e.preventDefault(); }
+      else if (e.key === 'Enter') { e.preventDefault(); const x = suggest.isConnected ? list[marked()] : null; if (x) addTag(x.text, x.color); else addTag(text.value, picker.value); }
+      else if (e.key === 'Escape' && suggest.isConnected) { e.stopPropagation(); showSuggest(false); active = -1; auto = false; hover = null; }
     });
     add.addEventListener('click', () => addTag(text.value, picker.value));
     updateAdd();

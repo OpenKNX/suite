@@ -224,7 +224,7 @@ export function createSecureCore({ spec: raw, dev, serial, fdsk = null, getIa, t
   function masterReset(code) {
     sec.masterReset(code);
     if (code === 2 || code === 7 || code === 'local') sal.resetVolatile();
-    if (code === 2 || code === 7 || code === 'local') { lsmState = LSM_STATE.UNLOADED; ipSecure?.factoryReset(); }
+    if (code === 2 || code === 7 || code === 'local') { lsmState = LSM_STATE.UNLOADED; if (code === 7) ipSecure?.factoryResetKeepIa(); else ipSecure?.factoryReset(); }
     proxy?.masterReset(code);
     touch();
   }

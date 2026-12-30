@@ -300,11 +300,11 @@ export function visibleComs(model, values, nodes = model.dynamic, out = new Map(
   return out;
 }
 
-export function hiddenLinks(model, beforeValues, afterValues, links, afterModel = model) {
+export function hiddenLinks(model, beforeValues, afterValues, links, afterModel = model, memo = {}) {
   if (!model || !links || !Object.keys(links).length) return [];
   const after = visibleComs(afterModel ?? model, afterValues);
   const out = [];
-  for (const [key, { com }] of visibleComs(model, beforeValues)) {
+  for (const [key, { com }] of memo.before ??= visibleComs(model, beforeValues)) {
     const k = key.replace(/^_/, '');
     const gas = links[k];
     if (!Array.isArray(gas) || !gas.length || after.has(key)) continue;

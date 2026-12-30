@@ -15,7 +15,7 @@ import { createParamStand, sameNode } from './param-stand.js';
 import { highlightOn } from './highlight-layer.js';
 import { messageBox } from './dialog.js';
 import { createParamOnline } from './param-online.js';
-import { createParamApply, createFocusTarget, createClickRescue, createEffectPrep, DEVICE_LOCKED, rejectionText } from './param-apply.js';
+import { createParamApply, createLinkAnswer, createFocusTarget, createClickRescue, createEffectPrep, DEVICE_LOCKED, rejectionText } from './param-apply.js';
 import { createParamPending } from './param-pending.js';
 import { createParamSessions } from './param-session.js';
 import { createDatePicker, dayText, dayMonthText } from './date-picker.js';
@@ -749,12 +749,16 @@ export function createParamPage(ctx) {
         const fail = (e) => { if (st === ctx.S) ctx.setStatus(i18n.t('Funktion „{name}“: {error}', { name: n.handler, error: e?.message ?? String(e) }), true); };
         const stale = (ran) => st.model !== ran.model || !sameValues(ran.base, st.values);
         const blocked = () => !!(st.readonly || st.busy || st.onlineRun);
-        const run = async () => {
+        const g = ctx.linkGuard;
+        const run = async ({ confirm = null, settle = null } = {}) => {
           for (let round = 1; round <= 3; round++) {
             const ran = { model: st.model, base: { ...st.values }, updates: [] };
+            const memo = {};
+            const links = confirm && { hidden: (values, branches) => g.hidden(st, values, ran.base, { branches, memo }), confirm: (hidden) => confirm(hidden) };
             const charset = (ctx.charsetOf ? ctx.charsetOf(st) : effectiveCharset(st.model)).charset;
-            Object.assign(ran, await runEventHandler(st.model, st.values, n, (r, nv) => ran.updates.push([r, nv]), activeParamRefs(st.model, st.values), { charset }));
-            if (!stale(ran)) return ran;
+            Object.assign(ran, await runEventHandler(st.model, st.values, n, (r, nv) => ran.updates.push([r, nv]), activeParamRefs(st.model, st.values), { charset, links }));
+            settle?.(ran);
+            if (ran.declined || !stale(ran)) return ran;
           }
           throw new Error(i18n.t(SCRIPT_STALE));
         };
@@ -774,17 +778,21 @@ export function createParamPage(ctx) {
           h?.end(job);
           return job.catch(fail);
         };
-        const g = ctx.linkGuard;
         const guarded = async () => {
-          let agreed = null;
+          const answer = createLinkAnswer(g, st);
+          const settle = (ran) => {
+            ran.hidden = ran.changed.length ? g.hidden(st, { ...ran.base, ...Object.fromEntries(ran.updates) }, ran.base) : [];
+            answer.settle(ran.hidden);
+          };
           for (let late = 0; ;) {
-            const ran = await run();
-            const hidden = ran.changed.length ? g.hidden(st, { ...st.values, ...Object.fromEntries(ran.updates) }) : [];
+            const ran = await run({ confirm: answer.confirm, settle });
+            if (ran.declined) return;
+            const { hidden } = ran;
             if (!hidden.length || blocked()) return plain(ran);
-            const key = JSON.stringify(hidden.map((k) => [k.com, k.gas]));
-            if (key !== agreed) {
-              if (!(await g.confirm([{ st, hidden }]))) return;
-              agreed = key;
+            if (!answer.covers(hidden)) {
+              if (answer.asked() && ++late < 3) { answer.reset(); continue; }
+              if (!(await answer.confirm(hidden))) return;
+              answer.settle(hidden);
               if (!blocked() && stale(ran)) continue;
             }
             try { return await g.commit(st, hidden, { label, jump: { kind: 'params', ref: ran.changed[0], area: areaB, ...(pageB && { paramPage: pageB }) } }, () => adopt(ran)); }

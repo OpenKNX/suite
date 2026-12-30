@@ -309,8 +309,8 @@ export function eventRequest(model, values, btn, activeRefs) {
   };
 }
 
-export const scriptWriter = (model, values, { active = null, lang, charset } = {}) => createScriptWriter(model, values, {
-  active, charset,
+export const scriptWriter = (model, values, { active = null, lang, charset, links = null } = {}) => createScriptWriter(model, values, {
+  active, charset, links,
   validate: async (ref, text) => {
     const r = validationsOf(model, ref).length ? await validateChange(model, values, ref, text) : { ok: true };
     return { ok: r.ok, message: r.message, ...([VALIDATION_FAILED, VALIDATION_TIMEOUT].includes(r.message) && { key: r.message }) };
@@ -345,7 +345,7 @@ function acceptProtocol(model, output) {
   return out;
 }
 
-export async function runEventHandler(model, values, btn, setRef, activeRefs, { charset } = {}) {
+export async function runEventHandler(model, values, btn, setRef, activeRefs, { charset, links = null } = {}) {
   if (!model.script || !btn.handler) return { changed: [], error: null };
   const base = copyValues(values);
   const copy = copyValues(values);
@@ -364,8 +364,9 @@ export async function runEventHandler(model, values, btn, setRef, activeRefs, { 
       return { writes: acceptProtocol(model, e.partialOutput), over: overOf(e.partialOutput), error: e };
     } finally { runner.dispose(); }
   };
-  const res = await replayHandler(scriptWriter(model, copy, { active: activeRefs, charset }), run, { maxRounds: sandboxOptions.rounds, maxMs: sandboxOptions.total });
+  const res = await replayHandler(scriptWriter(model, copy, { active: activeRefs, charset, links }), run, { maxRounds: sandboxOptions.rounds, maxMs: sandboxOptions.total });
   if (res.stopped) console.warn(`Skript der Applikation: ${btn.handler} nach ${res.rounds} Läufen nicht zu Ende gerechnet, nichts übernommen`);
+  if (!res.stopped && !res.over && res.effects[res.error?.write]?.declined) return { changed: [], error: null, declined: true };
   const error = res.stopped ? coded(NOT_SETTLED) : res.over ? coded(res.over === 'text' ? TOO_MUCH_TEXT : TOO_MANY_WRITES) : denied(res.error, res.effects);
   if (error) return { changed: [], error: error.message, ...errorKeyOf(error) };
   const updates = updatesOf(res.effects, base, copy);

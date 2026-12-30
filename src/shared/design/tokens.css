@@ -656,6 +656,7 @@
   --size-overlay-scrollbar-grab: 12px;
   --space-overlay-scrollbar-edge: 2px;
   --space-overlay-scrollbar-inset: 2px;
+  --space-overlay-scrollbar-end: 1px;
   --size-overlay-scrollbar-min: 24px;
   --color-overlay-scrollbar: rgba(0, 0, 0, .35);
   --color-overlay-scrollbar-hot: rgba(0, 0, 0, .6);

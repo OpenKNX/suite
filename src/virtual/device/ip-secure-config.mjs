@@ -162,6 +162,7 @@ export function createIpSecureConfig({ fdsk, maxUsers = 5, maxTunnelUsers = 4, f
   return {
     describe, read, write, functionCommand, functionState, toJSON, fromJSON,
     factoryReset() { factory(); changed(null); },
+    factoryResetKeepIa() { s.hashes = Array.from({ length: maxUsers }, (_, i) => Uint8Array.from(i === 0 ? s.hashes[0] : EMPTY_PASSWORD_HASH)); changed(PID_IP_SECURE.PASSWORD_HASHES); },
     storedMcTimer: () => s.mcTimer,
     storeMcTimer(value) { if (Number.isInteger(value) && value >= 0 && (s.mcTimer === null || value > s.mcTimer)) { s.mcTimer = Math.min(value, 0xffffffffffff); changed('mcTimer'); } },
     resumeMcTimer: () => (s.mcTimer === null ? 0 : Math.min(s.mcTimer + MC_PERSIST_INTERVAL_MS, 0xffffffffffff)),

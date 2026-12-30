@@ -8,13 +8,16 @@ export function createLinkGuard(ctx, { linksOf, koText, gaText, deviceName, wrap
     const l = linksOf(st);
     return !!l && Object.values(l).some((gas) => gas?.length);
   };
-  const hidden = (st, after, before = st.values) => (st?.model
-    ? hiddenLinks(before === st.values ? st.model : modelFor(st, before), before, after, linksOf(st) ?? {}, modelFor(st, after))
-    : []);
+  const hidden = (st, after, before = st.values, { branches = true, memo } = {}) => {
+    if (!st?.model) return [];
+    const from = before === st.values ? st.model : modelFor(st, before);
+    const to = modelFor(st, after);
+    return branches || from !== to ? hiddenLinks(from, before, after, linksOf(st) ?? {}, to, memo) : [];
+  };
 
   const count = (list) => list.reduce((n, k) => n + k.gas.length, 0);
 
-  function confirm(entries, { lead = null } = {}) {
+  function confirm(entries, { lead = null, signal = null } = {}) {
     const n = entries.reduce((sum, e) => sum + count(e.hidden), 0);
     const head = tn(n, 'Mit dieser Änderung geht 1 Verknüpfung verloren.', 'Mit dieser Änderung gehen {n} Verknüpfungen verloren.');
     const several = new Set(entries.map((e) => e.st)).size > 1;
@@ -24,7 +27,7 @@ export function createLinkGuard(ctx, { linksOf, koText, gaText, deviceName, wrap
     }));
     return ask(lead ?? head, {
       title: lead ? t('Standardwerte laden') : t('Verknüpfungen entfernen'), kind: 'warning', icon: 'alert-outline',
-      buttons: YES_NO_SAFE(),
+      buttons: YES_NO_SAFE(), signal,
       content: messageBlocks([lead ? head : null, ...sections, t('Die Gruppenadressen bleiben im Projekt bestehen.'), lead ? null : t('Trotzdem ändern?')]),
     });
   }
@@ -47,5 +50,7 @@ export function createLinkGuard(ctx, { linksOf, koText, gaText, deviceName, wrap
 
   const describe = (st, list) => list.map((k) => ({ ko: koText(k), gas: k.gas.map((id) => gaText(st, id)) }));
 
-  return { has, hidden, describe, refresh: after, confirm, commit };
+  const links = (st) => Object.entries(linksOf(st) ?? {}).map(([com, gas]) => ({ com, gas: gas ?? [] }));
+
+  return { has, hidden, links, describe, refresh: after, confirm, commit };
 }

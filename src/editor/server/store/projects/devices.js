@@ -32,7 +32,7 @@ import { runInUnit, unitOf } from './unit-scope.js';
 export function createDevices(ctx) {
   const { tunnelAppCache } = ctx;
   const { residentTemplate } = late(ctx, 'residentTemplate');
-  const { appStamp, parAffected, koTreeOf, activeFor, activeOf, activeRekey, storeActive, localizedTemplate, xmlDeviceState, fastAckAround, fastAckRelease, fastAckSlots, deviceModels, loadDeviceModel, xmlStageValues, xmlStageView, xmlStageLang, writeView, appSecure, applyAssignedIp, checkAppId, checkComKey, checkPid, checkProductCapabilities, checkProductSchema, checkpoint, currentPasswords, entrySchema, findSpaceOr404, getCatalogEntry, getProduct, appLanguages, requireApp, publicIndex, ipCapable, listDpts, pidOfApp, productView, rawExtras, readIndex, readProject, readProjectShared, readState, requireSchemaFeature, saveProject, backboneAfterDeviceSecurity, autoGroupKeys, gasAffected, proxyFacts, stateFile, tunnelPasswordOf, writePasswordOverrides, writeTunnelPassword } = late(ctx, 'appStamp', 'parAffected', 'koTreeOf', 'activeFor', 'activeOf', 'activeRekey', 'storeActive', 'localizedTemplate', 'xmlDeviceState', 'fastAckAround', 'fastAckRelease', 'fastAckSlots', 'deviceModels', 'loadDeviceModel', 'xmlStageValues', 'xmlStageView', 'xmlStageLang', 'writeView', 'appSecure', 'applyAssignedIp', 'checkAppId', 'checkComKey', 'checkPid', 'checkProductCapabilities', 'checkProductSchema', 'checkpoint', 'currentPasswords', 'entrySchema', 'findSpaceOr404', 'getCatalogEntry', 'getProduct', 'appLanguages', 'requireApp', 'publicIndex', 'ipCapable', 'listDpts', 'pidOfApp', 'productView', 'rawExtras', 'readIndex', 'readProject', 'readProjectShared', 'readState', 'requireSchemaFeature', 'saveProject', 'backboneAfterDeviceSecurity', 'autoGroupKeys', 'gasAffected', 'proxyFacts', 'stateFile', 'tunnelPasswordOf', 'writePasswordOverrides', 'writeTunnelPassword');
+  const { appStamp, parAffected, koTreeOf, activeFor, activeOf, activeRekey, storeActive, localizedTemplate, xmlDeviceState, fastAckAround, fastAckRelease, fastAckSlots, deviceModels, loadDeviceModel, xmlStageValues, xmlStageView, xmlStageLang, writeView, appSecure, applyAssignedIp, checkAppId, checkComKey, checkPid, checkProductCapabilities, checkProductSchema, checkpoint, currentPasswords, entrySchema, findSpaceOr404, getCatalogEntry, getProduct, appLanguages, requireApp, publicIndex, ipCapable, listDpts, pidOfApp, productView, rawExtras, readIndex, readProject, readProjectShared, readState, requireSchemaFeature, saveProject, backboneAfterDeviceSecurity, autoGroupKeys, gasAffected, proxyFacts, stateFile, tunnelPasswordOf, writePasswordOverrides, writeTunnelPassword, retireTunnelAccess, forgetRetiredAccess } = late(ctx, 'appStamp', 'parAffected', 'koTreeOf', 'activeFor', 'activeOf', 'activeRekey', 'storeActive', 'localizedTemplate', 'xmlDeviceState', 'fastAckAround', 'fastAckRelease', 'fastAckSlots', 'deviceModels', 'loadDeviceModel', 'xmlStageValues', 'xmlStageView', 'xmlStageLang', 'writeView', 'appSecure', 'applyAssignedIp', 'checkAppId', 'checkComKey', 'checkPid', 'checkProductCapabilities', 'checkProductSchema', 'checkpoint', 'currentPasswords', 'entrySchema', 'findSpaceOr404', 'getCatalogEntry', 'getProduct', 'appLanguages', 'requireApp', 'publicIndex', 'ipCapable', 'listDpts', 'pidOfApp', 'productView', 'rawExtras', 'readIndex', 'readProject', 'readProjectShared', 'readState', 'requireSchemaFeature', 'saveProject', 'backboneAfterDeviceSecurity', 'autoGroupKeys', 'gasAffected', 'proxyFacts', 'stateFile', 'tunnelPasswordOf', 'writePasswordOverrides', 'writeTunnelPassword', 'retireTunnelAccess', 'forgetRetiredAccess');
 
   function findDevice(p, dev) {
     if (!isId(dev)) throw new StoreError(400, 'Ungültige Gerätekennung.');
@@ -289,6 +289,7 @@ export function createDevices(ctx) {
     return true;
   }
   function deactivateSecurity(prj, p, d) {
+    retireTunnelAccess(prj, p, d);
     d.secureCommissioning = false;
     dropTunnelPasswords(prj, p, d);
     return { keyChange: 'off', pwNext: {} };
@@ -668,6 +669,7 @@ export function createDevices(ctx) {
     p.devices = p.devices.filter((x) => x !== d);
     autoGroupKeys(prj, p, affected);
     saveProject(p);
+    forgetRetiredAccess(prj, dev);
     discardDeviceFiles(prj, dev);
     return {};
   }

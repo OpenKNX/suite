@@ -31,6 +31,10 @@ export const ONLINE_MODES = Object.freeze(['ConnectionOriented', 'ConnectionLess
 export const HEARTBEAT_MS = 1500;
 export const ONLINE_LIMITS = Object.freeze({ callsPerSecond: 100, calls: 100000, connectsPerSecond: 5, effects: 20000 });
 export const EFFECT_WAIT_MS = 45000;
+export const ASK_HIDDEN_MS = 90000;
+export const EFFECT_SECTION_MS = 20000;
+export const KEEP_ALIVE_MS = 2500;
+const KEEP_LIMITS = Object.freeze({ ackMs: 1000, replyMs: 1000, repeats: 2, appRetries: 0 });
 export const TTL_MS = 15000;
 const END_WAIT_MS = 3000;
 const SECURE_CODES = new Set(['secureNoSync', 'secureApduTooSmall']);
@@ -51,6 +55,11 @@ export function createOnlineService({ bus, timing = {}, newId = () => crypto.ran
   const apduCaches = new Map();
   const apduCache = (key) => { if (!apduCaches.has(key)) apduCaches.set(key, createApduCache({ now })); return apduCaches.get(key); };
   const busy = () => sessions.size > 0;
+  const effectWaitMs = timing.effectWaitMs ?? EFFECT_WAIT_MS;
+  const askHiddenMs = timing.askHiddenMs ?? ASK_HIDDEN_MS;
+  const sectionMs = timing.effectSectionMs ?? EFFECT_SECTION_MS;
+  const keepAliveMs = timing.keepAliveMs ?? KEEP_ALIVE_MS;
+  const keepLimits = { ...KEEP_LIMITS, ...timing.keepLimits };
   const within = (s, fn) => (s.action?.within ? s.action.within(fn) : fn());
 
   function gate(address = null, forIa = address) {
@@ -73,7 +82,9 @@ export function createOnlineService({ bus, timing = {}, newId = () => crypto.ran
     const token = crypto.randomBytes(TOKEN_BYTES).toString('base64url');
     const s = { id, hash: hashOf(token), project: typeof project === 'string' ? project : null, address, ia, mode, mask: Number.isInteger(mask) ? mask : null, b, state: 'running', ac: new AbortController(), connectStamps: [], ended: false, canceled: false, failed: null, seen: now(), startedAt: new Date().toISOString(),
       lease: null, guard: null, link: null, source: null, session: null, secure: false, sec: null, action: null, watch: null, chain: Promise.resolve(), objectTypes: new Map(), stamps: [], total: 0, apdu: null, ending: null,
-      effects: { taken: 0, ready: null, wait: null } };
+      grace: 0,
+      effects: { taken: 0, ready: null, asking: false, wait: null },
+      lost: null };
     sessions.set(id, s);
     byToken.set(s.hash, s);
     try {
@@ -97,7 +108,7 @@ export function createOnlineService({ bus, timing = {}, newId = () => crypto.ran
 
   function watchSession(s) {
     if (s.ended) return;
-    if (now() - s.seen > ttlMs) { end(s, 'expired').catch(() => {}); return; }
+    if (now() - s.seen > Math.max(ttlMs, s.grace)) { end(s, 'expired').catch(() => {}); return; }
     if (s.guard?.failure() && !s.failed) lose(s, s.guard.failure());
   }
   function lose(s, err) {
@@ -117,7 +128,9 @@ export function createOnlineService({ bus, timing = {}, newId = () => crypto.ran
     sessions.delete(s.id);
     byToken.delete(s.hash);
     clearInterval(s.watch);
-    s.effects.wait?.reject(new OnlineError(410, 'ended'));
+    const wait = s.effects.wait;
+    stopWait(s);
+    wait?.call?.reject(new OnlineError(410, 'ended'));
     s.effects.ready = null;
     s.ending = within(s, async () => {
       s.ac.abort();
@@ -173,7 +186,10 @@ export function createOnlineService({ bus, timing = {}, newId = () => crypto.ran
 
   async function connect(s) {
     if (s.session && !s.session.isClosed()) return { maxApdu: reportedApdu(s) };
+    s.lost = null;
     if (s.session) { const old = s.session; s.session = null; await old.close().catch(() => {}); }
+    s.sec?.finish();
+    s.sec = null;
     bumpConnect(s);
     const way = await discoverWay(s);
     if (s.ended) throw new OnlineError(410, 'ended');
@@ -195,12 +211,12 @@ export function createOnlineService({ bus, timing = {}, newId = () => crypto.ran
     let device = null;
     try {
       if (access) {
-        session = createDeviceSession({ link: s.sec.link, ia: s.ia, own: s.sec.link.ia, timing: sessionTiming(), repeats: 3, signal: s.guard.signal });
+        session = createDeviceSession({ link: s.sec.link, ia: s.ia, own: s.sec.link.ia, timing: sessionTiming(), repeats: 3, signal: s.guard.signal, now });
         await session.open();
         if (s.ended) throw new OnlineError(410, 'ended');
         s.secure = true;
       } else {
-        session = createDeviceSession({ link: s.link, ia: s.ia, own: s.link.ia, timing: sessionTiming(), maxApdu: APDU_STD, repeats: 3, signal: s.guard.signal });
+        session = createDeviceSession({ link: s.link, ia: s.ia, own: s.link.ia, timing: sessionTiming(), maxApdu: APDU_STD, repeats: 3, signal: s.guard.signal, now });
         await session.open();
         const mask = await session.deviceDescriptor();
         if (s.ended) throw new OnlineError(410, 'ended');
@@ -248,6 +264,7 @@ export function createOnlineService({ bus, timing = {}, newId = () => crypto.ran
     const session = s.session;
     s.session = null;
     s.apdu = null;
+    s.lost = null;
     if (session) { try { await session.close(); } catch { } }
     if (session && s.sec && s.rf) { try { await s.rf.end(); } catch { } }
     if (s.white) { const w = s.white; s.white = null; await w.close().catch(() => {}); }
@@ -312,6 +329,7 @@ export function createOnlineService({ bus, timing = {}, newId = () => crypto.ran
     if (!Array.isArray(args) || args.length !== 3) throw new OnlineError(400, 'invalid');
     const [object, pid, data] = args;
     if (!isByte(object) || !isByte(pid) || !Array.isArray(data) || !data.every(isByte)) throw new OnlineError(400, 'invalid');
+    await reconnectAfterWait(s);
     if (!s.session) throw new OnlineError(409, 'notConnected');
     bump(s);
     if (data.length > DATA_MAX) throw new OnlineError(400, 'frameTooLong', { max: DATA_MAX });
@@ -321,24 +339,83 @@ export function createOnlineService({ bus, timing = {}, newId = () => crypto.ran
     return { bytes: [...out] };
   }
 
+  const mayReconnect = (s) => !!s.lost && (s.lost.asked || s.lost.selfClosed);
+  async function reconnectAfterWait(s) {
+    const again = mayReconnect(s);
+    s.lost = null;
+    if (again && (!s.session || s.session.isClosed())) await connect(s);
+  }
+
+  function keepAwake(s, w, failed = false) {
+    const open = () => s.effects.wait === w && !s.ended && !s.canceled && s.session && !s.session.isClosed();
+    if (!open()) return;
+    w.keep = setTimeout(() => {
+      if (!open()) return;
+      serial(s, () => within(s, async () => {
+        const { session } = s;
+        if (!open()) return;
+        try { await session.deviceDescriptor(keepLimits); } catch (e) {
+          if (session.isClosed()) { s.lost = w; w.selfClosed = e instanceof ProgModeError && e.code === 'noReply'; }
+          throw e;
+        }
+      })).then(() => keepAwake(s, w), () => keepAwake(s, w, true));
+    }, failed ? keepAliveMs : Math.max(0, keepAliveMs - (now() - (s.session.lastSentAt() ?? now()))));
+    w.keep.unref?.();
+  }
+
   function takeEffect(s, args) {
     const f = s.effects;
     if (args?.length !== 1 || !Number.isInteger(args[0]) || args[0] < 1) throw new OnlineError(400, 'invalid');
-    if (args[0] !== f.taken + 1 || f.wait) throw new OnlineError(409, 'effectNumber');
+    if (args[0] !== f.taken + 1 || f.wait?.call) throw new OnlineError(409, 'effectNumber');
     if (args[0] > L.effects) throw new OnlineError(429, 'rateLimit');
     if (f.ready) { const r = f.ready; f.ready = null; f.taken++; return r; }
+    if (!f.wait) {
+      f.wait = { timer: null, keep: null, session: s.session?.isClosed() ? null : s.session, asked: f.asking, selfClosed: false, call: null };
+      armWait(s);
+      keepAwake(s, f.wait);
+    }
+    const w = f.wait;
     return new Promise((resolve, reject) => {
-      const done = (fn) => (v) => { clearTimeout(timer); f.wait = null; fn(v); };
-      const timer = setTimeout(() => { end(s, 'expired').catch(() => {}); }, timing.effectWaitMs ?? EFFECT_WAIT_MS);
-      timer.unref?.();
-      f.wait = { resolve: done(resolve), reject: done(reject) };
+      const section = setTimeout(() => { w.call = null; resolve({ pending: true }); }, sectionMs);
+      section.unref?.();
+      const done = (fn) => (v) => { clearTimeout(section); w.call = null; fn(v); };
+      w.call = { resolve: done(resolve), reject: done(reject) };
     });
+  }
+  function armWait(s) {
+    const w = s.effects.wait;
+    clearTimeout(w.timer);
+    w.timer = setTimeout(() => { end(s, 'expired').catch(() => {}); }, Math.max(effectWaitMs, s.grace));
+    w.timer.unref?.();
+  }
+  function stopWait(s) {
+    const w = s.effects.wait;
+    s.effects.wait = null;
+    s.effects.asking = false;
+    if (!w) return;
+    clearTimeout(w.timer);
+    clearTimeout(w.keep);
+    if (w.session?.isClosed()) s.lost = w;
+  }
+  function alive(s, { asking = null, hidden = false } = {}) {
+    s.seen = now();
+    const f = s.effects;
+    const open = asking === f.taken + 1 && !f.ready;
+    const again = open || f.asking;
+    s.grace = open && hidden ? askHiddenMs : 0;
+    f.asking = open;
+    if (!f.wait) return;
+    if (open) f.wait.asked = true;
+    if (again) armWait(s);
   }
   function putEffect(s, n, effect) {
     const f = s.effects;
     if (n !== f.taken + 1 || f.ready) throw new OnlineError(409, 'effectNumber');
     s.seen = now();
-    if (f.wait) { f.taken++; f.wait.resolve({ effect }); } else f.ready = { effect };
+    s.grace = 0;
+    const call = f.wait?.call;
+    stopWait(s);
+    if (call) { f.taken++; call.resolve({ effect }); } else f.ready = { effect };
   }
 
   async function logged(s, op, args, fn) {
@@ -356,7 +433,7 @@ export function createOnlineService({ bus, timing = {}, newId = () => crypto.ran
   async function call(token, op, args) {
     const s = typeof token === 'string' && token ? byToken.get(hashOf(token)) : null;
     if (!s || s.ended) throw new OnlineError(401, 'unauthorized');
-    s.seen = now();
+    if (op !== 'writeEffect' || !s.effects.wait) s.seen = now();
     if (typeof op !== 'string') throw new OnlineError(400, 'invalid');
     if (DEFERRED_OPS.has(op)) throw new OnlineError(400, 'unsupported');
     if (LOCAL_OPS.has(op)) {
@@ -364,6 +441,7 @@ export function createOnlineService({ bus, timing = {}, newId = () => crypto.ran
       if (op === 'writeEffect') return takeEffect(s, args);
       if (s.guard?.failure() && !s.failed) lose(s, s.guard.failure());
       if (s.failed) throw new OnlineError(502, 'connectionLost', { detail: s.failed.code });
+      if (!s.session && mayReconnect(s)) return { maxApdu: s.lastApdu };
       if (!s.session) throw new OnlineError(409, 'notConnected');
       return { maxApdu: reportedApdu(s) };
     }
@@ -383,7 +461,7 @@ export function createOnlineService({ bus, timing = {}, newId = () => crypto.ran
     start, get, view, call, busy,
     busyFor: (prj) => [...sessions.values()].some((s) => s.project === prj),
     knows: (token) => typeof token === 'string' && byToken.has(hashOf(token)),
-    heartbeat(id) { const s = get(id); if (s) s.seen = now(); return s; },
+    heartbeat(id, ask) { const s = get(id); if (s) alive(s, ask); return s; },
     cancel(id) { const s = get(id); if (s) s.canceled = true; return s; },
     effect(id, n, effect) { const s = get(id); if (s) putEffect(s, n, effect); return s; },
     end: (id) => { const s = get(id); return s ? end(s, 'ended').then(() => s) : Promise.resolve(null); },

@@ -11,7 +11,7 @@ export function resolveEndpoint(endpoint, pageUrl) {
   } catch { return null; }
 }
 
-export async function runOnlineButton({ api, project, device, model, values, btn, setRef, activeRefs, charset, lang = 'de', onProgress, onSession, onState, signal, pageUrl = globalThis.location?.href, graceMs, run = runOnlineEventHandler }) {
+export async function runOnlineButton({ api, project, device, model, values, btn, setRef, activeRefs, charset, links, lang = 'de', onProgress, onSession, onState, signal, pageUrl = globalThis.location?.href, graceMs, run = runOnlineEventHandler }) {
   const online = api.diagnostics.device.online;
   const empty = (extra) => ({ started: false, changed: [], updates: [], error: null, canceled: false, lost: false, partial: false, ...extra });
   if (signal?.aborted) return empty({ canceled: true });
@@ -31,10 +31,11 @@ export async function runOnlineButton({ api, project, device, model, values, btn
     if (!url) { const key = N_('Ungültiger Endpunkt der Online-Sitzung'); return empty({ error: key, errorKey: key, errorCode: 'endpoint' }); }
     const gone = () => { lost = true; ctl.abort(); };
     let beating = false;
+    let asking = null;
     const beat = async () => {
       if (beating) return;
       beating = true;
-      try { const st = await online.heartbeat(id); onState?.(st); if (st?.state && st.state !== 'running') gone(); }
+      try { const st = await (asking === null ? online.heartbeat(id) : online.heartbeat(id, { asking, hidden: globalThis.document?.hidden === true })); onState?.(st); if (st?.state && st.state !== 'running') gone(); }
       catch (e) { if (e?.status === 404 || e?.status === 410) gone(); }
       finally { beating = false; }
     };
@@ -42,7 +43,7 @@ export async function runOnlineButton({ api, project, device, model, values, btn
     timer = setInterval(beat, every);
     const res = await run(model, values, btn, setRef, activeRefs, {
       endpoint: url, token: s.token, lang, onProgress, signal: ctl.signal, graceMs,
-      onCancel: () => online.cancel(id), deliver: (n, wirkung) => online.effect(id, n, wirkung), charset,
+      onCancel: () => online.cancel(id), deliver: (n, wirkung) => online.effect(id, n, wirkung), charset, links, onAsk: (n) => { asking = n; if (n !== null) beat(); },
     });
     if (onState) { try { onState(await online.get(id)); } catch { } }
     return { ...empty(), ...res, started: true, lost, partial: !!res.partial || lost };

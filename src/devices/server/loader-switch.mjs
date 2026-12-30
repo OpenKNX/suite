@@ -7,7 +7,7 @@ const fail = (code, detail, sent = false) => Object.assign(new Error(detail), { 
 
 export async function switchToLoader({
   discovery, device, host, openLink = null, netOptions = {}, signal = null,
-  timeoutMs = LOADER_TIMEOUT_MS, pollMs = 500, queryMs = 2000, now = () => Date.now(), timers = { setTimeout, clearTimeout },
+  timeoutMs = LOADER_TIMEOUT_MS, pollMs = 500, now = () => Date.now(), timers = { setTimeout, clearTimeout },
 }) {
   const { openLink: netOpen, port = NET_PORT, addressOk = isDeviceAddress, ...linkOptions } = netOptions;
   const aborted = (sent) => fail('aborted', 'Aborted.', sent);
@@ -35,18 +35,14 @@ export async function switchToLoader({
     const id = timers.setTimeout(done, pollMs);
     signal?.addEventListener('abort', done, { once: true });
   });
+  const release = discovery.query?.(device.id);
   try {
-    let asked = null;
     for (;;) {
       if (signal?.aborted) throw aborted(true);
-      if (asked === null || now() - asked >= queryMs) {
-        asked = now();
-        try { discovery.query?.(); } catch { }
-      }
       const found = find();
       if (found) return { device: found, host: found.addresses.includes(host) ? host : found.addresses[0] };
       if (now() - since >= timeoutMs) throw fail('loaderTimeout', 'No announcement from the loader.', true);
       await sleep();
     }
-  } finally { Promise.resolve(link.close()).catch(() => {}); }
+  } finally { release?.(); Promise.resolve(link.close()).catch(() => {}); }
 }

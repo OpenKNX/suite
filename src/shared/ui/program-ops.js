@@ -131,6 +131,7 @@ const ERROR_TEXT = {
   refused: N_('Das Gerät hat die Anfrage abgelehnt.'),
   closed: N_('Die Verbindung wurde getrennt.'),
   connectionClosed: N_('Die Verbindung zum Gerät wurde beendet, bevor die Programmierung abgeschlossen war.'),
+  tunnelAddressChanged: N_('Die Schnittstelle hat während des Ladens ihre Tunneladresse gewechselt. Bitte erneut programmieren.'),
   busError: N_('Beim Zugriff auf den Bus ist ein Fehler aufgetreten.'),
   compareMismatch: N_('Eine Prüfung im Ladeablauf ist fehlgeschlagen: Der Wert im Gerät weicht vom erwarteten ab.'),
   partialCheckFailed: N_('Die im Gerät geladene Applikation ließ sich nicht lesen – es wurde nichts geändert. Bitte das Gerät vollständig programmieren.'),

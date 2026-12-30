@@ -155,7 +155,7 @@ const busColumns = () => [
   { key: 'hops', title: t('Hop') }, { key: 'type', title: t('Typ'), sample: 'PropertyValue_Response' },
   { key: 'dpt', title: t('DPT'), sample: '14.056 Leistung (W)', grow: 1 }, { key: 'info', title: t('Info'), sample: '43 77 00 00 | 247 W', grow: 2 },
   { key: 'ack', title: t('Iack'), tip: t('Bestätigung des Busses (ACK, NAK, BUSY)'), sample: 'BUSY' },
-  { key: 'ts', title: t('Zeitstempel'), hidden: true, sample: '65535' }, { key: 'frame', title: t('Rahmen'), hidden: true, grow: 1, sample: 'bc 11 fc 0e 07 e1 00 80 0c' },
+  { key: 'ts', title: t('Zeitstempel'), hidden: true, sample: '65535' }, { key: 'frame', title: t('Rahmen'), hidden: true, grow: 1, sample: 'BC 11 FC 0E 07 E1 00 80 0C' },
 ];
 
 const monitorSearchColumns = () => ({
@@ -193,6 +193,8 @@ function destinationPlace(tg, names) {
   if (tg.group) return tg.broadcast || tg.dst === 0 ? { func: '', part: '' } : { func: names.gaFuncs?.get(tg.dst) ?? '', part: names.gaParts?.get(tg.dst) ?? '' };
   return { func: '', part: names.parts?.get(tg.dst) ?? '' };
 }
+const hexUpper = (text) => text?.toUpperCase();
+const apciHex = (apci) => `0x${hexUpper(apci.toString(16).padStart(3, '0'))}`;
 export function telegramCells(tg, names, dpts = null) {
   const lang = uiLang();
   if (tg.event) {
@@ -224,8 +226,8 @@ export function busmonCells(tg, names, dpts = null, ack = '') {
     return { ...empty, id: String(tg.id), time: timeText(tg.time), dir: t(ev.dir), info: t(ev.info) };
   }
   const lang = uiLang();
-  const base = { ...empty, id: String(tg.id), time: timeText(tg.time), dir: tg.via === 'routing' ? ROUTING_SERVICE : BUSMON_SERVICE, flags: busmonFlags(tg), ts: tg.timestamp === null || tg.timestamp === undefined ? '' : String(tg.timestamp), frame: tg.frame ?? '' };
-  const hexFrame = (tg.frame ?? '').toUpperCase();
+  const base = { ...empty, id: String(tg.id), time: timeText(tg.time), dir: tg.via === 'routing' ? ROUTING_SERVICE : BUSMON_SERVICE, flags: busmonFlags(tg), ts: tg.timestamp === null || tg.timestamp === undefined ? '' : String(tg.timestamp), frame: hexUpper(tg.frame ?? '') };
+  const hexFrame = base.frame;
   if (tg.frameKind === 'ack') return { ...base, type: ACK_TEXT[tg.ack] ?? '', info: hexFrame };
   if (tg.frameKind === 'unknown') return { ...base, type: t('Unbekannter Rahmen'), info: hexFrame };
   const ga = tg.group && !tg.broadcast ? names.gas.get(tg.dst) : null;
@@ -235,7 +237,7 @@ export function busmonCells(tg, names, dpts = null, ack = '') {
     dstName: (tg.group ? ga?.name : addressName(names.devices.get(tg.dst))) ?? '', srcPart: names.parts?.get(tg.src) ?? '', ...destinationPlace(tg, names),
   };
   if (tg.frameKind === 'poll') return { ...common, type: 'L_Poll_Data', info: String(tg.expected ?? '') };
-  const type = tg.serviceName ?? (tg.apci === null || tg.apci === undefined ? t('Sonstiges') : t('APCI {apci}', { apci: `0x${tg.apci.toString(16).padStart(3, '0')}` }));
+  const type = tg.serviceName ?? (tg.apci === null || tg.apci === undefined ? t('Sonstiges') : t('APCI {apci}', { apci: apciHex(tg.apci) }));
   return {
     ...common, prio: t(PRIO_TEXT[tg.prio] ?? PRIO_TEXT.low), hops: String(tg.hops ?? ''), type: withSeq(tg, secureType(tg, type)), ack: ack ? ACK_TEXT[ack] : '', dpt: dptLabel(ga?.dpt, dpts),
     info: infoOf(tg, ga?.dpt, values, lang),
@@ -2251,7 +2253,7 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
   function info(tg) {
     return el('div', 'details', {},
       el('header', 'details-head', {}, el('h2', '', { text: t('Telegramm {n}', { n: rowNumber(tg.id) }) }), el('div', 'muted', { text: t('cEMI-Rahmen') })),
-      dsec(t('cEMI'), [[t('Rahmen'), tg.raw], [t('Art'), tg.kind], [t('APCI'), tg.apci === null ? '' : `0x${tg.apci.toString(16).padStart(3, '0')}`],
+      dsec(t('cEMI'), [[t('Rahmen'), hexUpper(tg.raw)], [t('Art'), tg.kind], [t('APCI'), tg.apci === null ? '' : apciHex(tg.apci)],
         [t('Kurze Daten (≤ 6 Bit)'), tg.small ? t('Ja') : t('Nein')]]));
   }
   const connState = (s) => (!s?.running ? t('Angehalten') : s.reconnect ? t(RECONNECT_TEXT) : s.connected ? t('Verbunden') : s.waiting ? t('Wartet auf die Schnittstelle …') : t('Verbinde …'));
@@ -2318,7 +2320,7 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
     const ix = indexOfId(tg.id);
     const c = busCells(tg, ix);
     const ackRec = ackRecAt(ix);
-    const ackText = ackRec ? `${c.ack} (${ackRec.frame.toUpperCase()}, ${timeText(ackRec.time)})` : c.ack;
+    const ackText = ackRec ? `${c.ack} (${hexUpper(ackRec.frame)}, ${timeText(ackRec.time)})` : c.ack;
     const ga = tg.group && !tg.broadcast ? st.names.gas.get(tg.dst) : null;
     const head = tg.frameKind === 'ack' ? c.type : `${c.dst}${c.dstName ? ` ${c.dstName}` : ''}`;
     const frame = tg.frameKind === 'frame' || tg.frameKind === 'poll';
@@ -2338,7 +2340,7 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
     const s = tg.status;
     return el('div', 'details', {},
       el('header', 'details-head', {}, el('h2', '', { text: t('Rahmen {n}', { n: rowNumber(tg.id) }) }), el('div', 'muted', { text: tg.via === 'routing' ? ROUTING_SERVICE : BUSMON_SERVICE })),
-      dsec(t('Rohdaten'), [[t('Rahmen'), tg.frame], [t('cEMI'), tg.raw], [t('APCI'), tg.apci === null || tg.apci === undefined ? '' : `0x${tg.apci.toString(16).padStart(3, '0')}`],
+      dsec(t('Rohdaten'), [[t('Rahmen'), hexUpper(tg.frame)], [t('cEMI'), hexUpper(tg.raw)], [t('APCI'), tg.apci === null || tg.apci === undefined ? '' : apciHex(tg.apci)],
         [t('Prüfoktett'), tg.fcsOk === null || tg.fcsOk === undefined ? null : tg.fcsOk ? t('korrekt') : t('falsch')],
         [t('Länge'), tg.lengthOk === null || tg.lengthOk === undefined ? null : tg.lengthOk ? t('korrekt') : t('falsch')]]),
       dsec(t('Status der Schnittstelle'), s ? [[t('Rahmenfehler'), yesNo(s.frameError)], [t('Bitfehler'), yesNo(s.bitError)], [t('Paritätsfehler'), yesNo(s.parityError)],

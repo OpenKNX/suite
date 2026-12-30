@@ -1,6 +1,6 @@
 import { ConvertError } from './errors.js';
 import { schemaOfXml, nextSchema, SCHEMA_CHAIN, SCHEMA_MIN, SCHEMA_MIN_PRODUCT, SCHEMA_MIN_PROJECT, SCHEMA_MAX, ETS5_SCHEMA, ETS6_SCHEMA, ETS6_HEAD } from './schema.js';
-import { listSteps, checkTarget, checkSchema, runChain, stepsWith } from './registry.js';
+import { listSteps, checkTarget, checkSchema, runChain, stepsWith, PREPARED_STEPS } from './registry.js';
 import { computeProductHash, computeHardware2ProgramHash, deriveApplicationProgramFingerprint } from './hash.js';
 import { computeApplicationProgramHash } from './apphash.js';
 import { rehashApplications, applyIdMap } from './rehash.js';
@@ -8,6 +8,7 @@ import { collectBaggageIndex } from './steps/step14to20.js';
 import { exportPluginState, importPluginState } from './steps/plugins13to14.js';
 
 export { composeIdMaps };
+export { PREPARED_STEPS };
 export { ConvertError, schemaOfXml, listSteps, nextSchema, SCHEMA_CHAIN, ETS6_HEAD, SCHEMA_MIN, SCHEMA_MIN_PRODUCT, SCHEMA_MIN_PROJECT, SCHEMA_MAX, ETS5_SCHEMA, ETS6_SCHEMA };
 export { computeProductHash, computeHardware2ProgramHash, deriveApplicationProgramFingerprint, computeApplicationProgramHash, applyIdMap, importPluginState };
 
