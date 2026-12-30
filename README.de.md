@@ -153,7 +153,7 @@ Alle Einstellungen laufen über Umgebungsvariablen. Statt `1` gehen auch `true` 
 | `OPENKNX_PASSWORD` | Passwort für alle Programme | zufällig bei jedem Start, das Log nennt es |
 | `OPENKNX_INSECURE` | `1`: ohne Passwort starten, alle Programme offen (nur als bewusste Ausnahme) | aus |
 | `OPENKNX_HOST` | optional: IP-Adresse der Netzwerkschnittstelle, an die der Port gebunden wird, z. B. `192.168.1.10` | `0.0.0.0` (alle Schnittstellen) |
-| `OPENKNX_ALLOWED_HOSTS` | schaltet den DNS-Rebinding-Schutz ein und nennt die erlaubten Hostnamen, durch Komma getrennt (IP-Adressen und `localhost` gehen immer); ohne Angabe geht jeder Name | – |
+| `OPENKNX_ALLOWED_HOSTS` | nennt die erlaubten Hostnamen, durch Komma getrennt (IP-Adressen und `localhost` gehen immer); ohne Angabe geht mit Passwort jeder Name, ohne Passwort nur lokale (ohne Punkt, `.local`, `.lan`, `.home`, `.home.arpa`, `.internal`, `.localhost`, `.fritz.box`) | – |
 | `OPENKNX_ALLOWED_PEERS` | Netze in CIDR-Schreibweise, die sich verbinden dürfen, durch Komma getrennt, z. B. `192.168.1.0/24,fd00::/8`; alle anderen bekommen 403 | `0.0.0.0/0,::/0` (jeder) |
 | `OPENKNX_ALLOWED_PROXIES` | Adressen oder Netze der Reverse-Proxys vor dem Container, durch Komma getrennt, z. B. `127.0.0.1`; nur von ihnen zählen `X-Forwarded-For` und `X-Forwarded-Proto` | – (kein Proxy) |
 | `OPENKNX_VIRTUAL_ROUTING` | `1` oder `0`: OpenKNX Virtual verbindet sich mit dem echten KNX-Bus (KNXnet/IP-Routing) bzw. nicht; wirkt erst, wenn du Virtual in der Verwaltung einschaltest, und nach jedem Neustart erneut; ändert die gespeicherte Einstellung von Virtual nie; leer: die Einstellung gilt | aus (die Einstellung von Virtual, Standard aus) |

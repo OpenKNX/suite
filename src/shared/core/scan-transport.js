@@ -1,4 +1,4 @@
-import { parseLData, classify, linkFrames } from './scan-frames.js';
+import { parseLData, classify, linkFrames, isSecureData, isSecureFrame, APCI_DD_READ, APCI_DD_RESPONSE } from './scan-frames.js';
 import { SCAN_TRANSPORT_TIMING } from './scan-transport-timing.js';
 import { abortError } from './abort.js';
 import { l2Duplicates } from './l2-duplicates.js';
@@ -95,8 +95,13 @@ export function createSendQueue({ link, allow = () => true, conMs = SCAN_TRANSPO
 
 const APCI_PROP_RESPONSE = 0x3d6;
 const APCI_MEM_RESPONSE = 0x240;
-export const responseKey = (c, f) => (c.apci === APCI_PROP_RESPONSE ? `p${f.apdu[1]}:${f.apdu[2]}` : (c.apci & 0x3c0) === APCI_MEM_RESPONSE ? `m${f.apdu[1]}:${f.apdu[2]}` : `a${c.apci}`);
+const plainKey = (c, f) => (c.apci === APCI_PROP_RESPONSE ? `p${f.apdu[1]}:${f.apdu[2]}` : (c.apci & 0x3c0) === APCI_MEM_RESPONSE ? `m${f.apdu[1]}:${f.apdu[2]}` : `a${c.apci}`);
+export const responseKey = (c, f) => (f.secured ? 's' : '') + plainKey(c, f);
+const trusted = (conn, f) => !conn.guarded || f.secured === true;
+const answersPlainDd = (conn, f) => conn.plainDdOpen?.() === true && !f.secured && !isSecureFrame(f) && (classify(f).apci & 0x3c0) === APCI_DD_RESPONSE;
+export const countsForConflict = (conn, f) => trusted(conn, f) || answersPlainDd(conn, f);
 export function noteResponse(conn, c, f) {
+  if (!countsForConflict(conn, f)) return;
   const key = responseKey(c, f);
   const hex = hexText(f.apdu);
   const list = conn.seen.get(key) ?? [];
@@ -109,7 +114,8 @@ export function noteResponse(conn, c, f) {
 export function createTlConnection({ ia, own, queue, timing = {}, now = () => Date.now(), signal = null, anyDestination = false, probeAfterDisconnect = false }) {
   if (!Number.isInteger(own) && !anyDestination) throw new RangeError('Verbindung ohne eigene Adresse (own) nicht möglich');
   const T = { ...SCAN_TRANSPORT_TIMING, ...timing };
-  const conn = { ia, seq: 0, rcv: 0, closed: false, closedBy: null, opened: false, stray: 0, answers: 0, lastSentAt: null, seen: new Map(), conflict: { responses: false, disconnect: false }, l2Repeats: 0, stale: 0, dupAcks: 0 };
+  const conn = { ia, seq: 0, rcv: 0, closed: false, closedBy: null, opened: false, stray: 0, answers: 0, lastSentAt: null, seen: new Map(), conflict: { responses: false, disconnect: false }, l2Repeats: 0, stale: 0, dupAcks: 0, guarded: false };
+  let ddUntil = -Infinity;
   let gen = 0;
   const dups = l2Duplicates(queue.link ?? queue, now);
   const pendingAcks = new Set();
@@ -156,7 +162,7 @@ export function createTlConnection({ ia, own, queue, timing = {}, now = () => Da
         conn.closedBy = 'device';
       }
     } else if (c.type === 'data') {
-      if (conn.closed && conn.closedBy === 'device') conn.conflict.disconnect = true;
+      if (conn.closed && conn.closedBy === 'device' && trusted(conn, f)) conn.conflict.disconnect = true;
       noteResponse(conn, c, f);
       if (conn.closed) skip = conn.closedBy === 'self';
       else if (c.seq === conn.rcv) { conn.rcv = (conn.rcv + 1) & 15; answer(linkFrames.ack(ia, c.seq), `ack${c.seq}`); }
@@ -179,13 +185,18 @@ export function createTlConnection({ ia, own, queue, timing = {}, now = () => Da
     if (conn.closed || !conn.opened) return null;
     const my = conn.seq;
     const frame = build(my);
+    const sent = parseLData(frame);
+    const sealed = isSecureData(sent);
+    conn.guarded = isSecureFrame(sent);
+    const plainDd = !!sent && !conn.guarded && (classify(sent).apci & 0x3c0) === APCI_DD_READ;
+    if (plainDd) ddUntil = now() + replyMs;
     const st = { ack: false, nak: false, disc: false, reply: null, early: null };
     let conOk = false;
     const sink = (f, c, skip) => {
       if (c.type === 'disconnect') st.disc = true;
       else if (c.type === 'ack') { if (c.seq === my) st.ack = true; else conn.stray++; }
       else if (c.type === 'nak') { if (c.seq === my) st.nak = true; else conn.stray++; }
-      else if (c.type === 'data' && match && !skip && !st.reply && match(f, c)) {
+      else if (c.type === 'data' && match && !skip && !st.reply && (!sealed || f.secured === true) && match(f, c)) {
         if (st.ack || st.disc) st.reply = { f, c };
         else if (early) st.early ??= { f, c };
         else conn.stale++;
@@ -198,6 +209,7 @@ export function createTlConnection({ ia, own, queue, timing = {}, now = () => Da
         st.nak = false;
         const r = await transmit(frame, { drop: dropIfClosed() });
         if (r.dropped) return null;
+        if (plainDd) ddUntil = (r.sentAt ?? now()) + replyMs;
         conOk = r.ok === true;
         try { onCon?.(conOk); } catch { }
         if (r.ok !== false) await waitUntil(() => st.ack || st.nak || st.disc, ackMs);
@@ -233,7 +245,7 @@ export function createTlConnection({ ia, own, queue, timing = {}, now = () => Da
     } catch { }
   }
 
-  return Object.assign(conn, { connect, request, onFrame, close, drop });
+  return Object.assign(conn, { connect, request, onFrame, close, drop, plainDdOpen: () => now() <= ddUntil });
 }
 
 export function createSlots(n) {

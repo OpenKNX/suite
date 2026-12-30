@@ -17,10 +17,11 @@ const JSON_TYPE = /^application\/json\s*(;|$)/i;
 const MULTIPART = /^multipart\/form-data\s*;/i;
 const COVER_PATH = /^\/api\/projects\/[^/?]+\/cover(\?|$)/;
 
-export function createApiGuard({ allowedHosts = parseAllowedHosts(), ownPort } = {}) {
+export function createApiGuard({ allowedHosts = parseAllowedHosts(), ownPort, localNamesOnly = false } = {}) {
+  const check = (method, headers) => checkHostAndOrigin(method, headers, allowedHosts, ownPort, { localNamesOnly });
   return (req, res, next) => {
-    if (isOnlineCapCall(req)) return checkHostAndOrigin('GET', req.headers, allowedHosts, ownPort) ? deny(res) : next();
-    if (checkHostAndOrigin(req.method, req.headers, allowedHosts, ownPort)) return deny(res);
+    if (isOnlineCapCall(req)) return check('GET', req.headers) ? deny(res) : next();
+    if (check(req.method, req.headers)) return deny(res);
     if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
     const len = Number(req.headers['content-length'] ?? 0);
     const hasBody = len > 0 || req.headers['transfer-encoding'] !== undefined;

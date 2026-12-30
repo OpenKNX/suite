@@ -4,6 +4,7 @@ import { N_ } from '../../shared/core/i18n.js';
 import { randomUUID } from 'node:crypto';
 import { createStatic, DEV_RELOAD_DIRS, DEV_RELOAD_ONLY } from './static.mjs';
 import { watchDirs } from '../../shared/server/dev-reload.js';
+import { applySecurityHeaders } from '../../shared/server/security-headers.js';
 import { createBuiltUi } from '../../shared/server/static-files.js';
 import { ManagedError } from '../store/managed-store.mjs';
 import { normalizeVariant } from '../catalog/model/variant.mjs';
@@ -57,7 +58,7 @@ const MAX_BODY = 64 * 1024;
 
 const json = (res, status, body) => {
   const data = Buffer.from(JSON.stringify(body));
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': data.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': data.length, 'Cache-Control': 'no-store' });
   res.end(data);
 };
 
@@ -571,6 +572,7 @@ export async function startServer({ discovery, knx = null, language = null, view
   }
 
   const handle = (req, res) => {
+    applySecurityHeaders(req, res);
     try {
       if (access) {
         const r = access.check(req);

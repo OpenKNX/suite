@@ -141,7 +141,7 @@ export function createCatalogImages({ source, dir, fetchImpl = (...a) => globalT
       try { id = decodeURIComponent(raw); } catch { throw new ManagedError(400, 'badRequest', N_('Ungültige Gerätekennung')); }
       if (!source) throw new ManagedError(404, 'unknownDevice', N_('Dieses Gerät steht nicht im Katalog'));
       const { buffer, type } = await imageOf(id);
-      res.writeHead(200, { 'Content-Type': type, 'Content-Length': buffer.length, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
+      res.writeHead(200, { 'Content-Type': type, 'Content-Length': buffer.length, 'Cache-Control': 'no-cache' });
       return res.end(req.method === 'HEAD' ? undefined : buffer);
     };
     run().catch((e) => fail(res, e));

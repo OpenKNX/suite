@@ -16,9 +16,9 @@ export function createTool(link, { timing = {} } = {}) {
   const cleanups = [];
   const lfns = new Map();
 
-  async function open(dst, { connect = true } = {}) {
+  async function open(dst, { connect = true, secured = null } = {}) {
     const conn = createTlConnection({ ia: dst, own: link.ia, queue, timing: T });
-    const off = link.listen((cemi) => { const f = parseLData(cemi); if (f) conn.onFrame(f, classify(f)); });
+    const off = link.listen((cemi) => { const f = parseLData(cemi); if (!f) return; if (secured) f.secured = secured(f) === true; conn.onFrame(f, classify(f)); });
     cleanups.push(off);
     if (connect) await conn.connect();
     const ask = async (build, test) => conn.request(build, test ? (f, c) => test(c.apci, f.apdu) : null);

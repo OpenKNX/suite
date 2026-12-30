@@ -5,7 +5,7 @@ import { createKeyringApi } from '../../shared/server/knx-secure/keyring-api.js'
 import { KEYRING_BODY_LIMIT, findKeyringRoute, keyringPathKnown, keyringFailure } from '../../shared/server/knx-secure/keyring-http.js';
 import { createSecureAccessSessionApi } from '../../shared/server/knxip/secure-access-session-api.js';
 
-const HEADERS = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
+const HEADERS = { 'Cache-Control': 'no-store' };
 
 function send(res, status, body, headers = {}) {
   const data = Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body));

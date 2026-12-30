@@ -103,7 +103,7 @@ export function createConnectionTester({ createUdp = () => dgram.createSocket({ 
   async function test(input) {
     const body = input && typeof input === 'object' ? input : {};
     const ip = typeof body.ip === 'string' ? body.ip.trim() : '';
-    const p = parseTargets(ip, { max: 1 });
+    const p = parseTargets(ip, { max: 1, allowLoopback: true });
     if (!p.ok || p.addresses.length !== 1 || p.addresses[0] !== ip) return { ok: false, protocol: null, ms: 0, code: 'invalid', detail: 'ip', attempts: [] };
     const port = body.port === undefined || body.port === null || body.port === '' ? KNXIP_PORT : Number(body.port);
     if (!Number.isInteger(port) || port < 1 || port > 65535) return { ok: false, protocol: null, ms: 0, code: 'invalid', detail: 'port', attempts: [] };

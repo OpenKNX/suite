@@ -22,7 +22,8 @@ import { createImportJobs } from '../../shared/core/import-jobs.js';
 import { createOperations } from './operations.js';
 import { operationRoutes } from './routes/operations.js';
 import { pageCsp } from '../../shared/server/csp.js';
-import { hostAllowed } from '../../shared/server/access/host-guard.js';
+import { applySecurityHeaders } from '../../shared/server/security-headers.js';
+import { hostAllowed, localHostAllowed } from '../../shared/server/access/host-guard.js';
 import { ONLINE_CAP_PATH } from './online-cap-path.js';
 import { publicPrefix, publicProto, gatewayGuard } from './gateway.js';
 import { GATEWAY_TRUST_PROXY } from '../../shared/server/access/gateway.js';
@@ -119,18 +120,18 @@ function sourceGuard(root) {
 }
 
 const WELL_FORMED_HOST = /^(?:[a-z0-9_-]+(?:\.[a-z0-9_-]+)*|\[[0-9a-f:.]+\])(?::\d{1,5})?$/i;
-function pageCspFor(req, allowedHosts) {
+function pageCspFor(req, allowedHosts, localNamesOnly) {
   const behind = Boolean(req.app?.locals?.behindGateway);
   let host = '';
   try { host = String(behind ? req.headers.host ?? '' : req.host ?? ''); } catch { }
   const proto = publicProto(req);
-  const ok = host && (allowedHosts.length ? hostAllowed(host, allowedHosts) : WELL_FORMED_HOST.test(host)) && /^https?$/.test(proto);
+  const ok = host && (allowedHosts.length ? hostAllowed(host, allowedHosts) : WELL_FORMED_HOST.test(host) && (!localNamesOnly || localHostAllowed(host))) && /^https?$/.test(proto);
   return pageCsp('editor', ok ? { onlineEndpoint: `${proto}://${host.toLowerCase()}${publicPrefix(req)}${ONLINE_CAP_PATH}` } : {});
 }
 
-function serveSource(app, root, allowedHosts) {
+function serveSource(app, root) {
   const editorPage = path.join(root, ...LAYOUT.apps.editor.page.split('/'));
-  app.get(['/', '/index.html'], (req, res) => res.set({ 'Cache-Control': NO_CACHE, 'Content-Security-Policy': pageCspFor(req, allowedHosts) }).sendFile(path.basename(editorPage), { root: path.dirname(editorPage) }));
+  app.get(['/', '/index.html'], (req, res) => res.set('Cache-Control', NO_CACHE).sendFile(path.basename(editorPage), { root: path.dirname(editorPage) }));
   const guard = sourceGuard(root);
   for (const mount of LAYOUT.browser) {
     app.use(`/${mount.dir}`, guard);
@@ -143,10 +144,10 @@ function serveSource(app, root, allowedHosts) {
 
 const clientStatus = (err) => { const st = err?.status ?? err?.statusCode; return Number.isInteger(st) && st >= 400 && st < 500 ? st : null; };
 
-function serveBuild(app, dir, allowedHosts) {
+function serveBuild(app, dir) {
   const index = path.join(dir, 'index.html');
   if (!fs.existsSync(index)) throw new Error(`Oberfläche fehlt: ${index}`);
-  app.get(['/', '/index.html'], (req, res) => res.set({ 'Cache-Control': NO_CACHE, 'Content-Security-Policy': pageCspFor(req, allowedHosts) }).sendFile('index.html', { root: dir }));
+  app.get(['/', '/index.html'], (req, res) => res.set('Cache-Control', NO_CACHE).sendFile('index.html', { root: dir }));
   app.use('/assets', (req, res, next) => (HASHED_ASSET.test(req.path) ? next() : res.status(404).end()));
   app.use('/assets', express.static(path.join(dir, 'assets'), {
     index: false, redirect: false, fallthrough: false, setHeaders: (res) => res.set('Cache-Control', IMMUTABLE),
@@ -223,6 +224,10 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
 
   const app = express();
   app.locals.behindGateway = Boolean(behindGateway);
+  app.disable('x-powered-by');
+  const localNamesOnly = !password && !behindGateway;
+  const csp = (req) => pageCspFor(req, allowedHosts, localNamesOnly);
+  app.use((req, res, next) => { applySecurityHeaders(req, res, { csp }); next(); });
   if (behindGateway) app.use(gatewayGuard(gatewaySecret));
   app.use(createRequestTargetGuard());
   app.use(createNullOriginGuard());
@@ -234,10 +239,10 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
   const diskUpload = limitedUpload(multer({ storage: uploadStore.storage, limits: { fileSize: UPLOAD_FILE_MAX, files: UPLOAD_FILES_MAX } }));
   let runningImports = 0;
 
-  if (ui.kind === 'build') serveBuild(app, ui.dir, allowedHosts);
+  if (ui.kind === 'build') serveBuild(app, ui.dir);
   else if (ui.kind === 'source') {
     if (!ui.root) throw new Error("ui.kind 'source' braucht ui.root (Wurzel des Repos), z. B. aus repoRoot() in src/editor/server/index.js");
-    serveSource(app, ui.root, allowedHosts);
+    serveSource(app, ui.root);
   } else if (ui.kind !== 'none') throw new Error(`Unbekannte Oberflächenquelle: ${ui.kind}`);
 
   const scrubRoots = [dataDir];
@@ -251,7 +256,7 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
     req.tn = tn;
     next();
   });
-  app.use('/api', createApiGuard({ allowedHosts, ...(behindGateway && publicPort !== null ? { ownPort: publicPort } : {}) }));
+  app.use('/api', createApiGuard({ allowedHosts, localNamesOnly, ...(behindGateway && publicPort !== null ? { ownPort: publicPort } : {}) }));
   if (behindGateway) app.set('trust proxy', GATEWAY_TRUST_PROXY);
   else if (password && !localOnly && trustProxy) app.set('trust proxy', trustProxy);
   const auth = createAuthGuard({ password, now: authNow, throttle, ...(behindGateway && { gatewaySecret, passwordByGateway }) });
@@ -291,7 +296,7 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
   app.get('/api/maker-icons/:id', (req, res) => {
     const data = makerIcons.get(req.params.id);
     if (!data) return res.status(404).json({ error: req.t('Herstellersymbol nicht gefunden.') });
-    res.set({ 'Content-Type': 'image/png', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, max-age=86400' }).send(data);
+    res.set({ 'Content-Type': 'image/png', 'Cache-Control': 'private, max-age=86400' }).send(data);
   });
 
   const onlineCatalog = createOnlineCatalogRoutes(createServerOnlineCatalog({ dataDir, fetch: onlineFetch, ...(onlineSearchTimeoutMs && { searchTimeoutMs: onlineSearchTimeoutMs }) }),

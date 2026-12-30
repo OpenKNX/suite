@@ -1,6 +1,7 @@
 import { checkHostAndOrigin } from './host-guard.js';
 import { createPasswordGate, refusal, MAX_ENTRIES } from './password-gate.js';
 import { gatewaySecretOk, gatewayRefusal } from './gateway.js';
+import { isApiRequest } from './api-path.js';
 
 export function trustProxyFromEnv(env = {}) {
   const v = String(env.OPENKNX_TRUST_PROXY ?? '').trim().toLowerCase();
@@ -18,17 +19,27 @@ export function clientAddress(remoteAddress, headers, trustProxy = false) {
   return trustProxy === true ? all[0] : all[Math.max(0, all.length - 1 - trustProxy)];
 }
 
-export function createAccess({ password = '', allowedHosts = [], now, maxEntries = MAX_ENTRIES, trustProxy = false, ownPort, gatewaySecret = '', throttle = true, passwordByGateway = false } = {}) {
+function targetOf(path) {
+  const raw = String(path ?? '/');
+  try {
+    const { pathname } = new URL(raw, 'http://localhost');
+    return { api: isApiRequest(raw, pathname), pathname };
+  } catch {
+    return { api: true, pathname: '' };
+  }
+}
+
+export function createAccess({ password = '', allowedHosts = [], now, maxEntries = MAX_ENTRIES, trustProxy = false, ownPort, gatewaySecret = '', throttle = true, passwordByGateway = false, localNamesOnly = false } = {}) {
   const byGateway = Boolean(passwordByGateway && gatewaySecret);
   const gate = createPasswordGate({ password: byGateway ? '' : password, now, maxEntries, throttle });
 
   function check(method, path, headers, remoteAddress) {
     if (gatewaySecret && !gatewaySecretOk(headers, gatewaySecret)) return gatewayRefusal();
-    const refused = checkHostAndOrigin(method, headers, allowedHosts, ownPort);
+    const refused = checkHostAndOrigin(method, headers, allowedHosts, ownPort, { localNamesOnly });
     if (refused) return refused;
-    const url = String(path ?? '/').split('?')[0];
-    if (!url.startsWith('/api/')) return null;
-    const isAuth = (method === 'GET' || method === 'HEAD') && url === '/api/auth';
+    const { api, pathname } = targetOf(path);
+    if (!api) return null;
+    const isAuth = (method === 'GET' || method === 'HEAD') && pathname === '/api/auth';
     if (!gate.required) return isAuth ? { auth: { required: false, ok: true } } : null;
     const r = gate.state(clientAddress(remoteAddress, headers, trustProxy), headers);
     if (isAuth) return r.state === 'blocked' ? refusal(r) : { auth: { required: true, ok: r.state === 'ok' } };

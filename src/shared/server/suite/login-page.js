@@ -17,7 +17,8 @@ const CSS = `body { margin: 0; }
 .login-input:focus { outline: none; border-color: #006ab1; box-shadow: inset 0 0 0 1px #006ab1; }
 .login-input[aria-invalid="true"] { border-color: #c75150; box-shadow: inset 0 0 0 1px #c75150; }
 .login-remember { display: flex; align-items: center; align-self: flex-start; gap: 8px; margin-top: 12px; font-size: 13px; line-height: 18px; cursor: pointer; }
-.login-remember input { width: 16px; height: 16px; margin: 0; accent-color: #449841; cursor: pointer; }
+.login-remember input { appearance: none; -webkit-appearance: none; flex: none; align-self: flex-start; box-sizing: border-box; width: 13px; height: 13px; margin: 3px 0 0; padding: 0; border: 1px solid #767676; border-radius: 2px; background: #fff; cursor: pointer; }
+.login-remember input:checked { border-color: #006ab1; background: #006ab1 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13'%3E%3Cpath d='M2.6 6.5l2.6 2.6 5.2-6.5' fill='none' stroke='%23ffffff' stroke-width='2.1'/%3E%3C/svg%3E") 0 0 / 13px 13px no-repeat border-box; }
 .login-remember input:focus-visible { outline: 2px solid #006ab1; outline-offset: 2px; }
 .login-submit { box-sizing: border-box; width: 100%; height: 40px; margin-top: 12px; padding: 0 16px; border: 0; border-radius: 6px; background: #449841; color: #fff; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
 .login-submit:hover { background: #3a8337; }
@@ -35,7 +36,8 @@ const CSS = `body { margin: 0; }
   .login-input { border-color: #70787b; background: #2a2e30; color: #e2e5e6; }
   .login-input:focus { border-color: #79c0f0; box-shadow: inset 0 0 0 1px #79c0f0; }
   .login-input[aria-invalid="true"] { border-color: #f79d9b; box-shadow: inset 0 0 0 1px #f79d9b; }
-  .login-remember input { accent-color: #62b45c; }
+  .login-remember input { border-color: #858585; background: #3b3b3b; }
+  .login-remember input:checked { border-color: #79c0f0; background: #79c0f0 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13'%3E%3Cpath d='M2.6 6.5l2.6 2.6 5.2-6.5' fill='none' stroke='%233b3b3b' stroke-width='2.1'/%3E%3C/svg%3E") 0 0 / 13px 13px no-repeat border-box; }
   .login-remember input:focus-visible { outline-color: #79c0f0; }
   .login-submit { background: #62b45c; color: #0e1a22; }
   .login-submit:hover { background: #7cc576; }
@@ -44,7 +46,7 @@ const CSS = `body { margin: 0; }
 }
 `;
 
-export const LOGIN_CSP = `default-src 'none'; style-src 'sha256-${crypto.createHash('sha256').update(CSS).digest('base64')}'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
+export const LOGIN_CSP = `default-src 'none'; img-src data:; style-src 'sha256-${crypto.createHash('sha256').update(CSS).digest('base64')}'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
 
 const TITLE = N_('Anmeldung');
 const SUB = N_('Bitte Passwort eingeben, um die OpenKNX Suite zu öffnen.');

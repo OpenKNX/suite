@@ -23,7 +23,7 @@ Environment (details: docs/shared/aufbau/docker-suite.md):
   OPENKNX_PASSWORD           the one password of all tools (one login for all); without it (and without OPENKNX_INSECURE) a random password is used and printed at every start
   OPENKNX_INSECURE           1 = all tools run without a password (with a warning)
   OPENKNX_HOST               address to listen on (default 0.0.0.0)
-  OPENKNX_ALLOWED_HOSTS      host names for all tools: switches the DNS-rebinding check on (without it any name works)
+  OPENKNX_ALLOWED_HOSTS      host names for all tools: switches the DNS-rebinding check on (without it: any name with a password, only local names without one)
   OPENKNX_ALLOWED_PEERS      networks (CIDR, e.g. 192.168.1.0/24,fd00::/8) that may connect; all others get 403 (default: everyone)
   OPENKNX_ALLOWED_PROXIES    addresses of the trusted reverse proxies in front of the port (e.g. 127.0.0.1,192.168.1.2)
   OPENKNX_VIRTUAL_ROUTING    1 or 0 (true/false, yes/no): Virtual with or without the bridge to the real KNX bus for this start; empty = the saved setting applies

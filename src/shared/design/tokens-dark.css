@@ -149,9 +149,13 @@
   --color-check-text: #e2e5e6;
   --color-ga-sep: #e2e5e6;
   --color-form-placeholder: #a6abae;
-  --color-check-on-bg: #32598a;
-  --color-check-on-mark: #b5dafc;
-  --color-check-off-bg: #4d5356;
+  --color-check-bg: #3b3b3b;
+  --color-check-border: #858585;
+  --color-check-on-mark: #3b3b3b;
+  --color-check-disabled-bg: #373839;
+  --color-check-disabled-border: #626262;
+  --color-check-disabled-on-bg: #757575;
+  --color-check-disabled-mark: #525252;
   --color-check-off-text: #a0a6a9;
   --color-list-bg: #2c3032;
   --color-list-selected-bg: #315477;
@@ -192,6 +196,8 @@
   --color-suspend-stripe: #43484b;
   --color-image-plate: #e4e7e8;
   --image-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='4'%3E%3Cpath d='M0 0h7L3.5 4z' fill='%23e2e5e6'/%3E%3C/svg%3E");
+  --image-check-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13'%3E%3Cpath d='M2.6 6.5l2.6 2.6 5.2-6.5' fill='none' stroke='%233b3b3b' stroke-width='2.1'/%3E%3C/svg%3E");
+  --image-check-mark-disabled: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13'%3E%3Cpath d='M2.6 6.5l2.6 2.6 5.2-6.5' fill='none' stroke='%23525252' stroke-width='2.1'/%3E%3C/svg%3E");
   --filter-spin-hover: brightness(1.5);
   --filter-image-light: brightness(.85);
   --blend-tile-disabled: normal;

@@ -1,6 +1,9 @@
 
 export const VIEW_CHANNELS = Object.freeze({ load: 'openknx:view-load', save: 'openknx:view-save' });
 export const THEME_KEY = 'openknx.theme';
+export const SEASON_KEY = 'openknx.season';
+export const SEASON_HIDDEN_KEY = 'openknx.seasonHidden';
+export const SEASON_PICKER_KEY = 'openknx.seasonPicker';
 export const THEME_CHANNELS = Object.freeze({ load: 'openknx:theme-load', save: 'openknx:theme-save' });
 export const MIRROR_INTERVAL_MS = 1000;
 
@@ -42,6 +45,7 @@ export function createViewMirror({ storage, load, send, listen, every, interval 
     listen('visibilitychange', check);
     if (keys) {
       listen('openknx:theme', check);
+      listen('openknx:season', check);
       check();
     }
     return true;

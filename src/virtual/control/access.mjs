@@ -12,8 +12,7 @@ export function passwordFromEnv(env = process.env) {
 
 export const allowedHostsFromEnv = (env = process.env) => parseAllowedHosts(env[ALLOWED_HOSTS_ENV]);
 
-export function createVirtualAccess({ password = '', allowedHosts = allowedHostsFromEnv(), now, trustProxy = false, ownPort, gatewaySecret = '', throttle = true, passwordByGateway = false } = {}) {
-  const access = createAccess({ password, allowedHosts, now, trustProxy, ownPort, gatewaySecret, throttle, passwordByGateway });
-  const pathOf = (url) => (/^\/api(?:[?#]|$)/.test(url) ? `/api/${url.slice(4)}` : url);
-  return { required: access.required || Boolean(passwordByGateway && gatewaySecret), check: (req) => access.check(req.method, pathOf(String(req.url ?? '/')), req.headers, req.socket?.remoteAddress) };
+export function createVirtualAccess({ password = '', allowedHosts = allowedHostsFromEnv(), now, trustProxy = false, ownPort, gatewaySecret = '', throttle = true, passwordByGateway = false, localNamesOnly = false } = {}) {
+  const access = createAccess({ password, allowedHosts, now, trustProxy, ownPort, gatewaySecret, throttle, passwordByGateway, localNamesOnly });
+  return { required: access.required || Boolean(passwordByGateway && gatewaySecret), check: (req) => access.check(req.method, req.url, req.headers, req.socket?.remoteAddress) };
 }

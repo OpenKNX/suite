@@ -19,9 +19,10 @@ export function createSecureTool(link, { timing = {}, now = Date.now, random = r
   const sync = ({ serial, key = fdskOf(serialBytes(serial)), system = true, waitMs = T.replyMs } = {}) => ss.syncBroadcast(link, { serial, key, system, waitMs });
 
   async function open(dst, { key }) {
-    const s = await tool.open(dst);
     let current = Uint8Array.from(key);
     let pending = null;
+    const openWith = (f) => decode(f, pending ? [pending, current] : [current]);
+    const s = await tool.open(dst, { secured: (f) => f.kind === 'ind' && openWith(f) !== null });
     const ask = (apci, bytes, test) => new Promise((resolve) => {
       let inner = null;
       s.conn.request(
@@ -31,7 +32,7 @@ export function createSecureTool(link, { timing = {}, now = Date.now, random = r
           return buildLData({ dst, tpci: t[0], apdu: t.subarray(1) });
         },
         test ? (f) => {
-          const p = decode(f, pending ? [pending, current] : [current]);
+          const p = openWith(f);
           if (!p || !test(innerApci(p), p.subarray(1))) return false;
           inner = p;
           return true;

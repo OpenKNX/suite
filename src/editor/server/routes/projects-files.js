@@ -26,7 +26,7 @@ export function fileRoutes({ app, json, P, projects, upload }) {
   app.get(`${P}/:prj/etsapps/:id/icon`, handle((req, res) => {
     const f = /^[0-9a-f]{16}$/.test(req.params.id) ? projects.etsAppIcon(req.params.prj, req.params.id) : null;
     if (!f) return res.status(404).json({ error: req.t('ETS App nicht gefunden.') });
-    res.set({ 'Content-Type': f.type, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'max-age=86400' }).send(Buffer.from(f.data.buffer, f.data.byteOffset, f.data.byteLength));
+    res.set({ 'Content-Type': f.type, 'Cache-Control': 'max-age=86400' }).send(Buffer.from(f.data.buffer, f.data.byteOffset, f.data.byteLength));
   }));
 
   productRoutes(app, `${P}/:prj`, (req) => projects.getProduct(req.params.prj, req.params.pid, { appId: req.params.appId }), N_('Produkt oder Applikation nicht im Projektkatalog.'),

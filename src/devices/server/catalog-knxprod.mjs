@@ -55,7 +55,7 @@ export function createCatalogKnxprod({ source, assets, imports = null, masterOf 
     if (out.state === 'aborted' || signal.aborted) return;
     const name = out.state === 'signed' ? knxprodNameOf(file.name) : unsignedName(knxprodNameOf(file.name));
     const headers = {
-      'Content-Type': 'application/octet-stream', 'Content-Length': out.bytes.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+      'Content-Type': 'application/octet-stream', 'Content-Length': out.bytes.length, 'Cache-Control': 'no-store',
       'Content-Disposition': `attachment; filename="${name.replace(/[^\x20-\x7e]|"/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name)}`,
     };
     if (built.warnings?.length) headers['X-OpenKNX-Warnings'] = b64(built.warnings.map((w) => ({ text: w.text, params: w.params ?? null })));
@@ -81,7 +81,7 @@ export function createCatalogKnxprod({ source, assets, imports = null, masterOf 
     const file = await sourceOf(body);
     const bytes = Buffer.from(file.buffer);
     res.writeHead(200, {
-      'Content-Type': 'application/zip', 'Content-Length': bytes.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+      'Content-Type': 'application/zip', 'Content-Length': bytes.length, 'Cache-Control': 'no-store',
       'Content-Disposition': `attachment; filename="${file.name.replace(/[^ -~]|"/g, '_')}"; filename*=UTF-8''${encodeURIComponent(file.name)}`,
     });
     res.end(bytes);

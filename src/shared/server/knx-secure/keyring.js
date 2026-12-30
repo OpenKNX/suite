@@ -157,7 +157,7 @@ export function readKeyringInterfaces(data, keyringPassword) {
 
 const attrList = (e) => Object.entries(e.attrs);
 const treeOf = (e) => ({ name: e.name, attrs: attrList(e), children: (e.children ?? []).filter((c) => c.name).map(treeOf) });
-export function readKeyring(data, keyringPassword, { passwordHash = keyringPasswordHash, strict = false } = {}) {
+export function readKeyring(data, keyringPassword, { passwordHash = keyringPasswordHash } = {}) {
   let root;
   try { root = parseXml(Buffer.from(data).toString('utf8')).children.find((e) => e.name === 'Keyring'); } catch { root = null; }
   if (!root?.attrs.Created) throw new KeyringReadError('format');
@@ -190,6 +190,6 @@ export function readKeyring(data, keyringPassword, { passwordHash = keyringPassw
     })),
   };
   if (!signed && (!blocks || badBlocks)) throw new KeyringReadError('password');
-  if (!signed && strict) throw new KeyringReadError('format');
+  if (!signed) throw new KeyringReadError('signature');
   return out;
 }

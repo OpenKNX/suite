@@ -33,8 +33,8 @@ export function serverModeFromEnv(env = {}) {
   return { host, port, password, insecure, random, allowedHosts: parseAllowedHosts(env.OPENKNX_ALLOWED_HOSTS), network, trustProxy, remote: env.OPENKNX_DEVICES_REMOTE === '1', ...(behindGateway ? { behindGateway, publicPort: publicPort ?? '', gatewaySecret } : {}), ...(gatewayError ? { gatewayError } : {}), ...(error ? { error } : {}) };
 }
 
-export function createAccess({ password = '', allowedHosts = [], now, maxEntries, trustProxy = false, ownPort, gatewaySecret = '', throttle = true, passwordByGateway = false } = {}) {
-  const core = createCoreAccess({ password, allowedHosts, now, maxEntries, trustProxy, ownPort, gatewaySecret, throttle, passwordByGateway });
+export function createAccess({ password = '', allowedHosts = [], now, maxEntries, trustProxy = false, ownPort, gatewaySecret = '', throttle = true, passwordByGateway = false, localNamesOnly = false } = {}) {
+  const core = createCoreAccess({ password, allowedHosts, now, maxEntries, trustProxy, ownPort, gatewaySecret, throttle, passwordByGateway, localNamesOnly });
   return {
     required: core.required || Boolean(passwordByGateway && gatewaySecret),
     check: (req) => core.check(req.method ?? 'GET', req.url, req.headers, req.socket?.remoteAddress),

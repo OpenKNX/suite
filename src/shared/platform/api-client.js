@@ -111,6 +111,7 @@ const CHECK_CALC_ROUNDS = 8;
 const POLL_GRACE_MS = 60_000;
 const POLL_BACKOFF_MS = 3000;
 const POLL_RETRIES = 5;
+const pollDelay = (pollMs, failures) => (failures ? Math.min(pollMs * 2 ** Math.min(failures, 10), Math.max(pollMs, POLL_BACKOFF_MS)) : pollMs);
 
 export class ApiError extends Error {
   constructor(status, message, data) {
@@ -476,7 +477,7 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
     try { Promise.resolve(req('POST', `operations/${enc(kind)}/${enc(id)}/ack`, { background: true })).catch(() => { }); } catch { }
   };
 
-  const pollJob = async (jobPath, { onProgress, signal, pollMs = POLL_MS, firstMs = pollMs, first = null, kind = null, id = null } = {}, result) => {
+  const pollJob = async (jobPath, { onProgress, signal, pollMs = POLL_MS, firstMs = pollMs, first = null, kind = null, id = null, guard = null } = {}, result) => {
     const emit = (x) => { try { onProgress?.(x); } catch { } };
     const readJson = async (res) => { try { return await res.json(); } catch { return null; } };
     const onAbort = () => { req('DELETE', jobPath).catch(() => { }); };
@@ -484,10 +485,23 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
     try {
       let data = first;
       let failures = 0;
+      let troubleSince = 0;
+      const trouble = (e) => {
+        failures++;
+        if (!guard) {
+          if (failures > POLL_RETRIES) throw e;
+          return;
+        }
+        troubleSince ||= Date.now();
+        if (Date.now() - troubleSince <= guard.graceMs) return;
+        if (signal?.aborted) throw cancelledExport();
+        throw e instanceof TypeError ? new ApiError(0, t('Der Server ist nicht erreichbar. Bitte prüfen, ob er läuft, und erneut exportieren.'), { code: 'unreachable' }) : e;
+      };
       let firstPoll = true;
       let waitFirst = !!first;
       for (;;) {
         if (data) {
+          if (guard && typeof data.server === 'string') guard.server ??= data.server;
           emit({ step: data.step, state: data.state, cancellable: !!data.cancellable, steps: data.steps ?? {} });
           if (data.state === 'done') {
             const out = await result(data);
@@ -499,7 +513,7 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
             throw new ApiError(data.status ?? 500, data.error ?? t('Server-Antwort {status}', { status: data.status ?? 500 }), { ...data, step: data.step });
           }
         }
-        if (waitFirst) await new Promise((resolve) => setTimeout(resolve, firstPoll ? firstMs : pollMs));
+        if (waitFirst) await new Promise((resolve) => setTimeout(resolve, guard && failures ? pollDelay(pollMs, failures) : firstPoll ? firstMs : pollMs));
         firstPoll = false;
         waitFirst = true;
         let r;
@@ -508,25 +522,34 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
           r = await req('GET', jobPath, { background: true });
           next = await readJson(r);
         } catch (e) {
-          if (++failures > POLL_RETRIES) throw e;
+          trouble(e);
           continue;
         }
         if (!r.ok) {
-          if (r.status === 404 || ++failures > POLL_RETRIES) throw new ApiError(r.status, next?.error ?? t('Server-Antwort {status}', { status: r.status }), next);
+          const restarted = guard && restartedExport(guard, r.status, next);
+          if (restarted) throw signal?.aborted ? cancelledExport() : restarted;
+          const error = new ApiError(r.status, next?.error ?? t('Server-Antwort {status}', { status: r.status }), next);
+          if (r.status === 404) throw error;
+          trouble(error);
           continue;
         }
         if (!next || typeof next !== 'object') {
-          if (++failures > POLL_RETRIES) throw new ApiError(r.status, t('Server-Antwort {status}', { status: r.status }), null);
+          trouble(new ApiError(r.status, t('Server-Antwort {status}', { status: r.status }), null));
           continue;
         }
+        if (guard) {
+          guard.polledOk = true;
+          if (failures && signal?.aborted && next.state === 'running') onAbort();
+        }
         failures = 0;
+        troubleSince = 0;
         data = next;
       }
     } finally {
       signal?.removeEventListener('abort', onAbort);
     }
   };
-  const runJob = async (startPath, jobPathOf, body, { onProgress, signal, pollMs = POLL_MS, firstMs = pollMs, kind = null, meta = null } = {}, result) => {
+  const runJob = async (startPath, jobPathOf, body, { onProgress, signal, pollMs = POLL_MS, firstMs = pollMs, kind = null, meta = null, guard = null } = {}, result) => {
     const http = transport.kind === 'http';
     const sent = kind && http ? { ...body, job: body?.job ?? ownId(), ...(meta && { meta }) } : body;
     const r = await req('POST', startPath, { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sent) });
@@ -535,7 +558,7 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
     if (r.ok && !data?.id && data?.state === 'ready') return result(data);
     if (!r.ok || !data?.id) throw new ApiError(r.status, data?.error ?? t('Server-Antwort {status}', { status: r.status }), data);
     if (http) owned.add(data.id);
-    return pollJob(jobPathOf(data.id), { onProgress, signal, pollMs, firstMs, first: data, kind: http ? kind : null, id: data.id }, result);
+    return pollJob(jobPathOf(data.id), { onProgress, signal, pollMs, firstMs, first: data, kind: http ? kind : null, id: data.id, guard }, result);
   };
   const cancelledCheck = () => new ApiError(409, t('Abgebrochen – die Applikation wurde nicht geprüft.'), { code: 'cancelled', state: 'cancelled' });
   const checkEmitter = (onProgress) => {
@@ -649,17 +672,36 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
     return { blob: await r.blob(), name: fileNameFromHeader(r.headers.get('Content-Disposition')) ?? fallbackName };
   }
 
-  const exportResult = (prj, kind) => async (data) => {
-    const r = await req('GET', prjPath(prj, `/${kind}/jobs/${enc(data.id)}/file`));
-    if (!r.ok) {
-      let e = null;
-      try { e = await r.json(); } catch { }
-      throw new ApiError(r.status, e?.error ?? t('Server-Antwort {status}', { status: r.status }), e);
+  const exportGuard = (graceMs = POLL_GRACE_MS) => (transport.kind === 'worker' ? null : { graceMs, server: null, polledOk: false });
+  const cancelledExport = () => new ApiError(409, t('Abgebrochen – es wurde nichts exportiert.'), { code: 'cancelled', state: 'cancelled' });
+  const restartedExport = (guard, status, body) => {
+    const other = status === 404 && guard.server && typeof body?.server === 'string' && body.server !== guard.server;
+    if (!other && !(guard.polledOk && (status === 401 || status === 403))) return null;
+    return new ApiError(status, t('Der Server wurde während des Exports neu gestartet – vermutlich reichte der Arbeitsspeicher nicht. Bitte erneut exportieren.'), { ...body, restarted: true });
+  };
+  const exportResult = (prj, kind, { guard = null, pollMs = POLL_MS } = {}) => async (data) => {
+    if (guard) guard.polledOk = true;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const r = await req('GET', prjPath(prj, `/${kind}/jobs/${enc(data.id)}/file`));
+        if (!r.ok) {
+          let e = null;
+          try { e = await r.json(); } catch { }
+          throw (guard && restartedExport(guard, r.status, e)) || new ApiError(r.status, e?.error ?? t('Server-Antwort {status}', { status: r.status }), e);
+        }
+        return { blob: await r.blob(), name: data.fileName ?? fileNameFromHeader(r.headers.get('Content-Disposition')) ?? `${prj}.knxproj`, report: data.report ?? (kind === 'share' ? {} : []) };
+      } catch (e) {
+        if (!guard || !(e instanceof TypeError)) throw e;
+        if (attempt > 1) throw new ApiError(0, t('Der Download der fertigen Datei wurde unterbrochen. Bitte erneut exportieren.'), { code: 'downloadFailed' });
+        await new Promise((resolve) => setTimeout(resolve, pollMs));
+      }
     }
-    return { blob: await r.blob(), name: data.fileName ?? fileNameFromHeader(r.headers.get('Content-Disposition')) ?? `${prj}.knxproj`, report: data.report ?? (kind === 'share' ? {} : []) };
   };
   const onlineIndexResult = (data) => data.result;
-  const exportJob = (prj, kind, body, opts) => runJob(prjPath(prj, `/${kind}/jobs${kind === 'semantic' ? langQuery(lang()) : ''}`), (id) => prjPath(prj, `/${kind}/jobs/${enc(id)}`), body, { ...opts, kind: 'export' }, exportResult(prj, kind));
+  const exportJob = (prj, kind, body, opts) => {
+    const guard = exportGuard(opts?.graceMs);
+    return runJob(prjPath(prj, `/${kind}/jobs${kind === 'semantic' ? langQuery(lang()) : ''}`), (id) => prjPath(prj, `/${kind}/jobs/${enc(id)}`), body, { ...opts, kind: 'export', guard }, exportResult(prj, kind, { guard, pollMs: opts?.pollMs }));
+  };
 
   const pathSegmentsOk = (path) => path.split('/').every((x) => {
     if (x === '') return false;
@@ -674,7 +716,10 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
     const o = { onProgress, signal, pollMs, id: entry.id };
     const plain = (kind, result, extra = {}) => pollJob(path, { ...o, ...extra, kind }, result);
     switch (entry.kind) {
-      case 'export': return plain('export', exportResult(prj, /(?:^|\/)(share|semantic)\/jobs\//.exec(path)?.[1] ?? 'export'));
+      case 'export': {
+        const guard = exportGuard();
+        return plain('export', exportResult(prj, /(?:^|\/)(share|semantic)\/jobs\//.exec(path)?.[1] ?? 'export', { guard, pollMs }), { guard });
+      }
       case 'password': return afterJob(prj, plain('password', passwordResult));
       case 'restore': return afterJob(prj, plain('restore', restoreResult));
       case 'upgrade': return afterJob(prj, plain('upgrade', upgradeResult));
@@ -1219,7 +1264,7 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
             if (data.state === 'error' || data.state === 'cancelled') {
               throw new ApiError(data.status ?? 500, data.error ?? t('Server-Antwort {status}', { status: data.status ?? 500 }), { ...data, step: data.step });
             }
-            await new Promise((resolve) => setTimeout(resolve, failures ? Math.min(pollMs * 2 ** Math.min(failures, 10), Math.max(pollMs, POLL_BACKOFF_MS)) : pollMs));
+            await new Promise((resolve) => setTimeout(resolve, pollDelay(pollMs, failures)));
             let next = null;
             try {
               r = await req('GET', jobPath, { background: true });

@@ -16,6 +16,6 @@
 .project-delete .msg-btn.is-danger:disabled { border-color: var(--color-border); }
 .project-delete .msg-btn.is-danger:hover:not(:disabled) { border-color: var(--color-error-border); background: var(--color-dialog-danger-bg); color: var(--color-error-border); }
 .project-delete .dlg-status .msg-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; max-width: 100%; }
-.project-delete .project-check-row { margin-top: 16px; height: auto; min-height: var(--size-check); }
+.project-delete .project-check-row { margin-top: 16px; height: auto; min-height: var(--size-check-row); }
 .project-delete .dlg-foot { flex-wrap: wrap; row-gap: 5px; }
 .project-delete .dlg-status { flex: 1 1 auto; }

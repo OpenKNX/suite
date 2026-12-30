@@ -3,7 +3,7 @@ import { serialText, iaText } from './knxip.js';
 import { N_ } from './i18n.js';
 import { abortError, defaultSleep } from './abort.js';
 import { hex } from './hex.js';
-import { buildLData, linkFrames, parseLData, classify, APCI_DD_READ, APCI_DD_RESPONSE, APCI_PROP_READ, APCI_PROP_RESPONSE, APCI_MEM_READ, APCI_PROP_WRITE, APCI_MEM_WRITE, APCI_MEMX_READ } from './scan-frames.js';
+import { buildLData, linkFrames, parseLData, classify, openFrame, APCI_DD_READ, APCI_DD_RESPONSE, APCI_PROP_READ, APCI_PROP_RESPONSE, APCI_MEM_READ, APCI_PROP_WRITE, APCI_MEM_WRITE, APCI_MEMX_READ } from './scan-frames.js';
 import { createSendQueue, createTlConnection, createSlots, noteResponse } from './scan-transport.js';
 import { SCAN_TRANSPORT_TIMING, DEVICE_ACK_MS } from './scan-transport-timing.js';
 import { createReadCache, readDevice } from './line-scan-device.js';
@@ -142,7 +142,7 @@ export async function scanLine({ line, link, details = true, application = true,
   const publish = (step, done, total) => { cur = { step, done, total }; emit(); };
 
   const off = link.listen((raw) => {
-    const f = parseLData(secure ? (secure.hook.open(raw) ?? raw) : raw);
+    const { f } = openFrame(secure?.hook, raw);
     if (!f) return;
     if (f.kind === 'ind' && !f.group && f.dst === own && (f.src >> 8) === ln.id && f.src !== own) {
       const c = classify(f);

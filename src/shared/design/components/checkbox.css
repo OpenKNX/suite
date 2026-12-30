@@ -1,0 +1,13 @@
+:where(input[type="checkbox"]) {
+  appearance: none; -webkit-appearance: none; flex: none; box-sizing: border-box; width: var(--size-check); height: var(--size-check); margin: 0; padding: 0;
+  border: 1px solid var(--check-edge, var(--color-check-border)); border-radius: var(--size-check-radius);
+  background-color: var(--check-bg, var(--color-check-bg)); background-origin: border-box; background-repeat: no-repeat; cursor: pointer;
+}
+:where(input[type="checkbox"]:is(:checked, :indeterminate)) { border-color: var(--check-edge, var(--check-bg, var(--color-check-on-bg))); background-color: var(--check-bg, var(--color-check-on-bg)); }
+:where(input[type="checkbox"]:checked) { background-image: var(--check-mark, var(--image-check-mark)); background-size: var(--size-check) var(--size-check); }
+:where(input[type="checkbox"]:indeterminate) { background-image: linear-gradient(var(--color-check-on-mark), var(--color-check-on-mark)); background-position: 3px 6px; background-size: 7px 2px; }
+:where(input[type="checkbox"]:is(:disabled, [aria-readonly="true"])) { border-color: var(--color-check-disabled-border); background-color: var(--color-check-disabled-bg); cursor: default; }
+:where(input[type="checkbox"]:is(:disabled, [aria-readonly="true"]):is(:checked, :indeterminate)) { border-color: var(--color-check-disabled-on-bg); background-color: var(--color-check-disabled-on-bg); }
+:where(input[type="checkbox"]:is(:disabled, [aria-readonly="true"]):checked) { background-image: var(--image-check-mark-disabled); }
+:where(input[type="checkbox"]:is(:disabled, [aria-readonly="true"]):indeterminate) { background-image: linear-gradient(var(--color-check-disabled-mark), var(--color-check-disabled-mark)); }
+:where(input[type="checkbox"]):focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }

@@ -79,7 +79,6 @@ export function candidates(run, order = run.commissioning) {
 async function plainDescriptor(session, hook) {
   hook.enable(false);
   try { await session.deviceDescriptor(); } catch (err) { if (!(err instanceof ProgModeError && err.code === 'noReply') || session.isClosed()) throw err; } finally { hook.enable(true); }
-  session.resetConflict?.();
 }
 
 async function reconnectForSync(c) {
@@ -101,6 +100,7 @@ export async function attachSecure(c, { fail, negotiate, order, apduUnknown = ()
   const need = Math.max(SECURE_APDU_MIN, secureTablesApdu(c.plan?.entries));
   const way = normalizeApdu(c.wayApdu) ?? APDU_STD;
   if (way < need) fail('secureApduTooSmall', { apdu: way, minimum: need });
+  session.resetConflict?.();
   await plainDescriptor(session, hook);
   const list = candidates(run, order);
   let hit = null;
@@ -158,6 +158,7 @@ export async function secureConnect(c, { fail, negotiate, apduUnknown = () => nu
   let r = await attachSecure(c, { fail, negotiate, order, apduUnknown });
   if (r.hit.source === 'fdsk') {
     if (run.commissioning === 'toolKey') c.issues.push({ code: 'secureFactoryState' });
+    if (!c.wrote && session.hasConflict?.() === true) fail('addressConflict', { mask: r.found.toString(16).toUpperCase().padStart(4, '0') });
     await initDevice(c, run, fail, apduUnknown);
     try { await session.readProp(PID_SERIAL, 0); } catch (err) { if (!(err instanceof ProgModeError && err.code === 'noReply') || session.isClosed()) throw err; }
     const m = await session.masterReset(1, 0, { wait: true });

@@ -5,6 +5,7 @@ import { isOnlineCapCall } from './online-cap-path.js';
 import { flushDeferred } from './store/projects/deferred.js';
 import { systemUsb } from './usb/system-usb.mjs';
 import { gatewaySecretError } from '../../shared/server/access/gateway.js';
+import { applySecurityHeaders } from '../../shared/server/security-headers.js';
 
 export function createEditorHandler({ dataDir, ui = { kind: 'none' }, gatewaySecret, passwordByGateway = true, password = '', throttle = true, publicPort = null, allowedHosts = [], masterFetch = globalThis.fetch, calcSpawn, probeWorker, usb = null, version, buildTime, shownVersion, dev = false, name = 'OpenKNX Editor', log = console.log, extra = {} } = {}) {
   if (!dataDir) throw new Error('createEditorHandler: dataDir fehlt');
@@ -20,6 +21,7 @@ export function createEditorHandler({ dataDir, ui = { kind: 'none' }, gatewaySec
   let closing = null;
 
   const handler = (req, res) => {
+    applySecurityHeaders(req, res);
     if (closing) { res.statusCode = 503; res.setHeader('Connection', 'close'); res.end(); return; }
     app(req, res);
   };

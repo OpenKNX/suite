@@ -187,7 +187,7 @@ export function createCatalogAssets({ source, cache, imports = null, send = () =
         const info = await readFile({ url: target, sha256: url.searchParams.get('sha256'), file: url.searchParams.get('file') ?? '', import: importId });
         if (isSamd(info.chosen.arch)) refuse(info);
         const data = info.buffer;
-        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': data.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': data.length, 'Cache-Control': 'no-store' });
         return res.end(data);
       }
       if (p === '/api/catalog/asset-states') {

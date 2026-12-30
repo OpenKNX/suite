@@ -29,6 +29,8 @@ export const isIdleKey = (e) => isModifierKey(e) || IDLE_KEYS.has(e.key) || /^(A
 
 export const hasModifier = (e) => !!(e.altKey || e.ctrlKey || e.metaKey);
 
+export const isSeasonKey = (e) => e.shiftKey && e.altKey && !e.ctrlKey && !e.metaKey && !e.repeat && e.code === 'KeyJ';
+
 export const isDragFollow = (e) => !!e.shiftKey;
 
 const none = (e) => !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;

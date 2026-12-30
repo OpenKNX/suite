@@ -27,7 +27,7 @@
 .device-restore-arrow { height: var(--size-text-h); font-size: var(--size-icon); line-height: var(--size-text-h); color: var(--color-text-muted); }
 .device-restore-device, .device-restore .project-address-select { height: var(--size-text-h); }
 .device-restore .project-address-select { padding-right: calc(var(--size-select-pad-x) + var(--size-icon)); }
-.device-restore .project-check-row { height: auto; min-height: var(--size-check); line-height: var(--line-height); }
+.device-restore .project-check-row { height: auto; min-height: var(--size-check-row); line-height: var(--line-height); }
 .device-restore .project-check { flex: none; }
 .device-restore-count, .device-restore-original, .device-restore-parked { color: var(--color-text-muted); line-height: var(--line-height); }
 .device-restore-notes { min-height: calc(2 * var(--line-height)); }

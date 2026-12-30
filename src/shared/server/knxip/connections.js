@@ -73,7 +73,7 @@ export function checkConnection(input) {
   if (!name) throw new ConnectionError(400, 'Name fehlt.', { code: 'name' });
   if (name.length > MAX_NAME) throw new ConnectionError(400, 'Der Name ist zu lang (höchstens {max} Zeichen).', { code: 'name' }, { max: MAX_NAME });
   const ipText = typeof body.ip === 'string' ? body.ip.trim() : '';
-  const p = parseTargets(ipText, { max: 1 });
+  const p = parseTargets(ipText, { max: 1, allowLoopback: true });
   if (!p.ok || p.addresses.length !== 1 || p.addresses[0] !== ipText) throw new ConnectionError(400, 'Ungültige IP-Adresse: {detail}', { code: 'ip' }, { detail: ipText });
   const port = body.port === undefined || body.port === null || body.port === '' ? KNXIP_PORT : Number(body.port);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new ConnectionError(400, 'Ungültiger Port: {detail}', { code: 'port' }, { detail: String(body.port) });

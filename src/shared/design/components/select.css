@@ -74,7 +74,7 @@
 .ui-sel-item.is-disabled.is-active { background: transparent; }
 .ui-sel-group { box-sizing: border-box; height: var(--size-select-item-h); padding: 0 8px; line-height: var(--size-select-item-h); font-weight: var(--font-weight-semibold); color: var(--color-select-group); white-space: pre; overflow: hidden; text-overflow: ellipsis; cursor: default; }
 .ui-multisel-item { gap: var(--space-check-gap); padding: 0 12px 0 8px; cursor: pointer; }
-.ui-multisel-item .project-check { flex: none; }
+.ui-multisel-item .project-check { align-self: flex-start; margin-top: 3px; }
 .ui-sel-sep { height: 0; margin: 2px 0; border-top: 1px solid var(--color-border-tab); }
 .ui-sel-mark { padding: 0; background: var(--color-search-hit); color: inherit; }
 .ui-sel-empty { padding: 4px 12px; color: var(--color-select-empty); font-style: italic; cursor: default; }

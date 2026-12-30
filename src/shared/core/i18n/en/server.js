@@ -976,6 +976,12 @@ export default {
   'Die Projektansicht ist gerade nicht lesbar.': 'The project view is currently not readable.',
   'Ungültige Projektansicht.': 'Invalid project view.',
   'Die Projektansicht ist zu groß.': 'The project view is too large.',
+  'Der Server wurde während des Exports neu gestartet – vermutlich reichte der Arbeitsspeicher nicht. Bitte erneut exportieren.':
+    'The server was restarted during the export – it probably ran out of memory. Please export again.',
+  'Der Server ist nicht erreichbar. Bitte prüfen, ob er läuft, und erneut exportieren.':
+    'The server cannot be reached. Please check that it is running and export again.',
+  'Der Download der fertigen Datei wurde unterbrochen. Bitte erneut exportieren.':
+    'The download of the finished file was interrupted. Please export again.',
   'Der Server wurde während des Imports neu gestartet – vermutlich reichte der Arbeitsspeicher nicht. Bitte erneut importieren.':
     'The server was restarted during the import – most likely it ran out of memory. Please import again.',
   'Für KNX Product Search Database ist kein Token hinterlegt – bitte unter Einstellungen › Drittanbieter eintragen.': 'No token is stored for KNX Product Search Database – please enter one under Settings › Third Party.',

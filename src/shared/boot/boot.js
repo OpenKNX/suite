@@ -53,6 +53,7 @@ import { createLogin } from '../ui/login.js';
 import { resetRestoredGuards } from '../ui/nav-control.js';
 import { serverBoot } from '../ui/server-boot.js';
 import { linkSuiteHome } from '../ui/suite-home-link.js';
+import { wireSeasonTitle } from '../ui/season-decor.js';
 import { startSuiteClient } from '../ui/suite-client.js';
 import { setLogoTooltip } from '../ui/logo-tooltip.js';
 import { isUnreachable, createApiClient, httpTransport } from '../platform/api-client.js';
@@ -211,6 +212,7 @@ async function start(spec, settings, preloaded = null) {
     logoMenu.update({ about: sb.about }); linkSuiteHome({ suite: sb.suite }); setLogoTooltip(sb.about, APP_NAME);
     ctx.clientLink = startSuiteClient({ suite: sb.suite, app: 'editor', projects: () => ctx.monitorProjects?.().map((p) => p.id) ?? [] });
     ctx.serverStatus?.attach(ctx.clientLink);
+    wireSeasonTitle({ suite: sb.suite });
   }).catch(() => {});
 
   ctx.S = newState();

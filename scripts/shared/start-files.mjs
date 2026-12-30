@@ -24,7 +24,7 @@ export function usedIcons(code, mdiCss) {
   return [...mdiCss.matchAll(/\.mdi-([a-z0-9-]+)::before/g)].map((m) => m[1]).filter((n) => classes.has(n) || parts.has(n) || starts.some((s) => n.startsWith(s)));
 }
 
-const DIALOG_CSS = ['overlay-scrollbar', 'toolbar', 'buttons', 'catalog', 'controls', 'column-table', 'dialog', 'dialog-frame', 'help-pane', 'input-button', 'form-dialog', 'project-bar', 'project-window', 'topology-tree', 'project-props', 'side-nav', 'settings-view', 'hex-input', 'select', 'active-area', 'update-action', 'update-dialog', 'licenses-dialog', 'suite-settings'];
+const DIALOG_CSS = ['checkbox', 'overlay-scrollbar', 'toolbar', 'buttons', 'catalog', 'controls', 'column-table', 'dialog', 'dialog-frame', 'help-pane', 'input-button', 'form-dialog', 'project-bar', 'project-window', 'topology-tree', 'project-props', 'side-nav', 'settings-view', 'hex-input', 'select', 'active-area', 'update-action', 'update-dialog', 'licenses-dialog', 'suite-settings'];
 
 export function mdiSubsetCss(mdiCss, icons) {
   const head = mdiCss.slice(0, mdiCss.indexOf('.mdi-ab-testing')).replace(/src:url\([^)]*\) format\("woff2"\),url\([^)]*\) format\("woff"\)/, 'src:url("mdi.woff2") format("woff2")');
@@ -66,11 +66,13 @@ const START_ENTRY = `import { wireStartUpdate } from './src/shared/ui/start-upda
 import { wireStartSettings } from './src/shared/ui/start-settings.js';
 import { wireStartClients } from './src/shared/ui/start-clients.js';
 import { quietLinks } from './src/shared/ui/quiet-link.js';
+import { wireSeasonStart } from './src/shared/ui/season-decor.js';
 import { installOverlayScrollbars } from './src/shared/ui/overlay-scrollbar.js';
 installOverlayScrollbars();
 quietLinks(document, 'a.start-link');
 wireStartSettings({ update: wireStartUpdate() });
 wireStartClients();
+wireSeasonStart();
 `;
 
 export async function startScript(root) {

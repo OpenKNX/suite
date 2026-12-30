@@ -122,7 +122,7 @@ export function createKeyringStore({ file, bak, lock: lockFile, damaged, rename 
     limiter.reset(LIMIT_KEY);
     return a;
   }
-  const ropts = { passwordHash: hashOf, strict: true };
+  const ropts = { passwordHash: hashOf };
 
   const none = { key: null, exists: false, damaged: false, restored: false, fileBroken: false, protected: false, model: null };
   let cache = none;
@@ -138,12 +138,12 @@ export function createKeyringStore({ file, bak, lock: lockFile, damaged, rename 
     if (!buf) return { exists: false, damaged: false, protected: false, model: null, password: '' };
     try { return { exists: true, damaged: false, protected: false, model: normalize(readKeyring(buf, '', ropts)), password: '' }; } catch (e) {
       if (!(e instanceof KeyringReadError)) throw e;
-      if (e.code === 'format') return { exists: true, damaged: true, protected: false, model: null, password: null };
+      if (e.code !== 'password') return { exists: true, damaged: true, protected: false, model: null, password: null };
     }
     if (candidate != null && candidate !== '') {
       try { return { exists: true, damaged: false, protected: true, model: normalize(readKeyring(buf, candidate, ropts)), password: candidate }; } catch (e) {
         if (!(e instanceof KeyringReadError)) throw e;
-        if (e.code === 'format') return { exists: true, damaged: true, protected: true, model: null, password: null };
+        if (e.code !== 'password') return { exists: true, damaged: true, protected: true, model: null, password: null };
       }
     }
     return { exists: true, damaged: false, protected: true, model: null, password: null };
@@ -334,21 +334,23 @@ export function createKeyringStore({ file, bak, lock: lockFile, damaged, rename 
     let foreign;
     try { foreign = readKeyring(data, typeof password === 'string' ? password : ''); } catch (e) {
       if (!(e instanceof KeyringReadError)) throw e;
-      throw e.code === 'password' ? new KeyringError(403, 'Das Passwort der importierten Datei ist falsch.', 'foreignPassword') : new KeyringError(400, 'Die Datei ist kein Schlüsselbund (.knxkeys).', 'format');
+      if (e.code === 'password') throw new KeyringError(403, 'Das Passwort der importierten Datei ist falsch.', 'foreignPassword');
+      if (e.code === 'signature') throw new KeyringError(400, 'Die Signatur des Schlüsselbunds stimmt nicht. Die Datei wurde verändert oder ist beschädigt.', 'foreignSignature');
+      throw new KeyringError(400, 'Die Datei ist kein Schlüsselbund (.knxkeys).', 'format');
     }
     const okUser = (i) => isIa(i.host) && Number.isInteger(i.userId) && i.userId >= 1 && i.userId <= 127 && i.password;
     const tunnels = foreign.interfaces.filter((i) => okUser(i) && i.userId >= 2 && isIa(i.individualAddress));
     const mgmt = new Map();
     for (const i of foreign.interfaces) if (okUser(i) && i.userId === 1) mgmt.set(i.host, { password: i.password, authentication: i.authentication });
-    for (const d of foreign.devices) if (isIa(d.individualAddress) && d.managementPassword) mgmt.set(d.individualAddress, { password: d.managementPassword, authentication: d.authentication });
+    for (const d of foreign.devices) if (isIa(d.individualAddress) && d.managementPassword) mgmt.set(d.individualAddress, { password: d.managementPassword, authentication: d.authentication || mgmt.get(d.individualAddress)?.authentication });
     const bb = foreign.backbone?.key ? foreign.backbone : null;
     mutate((m) => {
       for (const i of tunnels) {
         const old = m.interfaces.find((x) => x.host === i.host && x.userId === i.userId);
         m.interfaces = [...m.interfaces.filter((x) => x !== old),
-          { individualAddress: i.individualAddress, type: i.type || TYPE, host: i.host, userId: i.userId, password: i.password, authentication: i.authentication ?? null, groups: old?.groups ?? [] }];
+          { individualAddress: i.individualAddress, type: i.type || TYPE, host: i.host, userId: i.userId, password: i.password, authentication: i.authentication || old?.authentication || null, groups: old?.groups ?? [] }];
       }
-      for (const [host, v] of mgmt) setManagement(m, host, v.password, v.authentication);
+      for (const [host, v] of mgmt) setManagement(m, host, v.password, v.authentication || m.devices.find((d) => d.individualAddress === host)?.authentication || null);
       if (bb) m.backbone = { multicast: isMulticast(bb.multicast) ? bb.multicast : BACKBONE_MULTICAST, latency: bb.latency, key: bb.key };
     });
     return { interfaces: tunnels.length + mgmt.size, backbone: !!bb };
@@ -382,14 +384,15 @@ export function createKeyringStore({ file, bak, lock: lockFile, damaged, rename 
     const m = load().model;
     if (!m) return null;
     const mgmt = deviceOf(m, hostIa, serial, true);
-    const anyDev = hexSerial(serial) ? deviceOf(m, hostIa, serial) : null;
+    const device = deviceOf(m, hostIa, serial);
+    const anyDev = hexSerial(serial) ? device : null;
     if (hexSerial(serial) && !anyDev && purpose !== 'management' && m.devices.some((d) => d.individualAddress === hostIa)) return null;
     const host = anyDev?.individualAddress ?? hostIa;
     const asManagement = mgmt ? { user: 1, password: mgmt.managementPassword, authCode: mgmt.authentication ?? null } : null;
     if (purpose === 'management') return asManagement;
     const own = m.interfaces.filter((i) => i.host === host && i.password && i.userId >= 2);
     const exact = tunnelIa ? own.find((i) => i.individualAddress === tunnelIa) : null;
-    return accessChain((exact ? [exact] : own).map((i) => ({ user: i.userId, password: i.password, authCode: i.authentication ?? null, ...(i.individualAddress && { tunnels: [i.individualAddress] }) })));
+    return accessChain((exact ? [exact] : own).map((i) => ({ user: i.userId, password: i.password, authCode: i.authentication || device?.authentication || null, ...(i.individualAddress && { tunnels: [i.individualAddress] }) })));
   }
 
   function moveAddresses({ serial = null, host, own = null, tunnels = [] } = {}) {

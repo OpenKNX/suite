@@ -8,7 +8,7 @@ export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url
 
 export const PAGE = 'src/devices/ui/index.html';
 export const ERLAUBT = ['src/devices/ui/', 'src/devices/core/', 'src/devices/usb/', 'src/devices/checksum/', 'src/devices/flash-web/', 'src/devices/catalog/model/', 'src/devices/i18n/', 'src/shared/design/', 'src/shared/ui/', 'src/shared/core/', 'src/shared/assets/'];
-export const ERLAUBTE_DATEIEN = ['src/shared/platform/client-link.js', 'src/shared/platform/view-storage.js', 'src/shared/platform/window-identity.js', 'src/shared/boot/splash.js', 'src/shared/boot/splash.css'];
+export const ERLAUBTE_DATEIEN = ['src/shared/platform/client-link.js', 'src/shared/platform/season-choice.js', 'src/shared/platform/view-storage.js', 'src/shared/platform/window-identity.js', 'src/shared/boot/splash.js', 'src/shared/boot/splash.css'];
 export const GESPERRT = [
   /^src\/shared\/ui\/project-/,
   /^src\/shared\/ui\/settings-view\.js$/,
@@ -17,7 +17,7 @@ export const GESPERRT = [
 export const TYPEN = TYPES;
 
 export const DEV_RELOAD_DIRS = ['src/devices/ui', 'src/devices/i18n', 'src/shared/ui', 'src/shared/design', 'src/shared/assets', 'src/shared/platform', 'src/shared/boot'];
-export const DEV_RELOAD_ONLY = ['src/devices/ui', 'src/devices/i18n', 'src/shared/ui', 'src/shared/design', 'src/shared/assets', 'src/shared/platform/client-link.js', 'src/shared/platform/view-storage.js', 'src/shared/platform/window-identity.js', 'src/shared/boot/splash.js', 'src/shared/boot/splash.css'];
+export const DEV_RELOAD_ONLY = ['src/devices/ui', 'src/devices/i18n', 'src/shared/ui', 'src/shared/design', 'src/shared/assets', 'src/shared/platform/client-link.js', 'src/shared/platform/season-choice.js', 'src/shared/platform/view-storage.js', 'src/shared/platform/window-identity.js', 'src/shared/boot/splash.js', 'src/shared/boot/splash.css'];
 export const RESTART_PATHS = [
   ...['bin', 'catalog', 'checksum', 'core', 'desktop', 'discovery', 'drives', 'filetransfer', 'flash', 'flash-web', 'projects', 'serial', 'server', 'store', 'system', 'usb', 'usb-list'].map((d) => `src/devices/${d}`),
   'src/shared/core', 'src/shared/server',

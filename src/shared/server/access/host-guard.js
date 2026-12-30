@@ -3,6 +3,8 @@ import { N_ } from '../../core/i18n.js';
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/;
 const IPV6 = /^\[[0-9a-f:.]+\]$/i;
+const LOCAL_SUFFIXES = ['local', 'lan', 'home', 'home.arpa', 'internal', 'localhost', 'fritz.box'];
+const HOST_NAME = /^[a-z0-9_-]+(\.[a-z0-9_-]+)*$/;
 
 export function splitHost(host) {
   const h = String(host ?? '').trim().toLowerCase();
@@ -22,6 +24,17 @@ export function hostAllowed(host, allowed = []) {
   return allowed.includes(h.name) || allowed.includes(full);
 }
 
+export function localHostAllowed(host) {
+  const h = splitHost(host);
+  if (!h || !h.name) return false;
+  if (IPV4.test(h.name) || IPV6.test(h.name)) return true;
+  const absolute = h.name.endsWith('.');
+  const name = absolute ? h.name.slice(0, -1) : h.name;
+  if (!HOST_NAME.test(name)) return false;
+  if (!absolute && !name.includes('.')) return true;
+  return LOCAL_SUFFIXES.some((s) => name === s || name.endsWith(`.${s}`));
+}
+
 export function originAllowed(originHost, hostHeader, allowed = [], ownPort = undefined) {
   const o = splitHost(originHost);
   if (!o || !o.name) return false;
@@ -30,9 +43,11 @@ export function originAllowed(originHost, hostHeader, allowed = [], ownPort = un
   return allowed.includes(o.name) && o.port === own;
 }
 
-export function checkHostAndOrigin(method, headers, allowedHosts = [], ownPort = undefined) {
+export function checkHostAndOrigin(method, headers, allowedHosts = [], ownPort = undefined, { localNamesOnly = false } = {}) {
   const host = headers.host;
-  if (allowedHosts.length > 0 && (typeof host !== 'string' || !hostAllowed(host, allowedHosts))) return { status: 403, code: 'forbiddenHost', text: N_('Unzulässiger Host-Kopf: Dieser Name ist nicht freigegeben (OPENKNX_ALLOWED_HOSTS)') };
+  const hostOk = allowedHosts.length > 0 ? typeof host === 'string' && hostAllowed(host, allowedHosts)
+    : !localNamesOnly || (typeof host === 'string' && localHostAllowed(host));
+  if (!hostOk) return { status: 403, code: 'forbiddenHost', text: N_('Unzulässiger Host-Kopf: Dieser Name ist nicht freigegeben (OPENKNX_ALLOWED_HOSTS)') };
   if (SAFE_METHODS.has(method ?? 'GET')) return null;
   const cross = { status: 403, code: 'forbiddenOrigin', text: N_('Unzulässiger Ursprung der Anfrage') };
   const origin = headers.origin;

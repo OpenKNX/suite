@@ -2,8 +2,8 @@ import { parseLData, classify, switchProgModeAccess, PID_PROGMODE, PROG_MODE_ADD
 import { abortError, defaultSleep } from './abort.js';
 import { hex } from './hex.js';
 import { readLimits, writeLimits, normalizeApdu, APDU_STD, SECURE_APDU_OVERHEAD } from './apdu.js';
-import { createSendQueue, createTlConnection } from './scan-transport.js';
-import { hopCount } from './scan-frames.js';
+import { createSendQueue, createTlConnection, countsForConflict } from './scan-transport.js';
+import { hopCount, isSecureData, isSecureFrame, openFrame } from './scan-frames.js';
 import { mgmtFrames, APCI, parseMgmt, crc16Ccitt, returnCodeName, functionPropertyExtStateRead, functionPropertyExtCommand, individualFrame } from './mgmt-frames.js';
 import { propBlocks } from './prop-blocks.js';
 
@@ -99,8 +99,7 @@ export function createDeviceSession({ link, ia, own = link?.ia, timing = {}, max
 
   const taps = new Set();
   function onFrame(raw) {
-    const cemi = secure ? (secure.open(raw) ?? raw) : raw;
-    const f = parseLData(cemi);
+    const { cemi, f } = openFrame(secure, raw);
     if (!f) return;
     for (const tap of taps) tap(f);
     const c = classify(f);
@@ -108,9 +107,10 @@ export function createDeviceSession({ link, ia, own = link?.ia, timing = {}, max
     if (f.kind === 'con' && ownNow === null && f.dst === ia && f.tpci === 0x80 && f.src) ownNow = f.src;
     if (f.kind === 'ind' && !f.group && ownNow !== null && f.dst !== ownNow) return;
     if (f.kind === 'ind' && !f.group && f.src === ia) heard = true;
-    if (f.kind === 'ind' && !f.group && f.src === ia && c.type === 'data') {
-      const key = conflictKey(f, c);
-      if (key === 'dd') ddHops ??= hopCount(cemi);
+    if (f.kind === 'ind' && !f.group && f.src === ia && c.type === 'data' && countsForConflict(conn, f)) {
+      const service = conflictKey(f, c);
+      const key = service !== null && f.secured ? `s${service}` : service;
+      if (service === 'dd') ddHops ??= hopCount(cemi);
       if (key !== null) {
         const body = [...f.apdu].join(',');
         const list = seen.get(key) ?? [];
@@ -479,9 +479,14 @@ export function createDeviceSession({ link, ia, own = link?.ia, timing = {}, max
     let off = null;
     let timer = null;
     let onAbort = null;
+    const frame = sec ? sec.seal(build(ia)) : build(ia);
+    const sentFrame = parseLData(frame);
+    const sealed = isSecureData(sentFrame);
+    conn.guarded = isSecureFrame(sentFrame);
     const got = new Promise((resolve) => {
       timer = setTimeout(() => resolve(null), waitMs);
       const hear = (f) => {
+        if (sealed && f?.secured !== true) return;
         if (!f || f.kind !== 'ind' || f.group || f.src !== ia || (ownNow !== null && f.dst !== ownNow)) return;
         const m = parseMgmt(f);
         if (m && test(m)) resolve({ f, m });
@@ -490,7 +495,7 @@ export function createDeviceSession({ link, ia, own = link?.ia, timing = {}, max
       if (signal) { onAbort = () => resolve(null); signal.addEventListener('abort', onAbort, { once: true }); }
     });
     try {
-      const sent = await q.send(sec ? sec.seal(build(ia)) : build(ia));
+      const sent = await q.send(frame);
       if (sent?.ok === true) onCon?.();
       return await got;
     } finally {
@@ -529,7 +534,9 @@ export function createDeviceSession({ link, ia, own = link?.ia, timing = {}, max
         if (signal) { onAbort = () => resolve(null); signal.addEventListener('abort', onAbort, { once: true }); }
       });
       try {
-        await q.send(build(null));
+        const frame = build(null);
+        conn.guarded = isSecureFrame(parseLData(frame));
+        await q.send(frame);
         return await got;
       } finally { off2?.(); clearTimeout(timer); if (onAbort) signal.removeEventListener('abort', onAbort); }
     },

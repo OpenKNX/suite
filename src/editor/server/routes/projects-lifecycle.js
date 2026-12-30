@@ -12,12 +12,24 @@ import { versionLabel } from '../../../shared/core/version-label.js';
 import { knxprojFileName } from '../../../shared/core/knxproj-share-write.js';
 import { SHARE_NAME, shareFullName } from '../../../shared/core/project-share.js';
 
-export function deliverFile(res, out, { keep = false } = {}) {
+const DELIVERY_KIND = { export: 'Projektexport', share: 'Projekt teilen', semantic: 'semantischer Export' };
+
+export function deliverFile(res, out, { keep = false, kind = 'export' } = {}) {
   if (!out.file) return res.send(out.buffer);
+  const label = `${out.fileName}: Download (${DELIVERY_KIND[kind]})`;
+  const unreadable = (e) => console.error(`${label} gescheitert, Zwischendatei nicht lesbar – ${e.code && !e.message.includes(e.code) ? `${e.code}: ` : ''}${e.message}`);
   res.set('Content-Length', String(out.size));
   const s = out.file.stream();
+  let sent = 0;
+  let readError = null;
+  s.on('data', (c) => { sent += c.length; });
+  s.once('error', (e) => { if (!res.destroyed) readError = e; });
   res.on('close', () => { s.destroy(); if (!keep) out.file.remove(); });
-  pipeline(s, res, (e) => { if (e) res.destroy(); });
+  pipeline(s, res, (e) => {
+    if (readError) unreadable(readError);
+    else if (e && !res.writableFinished && res.req?.method !== 'HEAD') console.log(`${label} vom Browser bzw. von der Verbindung beendet – ${sent} von ${out.size} Bytes an die Antwort übergeben (nicht zwingend beim Browser angekommen)`);
+    if (e) res.destroy();
+  });
   return undefined;
 }
 
@@ -157,12 +169,13 @@ export function lifecycleRoutes({ app, json, P, projects, catalog, upload, diskU
       const tr = translateExportReport(report, req.t);
       const info = { ...report.share, warnings: tr.warnings.slice(0, 30).map((w) => w.message) };
       res.set({ 'Content-Type': 'application/octet-stream', 'Content-Disposition': attachmentHeader(fileName), 'Cache-Control': 'no-store', 'X-OpenKNX-Share-Report': encodeURIComponent(JSON.stringify(info)) });
-      deliver(res, out);
+      deliver(res, out, { kind: 'share' });
     } catch (e) {
       sendError(req, res, e);
     }
   });
   const exportOptions = {
+    serverId,
     done: (v, job, req) => ({ ...v, fileName: job.result.fileName, size: job.result.size, report: job.result.reportOf(req.t) }),
     internal: (req) => ({ status: 500, error: req.t('Die Datei konnte nicht erzeugt werden.'), code: 'internal' }),
   };
@@ -204,7 +217,7 @@ export function lifecycleRoutes({ app, json, P, projects, catalog, upload, diskU
       job.settled.finally(() => release?.());
       job.kind = kind;
       job.prj = prj;
-      res.status(202).json(exportJobs.view(job));
+      res.status(202).json({ ...exportJobs.view(job), server: serverId });
     }));
     jobRoutes(app, {
       path: `${P}/:prj/${kind}/jobs`, jobs: exportJobs, match: (job, req) => job.kind === kind && job.prj === req.params.prj, ...exportOptions,
@@ -216,7 +229,7 @@ export function lifecycleRoutes({ app, json, P, projects, catalog, upload, diskU
           const { buffer, file, fileName, size } = job.result;
           if (!buffer && !file) return res.status(404).json({ error: req.t('Die Datei wurde schon abgeholt.'), code: 'fileGone' });
           res.set({ 'Content-Type': 'application/octet-stream', 'Content-Disposition': attachmentHeader(fileName), 'Cache-Control': 'no-store' });
-          deliver(res, { buffer, file, size }, { keep: true });
+          deliver(res, { buffer, file, size, fileName }, { keep: true, kind: job.kind });
         });
       },
       onDelete: (req, res, job, out) => {

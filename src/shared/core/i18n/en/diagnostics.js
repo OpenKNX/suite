@@ -165,6 +165,7 @@ export default {
   'Die Schlüsselbund-Datei ist beschädigt oder kein Schlüsselbund.': 'The keyring file is damaged or not a keyring.',
   'Den Eintrag gibt es nicht.': 'The entry does not exist.',
   'Das Passwort der importierten Datei ist falsch.': 'The password of the imported file is wrong.',
+  'Die Signatur des Schlüsselbunds stimmt nicht. Die Datei wurde verändert oder ist beschädigt.': 'The signature of the keyring does not match. The file has been modified or is damaged.',
   'Die Datei ist kein Schlüsselbund (.knxkeys).': 'The file is not a keyring (.knxkeys).',
   'Die Datei ist zu groß (höchstens 1 MiB).': 'The file is too large (at most 1 MiB).',
   'Schlüsselbund': 'Keyring',

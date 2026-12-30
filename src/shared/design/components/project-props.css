@@ -107,23 +107,14 @@
 .project-input.is-invalid, .project-settings .project-input.is-invalid { border-color: var(--color-error-border); background: var(--color-error-bg); }
 .project-address .ui-updown.is-disabled { background: var(--color-field-inactive-bg); }
 .project-address .ui-updown.is-disabled .ui-input { color: var(--color-field-inactive-text); }
-.project-check-row { display: flex; align-items: center; gap: var(--space-check-gap); height: var(--size-check); align-self: flex-start; font-size: var(--font-size-check); color: var(--color-check-text); cursor: pointer; }
-.project-check { position: relative; box-sizing: border-box; width: var(--size-check); height: var(--size-check); margin: 0; border: 1px solid var(--check-edge, var(--color-prop-border));
-  background: var(--check-bg, var(--color-field-bg)); appearance: none; -webkit-appearance: none; cursor: pointer; }
-.project-check:checked { border-color: var(--check-edge, var(--check-bg, var(--color-check-on-bg))); background: var(--check-bg, var(--color-check-on-bg)); }
-.project-check:checked::after { content: ''; position: absolute; left: -1px; top: -1px; width: var(--size-check); height: var(--size-check); background: var(--check-mark, var(--color-check-on-mark));
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Cpolyline points='3.3,8.3 6.3,11.3 12.9,4.1' fill='none' stroke='currentColor' stroke-width='1.1'/%3E%3C/svg%3E") 0 0 / 16px 16px no-repeat; }
-.project-check:indeterminate { border-color: var(--check-edge, var(--check-bg, var(--color-check-on-bg)));
-  background: linear-gradient(var(--color-icon-active), var(--color-icon-active)) center / 7px 7px no-repeat var(--check-bg, var(--color-check-on-bg)); }
-.project-check:disabled, .project-check[aria-readonly="true"] { border-color: var(--color-prop-border); background: var(--color-field-inactive-bg); cursor: default; }
-.project-check:indeterminate:is(:disabled, [aria-readonly="true"]) { background: linear-gradient(var(--color-text-muted), var(--color-text-muted)) center / 7px 7px no-repeat var(--color-field-inactive-bg); }
+.project-check-row { display: flex; align-items: center; gap: var(--space-check-gap); height: var(--size-check-row); align-self: flex-start; font-size: var(--font-size-check); color: var(--color-check-text); cursor: pointer; }
+.project-check-row > input[type="checkbox"] { align-self: flex-start; margin-top: 1px; }
 .project-check-row.is-disabled { color: var(--color-check-off-text); cursor: default; }
 .project-check[aria-readonly="true"], .project-check[aria-readonly="true"] + span { cursor: default; }
-.project-check:focus-visible { outline: 1px dotted var(--color-text); outline-offset: 1px; }
-.project-check-list { display: flex; flex-direction: column; gap: calc(var(--size-form-check-pitch) - var(--size-check)); }
+.project-check-list { display: flex; flex-direction: column; gap: calc(var(--size-form-check-pitch) - var(--size-check-row)); }
 .project-settings > .is-checks { gap: calc(var(--space-form-check-first) + var(--size-label-cap) - var(--line-height)); }
 .project-check-hint { margin-top: 4px; font-size: var(--font-size-check); color: var(--color-check-off-text); }
-.project-settings > .is-check + .is-check:not(:has(> .project-setting-label)) { margin-top: calc(var(--size-form-check-pitch) - var(--size-check) - var(--space-form-ctl-label) + var(--size-label-cap) + 1px); }
+.project-settings > .is-check + .is-check:not(:has(> .project-setting-label)) { margin-top: calc(var(--size-form-check-pitch) - var(--size-check-row) - var(--space-form-ctl-label) + var(--size-label-cap) + 1px); }
 
 .project-select-box { position: relative; display: flex; }
 .project-select { flex: 1; min-width: 0; padding: 0 calc(var(--size-select-pad-x) * 2 + var(--size-icon)) 0 var(--size-select-pad-x); appearance: none; -webkit-appearance: none; cursor: pointer; }

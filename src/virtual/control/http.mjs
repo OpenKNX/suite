@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import { scrubPaths, scrubParams, gatewayHostError, gatewayConfigError, gatewaySecretError, GATEWAY_TRUST_PROXY, GATEWAY_HOST } from '../bridge/server-access.mjs';
 import { createVirtualAccess } from './access.mjs';
 import { createStatic, DEV_RELOAD_DIRS, DEV_RELOAD_ONLY } from './static.mjs';
-import { pageCsp, createBuiltUi, watchDirs } from '../bridge/server-static.mjs';
+import { pageCsp, createBuiltUi, watchDirs, applySecurityHeaders } from '../bridge/server-static.mjs';
 import { ControlError } from './control.mjs';
 import { createDevHash, aboutVersion } from '../bridge/server-static.mjs';
 import { fileURLToPath } from 'node:url';
@@ -115,7 +115,7 @@ export async function startHttp(control, { port = 0, password = '', throttle = t
     if (bad) throw new Error(bad);
   }
   const network = (behindGateway || !isLoopback(host)) && !insecure;
-  const access = createVirtualAccess({ password, ...(allowedHosts ? { allowedHosts } : {}), now, throttle, ...(behindGateway ? { trustProxy: GATEWAY_TRUST_PROXY, ...(listen || publicPort ? { ownPort: publicPort } : {}), gatewaySecret, passwordByGateway } : {}) });
+  const access = createVirtualAccess({ password, ...(allowedHosts ? { allowedHosts } : {}), localNamesOnly: !password && !behindGateway, now, throttle, ...(behindGateway ? { trustProxy: GATEWAY_TRUST_PROXY, ...(listen || publicPort ? { ownPort: publicPort } : {}), gatewaySecret, passwordByGateway } : {}) });
   const bootId = crypto.randomUUID();
   const files = uiDir ? createBuiltUi(uiDir) : createStatic(staticRoot ? { root: staticRoot } : undefined);
   const subs = new Set();
@@ -123,18 +123,18 @@ export async function startHttp(control, { port = 0, password = '', throttle = t
 
   const json = (res, status, body, headers = {}) => {
     const data = Buffer.from(JSON.stringify(body));
-    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': data.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers });
+    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': data.length, 'Cache-Control': 'no-store', ...headers });
     res.end(data);
   };
   const binary = (req, res, { data, name, type = 'application/octet-stream' }) => {
     const safe = String(name).replace(/[^A-Za-z0-9._-]/g, '_');
-    res.writeHead(200, { 'Content-Type': type, 'Content-Length': data.length, 'Content-Disposition': `attachment; filename="${safe}"; filename*=UTF-8''${encodeURIComponent(name)}`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    res.writeHead(200, { 'Content-Type': type, 'Content-Length': data.length, 'Content-Disposition': `attachment; filename="${safe}"; filename*=UTF-8''${encodeURIComponent(name)}`, 'Cache-Control': 'no-store' });
     res.end(req.method === 'HEAD' ? undefined : data);
   };
   const cached = (req, res, { body, etag }) => {
     const data = Buffer.from(body);
     const same = String(req.headers['if-none-match'] ?? '').split(',').some((t) => t.trim() === etag);
-    const headers = { ETag: etag, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' };
+    const headers = { ETag: etag, 'Cache-Control': 'no-cache' };
     if (same) { res.writeHead(304, headers); return res.end(); }
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': data.length, ...headers });
     return res.end(req.method === 'HEAD' ? undefined : data);
@@ -269,6 +269,7 @@ export async function startHttp(control, { port = 0, password = '', throttle = t
   }
 
   async function handle(req, res) {
+    applySecurityHeaders(req, res, { csp: PAGE_CSP });
     const refused = access.check(req);
     if (refused?.auth) return json(res, 200, refused.auth);
     const url = new URL(req.url, `http://${HOST}`);
@@ -292,7 +293,6 @@ export async function startHttp(control, { port = 0, password = '', throttle = t
         res.writeHead(405, { Allow: 'GET, HEAD', 'Content-Type': 'text/plain; charset=utf-8' });
         return res.end('Method Not Allowed');
       }
-      if (ui && (url.pathname === '/' || url.pathname === '/index.html')) res.setHeader('Content-Security-Policy', PAGE_CSP);
       if ((url.pathname === '/' || url.pathname === '/index.html') && ui && uiDir) { if (files.serve(req, res, '/')) return undefined; }
       if ((url.pathname === '/' || url.pathname === '/index.html') && ui) {
         const index = path.join(files.root, 'src', 'virtual', 'ui', 'index.html');

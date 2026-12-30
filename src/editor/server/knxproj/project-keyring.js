@@ -74,6 +74,7 @@ export function readProjectKeyring(data, password) {
   try { return readKeyring(data, password); } catch (e) {
     if (!(e instanceof KeyringReadError)) throw e;
     if (e.code === 'password') throw new StoreError(400, N_('Das Passwort des Schlüsselbunds ist falsch.'), { code: 'keyringPassword' });
+    if (e.code === 'signature') throw new StoreError(400, N_('Die Signatur des Schlüsselbunds stimmt nicht. Die Datei wurde verändert oder ist beschädigt.'), { code: 'keyringSignature' });
     throw new StoreError(400, N_('Das ist kein Schlüsselbund (.knxkeys).'), { code: 'keyringFormat' });
   }
 }

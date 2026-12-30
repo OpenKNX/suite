@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export { pageCsp } from './csp.js';
+export { applySecurityHeaders } from './security-headers.js';
 
 export const TYPES = new Map([
   ['.html', 'text/html; charset=utf-8'], ['.js', 'text/javascript; charset=utf-8'], ['.mjs', 'text/javascript; charset=utf-8'], ['.css', 'text/css; charset=utf-8'],

@@ -329,7 +329,9 @@ export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, b
         let ring;
         try { ring = readKeyring(Buffer.from(b.knxkeys, 'base64'), typeof b.password === 'string' ? b.password : ''); } catch (e) {
           if (!(e instanceof KeyringReadError)) throw e;
-          throw e.code === 'password' ? new ConnectionError(400, 'Das Passwort der importierten Datei ist falsch.', { code: 'foreignPassword' }) : new ConnectionError(400, 'Die Datei ist kein Schlüsselbund (.knxkeys).', { code: 'format' });
+          if (e.code === 'password') throw new ConnectionError(400, 'Das Passwort der importierten Datei ist falsch.', { code: 'foreignPassword' });
+          if (e.code === 'signature') throw new ConnectionError(400, 'Die Signatur des Schlüsselbunds stimmt nicht. Die Datei wurde verändert oder ist beschädigt.', { code: 'foreignSignature' });
+          throw new ConnectionError(400, 'Die Datei ist kein Schlüsselbund (.knxkeys).', { code: 'format' });
         }
         if (!ring.backbone?.key) throw new ConnectionError(400, 'Die Datei enthält keinen Backbone Key.', { code: 'noBackbone' });
         return Uint8Array.from(Buffer.from(ring.backbone.key, 'base64'));

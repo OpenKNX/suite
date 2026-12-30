@@ -19,7 +19,6 @@
 .dpt-radio input { margin: 0; accent-color: var(--color-accent); }
 .dpt-input .color-picker { flex: none; }
 .dpt-part { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; margin-right: 6px; }
-.dpt-valid { margin: 0; accent-color: var(--color-accent); }
 .dpt-label { color: var(--color-text); }
 .dpt-num.dpt-pct, .dpt-num.dpt-dec { width: 64px; }
 .dpt-field:disabled, .dpt-range:disabled { color: var(--color-text-muted); }
@@ -27,7 +26,6 @@
 .dpt-input[data-kind='relative'] .dpt-step-text, .dpt-input[data-kind='ctcontrol'] .dpt-step-text { min-width: 18px; }
 .dpt-bits-byte { display: inline-flex; align-items: center; gap: 4px; margin-right: 6px; white-space: nowrap; }
 .dpt-bit-box { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
-.dpt-bit { margin: 0; accent-color: var(--color-accent); }
 .dpt-bits-hex { font-variant-numeric: tabular-nums; color: var(--color-text-muted); }
 .dpt-num.dpt-ver { width: 52px; }
 .dpt-num.dpt-geo { width: 88px; }

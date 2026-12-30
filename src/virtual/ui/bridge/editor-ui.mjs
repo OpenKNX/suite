@@ -37,6 +37,7 @@ export { wireStoreOffline, probeVia } from '../../../shared/ui/store-offline.js'
 export { splashDone } from '../../../shared/ui/splash-done.js';
 export { createLogin } from '../../../shared/ui/login.js';
 export { linkSuiteHome } from '../../../shared/ui/suite-home-link.js';
+export { wireSeasonTitle } from '../../../shared/ui/season-decor.js';
 export { setLogoTooltip } from '../../../shared/ui/logo-tooltip.js';
 export { startSuiteClient } from '../../../shared/ui/suite-client.js';
 export { createServerStatus, createBusy } from '../../../shared/ui/server-status.js';

@@ -120,6 +120,7 @@ button.about-link { margin: 0; padding: 0; border: 0; background: transparent; f
 .settings-section[data-section="backup-checkpoints"] .settings-field,
 .settings-section[data-section="lang"] .settings-field,
 .settings-section[data-section="theme"] .settings-field,
+.settings-section[data-section="season"] .settings-field,
 .settings-section[data-section="network"] .settings-field,
 .settings-section[data-section="charset"] .settings-field { max-width: none; }
 .settings-master-table .col-table td.lead .mdi.is-folder { color: var(--color-icon-folder); }

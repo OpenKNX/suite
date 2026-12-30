@@ -69,6 +69,17 @@ export const SECTIONS_BAUSTEINE = [
       }
     } },
 
+  { name: 'checkbox', bereich: 'bausteine', doku: 'bausteine/kontrollkaestchen.md', title: 'Kontrollkästchen (das eine für alle Werkzeuge)', css: 'src/shared/design/components/checkbox.css', api: 'input[type=checkbox] – ohne Klasse; gefärbt: --check-bg, --check-mark, --check-edge · Zeile mit Beschriftung: label.project-check-row',
+    intro: 'Selbst gezeichnet (appearance: none), 13 × 13: aus, an, teils (indeterminate); gesperrt und nur lesbar (aria-readonly) gleich. Gilt auch in der Parameteransicht.',
+    build(body) {
+      const box = (props = {}, attrs = {}) => Object.assign(el('input', '', { type: 'checkbox', 'aria-label': 'Beispiel', ...attrs }), props);
+      const set = (caption, state, attrs) => sample(caption, frame('sg-pad', '', box(state, attrs)));
+      body.append(
+        row(set('aus', {}), set('an', { checked: true }), set('teils', { indeterminate: true })),
+        row(set('aus, gesperrt', { disabled: true }), set('an, gesperrt', { checked: true, disabled: true }), set('teils, gesperrt', { indeterminate: true, disabled: true }),
+          set('an, nur lesbar', { checked: true }, { 'aria-readonly': 'true' })));
+    } },
+
   { name: 'date-picker', bereich: 'bausteine', doku: 'bausteine/datumswaehler.md', title: 'Datumswähler', css: 'src/shared/design/components/date-picker.css', api: 'date-picker.js: createDatePicker(host, { value, noYear, time, clock, disabled, readonly, id, inputClass, placeholder, ariaLabel, minYear, maxYear, today, onChange }) → { element, input, button, open, close, isOpen, update, destroy } · param-page.js (TypeDate) · project-props.js (kind: \'date\', Projektstart)',
     intro: 'Frei gestaltet (Nutzervorgabe 2026-10-22, nicht mehr der WPF-Nachbau): Textfeld 130 × 24 (mit Uhrzeit 160 × 24) mit Datum in der Sprache der Oberfläche und MDI-Kalendersymbol im Knopf rechts im Feld (mit Uhrzeit Kalender + Uhr). Der Knopf öffnet darunter ein Popup im Stil der Klappmenüs (242 px breit, Kopf ‹ Monat Jahr › mit Zoom Monat → Jahr → Jahrzehnt, Wochentage ab Montag, Tage als abgerundete Flächen; heute mit Akzentrahmen, gewählter Tag in Akzentfarbe) mit Fußzeile „Heute“; bei `time: true` (DPT 19.001) stehen in der Fußzeile zusätzlich die Uhrzeitfelder hh : mm : ss, die Auswahl im Kalender ändert nur das Datum.',
     build(body) {
@@ -326,7 +337,7 @@ export const SECTIONS_BAUSTEINE = [
             const box = el('input', 'project-check', { type: 'checkbox', ...(on && { checked: '' }) });
             if (color) {
               box.style.setProperty('--check-bg', color);
-              box.style.setProperty('--check-mark', luminance(color) <= 0.25 ? 'var(--color-surface)' : 'var(--color-text)');
+              box.style.setProperty('--check-mark', luminance(color) <= 0.25 ? 'var(--image-check-mark-light)' : 'var(--image-check-mark-dark)');
               if (luminance(color) > 0.8) box.style.setProperty('--check-edge', 'var(--color-tag-light-edge)');
             }
             return el('label', 'project-check-row', {}, box, el('span', '', { text: label }));

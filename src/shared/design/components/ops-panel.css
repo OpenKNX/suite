@@ -75,7 +75,6 @@
 .ops-ask-label { font-weight: var(--font-weight-semibold); }
 .ops-ask-value { white-space: normal; overflow-wrap: anywhere; }
 .ops-answer.btn.is-primary { border-color: var(--color-accent); }
-.ui-checkbox { width: 13px; height: 13px; margin: 0; accent-color: var(--color-accent); }
 .ops-check { display: inline-flex; align-items: center; gap: 5px; color: var(--color-text-param); cursor: pointer; }
 .ops-foot { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-top: 1px solid var(--color-border-tab); background: var(--color-surface-chrome); }
 .ops-action { flex: 0 1 auto; margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }

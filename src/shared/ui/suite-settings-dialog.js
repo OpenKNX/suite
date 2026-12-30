@@ -5,6 +5,8 @@ import { ask } from './dialog.js';
 import { createStatusNotify } from './status-notify.js';
 import { createViewFrame } from './side-nav.js';
 import { sectionHead, renderLanguageSection, renderThemeSection } from './settings-card.js';
+import { renderSeasonSection } from './season-card.js';
+import { isSeasonKey } from './keys.js';
 import { renderAboutSection } from './about-section.js';
 import { renderConnectionsSection } from './connections-section.js';
 import { renderKeyringSection } from './keyring-section.js';
@@ -58,6 +60,8 @@ export function openSuiteSettings({ language, api = {}, about = {}, bridge = nul
   const aboutCard = api.about ? renderAboutSection(ctx, { sectionHead, ...about }) : null;
   if (aboutCard) general.append(aboutCard);
   general.append(renderThemeSection({ id: `${id}-theme`, signal: ac.signal }));
+  const season = renderSeasonSection({ id: `${id}-season`, signal: ac.signal });
+  general.append(season);
   const areas = [general];
   const items = [{ id: 'general', icon: 'cog-outline', title: t('Allgemein') }];
   const connections = api.keyring ? sections('connections') : null;
@@ -91,6 +95,12 @@ export function openSuiteSettings({ language, api = {}, about = {}, bridge = nul
   view.main.append(el('div', 'settings-page', {}, ...areas));
   const mark = (next) => { view.element.querySelector('[data-area="network"] .cat-tree-icon').className = `cat-tree-icon mdi mdi-${networkIcon(next)}`; };
   frame.body.append(view.element);
+  document.addEventListener('keydown', (e) => {
+    if (current !== 'general' || !isSeasonKey(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    season.togglePicker();
+  }, { capture: true, signal: ac.signal });
   const close = el('button', 'msg-btn is-cancel', { type: 'button', text: t('Schließen') });
   close.addEventListener('click', () => onClose?.());
   frame.setButtons([close]);

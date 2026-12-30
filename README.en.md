@@ -153,7 +153,7 @@ All settings are environment variables. Instead of `1` you can also use `true` a
 | `OPENKNX_PASSWORD` | password for all programs | random at every start, the log shows it |
 | `OPENKNX_INSECURE` | `1`: start without a password, all programs open (only as a deliberate exception) | off |
 | `OPENKNX_HOST` | optional: IP address of the network interface the port is bound to, e.g. `192.168.1.10` | `0.0.0.0` (all interfaces) |
-| `OPENKNX_ALLOWED_HOSTS` | switches the DNS-rebinding protection on and names the allowed host names, separated by commas (IP addresses and `localhost` always work); without it any name works | – |
+| `OPENKNX_ALLOWED_HOSTS` | names the allowed host names, separated by commas (IP addresses and `localhost` always work); without it any name works with a password, without a password only local names (no dot, `.local`, `.lan`, `.home`, `.home.arpa`, `.internal`, `.localhost`, `.fritz.box`) | – |
 | `OPENKNX_ALLOWED_PEERS` | networks in CIDR notation that may connect, separated by commas, e.g. `192.168.1.0/24,fd00::/8`; everyone else gets 403 | `0.0.0.0/0,::/0` (anyone) |
 | `OPENKNX_ALLOWED_PROXIES` | addresses or networks of the reverse proxies in front of the container, separated by commas, e.g. `127.0.0.1`; only from them do `X-Forwarded-For` and `X-Forwarded-Proto` count | – (no proxy) |
 | `OPENKNX_VIRTUAL_ROUTING` | `1` or `0`: OpenKNX Virtual connects to the real KNX bus (KNXnet/IP routing) or not; takes effect only once you switch Virtual on in the administration, and again after every restart; never changes the saved setting of Virtual; empty: the setting applies | off (the setting of Virtual, default off) |

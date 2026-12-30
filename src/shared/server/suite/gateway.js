@@ -10,8 +10,9 @@ import { loginPage, LOGIN_CSP } from './login-page.js';
 import { GATEWAY_HEADER, NETWORK_HEADER, forwardedProto } from '../access/gateway.js';
 import { startPage, langOfAcceptLanguage, START_PATH, START_FILES } from './start-page.js';
 import { errorPage, ERROR_CSP, homeHref } from './error-page.js';
+import { applySecurityHeaders } from '../security-headers.js';
 import { ALL_APPS } from './config.js';
-import { checkHostAndOrigin } from '../access/host-guard.js';
+import { checkHostAndOrigin, splitHost } from '../access/host-guard.js';
 import { acceptWebSocket, refuseUpgrade } from './websocket-server.js';
 import { createClientRegistry, CLIENT_PING_MS } from './client-registry.js';
 
@@ -36,7 +37,7 @@ export const START_CSP = "default-src 'none'; script-src 'self'; connect-src 'se
 const START_CACHE = 'no-cache';
 const NEVER_HOP = new Set(['authorization', 'x-authorization', 'cookie']);
 const FROM_BROWSER_DROPPED = new Set([GATEWAY_HEADER, NETWORK_HEADER, 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-forwarded-prefix', 'x-forwarded-port', 'x-forwarded-server', 'x-real-ip', 'forwarded']);
-const PLAIN = { 'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' };
+const PLAIN = { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' };
 
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 const connectionTokens = (h) => String(h ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
@@ -88,7 +89,7 @@ function replyError(res, status, plain, extra = {}, opts = {}) {
   if (res.headersSent || !req || !wantsHtml(req)) return reply(res, status, plain, extra);
   let body;
   try { body = errorPage({ status, ...opts, lang: langOfAcceptLanguage(req.headers['accept-language']), home: homeHref(req.url) }); } catch { return reply(res, status, plain, extra); }
-  return reply(res, status, body, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': ERROR_CSP, 'Referrer-Policy': 'no-referrer', Vary: 'Accept-Language, Accept', 'Content-Length': String(Buffer.byteLength(body)), ...extra });
+  return reply(res, status, body, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': ERROR_CSP, Vary: 'Accept-Language, Accept', 'Content-Length': String(Buffer.byteLength(body)), ...extra });
 }
 
 export function splitSessionCookie(header, name) {
@@ -290,7 +291,7 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
   };
   const sendLogin = (req, res, status, { next = '', error = '', params = {}, extra = {}, keep = false } = {}) => {
     const body = loginPage({ lang: langOfAcceptLanguage(req.headers['accept-language']), next, error, params, remember: store ? keep : null });
-    return reply(res, status, body, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': LOGIN_CSP, 'Referrer-Policy': 'no-referrer', Vary: 'Accept-Language', 'Content-Length': String(Buffer.byteLength(body)), ...extra });
+    return reply(res, status, body, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': LOGIN_CSP, Vary: 'Accept-Language', 'Content-Length': String(Buffer.byteLength(body)), ...extra });
   };
   const safeNext = (n) => {
     const s = String(n ?? '');
@@ -485,6 +486,7 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
     }
   }
   const refuse = (req, res, status) => {
+    applySecurityHeaders(req, res);
     if (status === 400) return replyError(res, 400, BAD_CHAIN_TEXT, { Connection: 'close' });
     let address = '';
     try { const c = clientOf(req); address = c.valid ? c.address : ''; } catch { }
@@ -492,8 +494,25 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
   };
   const socketOk = (socket) => { try { return !allowedPeers || ownMachine(socket) || peerAllowed(socket?.remoteAddress, allowedPeers) || peerAllowed(socket?.remoteAddress, proxies); } catch { return false; } };
 
+  function logHost(req, hint) {
+    const name = splitHost(req.headers.host)?.name ?? '';
+    const text = /^[a-z0-9._-]{1,80}$/.test(name) ? name : 'unknown host name';
+    logLimited(`host:${text}`, `Refused: host name ${text} is not allowed (${hint})`);
+  }
+  const NO_PASSWORD_HINT = 'set OPENKNX_ALLOWED_HOSTS or use a password';
+
+  const foreignHost = (req) => (pw === '' && !fromNetwork(req)
+    ? checkHostAndOrigin('GET', req.headers, allowedHosts, publicPort, { localNamesOnly: true })
+    : null);
+  function refuseHost(req, res, refused) {
+    if (wantsHtml(req)) return replyError(res, refused.status, 'Forbidden');
+    const { t } = createI18n(authLang(req));
+    return reply(res, refused.status, JSON.stringify({ error: t(refused.text), code: refused.code }), { 'Content-Type': 'application/json; charset=utf-8' });
+  }
+
   function handle(req, res) {
     try {
+      applySecurityHeaders(req, res);
       let client = null;
       try { client = clientOf(req); } catch { }
       const status = peerStatus(req, client);
@@ -502,18 +521,23 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
       const target = requestPath(req.url);
       if (!target) return replyError(res, 400, 'Bad Request');
       const { path: p, query } = target;
+      const refused = foreignHost(req);
+      if (refused && !(p === HEALTH_PATH && (req.method === 'GET' || req.method === 'HEAD') && ownMachine(req.socket))) { logHost(req, NO_PASSWORD_HINT); return refuseHost(req, res, refused); }
       if (!admitted(req, res, p, query, client)) return undefined;
       const read = req.method === 'GET' || req.method === 'HEAD';
       const seg = /^\/([a-z]+)(\/.*)?$/.exec(p);
       const app = seg ? byName.get(seg[1]) : undefined;
       const tool = targetOf(p, query);
-      if (tool) return invoke(req, res, tool, client);
+      if (tool) {
+        if (allowedHosts.length && (tool.app.name !== 'editor' || API_PATH.test(p)) && checkHostAndOrigin('GET', req.headers, allowedHosts, publicPort)) logHost(req, 'OPENKNX_ALLOWED_HOSTS');
+        return invoke(req, res, tool, client);
+      }
       if (app && p === app.prefix) return reply(res, 301, '', { Location: `${app.name}/${query}` });
       if (seg && !app && TOOL_NAMES.includes(seg[1])) return replyError(res, 404, 'Not Found', {}, { kind: 'tool-off', tool: seg[1] });
       if (p === '/') {
         if (!read) return replyError(res, 405, 'Method Not Allowed', { Allow: 'GET, HEAD' });
         const html = startPage({ apps: apps.map((a) => a.name), about: versionInfo?.(), update: updateState(), lang: pageLang(req) });
-        return reply(res, 200, html, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'Content-Security-Policy': START_CSP, Vary: 'Accept-Language', 'Referrer-Policy': 'no-referrer' });
+        return reply(res, 200, html, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'Content-Security-Policy': START_CSP, Vary: 'Accept-Language' });
       }
       if (p.startsWith(START_PATH)) {
         const name = p.slice(START_PATH.length);
@@ -573,6 +597,7 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
       if (status !== 200) return refuseUpgrade(socket, status, status === 400 ? BAD_CHAIN_TEXT : REFUSED_TEXT);
       const target = requestPath(req.url);
       if (!target || (req.httpVersion === '1.1' && !req.headers.host)) return refuseUpgrade(socket, 400);
+      if (foreignHost(req)) { logHost(req, NO_PASSWORD_HINT); return refuseUpgrade(socket, 403); }
       if (target.path !== CLIENTS_PATH) return refuseUpgrade(socket, 404);
       if (!req.headers.origin || checkHostAndOrigin('POST', req.headers, allowedHosts, publicPort)) return refuseUpgrade(socket, 403);
       const access = clientAccess(req, client);
@@ -598,10 +623,15 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
 export function startGateway({ host = '0.0.0.0', port, fallbackPort = false, ...opts }) {
   let gateway = null;
   function newServer() {
-    const server = http.createServer({ shouldUpgradeCallback: (req) => /\bwebsocket\b/i.test(req.headers.upgrade ?? '') }, (req, res) => (gateway ? gateway.handle(req, res) : replyError(res, 503, 'Service Unavailable')));
+    const server = http.createServer({ shouldUpgradeCallback: (req) => /\bwebsocket\b/i.test(req.headers.upgrade ?? '') }, (req, res) => {
+      if (gateway) return gateway.handle(req, res);
+      applySecurityHeaders(req, res);
+      return replyError(res, 503, 'Service Unavailable');
+    });
     server.requireHostHeader = false;
     server.requestTimeout = 0;
     server.on('checkContinue', (req, res) => {
+      applySecurityHeaders(req, res);
       if (!gateway) return replyError(res, 503, 'Service Unavailable');
       const status = gateway.peerStatus(req);
       if (status !== 200) return gateway.refuse(req, res, status);
@@ -609,6 +639,7 @@ export function startGateway({ host = '0.0.0.0', port, fallbackPort = false, ...
       gateway.handle(req, res);
     });
     server.on('checkExpectation', (req, res) => {
+      applySecurityHeaders(req, res);
       if (!gateway) return replyError(res, 503, 'Service Unavailable');
       const status = gateway.peerStatus(req);
       if (status !== 200) return gateway.refuse(req, res, status);

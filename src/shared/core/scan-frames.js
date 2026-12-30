@@ -14,6 +14,7 @@ export const APCI_MEM_READ = 0x200;
 export const APCI_MEM_RESPONSE = 0x240;
 export const APCI_PROP_WRITE = 0x3d7;
 export const APCI_MEM_WRITE = 0x280;
+export const APCI_SECURE = 0x3f1;
 export const APCI_MEMX_READ = 0x1fd;
 
 export function buildLData({ dst, tpci, apdu = [], prio, hops = 6, code = 0x11, group = false }) {
@@ -80,4 +81,15 @@ export function classify(f) {
   }
   const apci = apdu.length ? ((tpci & 3) << 8) | apdu[0] : null;
   return { type: tpci & 0x40 ? 'data' : 'unnumbered', seq: tpci & 0x40 ? (tpci >> 2) & 15 : null, apci };
+}
+
+export const isSecureFrame = (f) => !!f && !(f.tpci & 0x80) && f.apdu.length >= 2 && (((f.tpci & 3) << 8) | f.apdu[0]) === APCI_SECURE;
+export const isSecureData = (f) => isSecureFrame(f) && (f.apdu[1] & 7) === 0;
+
+export function openFrame(hook, raw) {
+  const opened = hook ? hook.open(raw) : raw;
+  const cemi = opened ?? raw;
+  const f = parseLData(cemi);
+  if (f) f.secured = !!opened && opened !== raw;
+  return { cemi, f };
 }
