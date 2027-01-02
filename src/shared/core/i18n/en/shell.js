@@ -37,6 +37,7 @@ export default {
   'Die Ansicht konnte nicht auf dem Server gespeichert werden.': 'The view could not be saved on the server.',
   'Die Ansicht konnte nicht vom Server geladen werden.': 'The view could not be loaded from the server.',
   'Jetzt neu laden': 'Reload Now',
+  'Gespeichert. Die Sprache gilt nach dem Neuladen der Seite.': 'Saved. The language applies after the page is reloaded.',
   'Bevorzugte Sprache': 'Preferred Language',
   'Globale Einstellung: gilt für alle Werkzeuge der OpenKNX Suite': 'Global setting: applies to all tools of the OpenKNX Suite',
   'Globale Einstellung: gilt für OpenKNX Editor und OpenKNX Gerätemanager': 'Global setting: applies to OpenKNX Editor and OpenKNX Device Manager',
@@ -151,13 +152,6 @@ export default {
 
   'Sicherung': 'Restore Points',
   'Checkpoints': 'Checkpoints',
-  'Checkpoint-Takt': 'Checkpoint Interval',
-  'Bei Änderungen entsteht höchstens in diesem Abstand ein Checkpoint, solange das Projekt geöffnet ist. Unabhängig davon entsteht immer ein Checkpoint vor kritischen Änderungen (Löschen, Applikationswechsel, Wechsel der Gruppenadressansicht, Import in den Projektkatalog, Passwort, Zurücksetzen). Checkpoints speichern nur die geänderten Dateien und bleiben 24 Stunden.':
-    'After changes, a checkpoint is created at most at this interval while the project is open. Independently of that, a checkpoint is always created before critical changes (deleting, changing the application, switching the group address view, importing into the project catalog, password, resetting). Checkpoints store only the changed files and are kept for 24 hours.',
-  'Tägliche Sicherung: je Tag eine für': 'Daily Restore Point: One per Day for',
-  'Danach je Woche eine für': 'Then One per Week for',
-  'Einmal täglich entsteht eine Sicherung des ganzen Projekts, wenn es sich seit der jüngsten Sicherung geändert hat. Ältere automatische Sicherungen werden entfernt, die jüngste bleibt immer. 0 schaltet die jeweilige Regel ab. Manuelle Sicherungen werden nie automatisch gelöscht.':
-    'Once a day, a restore point of the whole project is created if it has changed since the most recent restore point. Older automatic restore points are removed, the newest one always stays. 0 turns the respective rule off. Manual restore points are never deleted automatically.',
   'Stunden': 'hours',
   'Tage': 'days',
   'Wochen': 'weeks',
@@ -206,6 +200,11 @@ export default {
   'verbunden – in Benutzung': 'connected – in use',
   'nicht verbunden': 'not connected',
   'gestört': 'disrupted',
+  'Verbunden – genutzt von: {names}': 'Connected – used by: {names}',
+  'In den Einstellungen bearbeiten …': 'Edit in Settings …',
+  'Programmiermodus, Gerät': 'Programming Mode, Device',
+  'Programmieren, Planung': 'Programming, planning',
+  'Adresse der Schnittstelle prüfen': 'Check interface address',
   'Ungültiger regulärer Ausdruck: {term}': 'Invalid regular expression: {term}',
   'Suche zusammenstellen': 'Build Search',
   'enthält': 'contains',

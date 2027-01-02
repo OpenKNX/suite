@@ -33,7 +33,7 @@ const CSS = `body { margin: 0; }
 `;
 export const LOGO = `<svg viewBox="0 0 32 32" fill="none" shape-rendering="crispEdges" aria-hidden="true"><line x1="7" y1="20" x2="7" y2="15" stroke="${GREEN}" stroke-width="2"/><line x1="25" y1="17" x2="25" y2="12" stroke="${GREEN}" stroke-width="2"/><line y1="16" x2="32" y2="16" stroke="${GREEN}" stroke-width="2"/><rect x="2" y="21" width="10" height="10" fill="${GREEN}"/><rect x="20" y="1" width="10" height="10" fill="${GREEN}"/><rect x="22" y="23" width="6" height="6" stroke="${GREEN}" stroke-width="2"/><rect x="4" y="3" width="6" height="6" stroke="${GREEN}" stroke-width="2"/></svg>`;
 
-export const ERROR_CSP = `default-src 'none'; style-src 'sha256-${crypto.createHash('sha256').update(CSS).digest('base64')}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`;
+export const ERROR_CSP = `default-src 'none'; img-src 'self'; style-src 'sha256-${crypto.createHash('sha256').update(CSS).digest('base64')}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`;
 
 const CASES = {
   forbidden: { title: N_('Zugriff nicht erlaubt'), text: N_('Die Adresse {address} ist für diesen Server nicht freigegeben.'), actions: [] },
@@ -80,6 +80,7 @@ export function errorPage({ status = 500, kind, lang = 'de', address = '', tool 
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OpenKNX Suite</title>
+<link rel="icon" type="image/svg+xml" href="${esc(home)}_start/favicon.svg">
 <style>${CSS}</style>
 </head>
 <body>

@@ -2,6 +2,7 @@ import { StoreError, ID_RE } from '../store/projects.js';
 import { parseStepHeader } from '../store/projects/history.js';
 import { N_ } from '../../../shared/core/i18n.js';
 import { sendError, windowOf, opOf, RequestAborted } from './kit.js';
+import { MCP_HEADER } from '../../../shared/server/access/gateway.js';
 
 const P = '/api/projects';
 const NOT_RECORDED = /^\/history\//i;
@@ -12,8 +13,8 @@ const UPGRADE_FREE = /^\/upgrade\/jobs\/[^/]+$/;
 export const PREPARE_FREE = [
   ['POST', /^\/prepare$/], ['GET', /^\/prepare\/jobs\/[^/]+$/], ['DELETE', /^\/prepare\/jobs\/[^/]+$/],
   ['GET', /^\/cover$/], ['HEAD', /^\/cover$/], ['GET', /^\/last-values$/],
-  ['POST', /^\/edit-session(\/heartbeat|\/release)?$/],
-  ['POST', /^\/(lock|close)$/], ['DELETE', /^\/?$/],
+  ['POST', /^\/edit-session(\/heartbeat|\/release|\/reader)?$/], ['POST', /^\/edit-session\/assistant\/ready$/],
+  ['POST', /^\/(lock|close|open)$/], ['DELETE', /^\/?$/],
   ['POST', /^\/password(\/jobs)?$/], ['GET', /^\/password\/jobs\/[^/]+$/], ['DELETE', /^\/password\/jobs\/[^/]+$/],
   ['POST', /^\/snapshots\/[^/]+\/[^/]+\/restore\/jobs$/], ['GET', /^\/restore\/jobs\/[^/]+$/], ['DELETE', /^\/restore\/jobs\/[^/]+$/],
   ['POST', /^\/upgrade-(schema|ets6)$/],
@@ -21,6 +22,7 @@ export const PREPARE_FREE = [
 export const LOCK_FREE = [
   ['POST', /^\/unlock$/],
   ['POST', /^\/lock$/],
+  ['POST', /^\/open$/],
   ['POST', /^\/close$/],
   ['POST', /^\/password(\/jobs)?$/],
   ['GET', /^\/password\/jobs\/[^/]+$/],
@@ -38,7 +40,9 @@ export const LOCK_FREE = [
 export const EDIT_FREE = [
   ['POST', /^\/unlock$/],
   ['POST', /^\/close$/],
-  ['POST', /^\/edit-session(\/heartbeat|\/release)?$/],
+  ['POST', /^\/open$/],
+  ['POST', /^\/edit-session(\/heartbeat|\/release|\/reader)?$/],
+  ['POST', /^\/edit-session\/assistant\/ready$/],
   ['POST', /^\/export$/],
   ['POST', /^\/share$/],
   ['POST', /^\/(export|share|semantic)\/jobs$/],
@@ -123,11 +127,11 @@ export function projectGuards({ app, projects, deviceBusy, exportLock }) {
     const whilePreparing = sub !== null && projects.prepareHeld?.(prj) && PREPARE_FREE.some(([m, re]) => m === req.method && re.test(sub));
     if (!whilePreparing && !((req.method === 'GET' || req.method === 'DELETE') && sub !== null && UPGRADE_FREE.test(sub))) { const busy = projects.workLockError?.(prj); if (busy) return sendError(req, res, busy); }
     const releaseOnly = req.method === 'POST' && sub === '/edit-session/release';
-    if (!releaseOnly && !(sub !== null && (((req.method === 'GET' || req.method === 'DELETE') && APP_CHANGE_FREE.test(sub)) || (req.method === 'POST' && sub === '/edit-session/heartbeat')))) {
+    if (!releaseOnly && !(sub !== null && (((req.method === 'GET' || req.method === 'DELETE') && APP_CHANGE_FREE.test(sub)) || (req.method === 'POST' && (sub === '/edit-session/heartbeat' || sub === '/edit-session/reader'))))) {
       const busy = projects.appChangeLockError?.(prj);
       if (busy) return sendError(req, res, busy);
     }
-    if (!req.get('X-OpenKNX-Background') && !(sub !== null && /^\/edit-session\/(heartbeat|release)$/.test(sub))) { const at = projects.activityNow(); projects.touchActivity(prj, at); res.on('finish', () => projects.touchActivity(prj, at)); }
+    if (req.headers[MCP_HEADER] === undefined && !req.get('X-OpenKNX-Background') && !(sub !== null && /^\/edit-session\/(heartbeat|release|reader)$/.test(sub))) { const at = projects.activityNow(); projects.touchActivity(prj, at); res.on('finish', () => projects.touchActivity(prj, at)); }
     if (inside && req.method === 'POST' && sub === '/edit-session/heartbeat' && projects.closedFor(prj, windowOf(req))) return sendError(req, res, projects.closedError(prj));
     if (!(sub !== null && LOCK_FREE.some(([m, re]) => m === req.method && re.test(sub))) && projects.lockState(prj).locked) {
       try { projects.getProject(prj); } catch (e) { return sendError(req, res, e); }
@@ -140,6 +144,12 @@ export function projectGuards({ app, projects, deviceBusy, exportLock }) {
       res.on('finish', done);
       res.on('close', done);
       if (exportLock?.active(prj)) return sendError(req, res, projectExportingError());
+      const mcpWrite = res.locals.mcpWrite;
+      if (mcpWrite) {
+        const dev = DEVICE_BUSY_RE.exec(sub)?.[1];
+        if (dev && deviceBusy?.(prj, decodeURIComponent(dev))) return sendError(req, res, deviceBusyError());
+        return mcpWrite.run(next);
+      }
       try { projects.guardEdit(prj, windowOf(req)); } catch (e) {
         if (e?.extra?.code === 'editLocked' && req.method === 'POST' && /^\/upgrade-(schema|ets6)$/.test(sub)) {
           return sendError(req, res, new StoreError(409, N_('Das Projekt wird in einem anderen Fenster bearbeitet – dort muss es zuerst geschlossen werden, bevor das Schema angehoben werden kann.'), { code: 'upgradeEditLocked', prj }));
@@ -169,7 +179,8 @@ export function projectGuards({ app, projects, deviceBusy, exportLock }) {
     if (projects.lockState(prj).locked) projects.getProject(prj);
     if ((projects.aheadEpoch?.(prj) ?? 0) !== epoch) throw projectReplacedError();
     if (exportLock?.active(prj)) throw projectExportingError();
-    projects.guardEdit(prj, windowOf(req));
+    if (req.res.locals.mcpWrite) req.res.locals.mcpWrite.check();
+    else projects.guardEdit(prj, windowOf(req));
     const base = `${P}/${prj}`.toLowerCase();
     const busyDev = DEVICE_BUSY_RE.exec(req.path.slice(base.length))?.[1];
     if (busyDev && deviceBusy?.(prj, decodeURIComponent(busyDev))) throw deviceBusyError();

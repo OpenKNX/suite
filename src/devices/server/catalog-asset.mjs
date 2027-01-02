@@ -1,5 +1,5 @@
 import { N_ } from '../../shared/core/i18n.js';
-import { buildCatalog, firmwaresOf } from '../../shared/core/openknx-catalog-model.js';
+import { buildCatalog, firmwaresOf, normalizeAppId } from '../../shared/core/openknx-catalog-model.js';
 import { ManagedError } from '../store/managed-store.mjs';
 import { AssetError, parseDigest } from '../../shared/server/openknx-catalog/asset-cache.mjs';
 import { listZip, firmwareFiles, readZipFile, ZipError } from '../../shared/server/openknx-catalog/zip-reader.mjs';
@@ -127,6 +127,38 @@ export function createCatalogAssets({ source, cache, imports = null, send = () =
 
   const cachedZip = (url) => peekCached(url, null).r.buffer;
 
+  function cachedFiles(url) {
+    try {
+      const { a, r } = peekCached(url, null);
+      return withCatalogIds(listedFiles(r.buffer, a.binaries), a.binaries).map((f) => ({ name: f.base, dir: f.dir, kind: f.kind, size: f.size, arch: f.arch ?? null, device_id: f.deviceId ?? null }));
+    } catch { return null; }
+  }
+
+  async function firmwareArchs(urls, appId, exceptImport = null) {
+    const releases = source?.state().releases;
+    const assets = urls.map((url) => ({ url, digest: findAsset(releases, url)?.digest ?? null }));
+    if (!cache || !assets.every((a) => cache.cached({ url: a.url, sha256: a.digest }))) return null;
+    const lists = [];
+    for (const a of assets) lists.push(await cachedArchs(a.url, a.digest));
+    const own = (imports?.list?.() ?? []).filter((i) => i.hasFirmware && i.sha256 !== exceptImport && (i.appIds ?? []).some((id) => normalizeAppId(id) === normalizeAppId(appId)));
+    if (own.length) { const all = await importArchs(); for (const i of own) lists.push(all[i.sha256] ?? null); }
+    return lists;
+  }
+
+  async function loadFiles(url) {
+    const r = await load(url, null);
+    try { return { sha256: r.sha256, files: withCatalogIds(listedFiles(r.buffer, r.binaries), r.binaries).map((f) => ({ name: f.name, base: f.base, kind: f.kind, arch: f.arch ?? null, deviceId: f.deviceId ?? null })) }; } catch (e) { return zipError(e); }
+  }
+
+  const firmwareImports = () => (imports?.list?.() ?? []).filter((e) => e?.hasFirmware && e.sha256).sort((a, b) => (b.importedAt ?? 0) - (a.importedAt ?? 0));
+  function importedFiles(id) {
+    try { return importFiles(importOf(id).buffer).map((f) => ({ name: f.base, dir: f.dir, kind: f.kind, size: f.size, arch: f.arch ?? null, device_id: f.deviceId ?? null })); } catch { return null; }
+  }
+  function loadImport(id) {
+    const { entry, buffer } = importOf(id);
+    try { return { entry, sha256: entry.sha256, files: importFiles(buffer).map((f) => ({ name: f.name, base: f.base, kind: f.kind, arch: f.arch ?? null, deviceId: f.deviceId ?? null })) }; } catch (e) { return zipError(e); }
+  }
+
   const refuse = (info) => { throw new ManagedError(409, 'unsupportedChip', N_('Die Firmware ist für einen {chip}. Das unterstützt der Gerätemanager nicht.'), { chip: info.chosen.arch }); };
   async function catalogFile(request) {
     const info = await readFile(request);
@@ -216,5 +248,5 @@ export function createCatalogAssets({ source, cache, imports = null, send = () =
     return true;
   }
 
-  return { route, catalogFile, exportRefOf, cachedZip, load, snapshot: () => [...running.values()].map((e) => ({ ...e })), close() {} };
+  return { route, cachedFiles, firmwareArchs, loadFiles, firmwareImports, importedFiles, loadImport, catalogFile, exportRefOf, cachedZip, load, snapshot: () => [...running.values()].map((e) => ({ ...e })), close() {} };
 }

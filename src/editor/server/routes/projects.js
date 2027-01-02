@@ -21,6 +21,7 @@ export function projectRoutes(app, { historyBusy, deviceBusy, projectBusy, lastV
   app.locals.exportLock = exportLock;
   const startOut = (jobs, fn, opts) => projects.historyExit(() => jobs.start(fn, opts));
   const { busyGuard, guardDevice, guardGroup, writesRunning, aheadRun } = projectGuards({ app, projects, deviceBusy, exportLock });
+  app.locals.writesRunning = writesRunning;
   const c = { app, json, P, projects, catalog, upload, diskUpload, exportFiles, serverId, lastValues, startOut, importJobs, passwordJobs, restoreJobs, upgradeJobs, sourceJobs, exportJobs, prepareJobs, appCheckJobs, appChangeJobs, imports, historyBusy, projectBusy, writesRunning, exportLock, dataDir, authNow, busyGuard, guardDevice, guardGroup, aheadRun, about };
   for (const routes of [sessionRoutes, accessRoutes, backupRoutes, lifecycleRoutes, coreRoutes, deviceRoutes, structureRoutes, groupRoutes, secureRoutes, deviceDataRoutes, fileRoutes, addinDataRoutes]) routes(c);
 }

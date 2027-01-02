@@ -49,6 +49,8 @@ export function createSnapshots(deps) {
 
   const backupFile = (prj, id) => backups.fileInfo(prj, id);
 
+  const backupsForCopy = (prj) => backups.filesForCopy(prj);
+
   function stepper({ progress, aborted, tick }) {
     let done = 0;
     return async () => { aborted(); progress({ done: done++ }); if (done % 4 === 0) await tick(); };
@@ -76,7 +78,7 @@ export function createSnapshots(deps) {
   const forget = (prj) => c.forget(prj);
 
   return {
-    check, create, list, remove, prune, sweepUnfinished, warnOnce: c.warnOnce, clearWarned: c.clearWarned, newestCheckpoint, newestAutoBackup, pendingDigest, backupFile,
+    check, create, list, remove, prune, sweepUnfinished, warnOnce: c.warnOnce, clearWarned: c.clearWarned, newestCheckpoint, newestAutoBackup, pendingDigest, backupFile, backupsForCopy,
     planRestore, writeTo, restoreWork, rekeyWork, planRekey, forget,
   };
 }

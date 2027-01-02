@@ -2,7 +2,8 @@ import { el } from '../../../shared/ui/dom.js';
 import { uiSelect, labelSelect } from '../../../shared/ui/ui-select.js';
 import { t } from '../../../shared/ui/i18n.js';
 import { errorText as apiErrorText } from '../labels.js';
-import { bestVariantsOf, normalizeVariant, foreignId, variantOf } from '../../catalog/model/variant.mjs';
+import { normalizeVariant } from '../../catalog/model/variant.mjs';
+import { autoVariantOf } from '../../catalog/model/flash-choice.mjs';
 import { zipParts } from '../../catalog/model/zip-name.mjs';
 import { parseVersion, compareVersion, normalizeAppId } from '../../../shared/core/openknx-catalog-model.js';
 import { appIcon, repoKey, favKey, impApp, importName, importKey, importVersion, groupApps } from '../catalog-groups.js';
@@ -83,14 +84,7 @@ export function createFlashSource({ store, firmware = null, runningFirmware = nu
   const variantList = (choices = choicesOf()) => choices.filter((c) => c.selectable).map((c) => c.variant);
   const fileFor = (way, variant, chip = deviceChip()) => fileChoices(cat.files, way, deviceId, chip).list.find((x) => x.variant === variant) ?? null;
   const shownWays = () => { if (!(cat.state === 'ready' && cat.variant)) return getWays(); const chip = deviceChip(); return getWays().filter((w) => fileFor(w, cat.variant, chip)); };
-  const bestOf = () => { const b = bestVariantsOf(cat.files, deviceId); return b.length === 1 ? b[0] : null; };
-  function autoVariant(choices) {
-    const vs = variantList(choices);
-    const best = bestOf();
-    if (best) return vs.includes(best) ? best : '';
-    const own = vs.length === 1 ? cat.files.filter((f) => variantOf(f) === vs[0]) : [];
-    return vs.length === 1 && !own.every((f) => foreignId(f, deviceId)) && choices.every((c) => c.selectable || c.cause === 'chip') ? vs[0] : '';
-  }
+  const autoVariant = (choices) => autoVariantOf(cat.files, choices, deviceId) ?? '';
 
   async function settle() {
     const before = cat.variant;
@@ -317,6 +311,14 @@ export function createFlashSource({ store, firmware = null, runningFirmware = nu
   function clearVariant() { cat.variant = ''; cat.manual = false; cat.file = ''; onReset(); onChange(); }
   const selectVariant = (name) => { if (name && !variantList().includes(name)) return Promise.resolve(); cat.variant = name; cat.manual = Boolean(name); return settle(); };
   const refilter = () => (cat.state === 'ready' ? pickFile() : Promise.resolve());
+
+  function setDeviceId(id, { select = true } = {}) {
+    if (!id || deviceId) return Promise.resolve();
+    deviceId = id;
+    if (!select || destroyed || cat.state !== 'ready' || cat.manual === true) { onChange(); return Promise.resolve(); }
+    if (autoVariant(choicesOf()) === cat.variant) { onChange(); return Promise.resolve(); }
+    return settle();
+  }
   const variantManual = () => cat.state === 'ready' && cat.manual === true && Boolean(cat.variant);
 
   async function importZip(file) {
@@ -490,7 +492,7 @@ export function createFlashSource({ store, firmware = null, runningFirmware = nu
   }
 
   return {
-    cat, init, parts, running, appName, loadNames, summary, exportRef, hasAppNumber, mode: () => cat.mode, setMode, selectEntry, suggest, observe, targetFirmware: () => (cat.appKnown ? fw : null), selectVersion, loadAsset, selectVariant, selectFile, refilter, shownWays, variantManual, clearVariant, target,
+    cat, init, parts, running, appName, loadNames, summary, exportRef, hasAppNumber, mode: () => cat.mode, setMode, selectEntry, suggest, observe, targetFirmware: () => (cat.appKnown ? fw : null), selectVersion, loadAsset, selectVariant, selectFile, refilter, setDeviceId, shownWays, variantManual, clearVariant, target,
     importZip, importing: () => Boolean(cat.importing), entryKey: () => cat.entry, deviceChip, destroy() { destroyed = true; run += 1; archRun += 1; offStore(); },
   };
 }

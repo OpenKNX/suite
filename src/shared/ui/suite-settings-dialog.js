@@ -6,14 +6,17 @@ import { createStatusNotify } from './status-notify.js';
 import { createViewFrame } from './side-nav.js';
 import { sectionHead, renderLanguageSection, renderThemeSection } from './settings-card.js';
 import { renderSeasonSection } from './season-card.js';
+import { createAutostartCard } from './autostart-card.js';
 import { isSeasonKey } from './keys.js';
 import { renderAboutSection } from './about-section.js';
 import { renderConnectionsSection } from './connections-section.js';
 import { renderKeyringSection } from './keyring-section.js';
 import { renderApduMaxSection } from './apdu-max-section.js';
+import { renderSettingsBackupSection } from './settings-backup-section.js';
 import { createNetworkCard, networkIcon } from './network-access-section.js';
 import { uiLangForLang } from '../core/i18n.js';
 
+const BACKUP_POLL_MS = 3000;
 const ids = { n: 0 };
 const notify = createStatusNotify({ ask: (text, { buttons }) => ask(text, { kind: 'error', title: t('Einstellungen'), buttons }) });
 const fail = (text) => notify.setStatus(text, true);
@@ -48,7 +51,7 @@ function languageCard(slot, id, language) {
   });
 }
 
-export function openSuiteSettings({ language, api = {}, about = {}, bridge = null, state = null, host = document.body, onClose, onState } = {}) {
+export function openSuiteSettings({ language, api = {}, about = {}, bridge = null, state = null, autostart = null, host = document.body, onClose, onState } = {}) {
   const id = `suite-settings-${++ids.n}`;
   const ac = new AbortController();
   const frame = createDialogFrame({ kind: 'info', size: 'xl', title: t('Einstellungen'), icon: 'cog-outline', className: 'suite-settings', onCancel: () => onClose?.() });
@@ -62,6 +65,7 @@ export function openSuiteSettings({ language, api = {}, about = {}, bridge = nul
   general.append(renderThemeSection({ id: `${id}-theme`, signal: ac.signal }));
   const season = renderSeasonSection({ id: `${id}-season`, signal: ac.signal });
   general.append(season);
+  const autostartCard = autostart ? createAutostartCard(general, { bridge: autostart, fail, id: `${id}-autostart` }) : null;
   const areas = [general];
   const items = [{ id: 'general', icon: 'cog-outline', title: t('Allgemein') }];
   const connections = api.keyring ? sections('connections') : null;
@@ -77,21 +81,34 @@ export function openSuiteSettings({ language, api = {}, about = {}, bridge = nul
   }
   let network = null;
   if (bridge && state) {
-    network = createNetworkCard(`${id}-net`, state, { bridge, fail, onChange: (next) => { mark(next); onState?.(next); } });
     const area = sections('network');
+    network = createNetworkCard(`${id}-net`, state, { bridge, fail, onChange: (next) => { mark(next); onState?.(next); } });
     area.append(network.node);
     areas.push(area);
     items.push({ id: 'network', icon: networkIcon(state), title: pt('Einstellungen', 'Zugriff') });
   }
+  const backup = api.settingsBackup ? sections('backup') : null;
+  if (backup) {
+    areas.push(backup);
+    items.push({ id: 'backup', icon: 'backup-restore', title: t('Sicherung') });
+  }
+  let backupCard = null;
+  function showBackup(on) {
+    backupCard?.destroy();
+    backupCard = on ? renderSettingsBackupSection(ctx, { sectionHead, pollMs: BACKUP_POLL_MS }) : null;
+    backup?.replaceChildren(...(on ? [backupCard] : []));
+  }
   let current = 'general';
+  function show(which) {
+    if (which === current) return;
+    current = which;
+    showConnections(which === 'connections');
+    showBackup(which === 'backup');
+    for (const a of areas) a.hidden = a.dataset.area !== which;
+    view.main.scrollTop = 0;
+  }
   const view = createViewFrame({ icon: 'cog-outline', title: t('Einstellungen'), items, cls: 'settings-frame', navSplit: null,
-    onSelect: (which) => {
-      if (which === current) return;
-      current = which;
-      showConnections(which === 'connections');
-      for (const a of areas) a.hidden = a.dataset.area !== which;
-      view.main.scrollTop = 0;
-    } });
+    onSelect: show });
   view.main.append(el('div', 'settings-page', {}, ...areas));
   const mark = (next) => { view.element.querySelector('[data-area="network"] .cat-tree-icon').className = `cat-tree-icon mdi mdi-${networkIcon(next)}`; };
   frame.body.append(view.element);
@@ -110,6 +127,6 @@ export function openSuiteSettings({ language, api = {}, about = {}, bridge = nul
   let ended = false;
   return {
     update(next) { if (ended || !network) return; mark(next); network.update(next); },
-    destroy() { if (ended) return; ended = true; ac.abort(); showConnections(false); aboutCard?.destroy(); frame.close(); view.destroy(); },
+    destroy() { if (ended) return; ended = true; ac.abort(); showConnections(false); showBackup(false); aboutCard?.destroy(); autostartCard?.destroy(); frame.close(); view.destroy(); },
   };
 }

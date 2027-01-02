@@ -1,10 +1,11 @@
 import { addressChoice, conflictText } from './files/files-model.js';
+import { matchManaged, isReal } from '../core/found-merge.mjs';
 import { isIp, fwOf } from './reachability.js';
 import { t, pt, uiLang } from '../../shared/ui/i18n.js';
 import { collatorFor } from '../../shared/ui/collator.js';
 import { flashWays, flashHint } from './flash/flash-model.js';
 import { chipOf, chipRows, chipMismatchText, chipReadChoice } from './chip-info-model.js';
-import { MANUAL_ADD_ICON, MANUAL_REMOVE_ICON, updateFor, successorFor, successorRow, successorTitle, updateRow, updateTitle, UPDATE_ICON, mergeFound, enrichPorts, foundLabel, foundOwnName, firmwareOfProject, nodeTitle, noNameText, foundFields, sourcesText, driveRows, portRows, usbRows, USB_ICON, NET_ICON, PROJECT_ICON, BUS_ICON, busHits, reportedFields, scanOnly, isPresent, serialErrorText, serialKey, deviceKey, deviceLabel, chipName, mergeAddress, enrichDiscovered, firmwareInfo, netRows } from './devices-found.js';
+import { MANUAL_ADD_ICON, MANUAL_REMOVE_ICON, updateFor, successorFor, successorRow, successorTitle, updateRow, updateTitle, UPDATE_ICON, mergeFound, enrichPorts, foundLabel, foundOwnName, firmwareOfProject, nodeTitle, noNameText, foundFields, sourcesText, driveRows, portRows, usbRows, USB_ICON, NET_ICON, PROJECT_ICON, BUS_ICON, busHits, reportedFields, scanOnly, isPresent, serialErrorText, serialKey, deviceKey, deviceLabel, chipName, enrichDiscovered, firmwareInfo, netRows } from './devices-found.js';
 import { mdnsOf, netChoice, netConsoleOpen } from './console/net-choice.js';
 import { normalizeKnxSerial, reportedName, displayName } from '../core/identity.mjs';
 import { DEVICE_ICON } from '../../shared/ui/device-icon.js';
@@ -128,40 +129,7 @@ export function uniqueLabels(found) {
   return out;
 }
 
-const isReal =(f) => Boolean(f) && f.sources.some((s) => s !== 'project');
-const keySerialOf = (f) => normalizeKnxSerial(f?.serial) ?? normalizeKnxSerial(f?.project?.serial);
-const firstIp = (list) => (list ?? []).find((a) => /^\d{1,3}(\.\d{1,3}){3}$/.test(a)) ?? null;
-const paOfFound = (f) => mergeAddress(f ? foundFields(f).address : null) ?? mergeAddress(f?.project?.address);
-const ipOfFound = (f) => firstIp(f?.mdns?.addresses);
-
 const reportedOf = (f) => reportedName(firmwareInfo(f, 'deviceName') ?? f?.mdns?.instance ?? null);
-
-function matchManaged(managedList, all, { projectByPa = true } = {}) {
-  const claimed = new Set();
-  const out = new Map();
-  const pick = (hits) => {
-    if (hits.length === 1) return hits[0];
-    const rest = hits.filter((f) => !f.webOwn);
-    return rest.length === 1 ? rest[0] : null;
-  };
-  const pickSerial = (hits) => pick(hits) ?? pick(hits.filter(isReal));
-  for (const m of managedList) {
-    const sn = normalizeKnxSerial(m.serial);
-    const hit = sn ? pickSerial(all.filter((f) => !claimed.has(f) && keySerialOf(f) === sn)) : null;
-    if (hit) { claimed.add(hit); out.set(m.id, hit); }
-  }
-  const only = (value, of) => {
-    if (!value) return null;
-    return pick(all.filter((f) => !claimed.has(f) && (projectByPa || isReal(f)) && of(f) === value));
-  };
-  for (const m of managedList) {
-    if (out.has(m.id) || normalizeKnxSerial(m.serial)) continue;
-    const hit = only(mergeAddress(m.pa), paOfFound) ?? only(m.ip, ipOfFound);
-    if (hit) { claimed.add(hit); out.set(m.id, hit); }
-  }
-  for (const m of managedList) if (!out.has(m.id)) out.set(m.id, null);
-  return out;
-}
 
 export function buildTree(state, tab = null, { descriptionInName = false } = {}) {
   const managedList = [...(state.managed ?? new Map()).values()];

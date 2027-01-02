@@ -3,6 +3,7 @@ import { createWriteTracker } from '../../shared/core/write-tracker.js';
 import { t } from '../../shared/ui/i18n.js';
 import { fileNameFromHeader } from '../../shared/core/download.js';
 import { createKeyringClient } from '../../shared/core/keyring-client.js';
+import { createSettingsBackupClient } from '../../shared/core/settings-backup-client.js';
 import { createConnectionsClient } from '../../shared/core/connections-client.js';
 import { createBusy } from '../../shared/core/busy.js';
 import { createUpdateClient } from '../../shared/core/update-client.js';
@@ -74,7 +75,7 @@ const signErrorOf = (value) => {
   } catch { return null; }
 };
 
-const HANDLERS = { snapshot: 'onSnapshot', change: 'onChange', status: 'onStatus', managed: 'onManaged', hardware: 'onHardware', drive: 'onDrive', drivestatus: 'onDriveStatus', serial: 'onSerial', serialstatus: 'onSerialStatus', serialinfo: 'onSerialInfo', consoleNet: 'onConsoleNet', netinfo: 'onNetInfo', flash: 'onFlash', chipinfo: 'onChipInfo', assetload: 'onAssetLoad', catalog: 'onCatalog', console: 'onConsole', files: 'onFiles', ping: 'onPing', pingrun: 'onPingRun', busscan: 'onBusScan', project: 'onProject', projects: 'onProjects', view: 'onView', hello: 'onHello', reload: 'onReload' };
+const HANDLERS = { snapshot: 'onSnapshot', change: 'onChange', status: 'onStatus', managed: 'onManaged', hardware: 'onHardware', drive: 'onDrive', drivestatus: 'onDriveStatus', serial: 'onSerial', serialstatus: 'onSerialStatus', serialinfo: 'onSerialInfo', consoleNet: 'onConsoleNet', netinfo: 'onNetInfo', flash: 'onFlash', chipinfo: 'onChipInfo', assetload: 'onAssetLoad', catalog: 'onCatalog', console: 'onConsole', files: 'onFiles', ping: 'onPing', pingrun: 'onPingRun', busscan: 'onBusScan', project: 'onProject', projects: 'onProjects', view: 'onView', hello: 'onHello', reload: 'onReload', connections: 'onConnections', settingsbackup: 'onSettingsBackup' };
 
 export async function readEvents(body, onEvent) {
   const reader = body.getReader();
@@ -125,11 +126,11 @@ export function createApi({ fetchImpl: rawFetchImpl = (...a) => fetch(...a), aut
     return data;
   }
 
-  async function call(path, method = 'GET', body = undefined, { keepalive = false, signal = null } = {}) {
+  async function call(path, method = 'GET', body = undefined, { keepalive = false, signal = null, background = false } = {}) {
     const sent = auth.header()[AUTH_HEADER] ?? null;
     let res;
     const init = { method, ...(keepalive && { keepalive: true }), ...(signal && { signal }), cache: 'no-store', credentials: 'same-origin', headers: { ...auth.header(), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) };
-    try { res = await fetchImpl(path, init); } catch (e) { throw new ApiError(0, { code: 'network', msg: e?.message }); }
+    try { res = await (background ? rawFetch : fetchImpl)(path, init); } catch (e) { throw new ApiError(0, { code: 'network', msg: e?.message }); }
     return read(res, sent);
   }
 
@@ -155,6 +156,7 @@ export function createApi({ fetchImpl: rawFetchImpl = (...a) => fetch(...a), aut
     return { blob: await res.blob(), name: fileNameFromHeader(res.headers.get('Content-Disposition')) ?? fallback };
   }
   const keyring = createKeyringClient({ call: sharedCall, download: downloadFile });
+  const settingsBackup = createSettingsBackupClient((method, sub, body) => sharedCall(method, `settings-backup${sub}`, body));
   const knxConnectionsApi = createConnectionsClient(sharedCall);
   const addressCall = async (method, path, body) => {
     try { return await call(`${API}${path}`, method, body); } catch (e) {
@@ -359,7 +361,7 @@ export function createApi({ fetchImpl: rawFetchImpl = (...a) => fetch(...a), aut
     adopt: (serial, extra = {}) => call(`${API}managed/adopt`, 'POST', { ...extra, serial }),
     updateDevice: (key, fields) => call(`${API}managed/${enc(key)}`, 'PATCH', fields),
     removeDevice: (key) => call(`${API}managed/${enc(key)}`, 'DELETE'),
-    keyring, diagnostics: { secureSession, interfaceAddress, connections: knxConnectionsApi, state: () => get(`${API}diagnostics/state`) },
+    keyring, settingsBackup, diagnostics: { secureSession, interfaceAddress, connections: knxConnectionsApi, state: () => get(`${API}diagnostics/state`) },
     view: { get: () => call(`${API}view`), patch: (change, opts) => call(`${API}view`, 'PATCH', change, { keepalive: opts?.keepalive === true }), adopt: (entries) => call(`${API}view/adopt`, 'POST', { entries }) },
     language: { get: () => sharedCall('GET', 'language'), set: (lang) => sharedCall('PUT', 'language', { lang }), setDescriptionInName: (on) => sharedCall('PUT', 'language', { descriptionInName: on }) },
     apduMax: { get: () => sharedCall('GET', 'apdu-max'), set: (apduMax) => sharedCall('PUT', 'apdu-max', { apduMax }) },

@@ -262,7 +262,7 @@ export function createLinks(ctx) {
       if (dpt) node.dpt = dpt;
       else delete node.dpt;
     }
-    return { d, dpts: plan.dpts, ids: found.map((f) => f.node.id) };
+    return { d, dpts: plan.dpts, ids: found.map((f) => f.node.id), mixed: plan.mixed?.ids ?? [] };
   }
 
   function unlinkDevice(prj, dev, com, ga) {
@@ -311,11 +311,11 @@ export function createLinks(ctx) {
       if (dpt) node.dpt = dpt;
       else delete node.dpt;
     }
-    return { d, dpts: plan.dpts, ids: [from, to] };
+    return { d, dpts: plan.dpts, ids: [from, to], mixed: plan.mixed?.ids ?? [] };
   }
 
   const BATCH_MAX = 500;
-  function batchLinks(prj, { ops, adoptDpt, mixedDpt } = {}) {
+  function batchLinks(prj, { ops, adoptDpt, mixedDpt } = {}, { dryRun = false } = {}) {
     if (!Array.isArray(ops) || !ops.length || ops.length > BATCH_MAX) throw new StoreError(400, 'Ungültige Liste der Schritte.');
     if (adoptDpt !== undefined && typeof adoptDpt !== 'boolean') throw new StoreError(400, 'adoptDpt muss ja oder nein sein.');
     if (mixedDpt !== undefined && typeof mixedDpt !== 'boolean') throw new StoreError(400, 'mixedDpt muss ja oder nein sein.');
@@ -337,11 +337,11 @@ export function createLinks(ctx) {
         } else if (o.op === 'link') {
           r = linkIn(prj, p, o.device, { com: o.com, coms: o.coms, ga: o.ga, gas: o.gas, send: o.send, adoptDpt: adopt, mixedDpt: mixed, fastAck: o.fastAck }, modelOf);
           r.ids.forEach((g) => ids.add(g));
-          step('link', o.device, r.d, { dpts: r.dpts });
+          step('link', o.device, r.d, { dpts: r.dpts, ...(dryRun && { mixed: r.mixed }) });
         } else if (o.op === 'move') {
           r = moveIn(prj, p, o.device, o.com, o.from, { to: o.to, adoptDpt: adopt, mixedDpt: mixed }, modelOf);
           r.ids.forEach((g) => ids.add(g));
-          step('move', o.device, r.d, { dpts: r.dpts });
+          step('move', o.device, r.d, { dpts: r.dpts, ...(dryRun && { mixed: r.mixed ?? [] }) });
         } else throw new StoreError(400, 'Unbekannter Schritt.');
       } catch (e) {
         if (e instanceof StoreError) throw new StoreError(e.status, e.text, { ...e.extra, index }, e.params);
@@ -349,6 +349,7 @@ export function createLinks(ctx) {
       }
     });
     const keys = ids.size ? autoGroupKeys(prj, p, [...ids]) : null;
+    if (dryRun) return { results, ...keysOf(keys) };
     saveProject(p);
     const st = stampsOf(prj, new Set(results.map((r) => r.device)));
     for (const r of results) if (st.at[r.device]) r.modified = st.at[r.device];

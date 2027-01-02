@@ -59,10 +59,10 @@ async function askOnce({ api, host, forceWrong, keyringWrong = false, keyringNot
   return 'saved';
 }
 
-export async function handleSecureError({ api, code, detail = '', params = null, retry, host = null, unlockProject = null, project = '', onUnlocked = null } = {}) {
+export async function handleSecureError({ api, code, detail = '', params = null, retry, host = null, unlockProject = null, project = '', onUnlocked = null, serial = null } = {}) {
   if (!isSecureAccessError({ code, detail, params })) return false;
   if (isCloudTokenCode(code)) {
-    const outcome = await askCloudToken({ api, project, code, host });
+    const outcome = await askCloudToken({ api, project, code, host, serial });
     if (outcome === 'saved') await retry?.();
     return outcome === 'saved';
   }

@@ -2,10 +2,13 @@
 import crypto from 'node:crypto';
 import { effectiveCharset, isCharset, projectCharset } from '../../../../shared/core/charset.js';
 import { removeChannelRefs, walkFunctions } from '../../../../shared/core/functions.js';
+import { sharedInitialValues } from '../../../../shared/core/initial-values.js';
+import { restoreValues } from '../../../../shared/core/logic.js';
 import { N_ } from '../../../../shared/core/i18n.js';
-import { replacesInZip } from '../../../../shared/core/meta.js';
+import { hardwareCouplerCapabilities, replacesInZip, sameAppSeries } from '../../../../shared/core/meta.js';
 import { changeWays, compatibility, countLinks, droppedLinks, fullValues, linkedBlock, planApplicationChange, relinkComs, unlinkComs } from '../../../../shared/core/upgrade.js';
 import { changePaths } from '../../../../shared/core/upgrade-paths.js';
+import { tunnelLosses, tunnelsOf } from '../../../../shared/core/tunnels.js';
 import { nextAt, now, runSteps, runStepsPaced, StoreError } from './base.js';
 import { instanceModelFor, onDropMemory } from './derive.js';
 import { resetLoaded } from './checks.js';
@@ -33,8 +36,9 @@ export function createAppChange(ctx) {
   onDropMemory((prj) => { const m = ticketsRef.deref(); if (m) for (const [id, x] of m) if (x.prj === prj) m.delete(id); });
   let serverCalc = null;
   const calcOf = () => (serverCalc ??= createServerCalc(calcOptionsFor(ctx.calcSpawn)));
+  const { carriedTunnels } = late(ctx, 'carriedTunnels');
   const { appChangeBusy, guardedSteps, saveProjectSteps, tick } = late(ctx, 'appChangeBusy', 'guardedSteps', 'saveProjectSteps', 'tick');
-  const { appsStamp, xmlStageValues, xmlStageLang, writeView, autoGroupKeys, gasOfDevice, fastAckSlots, checkAppId, checkPid, checkProductCapabilities, checkProductSchema, chooseFassung, currentComs, entrySchema, findDevice, localizedTemplate, productZip, publicIndex, readProject, readState, tunnelsForApp, warmTunnelSlots, withoutImage, productView } = late(ctx, 'appsStamp', 'xmlStageValues', 'xmlStageLang', 'writeView', 'autoGroupKeys', 'gasOfDevice', 'fastAckSlots', 'checkAppId', 'checkPid', 'checkProductCapabilities', 'checkProductSchema', 'chooseFassung', 'currentComs', 'entrySchema', 'findDevice', 'localizedTemplate', 'productZip', 'publicIndex', 'readProject', 'readState', 'tunnelsForApp', 'warmTunnelSlots', 'withoutImage', 'productView');
+  const { appsStamp, xmlStageValues, xmlStageLang, writeView, autoGroupKeys, gasOfDevice, fastAckSlots, checkAppId, checkPid, checkProductCapabilities, checkProductSchema, chooseFassung, currentComs, entrySchema, findDevice, localizedTemplate, productZip, publicIndex, readProject, readState, tunnelsForApp, warmTunnelSlots, withoutImage, productView, readProjectShared, resolveLang } = late(ctx, 'appsStamp', 'xmlStageValues', 'xmlStageLang', 'writeView', 'autoGroupKeys', 'gasOfDevice', 'fastAckSlots', 'checkAppId', 'checkPid', 'checkProductCapabilities', 'checkProductSchema', 'chooseFassung', 'currentComs', 'entrySchema', 'findDevice', 'localizedTemplate', 'productZip', 'publicIndex', 'readProject', 'readState', 'tunnelsForApp', 'warmTunnelSlots', 'withoutImage', 'productView', 'readProjectShared', 'resolveLang');
 
   const loadTemplate = (prj, pid, appId, lang, { global = false } = {}) => (global ? catalog?.getTemplate(pid, appId, lang) ?? null : localizedTemplate(prj, pid, appId, lang));
 
@@ -43,6 +47,16 @@ export function createAppChange(ctx) {
     st ??= values ? null : readState(prj, d, () => localizedTemplate(prj, d.pid, d.appId));
     const tpl = localizedTemplate(prj, d.pid, d.appId, lang ?? st?.lang);
     return tpl ? instanceModelFor(tpl, values ?? st?.values ?? {}) : null;
+  }
+
+  function deviceParamModel(prj, dev, { values } = {}) {
+    const d = findDevice(readProjectShared(prj), dev);
+    if (!d.pid || !d.appId) return null;
+    const st = readState(prj, d, () => localizedTemplate(prj, d.pid, d.appId), { shared: true }) ?? {};
+    const lang = resolveLang(prj, d, st.lang, undefined);
+    const model = loadDeviceModel(prj, d, { st, lang, values });
+    if (!model) return null;
+    return { model, values: restoreValues(model, values ?? st.values ?? {}, { base: sharedInitialValues(model) }), lang };
   }
 
   function planChange(prj, dev, { pid, appId, global = false, charset, migrate = true } = {}, t = undefined, lang = undefined) {
@@ -227,6 +241,49 @@ export function createAppChange(ctx) {
     return { ticket, expiresAt, compat: s.compat, ways, from, to, variants: { migrate: migrateOut, reset: resetOut } };
   }
 
+  function sameSeriesTarget(prj, dev, { pid, appId, global = false, ticket } = {}) {
+    if (ticket !== undefined) {
+      const tk = tickets.get(ticket);
+      if (!tk || tk.prj !== prj || tk.dev !== dev) return null;
+      ({ pid, appId } = tk.to);
+    }
+    const inProject = publicIndex(prj);
+    const own = inProject.find((e) => e.id === pid);
+    const entry = ticket !== undefined ? own ?? catalog?.getEntry(pid) : global ? catalog?.getEntry(pid) : own;
+    const app = entry?.apps?.find((a) => a.id === appId);
+    if (!app) return null;
+    const d = findDevice(readProject(prj), dev);
+    const from = inProject.find((e) => e.id === d.pid);
+    return sameAppSeries(from, from?.apps?.find((a) => a.id === d.appId), entry, app);
+  }
+
+  function changeLosses(prj, dev, { ticket, variant } = {}) {
+    const tk = tickets.get(ticket);
+    if (!tk || tk.prj !== prj || tk.dev !== dev) throw staleError();
+    const plan = tk.plans[variant];
+    if (!plan) throw impossibleError();
+    const p = readProject(prj);
+    const d = findDevice(p, dev);
+    const { pid, appId } = tk.to;
+    const before = gasOfDevice(d);
+    const slots = tunnelsOf(d);
+    let target = null;
+    if (!publicIndex(prj).some((e) => e.id === pid)) {
+      const entry = catalog?.getEntry(pid);
+      const zip = entry && productZip(prj, entry, true);
+      if (!zip) throw staleError();
+      let caps = null;
+      try { caps = hardwareCouplerCapabilities(zip, appId); } catch { }
+      target = { zip, caps, secure: entry.apps?.find((a) => a.id === appId)?.secure === true };
+    }
+    Object.assign(d, { pid, appId });
+    if (plan.unlink?.length) unlinkComs(d, plan.unlink.map((x) => x.com));
+    relinkComs(d, plan.relink);
+    const { drop } = autoGroupKeys(prj, p, new Set([...before, ...gasOfDevice(d)]), target && { device: dev, secure: target.secure, caps: target.caps });
+    const next = carriedTunnels(prj, d, target);
+    return { groupKeys: drop, tunnels: next ? tunnelLosses(slots, next) : null };
+  }
+
   const changeWithTicket = (prj, dev, body, opts) => runSteps(changeWithTicketSteps(prj, dev, body, opts));
   function* changeWithTicketSteps(prj, dev, { ticket, variant } = {}, { t, lang } = {}) {
     if (variant !== 'migrate' && variant !== 'reset') throw new StoreError(400, N_('Unbekannte Variante des Wechsels.'));
@@ -280,5 +337,5 @@ export function createAppChange(ctx) {
     }
   }
 
-  return { changeApplication, changeWithTicket, changeWithTicketPaced, checkApplication, commitDeviceState, loadDeviceModel, loadTemplate };
+  return { changeApplication, changeLosses, sameSeriesTarget, changeWithTicket, changeWithTicketPaced, checkApplication, commitDeviceState, deviceParamModel, loadDeviceModel, loadTemplate };
 }

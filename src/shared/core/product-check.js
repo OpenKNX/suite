@@ -87,7 +87,9 @@ export function checkProductData(source, { refTargets = false, signatureInfo = t
       }
       const hw = `${id}/Hardware.xml`;
       if (names.includes(hw)) {
-        for (const h of kids(child(manufacturerOf(parseXml(files.text(hw))), 'Hardware'), 'Hardware')) {
+        const hardware = kids(child(manufacturerOf(parseXml(files.text(hw))), 'Hardware'), 'Hardware');
+        const anyResolves = hardware.some((h) => kids(child(h, 'Hardware2Programs'), 'Hardware2Program').some((hp) => kids(hp, 'ApplicationProgramRef').some((ref) => apps.has(ref.attrs.RefId))));
+        for (const h of hardware) {
           for (const p of kids(child(h, 'Products'), 'Product')) {
             if (p.attrs.Hash !== undefined && hashBytes(p.attrs.Hash) !== HASH_BYTES_SHA1) problems.push(`Product ${p.attrs.Id}: Hash`);
           }
@@ -98,9 +100,10 @@ export function checkProductData(source, { refTargets = false, signatureInfo = t
             const tails = targets.map((target) => tail(target, '_A-'));
             const b = tail(hp.attrs.Id ?? '', '_HP-');
             const fits = b !== null && !tails.includes(null) && splitsInto(b, tails);
+            const foreign = anyResolves && !targets.some((target) => apps.has(target));
             for (const target of targets) {
               if (!fits) problems.push(`Hardware2Program ${hp.attrs.Id} ↔ ApplicationProgramRef ${target}`);
-              else if (refTargets && !apps.has(target)) problems.push(`ApplicationProgramRef ${target}`);
+              else if (refTargets && !foreign && !apps.has(target)) problems.push(`ApplicationProgramRef ${target}`);
             }
           }
         }

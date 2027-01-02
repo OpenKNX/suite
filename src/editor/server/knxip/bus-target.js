@@ -1,6 +1,7 @@
 import { FAMILY, isRouterTunnel, iaText, classify as classifyFamilies } from '../../../shared/core/knxip.js';
 import { parseAddress } from '../../../shared/core/line-scan.js';
 import { CLOUD_UNKNOWN, cloudSerialOf } from '../../../shared/core/cloud-connect.js';
+import { withConnections } from '../../../shared/server/knxip/discovery.js';
 import { usbIdOf } from '../../../shared/core/usb-connect.js';
 
 export const mediumOfDevice = (dev) => { const m = dev?.medium ?? dev?.device?.medium ?? null; return typeof m === 'string' && m ? m.toUpperCase() : null; };
@@ -31,7 +32,7 @@ export function targetFromSearch(st, key, known, project = null) {
   if (serial || key === CLOUD_UNKNOWN) return cloudTarget(st, key, serial, known, project);
   const usbId = usbIdOf(key);
   if (usbId) return usbTarget(st, key, usbId, known);
-  const result = st.result ?? {};
+  const result = st.result ?? withConnections({ devices: [], interfaces: [] }, st.ownConnections);
   if (key.startsWith('routing:')) {
     const name = key.slice(8);
     const i = (result.interfaces ?? []).find((x) => x.name === name);

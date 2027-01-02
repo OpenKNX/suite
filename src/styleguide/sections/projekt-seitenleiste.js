@@ -104,7 +104,7 @@ export const SECTIONS_PROJEKT_SEITENLEISTE = [
         step('Rekonstruktion', ['memory'], T(9, 5, 40)),
         step('Parameter geändert: Anlaufzeit', ['params'], T(9, 12, 3)),
         step('KO 12 von 1/2/14 getrennt', ['links'], T(9, 14, 27), true, { locked: true }),
-        step('IP-Einstellungen geändert', ['place'], T(9, 20, 8)),
+        step('IP-Einstellungen geändert', ['place'], T(9, 20, 8), true),
         step('Gerätename geändert', ['fields'], T(9, 31, 50), false),
         step('Standardwerte gesetzt', ['params'], T(9, 33, 2), false),
       ];

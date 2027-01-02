@@ -6,9 +6,9 @@ import {
 } from '../../core/knxip-tunnel.js';
 import { openTcpSocket } from './tcp-socket.js';
 import { openSecureSocket } from '../knx-secure/ip-secure-tunnel.js';
+import { busyInfo, closeSecure } from '../knx-secure/secure-attempts.js';
 import { TCP_ROUTE_BACK_HPAI } from '../knx-secure/ip-secure-wire.js';
 import { isNoMoreConnections } from '../../core/bus-status-text.js';
-import { busyInfo } from '../knx-secure/secure-attempts.js';
 import { occupancyOf } from './tunnel-occupancy.js';
 
 export const SECURE_TUNNEL_USER = 2;
@@ -20,7 +20,7 @@ export const tunnelUsers = (slots) => (Number.isInteger(slots) && slots > 0 ? [.
 const UDP_ROUTE_BACK = tunnelHpai(null, 0, true);
 const fail = (code, detail = '') => Object.assign(new Error(detail || code), { code, detail });
 
-export function createConnectionTester({ createUdp = () => dgram.createSocket({ type: 'udp4' }), openTcp = openTcpSocket, openSecure = openSecureSocket, accessCandidates = null, timing = {}, now = () => Date.now(), onEvent = null } = {}) {
+export function createConnectionTester({ createUdp = () => dgram.createSocket({ type: 'udp4' }), openTcp = openTcpSocket, openSecure = openSecureSocket, accessCandidates = null, timing = {}, now = () => Date.now(), onEvent = null, tunnels = null } = {}) {
   const emit = (e) => { try { onEvent?.(e); } catch { } };
   const T = { ...TEST_TIMING, ...timing };
 
@@ -100,6 +100,31 @@ export function createConnectionTester({ createUdp = () => dgram.createSocket({ 
     return d ? { caps: tunnelCapabilities(mergeDevice(null, d)), source: 'description', tunnels: null } : null;
   }
 
+  async function loginOnly({ ip, port, password }) {
+    const attempts = [];
+    for (const user of SECURE_USER_TRIAL) {
+      if (attempts.length && T.pauseMs > 0) await new Promise((resolve) => { const h = setTimeout(resolve, T.pauseMs); h.unref?.(); });
+      const t0 = now();
+      try {
+        const socket = await openSecure({ ip, port, user, password, authCode: null, timing: { connectMs: T.connectMs, responseMs: T.connectMs, statusMs: T.connectMs } });
+        await closeSecure(socket);
+        attempts.push({ protocol: 'tcp', ok: true, ms: now() - t0, secure: true, user });
+        return { ok: true, protocol: 'tcp', ms: attempts.at(-1).ms, standing: true, secure: true, source: 'dialog', user, attempts };
+      } catch (e) {
+        attempts.push({ protocol: 'tcp', ok: false, ms: now() - t0, code: PASS_CODES.has(e?.code) ? e.code : 'connect', detail: e?.detail ?? String(e?.message ?? e), secure: true, user });
+        if (e?.code !== 'secureLogin') break;
+      }
+    }
+    const last = attempts.at(-1);
+    return { ok: false, protocol: 'tcp', ms: last.ms, standing: true, code: last.code, detail: last.code === 'secureLogin' ? 'allUsers' : last.detail, attempts };
+  }
+
+  async function testStanding(standing, { ip, port, password, explicit }) {
+    if (password) return loginOnly({ ip, port, password });
+    if (explicit && explicit !== standing.protocol) return { ok: false, protocol: explicit, ms: 0, standing: true, code: 'standing', detail: standing.protocol, attempts: [] };
+    return { ok: true, protocol: standing.protocol, ms: 0, standing: true, ...(standing.secure && { secure: true }), attempts: [] };
+  }
+
   async function test(input) {
     const body = input && typeof input === 'object' ? input : {};
     const ip = typeof body.ip === 'string' ? body.ip.trim() : '';
@@ -108,11 +133,19 @@ export function createConnectionTester({ createUdp = () => dgram.createSocket({ 
     const port = body.port === undefined || body.port === null || body.port === '' ? KNXIP_PORT : Number(body.port);
     if (!Number.isInteger(port) || port < 1 || port > 65535) return { ok: false, protocol: null, ms: 0, code: 'invalid', detail: 'port', attempts: [] };
     const password = typeof body.password === 'string' ? body.password : '';
+    const explicit = body.protocol === 'udp' || body.protocol === 'tcp' ? body.protocol : null;
+    const slot = tunnels ? await tunnels.reserve(ip, port) : null;
+    try {
+      if (slot?.standing) return await testStanding(slot.standing, { ip, port, password, explicit });
+      return await testFree({ ip, port, password, explicit });
+    } finally { slot?.release(); }
+  }
+
+  async function testFree({ ip, port, password, explicit }) {
     const info = await describe({ ip, port });
     const caps = info?.caps ? { ...info.caps, source: info.source, tunnels: info.tunnels } : null;
     const secureKnown = info?.source === 'searchExtended';
     const users = tunnelUsers(info?.tunnels);
-    const explicit = body.protocol === 'udp' || body.protocol === 'tcp' ? body.protocol : null;
     if (explicit === 'udp' && !password && secureKnown && caps?.secure === true) return { ok: false, protocol: 'udp', ms: 0, code: 'secureNeedsTcp', capabilities: caps, attempts: [] };
     const wanted = explicit ? [explicit] : caps && !caps.tcp ? ['udp'] : ['udp', 'tcp'];
     const attempts = [];

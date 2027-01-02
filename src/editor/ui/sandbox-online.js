@@ -1,31 +1,16 @@
 import { N_ } from '../../shared/core/i18n.js';
 import { createRunner, errorKeyOf, eventRequest, scriptWriter, copyValues, acceptWrite, denied, coded, MAX_WRITES } from '../../shared/platform/sandbox.js';
-import { MAX_PROTOCOL_TEXT } from '../../shared/platform/sandbox-worker.js';
+import { MAX_PROTOCOL_TEXT } from '../../shared/core/calc/sandbox-worker.js';
 import { updatesOf } from '../../shared/core/calc/script-write.js';
 import { assignHistory } from '../../shared/core/logic.js';
 import { SANDBOX_ONLINE_WORKER_SOURCE } from './sandbox-worker-online.js';
+import { acceptProgress, codeError } from '../core/online-run.js';
 
 export const ONLINE_WORKER_URL = 'data:text/javascript;charset=utf-8,' + encodeURIComponent(SANDBOX_ONLINE_WORKER_SOURCE);
 export const ONLINE_CANCEL_GRACE_MS = 3000;
-const MAX_PROGRESS_TEXT = 200;
 const MAX_PROGRESS_PER_SECOND = 50;
 
-const CODES = {
-  ended: () => coded(N_('Die Online-Sitzung wurde beendet.')),
-  reply: () => coded(N_('Ungültige Antwort der Online-Sitzung.')),
-  args: (m) => coded(N_('Ungültige Argumente für {name}()'), { name: String(typeof m.name === 'string' ? m.name : '').slice(0, 80) }),
-  cfgSet: () => coded(N_('Die Online-Konfiguration des Skript-Workers ist bereits gesetzt.')),
-  cfgInvalid: () => coded(N_('Die Online-Konfiguration des Skript-Workers ist ungültig.')),
-  cfgMissing: () => coded(N_('Die Online-Konfiguration des Skript-Workers fehlt.')),
-};
-export const codeError = (m) => (Object.hasOwn(CODES, m.code) ? CODES[m.code](m) : null);
-
-export function acceptProgress(m) {
-  const out = {};
-  if (typeof m.text === 'string' && m.text.length <= MAX_PROGRESS_TEXT) out.text = m.text;
-  if (typeof m.value === 'number' && Number.isFinite(m.value)) out.value = m.value;
-  return 'text' in out || 'value' in out ? out : null;
-}
+export { acceptProgress, codeError };
 
 export async function runOnlineEventHandler(model, values, btn, setRef, activeRefs, session = {}) {
   const { endpoint, token, lang = 'de', onProgress, signal, onCancel, graceMs = ONLINE_CANCEL_GRACE_MS, deliver, charset, links, onAsk } = session;

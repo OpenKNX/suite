@@ -1,7 +1,7 @@
-import { TONES, rng, cap, T, shape, gift } from './season-draw.js';
+import { rng, T, shape } from './season-draw.js';
 
 const LIGHTS = ['#ffd23f', '#ff5d5d', '#5cc4ff', '#ffffff', '#ff9a3d'];
-function fir(c, x, y, h, r, deco) {
+export function fir(c, x, y, h, r, deco) {
   c.fillStyle = '#5b3a24'; c.fillRect(x - h * .05, y - h * .12, h * .1, h * .12);
   for (let n = 0; n < 3; n++) { const top = y - h * (.5 + n * .25), base = y - h * (.1 + n * .24), q = h * (.36 - n * .085);
     c.fillStyle = deco ? ['#1c6b43', '#237a4d', '#2b8a58'][n] : '#3f6f86'; c.beginPath(); c.moveTo(x, top); c.lineTo(x + q, base); c.quadraticCurveTo(x, base + h * .06, x - q, base); c.fill();
@@ -57,14 +57,5 @@ export const christmas = {
       shape(c, '#a5141c', () => { c.moveTo(x + d * 7 * k, y - 7 * k); c.bezierCurveTo(x + d * 14 * k, y - 22 * k, x + d * 32 * k, y - 21 * k, x + d * 29 * k, y - 11 * k); c.bezierCurveTo(x + d * 26 * k, y - 4 * k, x + d * 15 * k, y - 5 * k, x + d * 7 * k, y - 7 * k); }, null);
     }
     shape(c, '#f0444a', () => c.roundRect(x - 6.5 * k, y - 11 * k, 13 * k, 13 * k, 4 * k), edge);
-  },
-  icon(c, b, dark, i) {
-    cap(c, b.x, b.y, b.w, dark ? TONES.dark : TONES.light, { up: 6, down: 7, step: 10, seed: 21 + i * 13 }); const y = b.y - 3;
-    if (i % 3 === 0) { fir(c, b.x + b.w * .3, y, 38, rng(3), true); return; }
-    if (i % 3 === 1) { gift(c, b.x + b.w * .42, y, 24, '#d8292f', '#ffd23f'); gift(c, b.x + b.w * .68, y, 16, '#2f7fd0', '#ffffff'); return; }
-    const x = b.x + b.w * .7, eye = (u, v, q, col) => { c.fillStyle = col; c.beginPath(); c.arc(x + u, y + v, q, 0, T); c.fill(); };
-    shape(c, '#ffffff', () => c.arc(x, y - 8, 9.5, 0, T), 'rgba(40,70,110,.45)'); shape(c, '#ffffff', () => c.arc(x, y - 22, 7, 0, T), 'rgba(40,70,110,.45)');
-    c.fillStyle = '#d8292f'; c.beginPath(); c.roundRect(x - 7, y - 18, 14, 3.6, 1.8); c.rect(x + 2, y - 16, 3.4, 8); c.fill(); c.fillStyle = '#23262e'; c.fillRect(x - 8, y - 29, 16, 2.2); c.fillRect(x - 5, y - 37, 10, 9);
-    eye(-2.4, -23.5, 1, '#23262e'); eye(2.4, -23.5, 1, '#23262e'); eye(0, -9.5, 1.1, '#23262e'); eye(0, -5, 1.1, '#23262e'); shape(c, '#ff8a24', () => { c.moveTo(x, y - 22.6); c.lineTo(x + 8, y - 20.8); c.lineTo(x, y - 19.8); }, null);
   },
 };

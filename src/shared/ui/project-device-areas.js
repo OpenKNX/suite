@@ -60,6 +60,7 @@ export function createProjectDeviceAreas(sh) {
     }
     if (catalog.parentNode !== pane.catalogSlot) { pane.catalogSlot.append(catalog); ctx.catalog.render(); }
     catalog.hidden = false;
+    ctx.listsFollow?.shown();
     for (const b of catalog.querySelectorAll('.cat-toolbar .tool-btn:not([title])')) b.title = b.textContent.trim();
     const btn = takeButton();
     if (!btn.isConnected) {

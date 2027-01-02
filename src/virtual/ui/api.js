@@ -1,4 +1,4 @@
-import { createAuth, AUTH_HEADER, t, createUpdateClient, createWriteTracker, createBusy } from './bridge/editor-ui.mjs';
+import { createAuth, AUTH_HEADER, t, createUpdateClient, createWriteTracker, createBusy, createSettingsBackupClient } from './bridge/editor-ui.mjs';
 
 export class ApiError extends Error {
   constructor(status, error = {}) {
@@ -91,8 +91,17 @@ export function createApi({ auth = createAuth() } = {}) {
     return data;
   }
 
+  const settingsBackup = createSettingsBackupClient(async (method, sub, body, options) => {
+    try { return await request(method, `${API}settings-backup${sub}`, body, options); } catch (e) {
+      if (e instanceof ApiError && e.code === 'network') e.message = t('OpenKNX Virtual ist nicht erreichbar');
+      else if (e instanceof ApiError && e.text) e.message = t(e.text, e.params ?? undefined);
+      throw e;
+    }
+  });
+
   return {
     busy,
+    settingsBackup,
     watchWrites: () => writes.watch(),
     auth: {
       async status({ password } = {}) {

@@ -1,16 +1,15 @@
 
+import { fromMainFrame } from '../../shared/desktop-kit/main-frame.mjs';
+
 export const NETWORK_CHANNELS = Object.freeze({ get: 'suite-network:get', apply: 'suite-network:apply' });
 const KNOWN = new Set(['bad-card', 'password-required']);
 
-export function fromMainFrame(event, contents, isOwnUrl) {
-  if (!contents || event.sender !== contents) return false;
-  try { const frame = event.senderFrame; return !!frame && frame.parent === null && isOwnUrl(frame.url); } catch { return false; }
-}
+export { fromMainFrame };
 
 export const NETWORK_WINDOWS = Object.freeze(['start', 'editor', 'devices', 'virtual']);
 
 export function fromSuiteWindow(event, contentsOf, isOwnUrl) {
-  return NETWORK_WINDOWS.some((name) => fromMainFrame(event, contentsOf(name), isOwnUrl));
+  return NETWORK_WINDOWS.some((name) => [contentsOf(name)].flat().some((contents) => fromMainFrame(event, contents, isOwnUrl)));
 }
 
 export function createNetworkBridge({ network, trusted, log = () => {} }) {

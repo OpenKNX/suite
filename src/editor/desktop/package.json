@@ -30,6 +30,10 @@
       {
         "from": "payload/knxprod-probe-worker.mjs",
         "to": "knxprod-probe-worker.mjs"
+      },
+      {
+        "from": "payload/settings-backup-worker.mjs",
+        "to": "settings-backup-worker.mjs"
       }
     ],
     "electronFuses": {

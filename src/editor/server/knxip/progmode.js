@@ -12,13 +12,15 @@ export class ProgModeSearchError extends Error {
   constructor(status, code) { super(code); this.status = status; this.code = code; }
 }
 
-export function createProgModeSearch({ bus, timing = {}, newId = () => crypto.randomBytes(12).toString('base64url'), now = () => Date.now(), reserved = null, telegramLog = null, ignoreProgMode = null, fixedOf = null, multicastOf = null } = {}) {
+export function createProgModeSearch({ bus, timing = {}, newId = () => crypto.randomBytes(12).toString('base64url'), now = () => Date.now(), reserved = null, telegramLog = null, ignoreProgMode = null, fixedOf = null, multicastOf = null, onChange = null } = {}) {
+  const changed = () => { try { onChange?.(); } catch { } };
   const logged = (meta, fn) => (telegramLog ? telegramLog.run(meta, fn) : fn(null));
   const busOf = typeof bus === 'function' ? bus : () => bus;
   const jobs = createImportJobs({ newId });
   const roundMs = Number.isFinite(timing.roundMs) && timing.roundMs > 0 ? timing.roundMs : PROGMODE_SEARCH_TIMING.roundMs;
   const idleMs = Number.isFinite(timing.idleMs) && timing.idleMs > 0 ? timing.idleMs : PROGMODE_SEARCH_TIMING.idleMs;
   let last = null;
+  let asking = false;
   const running = () => !!last && last.state === 'running';
 
   function start({ project = null, job: wish = null } = {}) {
@@ -27,13 +29,8 @@ export function createProgModeSearch({ bus, timing = {}, newId = () => crypto.ra
     if (running()) throw new ProgModeSearchError(409, 'busy');
     const forIa = forTarget(null, fixedOf?.(prj) ?? null, multicastOf?.(prj) ?? null, prj);
     const b = busOf(null, forIa);
-    if (!b.status(undefined, { forIa }).target) throw new ProgModeSearchError(409, 'none');
+    if (!b.status(undefined, { forIa }).target) { b.requireChoice?.({ forIa }); throw new ProgModeSearchError(409, 'none'); }
     const meta = { startedAt: new Date(now()).toISOString(), source: null, rounds: 0, lastRound: null, devices: [], failure: null, seenAt: now(), expired: false };
-    const ignored = () => {
-      let list = [];
-      try { list = typeof ignoreProgMode === 'function' ? [...(ignoreProgMode() ?? [])] : []; } catch { list = []; }
-      return new Set(list.filter((x) => Number.isInteger(x)));
-    };
     const onAnswer = (ia) => {
       if (meta.devices.some((d) => d.ia === ia)) return;
       meta.devices = [...meta.devices, { ia, since: new Date(now()).toISOString(), count: 1 }].sort((a, c) => a.ia - c.ia);
@@ -73,7 +70,48 @@ export function createProgModeSearch({ bus, timing = {}, newId = () => crypto.ra
     }
     job.meta = meta;
     last = job;
+    changed();
+    job.settled.then(changed);
     return job;
+  }
+
+  function ignored() {
+    let list = [];
+    try { list = typeof ignoreProgMode === 'function' ? [...(ignoreProgMode() ?? [])] : []; } catch { list = []; }
+    return new Set(list.filter((x) => Number.isInteger(x)));
+  }
+
+  async function once({ project = null } = {}) {
+    if (project !== null && project !== undefined && (typeof project !== 'string' || project.length > 200)) throw new ProgModeSearchError(400, 'invalid');
+    const prj = project || null;
+    if (running() || asking) throw new ProgModeSearchError(409, 'busy');
+    const forIa = forTarget(null, fixedOf?.(prj) ?? null, multicastOf?.(prj) ?? null, prj);
+    const b = busOf(null, forIa);
+    if (!b.status(undefined, { forIa }).target) { b.requireChoice?.({ forIa }); throw new ProgModeSearchError(409, 'none'); }
+    asking = true;
+    try {
+      return await logged({ kind: 'progmode-search', project: prj }, async () => {
+        let lease = null;
+        let guard = null;
+        let queue = null;
+        try {
+          lease = await b.acquire({ forIa });
+          const opened = await openToolLink(b, { reserved, project: prj });
+          guard = guardLink(opened.link);
+          queue = createSendQueue({ link: opened.link, allow: isReadOnlyFrame, conMs: timing.conMs, signal: guard.signal });
+          const broadcast = createBroadcast({ link: opened.link, timing, signal: guard.signal, queue });
+          const round = await searchProgModeRound(broadcast, { waitMs: roundMs, ignored });
+          if (guard.failure()) throw guard.failure();
+          return { devices: round.map((d) => ({ address: iaText(d.ia), ia: d.ia, count: d.count })), source: opened.source, waitMs: roundMs };
+        } catch (e) { throw guard?.failure() ?? e; } finally {
+          guard?.stop();
+          queue?.dispose();
+          lease?.release();
+        }
+      });
+    } finally {
+      asking = false;
+    }
   }
 
   const view = (job) => ({
@@ -84,7 +122,7 @@ export function createProgModeSearch({ bus, timing = {}, newId = () => crypto.ra
   });
 
   return {
-    start, view, busy: running, timing: { roundMs },
+    start, once, view, busy: running, timing: { roundMs },
     jobs: { list: jobs.list, ack: jobs.ack, view },
     get: (id) => jobs.get(id),
     seen: (id) => { const job = jobs.get(id); if (job && job.state === 'running') job.meta.seenAt = now(); return job; },

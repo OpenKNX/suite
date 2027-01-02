@@ -40,6 +40,7 @@ export function createDevicesHandler({ dataRoot, gatewaySecret, uiDir = null, st
 
   return {
     handler, start, close,
+    get mcp() { return running?.http?.mcp ?? null; },
     ready: () => Boolean(running) && !closing,
     flashing: () => running?.http?.flashing() ?? 0,
     idle: (opts) => (running?.http ? running.http.idle(opts) : Promise.resolve(true)),

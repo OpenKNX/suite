@@ -11,6 +11,7 @@ import { addressOwner } from '../core/topology.js';
 
 const REASONS = {
   timer: N_('Nach Änderungen'),
+  assistant: N_('Vor Änderungen des Assistenten'),
   removeDevice: N_('Vor dem Löschen eines Geräts'),
   adoptDevice: N_('Vor der Übernahme von Geräten aus der Rekonstruktion'),
   reconstructDevice: N_('Vor dem Übernehmen der Programmierung aus dem Gerät'),

@@ -13,6 +13,7 @@ import { askDeleteProject } from '../../shared/ui/project-delete-dialog.js';
 import { openUpdateDialog } from '../../shared/ui/update-dialog.js';
 import { openLicensesDialog } from '../../shared/ui/licenses-dialog.js';
 import { openSuiteSettings } from '../../shared/ui/suite-settings-dialog.js';
+import { openFolderDialog } from '../../shared/ui/folder-dialog.js';
 import { infoSections, infoTable, infoTitle, loadingBox } from '../../shared/ui/device-info.js';
 import { force, sample, frame, loginShot, CERT_SAMPLE, certificateShot, noticeShot, keyringShot, keyringUnlockShot, secureAccessShot, backboneKeyShot, certCamera, certNoCamera, row, writeValueShot, updateDemoState, updateDemoFixed } from './helfer.js';
 
@@ -189,6 +190,30 @@ export const SECTIONS_DIALOGE = [
         sample('ohne eigene Suchordner: Leerzeile der Tabelle', frame('sg-fixed', 'width:520px;height:180px', empty))));
     } },
 
+  { name: 'folder-dialog', bereich: 'dialoge', doku: 'dialoge/ordner-auswaehlen.md', title: 'Dialog „Ordner auswählen“', css: 'src/shared/design/components/folder-dialog.css', api: 'folder-dialog.js: openFolderDialog({ api, current, host }) → Promise<string | null> · api.settingsBackup.folders(path?) → { path, parent, crumbs, roots, folders, truncated }',
+    intro: 'Ordner des Rechners wählen, auf dem das Programm läuft (Sicherung): links Laufwerke, oben die Pfadleiste, rechts die Ordner; Klick wählt, Doppelklick öffnet, unten steht der Pfad, der übernommen würde. Hier mit erfundenen Beispielordnern.',
+    async build(body) {
+      const home = 'C:\\Users\\knx';
+      const tree = { 'C:\\': ['Programme', 'Users'], 'C:\\Users': ['knx'], [home]: ['Documents', 'Dropbox', 'OneDrive'], 'D:\\': ['Daten', 'Sicherungen'], 'D:\\Sicherungen': ['Alt', 'OpenKNX'] };
+      const roots = [{ kind: 'home', name: null, path: home }, { kind: 'drive', name: 'C:', path: 'C:\\' }, { kind: 'drive', name: 'D:', path: 'D:\\' }];
+      const folders = async (path = home) => {
+        const parts = path.split('\\').filter(Boolean);
+        const crumbs = parts.map((name, i) => (i ? { name, path: parts.slice(0, i + 1).join('\\') } : { name: `${name}\\`, path: `${name}\\` }));
+        return { path, parent: crumbs.at(-2)?.path ?? null, crumbs, roots, folders: (tree[path] ?? []).map((name) => ({ name, path: `${path.replace(/\\$/, '')}\\${name}` })) };
+      };
+      const api = { settingsBackup: { folders } };
+      openFolderDialog({ api, current: 'D:\\Sicherungen' });
+      await new Promise((r) => setTimeout(r));
+      const live = [...document.body.querySelectorAll('dialog.folder-dialog')].pop();
+      const copy = live.cloneNode(true);
+      live.querySelector('.is-cancel').click();
+      copy.setAttribute('open', '');
+      const open = el('button', 'msg-btn is-primary', { type: 'button', text: 'Dialog öffnen' });
+      open.addEventListener('click', () => { openFolderDialog({ api }); });
+      body.append(el('div', 'sg-col', {},
+        sample('Geöffneter Ordner „D:\\Sicherungen“', frame('sg-scrim', '', copy)),
+        sample('Knopf öffnet den echten Dialog (modal) im Benutzerordner', open)));
+    } },
   { name: 'ga-transfer', bereich: 'dialoge', doku: 'dialoge/ga-transfer.md', title: 'Gruppenadressen exportieren und importieren', css: 'src/shared/design/components/ga-transfer.css', api: 'ga-export-dialog.js: createGaExportDialog(host, { tree, selection, projectName, storage }) → { result, element, destroy } · ga-transfer-ui.js: radioGroup({ key, legend, name, options, value }), namesOptions, addressOptions · editor/ui/ga-import-dialog.js: createGaImportDialog(host, { api, project, style }) (nur Editor, mit Bericht; hier nicht gezeigt)',
     intro: 'Dialog „Gruppenadressen exportieren“ auf dem Dialog-Gerüst (Größe M, 560 px): Umfang als Hinweis, Format als Radio-Knöpfe nebeneinander (fieldset.ga-radios mit .ui-radio-group), bei CSV die Klapplisten „Namen“ und „Adresse“ untereinander über die volle Breite, Trennzeichen und Kopfzeilen-Kästchen, dann Zeichensatz und Dateiname; bei „OpenKNX TSV“ ist der Zeichensatz fest (UTF-8) und ausgegraut. Der Import-Dialog (nur Editor) benutzt dieselben Bausteine, danach den Bericht mit Wahl je Zeile.',
     build(body) {
@@ -297,7 +322,7 @@ export const SECTIONS_DIALOGE = [
           shot({ distribution: 'docker', channel: 'test', current: 'test/2026.12.01-1200', latest: { version: 'test/2026.12.14-0930', tag: 'test/2026.12.14-0930', url: 'https://github.com/OpenKNX/suite/releases/tag/test/2026.12.14-0930' }, newer: 3, install: null }))));
     } },
 
-  { name: 'suite-settings', bereich: 'dialoge', doku: 'dialoge/suite-einstellungen.md', title: 'Dialog „Einstellungen“ der Startseite', css: 'src/shared/design/components/suite-settings.css', api: 'suite-settings-dialog.js: openSuiteSettings({ language, api, about, bridge, state, host, onClose, onState }) → { update(state), destroy() } · start-settings.js: wireStartSettings({ doc, fetchImpl, bridge, update, pollMs }) → { destroy() } | null · start-api.js: createStartApi({ doc, fetchImpl })',
+  { name: 'suite-settings', bereich: 'dialoge', doku: 'dialoge/suite-einstellungen.md', title: 'Dialog „Einstellungen“ der Startseite', css: 'src/shared/design/components/suite-settings.css', api: 'suite-settings-dialog.js: openSuiteSettings({ language, api, about, bridge, state, autostart, host, onClose, onState }) → { update(state), destroy() } · start-settings.js: wireStartSettings({ doc, fetchImpl, bridge, autostart, update, pollMs }) → { destroy() } | null · start-api.js: createStartApi({ doc, fetchImpl })',
     intro: 'Dialog des Knopfs „Einstellungen“ in der Fußleiste der Startseite der Suite (ARB-67; Gerüst, Größe XL, Menü links, Einstellungskarten). Hier der echte Dialog mit festen Beispieldaten ohne Netz: „Allgemein“ ohne Desktop-Programm, „Verbindungen“ und „Zugriff“ mit belegtem Port auf einem Teil der Adressen.',
     async build(body) {
       const language = { get: async () => '', set: async (lang) => lang };
@@ -321,7 +346,8 @@ export const SECTIONS_DIALOGE = [
         return frame('sg-scrim', '', copy);
       };
       body.append(el('div', 'sg-col', {},
-        sample('Ohne Desktop-Programm: „Allgemein“ (Sprache, OpenKNX Suite, Darstellung), ohne „Zugriff“ im Menü', await shot({})),
+        sample('Ohne Desktop-Programm: „Allgemein“ (Sprache, OpenKNX Suite, Darstellung), ohne Karte „Netzwerkzugriff“', await shot({})),
+        sample('Desktop-Programm, „Allgemein“ mit der Karte „Autostart“ (macOS: Freigabe fehlt noch)', await shot({ autostart: { get: async () => ({ state: { enabled: false, hint: 'requires-approval' } }), set: async () => ({ state: { enabled: false, hint: 'requires-approval' } }) } })),
         sample('Bereich „Verbindungen“: Eigene Tunnel, Schlüsselbund, Telegrammlänge', await shot({}, 'connections')),
         sample('Desktop-Programm, Bereich „Zugriff“: Warnhinweis und Warnsymbol im Menü, Netzwerkkarten einzeln gewählt (eine mit zwei Adressen, eine nicht gewählt, eine nicht verbunden), „Übernehmen“ ohne Änderung gesperrt', await shot({ bridge: { get: async () => state, apply: async () => ({ state }) }, state }, 'network'))));
     } },

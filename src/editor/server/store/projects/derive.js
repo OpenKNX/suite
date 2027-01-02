@@ -16,7 +16,7 @@ import { deferWrite, discardDeferred, flushDeferred, flushDeferredAsync, peekDef
 import { PLAIN, rawMissingError, rawPath, readBytes, writeAtomicNoSync } from './io.js';
 
 export const READER_VERSION = 13;
-export const DERIVE_CODE_VERSION = 8;
+export const DERIVE_CODE_VERSION = 9;
 
 export const KO_TREE_VERSION = 2;
 

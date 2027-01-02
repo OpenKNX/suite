@@ -75,3 +75,15 @@ thead th.drop-after { box-shadow: inset -2px 0 var(--color-accent); }
 .col-table td .cell-select { isolation: isolate; }
 
 .col-table-host:focus { outline: none; }
+
+.mcp-log-host { flex: 1; min-width: 0; min-height: 0; overflow: auto; }
+.mcp-log-table td.lead .mdi.mdi-check { color: var(--color-text-muted); }
+.mcp-log-table tr.is-run td.lead .mdi { color: var(--color-accent); }
+.mcp-log-table tr.is-ask td.lead .mdi,
+.mcp-log-table tr.is-warn td.lead .mdi { color: var(--color-warning-border); }
+.mcp-log-table tr.is-error td.lead .mdi { color: var(--color-error-border); }
+.mcp-log-table tr.is-aborted td.lead .mdi { color: var(--color-text-muted); }
+.mcp-log-table td.mcp-num { text-align: right; font-variant-numeric: tabular-nums; }
+.diag-frame.is-mcplog .mcp-log-host { background: var(--color-surface-raised); }
+.diag-frame.is-mcplog .home-sort { flex: 0 1 auto; min-width: 0; }
+.diag-frame.is-mcplog .home-sort > * { min-width: 0; max-width: 100%; }

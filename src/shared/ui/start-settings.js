@@ -20,12 +20,13 @@ function languageClient(doc, fetchImpl) {
   return { get: () => request('GET'), set: (lang) => request('PUT', { lang }) };
 }
 
-export function wireStartSettings({ doc = document, fetchImpl = (...a) => globalThis.fetch(...a), bridge = globalThis.openknxNetwork, update = null, pollMs = 5000 } = {}) {
+export function wireStartSettings({ doc = document, fetchImpl = (...a) => globalThis.fetch(...a), bridge = globalThis.openknxNetwork, autostart = globalThis.openknxAutostart, update = null, pollMs = 5000 } = {}) {
   const button = doc.querySelector('.start-foot [data-action="settings"]');
   if (!button) return null;
   const icon = button.querySelector('.mdi');
   const language = languageClient(doc, fetchImpl);
-  const api = { about: async () => ({ version: button.dataset.version || null, hash: button.dataset.hash || null }), ...(doc.querySelector('.start-tool[href="editor/"]') ? createStartApi({ doc, fetchImpl }) : {}) };
+  const startApi = createStartApi({ doc, fetchImpl });
+  const api = { about: async () => ({ version: button.dataset.version || null, hash: button.dataset.hash || null }), ...(doc.querySelector('.start-tool[href="editor/"]') ? startApi : { settingsBackup: startApi.settingsBackup }) };
   const about = {
     logo: '_start/openknx-logo-on-light.svg',
     updates: update,
@@ -51,7 +52,7 @@ export function wireStartSettings({ doc = document, fetchImpl = (...a) => global
     if (bridge && !network.state) await network.refresh();
     opening = false;
     if (!alive) return;
-    const own = openSuiteSettings({ language, api, about, bridge, state: network.state, host: doc.body, onClose: () => { own.destroy(); open = null; button.focus(); }, onState: network.set });
+    const own = openSuiteSettings({ language, api, about, bridge, state: network.state, autostart, host: doc.body, onClose: () => { own.destroy(); open = null; button.focus(); }, onState: network.set });
     open = own;
   }
   button.addEventListener('click', show);

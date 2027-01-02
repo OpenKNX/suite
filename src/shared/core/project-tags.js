@@ -2,6 +2,7 @@ import { N_ } from './i18n.js';
 
 export const TAG_TEXT_MAX = 20;
 export const TAGS_MAX = 50;
+export const TAG_DEFAULT_COLOR = '#00A3B1';
 export const TAG_COLOR_RE = /^#[0-9A-F]{6}$/;
 export const NAMESPACE_RE = /^http:\/\/knx\.org\/xml\/project\/(\d+)$/;
 

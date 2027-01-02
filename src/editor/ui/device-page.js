@@ -1,3 +1,4 @@
+import { followTopic } from '../../shared/ui/live-topics.js';
 import { DEVICE_ICON } from '../../shared/ui/device-icon.js';
 import { el, NO_AUTOFILL } from '../../shared/ui/dom.js';
 import { t } from '../../shared/ui/i18n.js';
@@ -66,14 +67,27 @@ export function createDevicePage(ctx, deps) {
     const tunnel = deps.project() && st.target?.kind === 'tunnel' ? tunnelCheck(st.target, deps.names().deviceLabels) : null;
     st.notes.set([...(s && !s.reachable ? [{ level: 'warning', id: 'unreachable', text: t('{address}: nicht erreichbar', { address: s.address }) }] : []), ...(s ? conflictNotes([{ address: s.address, conflict: s.conflict ?? null }]) : []), ...tunnelNotes(tunnel), ...(deps.usbNotes?.(st.target, { last: failed }) ?? []), ...progModeNotes(s?.progModeDevices ?? [])]);
   }
-  async function refreshTarget() {
-    clearTimeout(st.targetTimer);
-    st.targetTimer = null;
+  async function loadTarget(get) {
     const before = JSON.stringify(st.target ?? null);
-    try { const s = await deps.groupStatus?.(); st.target = s?.target ?? null; } catch { st.target = null; }
+    try { const s = await deps.groupStatus?.(get); st.target = s?.target ?? null; } catch { st.target = null; }
     if (st.destroyed) return;
     if (JSON.stringify(st.target) !== before) renderNotes();
-    if (st.host?.isConnected) st.targetTimer = setTimeout(refreshTarget, TARGET_POLL_MS);
+  }
+  let follower = null;
+  async function refreshTarget() {
+    if (deps.live) {
+      if (st.destroyed) return;
+      if (!follower) {
+        follower = followTopic(deps.live.topics, () => (!st.destroyed && st.host?.isConnected && !st.host.closest('[hidden]') ? deps.live.channel() : null), loadTarget, { fallbackMs: TARGET_POLL_MS });
+        follower.start();
+      }
+      follower.now();
+      return;
+    }
+    clearTimeout(st.targetTimer);
+    st.targetTimer = null;
+    await loadTarget();
+    if (st.host?.isConnected && !st.destroyed) st.targetTimer = setTimeout(refreshTarget, TARGET_POLL_MS);
   }
   function renderState() {
     const box = q('.diag-device-body');
@@ -355,6 +369,7 @@ export function createDevicePage(ctx, deps) {
     setAddress: (pa) => { if (String(pa ?? '').trim() !== st.address) take(pa, { navigate: false }); },
     address: () => (ia() === null ? '' : st.address),
     refreshTarget,
-    destroy() { st.destroyed = true; clearTimeout(st.targetTimer); menu.destroy(); offBlink?.(); },
+    follow: () => follower?.sync(),
+    destroy() { st.destroyed = true; follower?.stop(); follower = null; clearTimeout(st.targetTimer); menu.destroy(); offBlink?.(); },
   };
 }

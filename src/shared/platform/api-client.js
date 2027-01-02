@@ -1,6 +1,8 @@
 import { fileNameFromHeader } from '../core/download.js';
 import { decodeWarnings } from '../core/openknx-warnings.js';
 import { createKeyringClient } from '../core/keyring-client.js';
+import { createSettingsBackupClient } from '../core/settings-backup-client.js';
+import { createMcpAccessClient } from '../core/mcp-access-client.js';
 import { createConnectionsClient, createApduMaxClient } from '../core/connections-client.js';
 import { createBusy } from '../core/busy.js';
 import { createWriteTracker } from '../core/write-tracker.js';
@@ -277,8 +279,8 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
   };
   const unreachableSubs = new Set();
   const noteUnreachable = () => { for (const f of [...unreachableSubs]) { try { f(); } catch { } } };
-  const req = (method, path, { background = false, quiet = false, ...init } = {}) => {
-    const writing = method !== 'GET' && method !== 'HEAD';
+  const req = (method, path, { background = false, quiet = false, passive = false, ...init } = {}) => {
+    const writing = !passive && method !== 'GET' && method !== 'HEAD';
     if (writing) writeGen++;
     const counted = !(background || init.onUploadProgress);
     const done = counted ? busy.begin(undefined, method === 'GET' || method === 'HEAD' ? 'read' : 'write') : null;
@@ -287,7 +289,7 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
     const sent = authHeader[AUTH_HEADER] ?? null;
     const idHeader = transport.kind === 'http' && identity ? identity.headers() : null;
     const { op: explicitOp, ...rest } = init;
-    const opHead = transport.kind === 'http' ? opHeadersFor(method, path, explicitOp, rest.headers) : null;
+    const opHead = transport.kind === 'http' && !passive ? opHeadersFor(method, path, explicitOp, rest.headers) : null;
     const bgHeader = background && transport.kind === 'http' ? { 'X-OpenKNX-Background': '1' } : null;
     const watch = (pr) => {
       if (transport.kind !== 'http' || quiet || init.keepalive || !unreachableSubs.size) return pr;
@@ -341,10 +343,10 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
   const recent = new Map();
   const RECENT_MS = 3000;
   let writeGen = 0;
-  async function readConditional(path, variant) {
+  async function readConditional(path, variant, background = false) {
     const hit = conditional.get(path);
     const use = hit && hit.variant === variant;
-    const r = await req('GET', path, use ? { headers: { 'If-None-Match': hit.etag } } : {});
+    const r = await req('GET', path, { ...(use && { headers: { 'If-None-Match': hit.etag } }), ...(background && { background: true }) });
     if (r.status === 304 && use) {
       try { await r.arrayBuffer(); } catch { }
       return { text: hit.text, data: JSON.parse(hit.text) };
@@ -357,13 +359,13 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
     if (etag && data !== null) conditional.set(path, { etag, variant, text }); else conditional.delete(path);
     return { text, data };
   }
-  async function callConditional(path, variant = '', build = (d) => d, { reuse = false } = {}) {
+  async function callConditional(path, variant = '', build = (d) => d, { reuse = false, background = false } = {}) {
     const memo = recent.get(path);
     if (memo && (memo.gen !== writeGen || Date.now() - memo.at >= RECENT_MS)) recent.delete(path);
     if (reuse && memo && memo.gen === writeGen && memo.variant === variant && Date.now() - memo.at < RECENT_MS) {
       try { return build(JSON.parse(await memo.text)); } catch { }
     }
-    const run = readConditional(path, variant);
+    const run = readConditional(path, variant, background);
     const entry = { gen: writeGen, at: Date.now(), variant, text: run.then((x) => x.text) };
     entry.text.catch(() => {});
     recent.set(path, entry);
@@ -776,8 +778,8 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
     },
     onHistory(fn) { historySubs.add(fn); return () => historySubs.delete(fn); },
     catalog: {
-      async list() {
-        const r = await req('GET', 'catalog');
+      async list({ background = false } = {}) {
+        const r = await req('GET', 'catalog', background ? { background: true } : {});
         if (!r.ok) {
           let data = null;
           try { data = await r.json(); } catch { }
@@ -939,6 +941,8 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
       },
     },
     about: (opts) => call('GET', 'about', undefined, opts),
+    mcpAccess: createMcpAccessClient({ call }),
+    mcpLog: { list: () => call('GET', 'mcp-log', undefined, { background: true }) },
     update: transport.kind === 'http' ? createUpdateClient((method, sub) => req(method, `../../_update${sub}`, { background: true, quiet: true })) : undefined,
     auth: {
       status: async ({ password } = {}) => {
@@ -997,8 +1001,12 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
         }
       } finally { try { reader.releaseLock(); } catch { } }
     },
+    async eventTopics(body) {
+      const r = await req('PUT', 'events/topics', { background: true, quiet: true, passive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      if (!r.ok) throw new ApiError(r.status, t('Server-Antwort {status}', { status: r.status }), null);
+    },
     settings: {
-      get: () => call('GET', 'settings'),
+      get: (opts) => call('GET', 'settings', undefined, opts),
       update: (patch) => call('PATCH', 'settings', patch),
     },
     view: {
@@ -1008,7 +1016,7 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
     },
     apduMax: createApduMaxClient(call),
     searchFolders: {
-      list: () => call('GET', 'search-folders'),
+      list: (opts) => call('GET', 'search-folders', undefined, opts),
       create: (data) => call('POST', 'search-folders', data),
       update: (id, data) => call('PUT', `search-folders/${enc(id)}`, data),
       remove: (id) => call('DELETE', `search-folders/${enc(id)}`),
@@ -1040,6 +1048,7 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
         return { blob: await r.blob(), name: fileNameFromHeader(r.headers.get('Content-Disposition')) ?? 'keyring.knxkeys' };
       },
     }),
+    settingsBackup: createSettingsBackupClient((method, sub, body, opts) => call(method, `settings-backup${sub}`, body, opts)),
     diagnostics: {
       interfaces: () => call('GET', 'diagnostics/interfaces'),
       setProject: (id) => call('PUT', 'diagnostics/project', { id: id || null }, { background: true }),
@@ -1191,13 +1200,13 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
       remove: (prj, id) => call('DELETE', `backups/${enc(prj)}/${enc(id)}`),
     },
     projects: {
-      list: () => call('GET', 'projects'),
+      list: (opts) => call('GET', 'projects', undefined, opts),
       create: (data) => call('POST', 'projects', data),
-      get: async (prj) => {
-        const p = await callConditional(prjPath(prj));
+      get: async (prj, { background = false } = {}) => {
+        const p = await callConditional(prjPath(prj), '', undefined, { background });
         if (!Array.isArray(p?.devices) || !p.devices.some((d) => !d?.name && d?.product?.text)) return p;
         const l = lang();
-        try { return localizeProjectDevices(p, await callConditional(prjPath(prj, '/catalog'), String(l), (d) => localizeCatalog(d, l), { reuse: true }), l); } catch { return p; }
+        try { return localizeProjectDevices(p, await callConditional(prjPath(prj, '/catalog'), String(l), (d) => localizeCatalog(d, l), { reuse: true, background }), l); } catch { return p; }
       },
       update: (prj, data) => call('PATCH', prjPath(prj), data),
       remove: (prj) => { forgetProject(prj); return call('DELETE', prjPath(prj)); },
@@ -1212,8 +1221,10 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
       editSession: {
         acquire: (prj, { takeover = false } = {}) => call('POST', prjPath(prj, '/edit-session'), { takeover: !!takeover }),
         heartbeat: (prj, { device = null } = {}) => call('POST', prjPath(prj, '/edit-session/heartbeat'), device ? { device } : {}, { background: true }),
-        release: (prj, { keepalive = false, close = false } = {}) => call('POST', prjPath(prj, '/edit-session/release'), close ? { close: true } : {}, { background: true, keepalive }),
+        release: (prj, { keepalive = false, close = false } = {}) => call('POST', prjPath(prj, '/edit-session/release'), close ? { close: true } : keepalive ? { gone: true } : {}, { background: true, keepalive }),
+        reader: (prj) => call('POST', prjPath(prj, '/edit-session/reader'), {}, { background: true }),
         status: (prj) => call('GET', prjPath(prj, '/edit-session'), undefined, { background: true }),
+        ready: (prj, request) => call('POST', prjPath(prj, '/edit-session/assistant/ready'), { request }, { background: true }),
       },
       setPassword,
       removePassword: (prj, password, opts) => setPassword(prj, { password }, opts),
@@ -1446,14 +1457,14 @@ export function createApiClient({ transport, lang = () => 'de-DE', uiLang = SOUR
         copy: (prj, id, data = {}) => call('POST', prjPath(prj, `/group-addresses/${enc(id)}/copy`), data),
         move: (prj, id, data = {}) => call('POST', prjPath(prj, `/group-addresses/${enc(id)}/move`), data),
         associations: (prj, id) => call('GET', prjPath(prj, `/group-addresses/${enc(id)}/associations`)),
-        lengths: (prj, gas) => (gas && !gas.length ? Promise.resolve({}) : call('GET', prjPath(prj, `/group-addresses/lengths${gas ? `?gas=${gas.map(enc).join(',')}` : ''}`))),
+        lengths: (prj, gas, opts) => (gas && !gas.length ? Promise.resolve({}) : call('GET', prjPath(prj, `/group-addresses/lengths${gas ? `?gas=${gas.map(enc).join(',')}` : ''}`), undefined, opts)),
         opcInfo: (prj) => call('GET', prjPath(prj, '/group-addresses/opc')),
         references: (prj, id) => call('GET', prjPath(prj, `/group-addresses/${enc(id)}/references`)),
         referencesMany: (prj, ids) => call('POST', prjPath(prj, '/group-addresses/references'), { ids }),
         importPlan: (prj, parsed) => call('POST', prjPath(prj, '/group-addresses/import/plan'), { parsed }),
         import: (prj, ops, { fileName } = {}) => call('POST', prjPath(prj, '/group-addresses/import'), { ops, ...(fileName && { fileName }) }),
       },
-      dpts: (prj) => call('GET', prjPath(prj, '/dpts')),
+      dpts: (prj, opts) => call('GET', prjPath(prj, '/dpts'), undefined, opts),
       lastValues: (prj, since = null, epoch = null, watch = false) => call('GET', prjPath(prj, `/last-values${[since === null ? '' : `since=${Number(since)}&epoch=${encodeURIComponent(epoch ?? '')}`, watch ? 'watch=1' : ''].filter(Boolean).map((x, i) => `${i ? '&' : '?'}${x}`).join('')}`), undefined, { background: true }),
       clearLastValues: (prj) => call('DELETE', prjPath(prj, '/last-values')),
       topology: {

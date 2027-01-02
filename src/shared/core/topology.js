@@ -131,10 +131,15 @@ export function addressOwner(devices, address, exceptId = null) {
 }
 
 export function nextFreeAddress(devices, line, exceptId = null, keepOwn = true) {
+  const t = freeParticipants(devices, line, exceptId, keepOwn)[0];
+  return t === undefined ? null : `${line}.${t}`;
+}
+export function freeParticipants(devices, line, exceptId = null, keepOwn = true) {
   const used = usedAddresses(devices, line, exceptId);
   const own = new Set(exceptId && keepOwn ? devices.find((d) => d.id === exceptId)?.additionalAddresses ?? [] : []);
-  for (let t = 1; t <= 255; t++) if (!used.has(t) && !own.has(t) && !isReservedAddress(`${line}.${t}`)) return `${line}.${t}`;
-  return null;
+  const out = [];
+  for (let t = 1; t <= 255; t++) if (!used.has(t) && !own.has(t) && !isReservedAddress(`${line}.${t}`)) out.push(t);
+  return out;
 }
 
 const COPY_FIELDS = ['name', 'pid', 'appId', 'product', 'description', 'comment', 'installationHints', 'space', 'secureCommissioning'];

@@ -7,6 +7,7 @@ export function serverBoot(ctx) {
       const boot = about?.boot;
       const suite = about?.suite === true;
       ctx.desktopApp = !!about?.buildTime && !suite;
+      ctx.suite = suite;
       if (typeof boot === 'string') { ctx.boot = boot; return { boot, suite, reachable: true, hasApi: true, about }; }
       return { boot: null, suite, reachable: true, hasApi: true, about };
     } catch { return { boot: null, suite: false, reachable: false, hasApi: true, about: null }; }

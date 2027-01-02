@@ -9,6 +9,12 @@ import { createVirtualAccess } from './access.mjs';
 import { createStatic, DEV_RELOAD_DIRS, DEV_RELOAD_ONLY } from './static.mjs';
 import { pageCsp, createBuiltUi, watchDirs, applySecurityHeaders } from '../bridge/server-static.mjs';
 import { ControlError } from './control.mjs';
+import { createMcpPolicy } from './mcp/policy.mjs';
+import { checkMcpRequest, mcpResponse, mcpDeviceKey, mcpFieldRefusal, mcpWriteResponse, mcpNeedsConfirm, createMcpRestConfirm } from './mcp/rest-guard.mjs';
+import { serialScrubber } from './mcp/redact.mjs';
+import { MCP_HEADER, fromNetwork } from '../bridge/server-access.mjs';
+import { MCP_TOKEN_PATH, MCP_TOKEN_ID_PATH, MCP_ACCESS_PATH, MCP_TOKEN_ROUTES, mcpTokenRefusal, mcpTokenFailure } from '../bridge/server-mcp.mjs';
+import { SETTINGS_BACKUP_PATH, settingsBackupSub, nestedFailure } from '../bridge/server-settings-backup.mjs';
 import { createDevHash, aboutVersion } from '../bridge/server-static.mjs';
 import { fileURLToPath } from 'node:url';
 import en from '../i18n/en/virtual.js';
@@ -51,7 +57,7 @@ function errorBodyRaw(e, log) {
 
 const rawQuery = (url) => ['1', 'true'].includes(url.searchParams.get('raw'));
 
-async function readJson(req) {
+async function readJson(req, { quote = true } = {}) {
   const chunks = [];
   let size = 0;
   for await (const c of req) {
@@ -61,7 +67,14 @@ async function readJson(req) {
   }
   if (!size) return undefined;
   if (!String(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) throw new ControlError('unsupportedType', N_('Der Inhalt muss als application/json gesendet werden'), null, 415);
-  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch (e) { throw new ControlError('badJson', N_('Der Inhalt ist kein gültiges JSON: {reason}'), { reason: e.message }); }
+  let body;
+  try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch (e) {
+    if (!quote) throw new ControlError('badJson', N_('Ungültiges JSON.'));
+    throw new ControlError('badJson', N_('Der Inhalt ist kein gültiges JSON: {reason}'), { reason: e.message });
+  }
+  const refused = mcpFieldRefusal(req, body);
+  if (refused) throw new ControlError('mcpForbidden', refused.error.text, null, 403);
+  return body;
 }
 
 async function readUpload(req, { limit = IMPORT_LIMIT, named = true } = {}) {
@@ -104,7 +117,7 @@ function placeholder(lang) {
   return `<!doctype html>\n<html lang="${lang}"><head><meta charset="utf-8"><title>${title}</title></head><body><h1>${title}</h1><p>${esc(text)}</p></body></html>\n`;
 }
 
-export async function startHttp(control, { port = 0, password = '', throttle = true, now, allowedHosts, bundleMs = 100, maxPending = 10000, heartbeatMs = 20000, timers = { setTimeout, clearTimeout }, staticRoot, uiDir = null, host = HOST, ui = true, log = null, about = null, behindGateway = false, publicPort = '', gatewaySecret = '', insecure = false, dev = false, watchUi = watchDirs, listen = true, passwordByGateway = false } = {}) {
+export async function startHttp(control, { settingsBackup = null, port = 0, password = '', throttle = true, now, allowedHosts, bundleMs = 100, maxPending = 10000, heartbeatMs = 20000, timers = { setTimeout, clearTimeout }, staticRoot, uiDir = null, host = HOST, ui = true, log = null, about = null, behindGateway = false, publicPort = '', gatewaySecret = '', insecure = false, dev = false, watchUi = watchDirs, listen = true, passwordByGateway = false, tokenStore = null } = {}) {
   const devHash = about?.version ? null : createDevHash({ cwd: path.dirname(fileURLToPath(import.meta.url)), live: dev });
   if (behindGateway && listen) {
     if (host !== GATEWAY_HOST) throw new Error(gatewayHostError(host) ?? `Behind the gateway the server listens on ${GATEWAY_HOST} only`);
@@ -139,9 +152,13 @@ export async function startHttp(control, { port = 0, password = '', throttle = t
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': data.length, ...headers });
     return res.end(req.method === 'HEAD' ? undefined : data);
   };
-  const fail = (res, e) => { const r = errorBody(e, log); json(res, r.status, r.body, r.headers); };
+  const fail = (res, e) => {
+    const r = errorBody(e, log);
+    json(res, r.status, res.req.headers[MCP_HEADER] !== undefined ? serialScrubber(control)(r.body) : r.body, r.headers);
+  };
 
   const offControl = control.onEvent((ev) => { for (const s of subs) s.push(ev); });
+  const offBackup = settingsBackup ? settingsBackup.onChange(() => { for (const s of subs) s.push({ type: 'settingsBackup' }); }) : () => {};
 
   function subscribe(req, res, url) {
     const q = url.searchParams;
@@ -171,7 +188,7 @@ export async function startHttp(control, { port = 0, password = '', throttle = t
         sub.pendingTelegrams++;
         sub.queue.push({ ev });
       } else {
-        const key = ev.type === 'plant' && ev.action === 'products' ? 'products' : ev.type === 'device' ? `device:${ev.key}` : ev.type === 'tunnel' ? `tunnel:${ev.interface}` : ev.type === 'tables' ? `tables:${ev.key}` : ev.type === 'externPort' ? `externPort:${ev.bus}` : null;
+        const key = ev.type === 'plant' && ev.action === 'products' ? 'products' : ev.type === 'device' ? `device:${ev.key}` : ev.type === 'tunnel' ? `tunnel:${ev.interface}` : ev.type === 'tables' ? `tables:${ev.key}` : ev.type === 'externPort' ? `externPort:${ev.bus}` : ev.type === 'settingsBackup' ? 'settingsBackup' : null;
         const old = key ? sub.keyed.get(key) : null;
         if (old) old.ev = ev;
         else { const item = { ev }; sub.queue.push(item); if (key) sub.keyed.set(key, item); }
@@ -190,6 +207,11 @@ export async function startHttp(control, { port = 0, password = '', throttle = t
     req.on('close', sub.close);
     sub.push({ type: 'hello', version: 1, telegramSeq: control.telegramSeq(), boot: bootId, dev: Boolean(dev), rev });
   }
+
+  const backupRoutes = () => ['GET', 'PUT', 'POST', 'PATCH', 'DELETE'].map((method) => [method, new RegExp(`^${SETTINGS_BACKUP_PATH}(?:/(?:run|folders))?$`), async ({ req, url: { pathname } }) => {
+    const r = await settingsBackup.http.handle({ method: req.method, sub: settingsBackupSub(pathname), headers: req.headers, network: behindGateway && fromNetwork(req.headers), body: () => readJson(req, { quote: false }) });
+    return { status: r.status, body: r.error ? nestedFailure(r.error) : r.body, headers: r.headers };
+  }]);
 
   const num = (v) => (v === null ? undefined : Number(v));
   const routes = [
@@ -216,6 +238,7 @@ export async function startHttp(control, { port = 0, password = '', throttle = t
     }],
     ['GET', /^\/api\/settings$/, () => control.settings()],
     ['PUT', /^\/api\/settings$/, async (ctx) => control.updateSettings(await readJson(ctx.req))],
+    ...(settingsBackup ? backupRoutes() : []),
     ['GET', /^\/api\/enabled$/, () => control.enabled()],
     ['PUT', /^\/api\/enabled$/, async (ctx) => control.setEnabled(await readJson(ctx.req))],
     ['GET', /^\/api\/about$/, () => ({ ...aboutVersion(about?.version, devHash, about?.shownVersion), buildTime: about?.buildTime ?? null, suite: behindGateway === true })],
@@ -251,6 +274,26 @@ export async function startHttp(control, { port = 0, password = '', throttle = t
     ['DELETE', /^\/api\/extern-ports\/([^/]+)$/, (ctx) => control.removeExternPort(ctx.arg(1))],
   ];
 
+  const refuseMcp = (ctx, run) => {
+    const refused = mcpTokenRefusal(ctx.req.headers);
+    return refused ? { status: refused.status, body: { error: { code: refused.body.code, text: refused.body.error, params: null, msg: refused.body.error } } } : run();
+  };
+  const tokenFailure = (e) => {
+    const f = mcpTokenFailure(e);
+    return scrubbed({ status: f.status, body: { error: { code: f.body.code ?? 'internal', text: f.body.text, params: f.body.params ?? null, msg: f.body.error } } });
+  };
+  if (tokenStore) {
+    for (const r of MCP_TOKEN_ROUTES) {
+      const re = r.path === MCP_TOKEN_PATH ? /^\/api\/mcp-token$/ : r.path === MCP_ACCESS_PATH ? /^\/api\/mcp-access$/ : /^\/api\/mcp-token\/([^/]+)$/;
+      routes.push([r.method, re, (ctx) => refuseMcp(ctx, async () => {
+        const body = r.method === 'POST' || r.method === 'PATCH' ? await readJson(ctx.req) : undefined;
+        try { return { status: r.status, body: r.run(tokenStore, { id: r.path === MCP_TOKEN_ID_PATH ? ctx.arg(1) : undefined, body }) }; } catch (e) { log?.(e); return tokenFailure(e); }
+      })]);
+    }
+  }
+  const mcpPolicy = createMcpPolicy(control, { access: tokenStore?.access ?? null });
+  const mcpConfirm = createMcpRestConfirm(control);
+
   async function api(req, res, url) {
     if (req.method === 'GET' && url.pathname === '/api/events') return subscribe(req, res, url);
     const matching = routes.map(([method, re, fn]) => ({ method, m: re.exec(url.pathname), fn })).filter((r) => r.m);
@@ -261,16 +304,31 @@ export async function startHttp(control, { port = 0, password = '', throttle = t
       const e = new ControlError('methodNotAllowed', N_('Die Methode {method} gilt hier nicht (erlaubt: {allow})'), { method: req.method, allow }, 405);
       return json(res, 405, { error: { code: e.code, text: e.text, params: e.params, msg: e.message } }, { Allow: allow });
     }
-    const out = await route.fn({ req, url, arg: (i) => decodeURIComponent(route.m[i]) });
+    const byRef = req.headers[MCP_HEADER] !== undefined && url.pathname.startsWith('/api/devices/');
+    const arg = (i) => { const v = decodeURIComponent(route.m[i]); return byRef ? mcpDeviceKey(v, control) : v; };
+    let out;
+    if (mcpNeedsConfirm(req, url.pathname)) {
+      const r = await mcpConfirm(req, res, url, await readJson(req), () => route.fn({ req, url, arg }));
+      if (r.refused) return json(res, r.refused.status, r.refused.body);
+      out = r.out;
+    } else out = await route.fn({ req, url, arg });
+    if (req.headers[MCP_HEADER] !== undefined) {
+      if (out?.binary || out?.cached) return json(res, 403, { error: { code: 'mcpForbidden' } });
+      out = req.method === 'GET' || req.method === 'HEAD' ? mcpResponse(url.pathname, out, control) : mcpWriteResponse(out);
+    }
     if (out?.binary) return binary(req, res, out.binary);
     if (out?.cached) return cached(req, res, out.cached);
-    if (out && out.body !== undefined && out.status) return json(res, out.status, out.body);
+    if (out && out.body !== undefined && out.status) return json(res, out.status, out.body, out.headers);
     return json(res, 200, out ?? { ok: true });
   }
 
   async function handle(req, res) {
     applySecurityHeaders(req, res, { csp: PAGE_CSP });
     const refused = access.check(req);
+    if (!refused || refused.auth) {
+      const blocked = checkMcpRequest(req, new URL(req.url, `http://${HOST}`).pathname, { policy: mcpPolicy, trusted: behindGateway === true });
+      if (blocked) return json(res, blocked.status, blocked.body);
+    }
     if (refused?.auth) return json(res, 200, refused.auth);
     const url = new URL(req.url, `http://${HOST}`);
     const isApi = url.pathname === '/api' || url.pathname.startsWith('/api/');
@@ -334,6 +392,7 @@ export async function startHttp(control, { port = 0, password = '', throttle = t
     async close() {
       uiWatch?.close();
       offControl();
+      offBackup();
       for (const s of [...subs]) s.close();
       if (server) await new Promise((resolve) => { server.close(() => resolve()); server.closeAllConnections(); });
     },

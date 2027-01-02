@@ -32,7 +32,7 @@ import { projectRoot } from '../../../../shared/server/product-places.js';
 
 export function createLifecycle(ctx) {
   const { ROOT, cache, exporting, factsChecked, xmlEnds, keys, masterSource, openProjects, snapshots, xmlFiles } = ctx;
-  const { appZip, channelsOfDevice, deviceModels, isProjectDir, boxOf, busyHeavy, checkPid, coverRemoved, coverTag, dirOf, exists, getCover, listFacts, lockState, plainFacts, publicIndex, readProject, saveProject, topUpSummary, withCertificates, writeSummary, zipPassword, applyBackboneSecurity, renewBackboneKey, requireSchemaFeature, ipCapable, buildKnxprod, openProduct, productParts, productStamp, productView, readIndexShared, xmlProjectBare } = late(ctx, 'appZip', 'channelsOfDevice', 'deviceModels', 'isProjectDir', 'boxOf', 'busyHeavy', 'checkPid', 'coverRemoved', 'coverTag', 'dirOf', 'exists', 'getCover', 'listFacts', 'lockState', 'plainFacts', 'publicIndex', 'readProject', 'saveProject', 'topUpSummary', 'withCertificates', 'writeSummary', 'zipPassword', 'applyBackboneSecurity', 'renewBackboneKey', 'requireSchemaFeature', 'ipCapable', 'buildKnxprod', 'openProduct', 'productParts', 'productStamp', 'productView', 'readIndexShared', 'xmlProjectBare');
+  const { appZip, channelsOfDevice, deviceModels, isProjectDir, boxOf, busyHeavy, checkPid, coverRemoved, coverTag, dirOf, exists, getCover, listFacts, lockState, plainFacts, publicIndex, readProject, readProjectShared, saveProject, topUpSummary, withCertificates, writeSummary, zipPassword, applyBackboneSecurity, renewBackboneKey, requireSchemaFeature, ipCapable, buildKnxprod, openProduct, productParts, productStamp, productView, readIndexShared, xmlProjectBare } = late(ctx, 'appZip', 'channelsOfDevice', 'deviceModels', 'isProjectDir', 'boxOf', 'busyHeavy', 'checkPid', 'coverRemoved', 'coverTag', 'dirOf', 'exists', 'getCover', 'listFacts', 'lockState', 'plainFacts', 'publicIndex', 'readProject', 'readProjectShared', 'saveProject', 'topUpSummary', 'withCertificates', 'writeSummary', 'zipPassword', 'applyBackboneSecurity', 'renewBackboneKey', 'requireSchemaFeature', 'ipCapable', 'buildKnxprod', 'openProduct', 'productParts', 'productStamp', 'productView', 'readIndexShared', 'xmlProjectBare');
 
   function rawNewestMs(dir) {
     let newest = 0;
@@ -120,7 +120,7 @@ export function createLifecycle(ctx) {
         }
         let full = null;
         try {
-          full = readProject(d);
+          full = readProjectShared(d);
           if (badEnds.length) xmlEnds.set(dir, new Set([...(xmlEnds.get(dir) ?? []), ...badEnds]));
         } catch (e) {
           if (isDamage(e)) {
@@ -388,6 +388,8 @@ export function createLifecycle(ctx) {
     ctx.dropEdit(prj);
     dropMemory(prj, 'delete');
     try { fs.rmSync(gone, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { }
+    ctx.listChanged?.();
+    ctx.backupRemoved?.(prj);
     return {};
   }
 

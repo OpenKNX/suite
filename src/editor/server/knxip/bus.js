@@ -16,7 +16,7 @@ import { routingCardKey } from './bus-routing.js';
 import { createRoutingOwn } from './bus-routing-own.js';
 import { createBusHub, BUS_TIMING } from './bus-hub.js';
 import { connectionText, failReason, lostReason, targetText } from './connection-log.js';
-import { transportControl, createTransportClaims } from './transport-claims.js';
+import { transportControl, createTransportClaims, foreignFrame } from './transport-claims.js';
 
 const ACCESS_REFUSED = new Set(['secureNoAccess', 'secureLogin', 'secureServer', 'usbAccess', 'cloudKey', 'cloudAccess', 'cloudLogin', 'cloudToken', 'cloudTokenRejected']);
 const endEvent = (code) => (code === 'cloudAuto' || code === 'cloudClosed' ? code : ACCESS_REFUSED.has(code) ? 'accessStop' : 'lostStop');
@@ -33,7 +33,7 @@ const RECONNECT_FINAL = new Set(['busmonitorUnsupported', 'busmonitorRouter', 's
 
 export const sameLink = (a, b, forIa = null) => typeof a?.key !== 'function' || typeof b?.key !== 'function' || a.key() === b.key(undefined, { forIa });
 
-export function createBus({ monitor, createSocket, timing = {}, mode = 'group', capacity = DEFAULT_MAX_TELEGRAMS, onGroupValue = null, targetKey = null, chosenKey = null, choiceKey = null, holder = mode, lane = null, routingSeen = createRoutingSeen(), reserved = null, telegramLog = null, routingKey = null, routingGroup = null, routingConfirmed = null, routingMissing = null, secureAccess = null, secureKeys = null, log = null, hub = null, autoKeys = null, probe = null, reconnect = true } = {}) {
+export function createBus({ monitor, createSocket, timing = {}, mode = 'group', capacity = DEFAULT_MAX_TELEGRAMS, onGroupValue = null, targetKey = null, chosenKey = null, choiceKey = null, holder = mode, lane = null, routingSeen = createRoutingSeen(), reserved = null, telegramLog = null, routingKey = null, routingGroup = null, routingConfirmed = null, routingMissing = null, secureAccess = null, secureKeys = null, log = null, hub = null, autoKeys = null, probe = null, reconnect = true, onChange = null } = {}) {
   const T = { ...BUS_TIMING, ...timing };
   const busmon = mode === 'busmon';
   const H = hub ?? createBusHub({ timing, ...(createSocket && { createSocket }), secureAccess, routingSeen, routingKey, routingConfirmed, telegramLog, log });
@@ -41,7 +41,8 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
   let lostUnseen = false;
   let bindSeq = ++bindClock;
   let boundProject;
-  const setBound = (v) => { boundProject = v; bindSeq = ++bindClock; };
+  let boundAt = 0;
+  const setBound = (v) => { if (v !== boundProject) boundAt = Date.now(); boundProject = v; bindSeq = ++bindClock; };
   const bindFrom = (project) => setBound(project === undefined ? undefined : (typeof project === 'string' && project ? project : null));
   let startProject = null;
   const linkPrj = () => (running && !leased ? startProject : null);
@@ -74,12 +75,14 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
   let haltReason = null;
   const ring = createTelegramRing({ capacity, slotBytes: busmon ? 48 : 32 });
 
+  const changed = () => { if (!onChange) return; try { onChange(); } catch { } };
+  const keep = (tag, data) => { ring.push(Date.now(), tag, data); changed(); };
   function record(t, dir) {
     if (leased || !running) return;
-    ring.push(Date.now(), dir === 'out' ? TAG.out : TAG.in, t.raw);
+    keep(dir === 'out' ? TAG.out : TAG.in, t.raw);
     if (onGroupValue && !busmon && t.group && !confirmFailed(t)) { try { onGroupValue(t, dir); } catch { } }
   }
-  function recordEvent(event) { ring.push(Date.now(), TAG.event + EVENTS.indexOf(event), []); }
+  function recordEvent(event) { keep(TAG.event + EVENTS.indexOf(event), []); }
   const view = createTelegramView({ ring, busmon });
 
   const sub = {
@@ -89,12 +92,12 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
     logs: () => tlogOn(),
     role: () => ({ kind: holder === 'tools' || job.count > 0 || tail ? 'tools' : busmon || holder === 'busmon' ? 'busMonitor' : 'groupMonitor', lane: lane ?? null }),
     onFrame(cemi) {
-      if (busmon) { if (running && !leased && parseBusmon(cemi)) ring.push(Date.now(), TAG.in, cemi); return; }
+      if (busmon) { if (running && !leased && parseBusmon(cemi)) keep(TAG.in, cemi); return; }
       const t = parseCemi(cemi);
       if (t && (t.kind === 'ind' || t.kind === 'con')) record(t, t.kind === 'con' ? 'out' : 'in');
     },
     onRouting(t, dir) { record(t, dir); },
-    onBusmonRaw(cemi) { if (running && !leased) ring.push(Date.now(), TAG.in, cemi); },
+    onBusmonRaw(cemi) { if (running && !leased) keep(TAG.in, cemi); },
     quiet: (code, last) => ended || (!!recon && !!last) || (!!rec.key && running && !leased && job.count === 0 && (!recon || RECONNECT_FINAL.has(code))),
     onLoss(code, detail, soft = false) {
       if (soft && (job.count > 0 || leased || !running)) return;
@@ -147,20 +150,22 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
 
   const targetKeyOf = (st, forIa = null) => (targetKey ? targetKey(st, { forIa }) : st.active) ?? null;
   const choiceOf = (st) => (choiceKey ? choiceKey(st) ?? null : targetKeyOf(st));
-  function wantKey(st, forIa = null) {
+  const isChosen = (st, key) => st.chosen === key || [...Object.values(st.monitors ?? {}), ...Object.values(st.projects ?? {})].some((m) => m?.chosen === key);
+  const routingChoiceGone = (st, key) => !!key?.startsWith('routing:') && !!st.result?.interfaces && !st.result.interfaces.some((i) => i.name === key.slice(8)) && isChosen(st, key);
+  function wantKey(st, forIa = null, peek = false) {
     if (job.count > 0 && job.pinKey) return job.pinKey;
     if (recon && rec.key) return rec.key;
     if (rec.key && running && !leased) {
       if (choiceOf(st) === rec.choice) return rec.key;
-      unbind();
+      if (!peek) unbind();
     }
     return targetKeyOf(st, forIa ?? (job.count > 0 ? job.ia : null));
   }
   const holdsKey = () => lease?.key ?? null;
   const waiting = () => !!rec.key && running && !leased && !readyConn();
   const snapFor = (forIa = null) => monitor?.state?.(forIa?.project ?? (job.count > 0 ? job.project : null) ?? linkPrj()) ?? {};
-  function target(st = snapFor(), forceKey = null, forIa = null) {
-    const key = forceKey ?? wantKey(st, forIa);
+  function target(st = snapFor(), forceKey = null, forIa = null, peek = false) {
+    const key = forceKey ?? wantKey(st, forIa, peek);
     if (!key) return null;
     const project = forIa?.project ?? (job.count > 0 ? job.project : null) ?? null;
     const tg = targetFromSearch(st, key, known, project ?? linkPrj());
@@ -176,6 +181,7 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
     scope.transportClaims ??= createTransportClaims();
     return scope.transportClaims;
   };
+  const ownFrames = (c, fn) => { const claims = claimsOf(c); return (cemi) => { if (!foreignFrame(cemi, claims, sub)) fn(cemi); }; };
   function releaseClaims() { for (const cl of claimScopes) cl.releaseAll(sub); claimScopes.clear(); }
   function beforeSend(c, cemi) {
     if (telegramLog) { try { telegramLog.note?.(cemi); } catch { } }
@@ -239,7 +245,7 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
     if (!p || p.cloudUnknown) return false;
     rec.unsure = false;
     const now = p.cloud ? targetKeyOf(st) : null;
-    return !!now && (!!cloudSerialOf(now) || (!!rec.choice && now !== rec.key)) && endRun({ code: 'cloudAuto', detail: '' });
+    return !!now && !!cloudSerialOf(now) && endRun({ code: 'cloudAuto', detail: '' });
   }
 
   async function ensure(retry = false) {
@@ -270,7 +276,7 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
     const want = wantKey(st);
     if (c && rec.key && want === rec.key && c.key === rec.key && !(c.kind === 'routing' && secureChanged(c, c))) return;
     const tg = target(st, want);
-    if (!tg && want && !recon && st.projects?.[linkPrj()]?.cloud && endRun({ code: 'none', detail: '' })) return;
+    if (!tg && routingChoiceGone(st, want) && !(recon && job.count === 0)) { if (lease) leave(); failed(null, { code: 'localGone', detail: want.slice(8) }); return; }
     if (!tg) { if (lease) leave(); if (recon && job.count === 0) return; setError({ code: 'none', detail: '' }); return; }
     if (c && c.key === tg.key && !(c.kind === 'routing' && (secureChanged(c, tg) || c.group !== tg.group))) return;
     if (lease && !c && lease.key === tg.key && lease.opening) return;
@@ -278,7 +284,7 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
     const auto = recon ? null : autoListFor(st, tg);
     if (!auto && job.count > 0 && job.pinKey === null) job.pinKey = tg.key;
     const prj = job.count > 0 ? job.project : linkPrj();
-    const missing = !tg.cloud && tg.kind === 'tunnel' && !!st.projects?.[prj]?.cloud && !connectionAvailable(st.result, tg.key);
+    const missing = !tg.cloud && tg.kind === 'tunnel' && (!!st.projects?.[prj]?.cloud || (!!st.result && isChosen(st, tg.key))) && !connectionAvailable(st.result, tg.key);
     let h = null;
     const seq = runSeq;
     const run = auto ? openAuto(st, auto, decided, (x) => { h = x; }, seq) : (async () => {
@@ -453,17 +459,17 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
       error = null;
       return this.status();
     },
-    clear() { ring.clear(); return this.status(); },
+    clear() { ring.clear(); changed(); return this.status(); },
     setCapacity(n) { ring.resize(n); },
     holderId() { return holder; },
     laneName() { return lane; },
     claims() { return [...claimScopes].flatMap((cl) => cl.list().filter((x) => x.owner === sub).map((x) => x.ia)); },
     settled() { return H.settled(); },
-    status(snap, { forIa = null } = {}) {
+    status(snap, { forIa = null, peek = false } = {}) {
       const st = snap ?? snapFor(forIa);
-      const tg = target(st, null, forIa);
+      const tg = target(st, null, forIa, peek);
       const conn = cur();
-      if (conn?.ready && !leased) lastLink = linkOf(conn);
+      if (conn?.ready && !leased && !peek) lastLink = linkOf(conn);
       const run = { link: lastLink, startedAt: startedAt === null ? null : new Date(startedAt).toISOString(), stoppedAt: stoppedAt === null || running ? null : new Date(stoppedAt).toISOString(), host: os.hostname() };
       const buffer = { bindSeq, lastId: ring.lastId, count: ring.length, capacity: ring.capacity, received: ring.received, dropped: ring.dropped };
       const rc = readyConn();
@@ -516,10 +522,16 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
     },
     key(snap, { forIa = null } = {}) { return target(snap ?? snapFor(forIa), null, forIa)?.key ?? null; },
     targetFor(key) { const tg = key ? target(undefined, key) : null; return tg ? { key: tg.key, kind: tg.kind, ...((tg.kind === 'tunnel' || tg.kind === 'usb') && { medium: tg.medium ?? null, interfaceIa: Number.isInteger(tg.deviceIa) ? iaText(tg.deviceIa) : null }) } : null; },
+    requireChoice({ key = null, forIa = null } = {}) {
+      const st = snapFor(forIa);
+      const want = key ?? wantKey(st, forIa, true);
+      if (routingChoiceGone(st, want)) throw new BusError('localGone', want.slice(8));
+    },
     bound() {
       if (job.count > 0) return job.pinKey ?? holdsKey();
       return rec.key && running && !leased ? rec.key : null;
     },
+    recordingSince() { return running && !leased ? Math.max(startedAt ?? 0, boundAt) : null; },
     boundProjectId() { return running && !leased && typeof boundProject === 'string' && boundProject ? boundProject : null; },
     connId() { return lease?.id ?? null; },
     hub() { return H; },
@@ -602,10 +614,11 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
             return refused ? Promise.reject(refused) : H.routing.send(c, cemi, own, guard, true);
           },
           listen: (fn, onError) => {
-            c.listeners.add(fn);
+            const heard = ownFrames(c, fn);
+            c.listeners.add(heard);
             const e = typeof onError === 'function' ? { ia: own, fn: onError } : null;
             if (e) { c.errListeners.add(e); const x = !c.ready ? { err: new BusError('closed') } : c.card.conflicts.get(own); if (x) setImmediate(() => { if (!c.errListeners.delete(e)) return; try { onError(x.err); } catch { } }); }
-            return () => { c.listeners.delete(fn); if (e) c.errListeners.delete(e); };
+            return () => { c.listeners.delete(heard); if (e) c.errListeners.delete(e); };
           },
           stats: () => ({ lost: c.lost }),
         };
@@ -627,10 +640,11 @@ export function createBus({ monitor, createSocket, timing = {}, mode = 'group', 
           return refused ? Promise.reject(refused) : H.tunnelSend(c, cemi, true);
         },
         listen: (fn, onError) => {
-          c.listeners.add(fn);
+          const heard = ownFrames(c, fn);
+          c.listeners.add(heard);
           const e = typeof onError === 'function' ? { ia: null, fn: onError } : null;
           if (e) { c.errListeners.add(e); if (!c.ready) setImmediate(() => { if (c.errListeners.delete(e)) { try { onError(new BusError('closed')); } catch { } } }); }
-          return () => { c.listeners.delete(fn); if (e) c.errListeners.delete(e); };
+          return () => { c.listeners.delete(heard); if (e) c.errListeners.delete(e); };
         },
       };
     },

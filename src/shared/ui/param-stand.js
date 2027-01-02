@@ -1,5 +1,6 @@
 import { el, sameData, syncChildren } from './dom.js';
 import { activeWhens, stateMemo } from '../core/logic.js';
+import { gridCells } from '../core/model.js';
 import { whenIdle } from './param-apply.js';
 
 const DRAWN = new Set(['p', 'sep', 'btn', 'pb']);
@@ -99,23 +100,7 @@ export function createParamStand(deps) {
     function arrange(n, built) {
       const showColHead = isTable && n.cols.some((c) => c.text);
       const showRowHead = isTable && n.rows.some((r) => r.text);
-      const byCell = new Map();
-      let auto = 0;
-      for (const [it, part] of built) {
-        let r, c;
-        if (it.cell) {
-          const [rv, cv] = it.cell.split(',').map((v) => Math.trunc(Number(v)));
-          r = Number.isNaN(rv) || rv < 0 ? 1 : rv;
-          c = Math.max(1, cv || 1);
-          if (n.rows.length) r = Math.min(r, n.rows.length);
-          if (n.cols.length) c = Math.min(c, n.cols.length);
-        } else {
-          r = Math.floor(auto / Math.max(1, n.cols.length)) + 1; c = (auto % Math.max(1, n.cols.length)) + 1; auto++;
-        }
-        const k = `${r},${c}`;
-        const g = byCell.get(k) ?? byCell.set(k, { r, c }).get(k);
-        g[deps.isPicture(it) ? 'bg' : 'node'] = part;
-      }
+      const byCell = new Map([...gridCells(n, built, ([it]) => it, deps.isPicture)].map(([k, g]) => [k, { r: g.r, c: g.c, node: g.node?.[1], bg: g.bg?.[1] }]));
       const cells = [...byCell.values()];
       const used = new Set(cells.map((x) => x.r));
       const rowCount = Math.max(n.rows.length, ...cells.map((x) => x.r), 0);

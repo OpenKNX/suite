@@ -9,6 +9,30 @@
 !include "getProcessInfo.nsh"
 Var pid
 
+; Update aus dem Programm (UPD-10): updater.mjs startet den Installer mit `--updated /S --force-run`, auch aus schon ausgelieferten Versionen. Ohne Fenster sah das nach „nichts passiert“ aus,
+; darum zeigt genau dieser Aufruf das Fenster mit dem Fortschrittsbalken, ohne einen Klick. Jeder andere Aufruf mit /S bleibt still. SetSilent ist nur in .onInit erlaubt (dort läuft customInit).
+!macro customInit
+  ${If} ${isUpdated}
+  ${AndIf} ${isForceRun}
+    SetSilent normal
+  ${EndIf}
+!macroend
+
+; Die einzige Seite, die dann noch auf einen Klick wartete, ist „für wen installieren“ (multiUserUi.nsh, sie entfällt bei --updated nicht von selbst): die vorhandene Installation gilt, wie im stillen Lauf.
+; Das Makro steckt auch in der Seite des Uninstallers, dort bleibt alles, wie es ist.
+!macro customInstallMode
+  !ifndef BUILD_UNINSTALLER
+    ${If} ${isUpdated}
+    ${AndIf} ${isForceRun}
+      ${If} $hasPerMachineInstallation == "1"
+        StrCpy $isForceMachineInstall "1"
+      ${Else}
+        StrCpy $isForceCurrentInstall "1"
+      ${EndIf}
+    ${EndIf}
+  !endif
+!macroend
+
 !macro customCheckAppRunning
   !insertmacro IS_POWERSHELL_AVAILABLE
   ${If} ${FileExists} "$INSTDIR\resources\quit.flag"
@@ -65,6 +89,15 @@ Var pid
   Pop $R2
   Pop $R1
   Pop $0
+  ; Sichtbares Update (UPD-10): statt der Abschlussseite mit Knopf gleich starten und schließen. customInstall ist der letzte Schritt von installSection.nsh; danach folgt dort nur
+  ; der Start für den stillen Aufruf (`isForceRun` und `Silent`), der hier nicht gilt – es startet also genau einmal. StartApp ist die Funktion des Knopfs der Abschlussseite (assistedInstaller.nsh).
+  ${If} ${isUpdated}
+  ${AndIf} ${isForceRun}
+  ${AndIfNot} ${Silent}
+    HideWindow
+    Call StartApp
+    !insertmacro quitSuccess
+  ${EndIf}
 !macroend
 
 !macro customUnInstall
@@ -80,4 +113,9 @@ Var pid
   WinShell::UninstAppUserModelId "${APP_ID}.editor"
   WinShell::UninstAppUserModelId "${APP_ID}.devices"
   WinShell::UninstAppUserModelId "${APP_ID}.virtual"
+  ; Autostart (ARB-71, autostart.mjs RUN_NAME). Beim Update und beim Drüberinstallieren läuft dieser Uninstaller mit --updated (uninstallOldVersion in installUtil.nsh), dann bleibt der Eintrag
+  ${IfNot} ${isUpdated}
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP_ID}"
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "${APP_ID}"
+  ${EndIf}
 !macroend

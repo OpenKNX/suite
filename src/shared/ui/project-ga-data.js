@@ -1,12 +1,13 @@
 import { koSecure, connectorSecure } from '../core/group-security.js';
 import { tunnelsOf, tunnelAddressText } from '../core/tunnels.js';
-import { deviceLabel, deviceAddressText } from '../core/device-label.js';
-import { assocSortKey } from './project-groups.js';
+import { deviceLabel } from '../core/device-label.js';
+import { assocRow } from '../core/project-rows.js';
 import { dptText } from '../core/group-addresses.js';
 import { t } from './i18n.js';
 import { slotName } from './tunnel-slot.js';
-import { PRIORITY, rootOf } from './project-kit.js';
+import { rootOf } from './project-kit.js';
 import { redrawPropsAfterSave } from './deferred-redraw.js';
+import { followTopic } from './live-topics.js';
 
 export function createProjectGaData(sh) {
   const { ctx, api, linkDrag, P, quiet4xx, setStatus } = sh;
@@ -31,6 +32,27 @@ export function createProjectGaData(sh) {
     watchedLv = lv;
     lv.onChange((prj) => { if (prj === P.active) lastValuesPending = true; });
   }
+  const shownData = () => { const d = P.data.get(P.active); return d?.project && P.winHost && !P.winHost.hidden && panesOf(d).some(gaTableShown) ? d : null; };
+  function drawPending() {
+    const d = shownData();
+    if (!d || !lastValuesPending || userEditing()) return;
+    lastValuesPending = false;
+    patchLastValues(d);
+  }
+  let follower = null;
+  function followValues(lv) {
+    if (follower) return;
+    follower = followTopic(ctx.liveTopics, () => {
+      const d = document.hidden ? null : shownData();
+      return d ? { topic: `values:${d.id}`, key: 'lastValues' } : null;
+    }, async (get) => {
+      const d = shownData();
+      if (!d) return;
+      if (await get(() => lv.sync(d.id, { strict: true }))) lastValuesPending = true;
+      drawPending();
+    }, { fallbackMs: 1500 });
+    follower.start();
+  }
   async function pollLastValues() {
     const lv = ctx.diagnostics?.lastValues;
     watchLastValues(lv);
@@ -41,7 +63,9 @@ export function createProjectGaData(sh) {
       try { if (await lv.sync(d.id).catch(() => false)) lastValuesPending = true; } finally { lastValuesBusy = false; }
       return;
     }
+    if (lv && ctx.liveTopics) followValues(lv);
     if (!lv || lastValuesBusy || document.hidden || !d?.project || !P.winHost || P.winHost.hidden || !panesOf(d).some(gaTableShown)) return;
+    if (follower) { follower.sync(); drawPending(); return; }
     lastValuesBusy = true;
     try {
       if (await lv.sync(d.id).catch(() => false)) lastValuesPending = true;
@@ -143,7 +167,7 @@ export function createProjectGaData(sh) {
     });
   }
 
-  function loadAssocs(d) {
+  function loadAssocs(d, { quiet = false } = {}) {
     const id = d.sel.kind === 'ga' || d.sel.kind === 'fga' ? d.sel.ga : null;
     if (!id || G.find(d, id)?.level !== 'ga') return;
     const req = (d.assocsReq = (d.assocsReq ?? 0) + 1);
@@ -155,7 +179,7 @@ export function createProjectGaData(sh) {
       d.assocsBusy = false;
       d.assocs = { ga: id, rows, loaded: true, failed: false };
       if (isActive(d.id)) renderPane(d);
-    }, (e) => { if (req === d.assocsReq) { d.assocsBusy = false; d.assocs = { ...d.assocs, failed: true }; if (isActive(d.id)) renderPane(d); setStatus(t('Assoziationen nicht lesbar: {error}', { error: e.message }), quiet4xx(e)); } });
+    }, (e) => { if (req === d.assocsReq) { d.assocsBusy = false; d.assocs = { ...d.assocs, failed: !(quiet && d.assocs.loaded) }; if (isActive(d.id)) renderPane(d); if (!quiet) setStatus(t('Assoziationen nicht lesbar: {error}', { error: e.message }), quiet4xx(e)); } });
   }
   function dropAssocRows(x0, hit) {
     const d = rootOf(x0);
@@ -182,7 +206,6 @@ export function createProjectGaData(sh) {
   function assocRows(d) {
     const gaId = assocGa(d);
     if (!gaId || d.assocs?.ga !== gaId) return [];
-    const flag = (on, ch) => (on ? ch : '-');
     const rows = d.assocs.rows.filter((a) => {
       if (a.busInterface !== undefined) return true;
       const dv = d.project.devices.find((x) => x.id === a.device);
@@ -195,26 +218,9 @@ export function createProjectGaData(sh) {
       const own = a0.busInterface === undefined ? dv?.links?.[a0.com] : null;
       const a = Array.isArray(own) ? { ...a0, gas: own, send: own[0] === gaId } : a0;
       const row = dv ? deviceRow(d, dv) : {};
-      if (a.busInterface !== undefined) {
-        return {
-          key: `${a.device}:bi:${a.ref}`, dev: a.device, ga: gaId, bus: true, send: '', dpt: '', c: '', r: '', w: '', t: '', u: '', size: '', priority: '',
-          object: t('Busschnittstelle „{name}“', { name: a.busInterface }), sortObject: assocSortKey(dv?.address, null),
-          device: dv ? deviceLabel(dv) : a.device, devName: row.name ?? '', address: dv ? deviceAddressText(dv) : '', product: row.product ?? '', app: row.app ?? '',
-          gas: (a.gas ?? []).map((g) => G.find(d, g)?.text).filter(Boolean).join(', '), description: dv?.description ?? '',
-        };
-      }
-      return {
-        key: `${a.device}:${a.com}`, dev: a.device, com: a.com, number: a.number, ga: gaId, hidden: a.visible === false, flags: a.flags,
-        object: ((o) => (a.visible === false ? t('{object} (ausgeblendet)', { object: o }) : o))(a.number != null ? `${a.number}: ${[a.text, a.fn].filter(Boolean).join(' - ')}` : a.com),
-        sortObject: assocSortKey(dv?.address, a.number),
-        device: dv ? deviceLabel(dv) : a.device, devName: row.name ?? '', address: dv ? deviceAddressText(dv) : '', send: a.send ? 'S' : '', dpt: a.dpt ? dptText(d.dpts, a.dpt) : '',
-        c: flag(a.flags?.c, t('K')), r: flag(a.flags?.r, t('L')), w: flag(a.flags?.w, t('S')), t: flag(a.flags?.t, t('Ü')), u: flag(a.flags?.u, t('A')),
-        secure: koSecure({ parked: dv?.address == null, secure: !!row.secureCommissioning, gas: (a.gas ?? []).map((g) => G.secureOf(d, g)).filter(Boolean) }),
-        product: row.product ?? '', app: row.app ?? '', size: (a.size ?? '').replace(/Bits?$/, (x) => x.toLowerCase()).replace(/Bytes?$/, (x) => x.toLowerCase()),
-        priority: t(PRIORITY[a.priority] ?? PRIORITY.Low),
-        gas: (a.gas ?? []).map((g) => G.find(d, g)?.text).filter(Boolean).join(', '),
-        description: dv?.description ?? '',
-      };
+      const line = assocRow(a, { gaId, t, dv, row, dptText: (id) => dptText(d.dpts, id), gaText: (g) => G.find(d, g)?.text });
+      if (a.busInterface !== undefined) return line;
+      return { ...line, secure: koSecure({ parked: dv?.address == null, secure: !!row.secureCommissioning, gas: (a.gas ?? []).map((g) => G.secureOf(d, g)).filter(Boolean) }) };
     });
   }
 

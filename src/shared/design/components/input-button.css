@@ -1,35 +1,42 @@
 
-.date-picker, .color-picker, .search-box { border: 1px solid var(--color-border); background: var(--color-field-bg); }
-.date-picker, .color-picker {
+.date-picker, .color-picker, .search-box, .input-button { border: 1px solid var(--color-border); background: var(--color-field-bg); }
+.date-picker, .color-picker, .input-button {
   position: relative; display: inline-flex; flex: none; align-items: stretch; box-sizing: border-box;
   height: var(--size-field-h); vertical-align: middle;
 }
-.date-picker:focus-within, .color-picker:focus-within { border-color: var(--color-accent); }
+.date-picker:focus-within, .color-picker:focus-within, .input-button:focus-within { border-color: var(--color-accent); }
 
-.date-picker-input, .color-picker-input {
+.date-picker-input, .color-picker-input, .input-button-input {
   flex: 1 1 0; min-width: 0; height: 100%; box-sizing: border-box; margin: 0; padding: 0 var(--space-field-text-x);
   border: 0; border-radius: 0; outline: none; background: transparent; color: var(--color-field-text);
   font: inherit; font-size: var(--font-size);
 }
 .date-picker-input.ui-date, .color-picker-input.ui-color { padding-bottom: var(--space-field-text-bottom); }
-.date-picker-input::placeholder, .color-picker-input::placeholder { color: var(--color-form-placeholder); font-style: italic; opacity: 1; }
-.date-picker-input:disabled, .color-picker-input:disabled { background: transparent; color: var(--color-field-text); }
+.date-picker-input::placeholder, .color-picker-input::placeholder, .input-button-input::placeholder { color: var(--color-form-placeholder); font-style: italic; opacity: 1; }
+.date-picker-input:disabled, .color-picker-input:disabled, .input-button-input:disabled { background: transparent; color: var(--color-field-text); }
 
-.date-picker-button, .color-picker-button, .search-drop, .ga-input-drop {
+.date-picker-button, .color-picker-button, .search-drop, .ga-input-drop, .input-button-action {
   flex: none; display: flex; align-items: center; justify-content: center; box-sizing: border-box; width: var(--size-field-btn-w); height: 100%;
   margin: 0; padding: 0; border: 0; border-left: 1px solid var(--color-border); background: transparent; cursor: pointer;
   color: var(--color-text-muted); font-size: var(--size-icon);
 }
-.date-picker-button:hover:not(:disabled), .color-picker-button:hover:not(:disabled), .search-drop:hover:not(:disabled), .ga-input-drop:hover:not(:disabled) {
+.date-picker-button:hover:not(:disabled), .color-picker-button:hover:not(:disabled), .search-drop:hover:not(:disabled), .ga-input-drop:hover:not(:disabled), .input-button-action:hover:not(:disabled) {
   background: var(--color-surface-hover); border-left-color: var(--color-border-hover); color: var(--color-text);
 }
 .date-picker.is-open .date-picker-button, .color-picker.is-open .color-picker-button, .ga-input.is-open .ga-input-drop {
   background: var(--color-surface-pressed); border-left-color: var(--color-border-hover); color: var(--color-text);
 }
-.date-picker-button:disabled, .color-picker-button:disabled, .search-drop:disabled, .ga-input-drop:disabled { cursor: default; }
-.color-picker-button:focus-visible { outline: 1px solid var(--color-accent); outline-offset: -2px; }
+.date-picker-button:disabled, .color-picker-button:disabled, .search-drop:disabled, .ga-input-drop:disabled, .input-button-action:disabled { cursor: default; }
+.color-picker-button:focus-visible, .input-button-action:focus-visible { outline: 1px solid var(--color-accent); outline-offset: -2px; }
 
 .date-picker.is-disabled::after, .color-picker.is-disabled::after { content: ""; position: absolute; inset: 0; z-index: 2; background: var(--color-field-disabled); }
+
+.input-button { display: flex; width: 100%; }
+.input-button-action.has-text { width: auto; padding: 0 var(--space-field-text-x); font-size: var(--font-size); white-space: nowrap; }
+.input-button.is-password .input-button-action { border-left: 0; }
+.input-button.is-clickable:not(.is-disabled), .input-button.is-clickable:not(.is-disabled) .input-button-input { cursor: pointer; }
+.input-button:is(.is-disabled, .is-readonly) { background: var(--color-field-inactive-bg); }
+.input-button:is(.is-disabled, .is-readonly) .input-button-input, .input-button.is-disabled .input-button-action { color: var(--color-field-inactive-text); }
 
 .tool-menu, .date-calendar, .color-popup {
   position: fixed; border: 1px solid var(--color-border-tab); background: var(--color-surface-chrome); color: var(--color-text); user-select: none;

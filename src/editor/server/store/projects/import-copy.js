@@ -95,6 +95,7 @@ export function createImportCopy(ctx) {
     factsChecked.delete(prj);
     if (toBox.cipher) keys.set(prj, { cipher: toBox.cipher, ...zipMaterial(st.pw) }); else keys.delete(prj);
     try { snapshots.prune(prj); } catch { }
+    ctx.listChanged?.();
     if (late) throw new StoreError(500, N_('Das Überschreiben wurde übernommen und wird beim nächsten Zugriff auf das Projekt abgeschlossen: {detail}'), { code: 'overwriteCommitted', committed: true }, { detail: String(late?.message ?? late) });
   }
 
@@ -161,6 +162,7 @@ export function createImportCopy(ctx) {
       if (replace) {
         await replaceFromStage(replace, { dir, box, pw });
         done = true;
+        ctx.projectWritten?.(replace, null);
         const p = readProject(replace);
         primeFacts(replace, factsJson);
         primeProduct(replace);
@@ -170,6 +172,7 @@ export function createImportCopy(ctx) {
       await stock.sync({ tick });
       await renameAsync(dir, path.join(ROOT, id), log ? { log } : {});
       done = true;
+      ctx.listChanged?.();
       if (box.cipher) keys.set(id, { cipher: box.cipher, ...zipMaterial(pw) });
       const p = readProject(id);
       primeFacts(id, factsJson);
@@ -374,6 +377,7 @@ export function createImportCopy(ctx) {
       reservedNames.delete(reserved);
     }
     factsChecked.add(id);
+    ctx.listChanged?.();
     return listProjects().find((x) => x.id === id) ?? plainFacts({ ...p, id, name: title, modified: at });
   }
 

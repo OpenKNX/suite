@@ -28,7 +28,7 @@ export function localSettings(win = globalThis) {
 }
 
 export function serverSettings(api, initial = {}, { loaded = true } = {}) {
-  const st = { cache: asObject(initial), sent: 0, applied: 0 };
+  const st = { cache: asObject(initial), sent: 0, applied: 0, running: new Set() };
   return {
     kind: 'server',
     loaded,
@@ -36,13 +36,17 @@ export function serverSettings(api, initial = {}, { loaded = true } = {}) {
     get: () => ({ ...st.cache }),
     saves: () => st.sent,
     replace(next) { st.cache = asObject(next); },
+    settled: () => Promise.allSettled([...st.running]),
     async save(patch) {
       const n = ++st.sent;
+      let done;
+      const running = new Promise((resolve) => { done = resolve; });
+      st.running.add(running);
       try {
         const next = asObject(await api.settings.update(patch));
         if (n > st.applied) { st.applied = n; st.cache = next; }
         return true;
-      } catch { return false; }
+      } catch { return false; } finally { st.running.delete(running); done(); }
     },
   };
 }

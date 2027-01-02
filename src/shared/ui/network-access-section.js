@@ -219,16 +219,24 @@ export function createNetworkAccess({ bridge = globalThis.openknxNetwork, doc = 
   let listener = null;
   const poll = createNetworkPoll({ bridge, doc, pollMs, onState: (state) => { card?.update(state); listener?.(state); } });
   const id = `network-access-${++ids.n}`;
+  const nodes = () => {
+    const list = [];
+    if (poll.state) {
+      card ??= createNetworkCard(id, poll.state, { bridge, fail, sectionHead: head, onChange: (next) => poll.set(next) });
+      list.push(card.node);
+    }
+    return list;
+  };
   return {
     get state() { return poll.state; },
     get pending() { return !!bridge && !poll.state; },
-    item: () => ({ id: 'access', icon: networkIcon(poll.state), title: pt('Einstellungen', 'Zugriff') }),
-    node() {
-      card ??= createNetworkCard(id, poll.state, { bridge, fail, sectionHead: head, onChange: (next) => poll.set(next) });
-      return card.node;
-    },
+    get available() { return !!poll.state; },
+    item: () => ({ id: 'access', icon: poll.state ? networkIcon(poll.state) : 'lan', title: pt('Einstellungen', 'Zugriff') }),
+    nodes,
+    fill(container) { this.keepFocus(() => syncChildren(container, nodes())); },
     keepFocus(build) {
-      const focused = card?.node.contains(doc.activeElement) ? doc.activeElement : null;
+      const active = doc.activeElement;
+      const focused = card?.node.contains(active) ? active : null;
       build();
       if (focused?.isConnected) focused.focus();
     },

@@ -1,7 +1,7 @@
 import { writeZip as coreWriteZip, writeZipSteps } from '../../../shared/core/zip-write.js';
 import { KnxprojFileError } from '../../../shared/core/knxproj-container.js';
 import { StoreError } from '../store/projects.js';
-import { nodeCodec } from './codec.js';
+import { nodeCodec } from '../../../shared/server/zip-codec.js';
 
 export function mapError(e) {
   if (e instanceof KnxprojFileError && e.code === 'exportTooLarge') return new StoreError(413, e.text, { code: 'exportTooLarge' }, e.params);

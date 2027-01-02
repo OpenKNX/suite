@@ -310,6 +310,12 @@ export function esfAutoCharset(text) {
   return encodeText(text, GA_EXPORT_CHARSET.esf).unmappable.length ? 'utf-8' : GA_EXPORT_CHARSET.esf;
 }
 
+export function gaExportFileName(projectName, format) {
+  if (format === 'tsv') return TSV_FILE_NAME;
+  const base = String(projectName ?? '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim() || 'Gruppenadressen';
+  return `${base}.${format}`;
+}
+
 export function gaExportBytes(text, format, charset = GA_EXPORT_CHARSET[format]) {
   if (!Object.hasOwn(GA_EXPORT_CHARSET, format)) throw new Error(`gaExportBytes: Format ${format} unbekannt`);
   return encodeText(text, format === 'csv' || format === 'esf' ? charset : GA_EXPORT_CHARSET[format]);

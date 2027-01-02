@@ -1,4 +1,6 @@
 
+import { parseLData } from '../../../shared/core/line-scan.js';
+
 const L_DATA_REQ = 0x11;
 const TPCI_CONNECT = 0x80;
 const TPCI_DISCONNECT = 0x81;
@@ -16,6 +18,13 @@ export function transportControl(cemi) {
   if (tpci === TPCI_CONNECT) return { kind: 'connect', ia };
   if (tpci === TPCI_DISCONNECT) return { kind: 'disconnect', ia };
   return null;
+}
+
+export function foreignFrame(cemi, claims, owner) {
+  const f = parseLData(cemi);
+  if (!f || f.group || (f.kind !== 'ind' && f.kind !== 'con') || !(f.tpci & 0xc0)) return false;
+  const holder = claims.holder(f.kind === 'ind' ? f.src : f.dst);
+  return !!holder && holder !== owner;
 }
 
 export function createTransportClaims() {

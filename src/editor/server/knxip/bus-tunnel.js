@@ -167,9 +167,10 @@ export function createTunnelLink({ busmon, T, createSocket, openTcp = openTcpSoc
       c.ctrl = ctrl;
       c.engine = createTunnelEngine({
         channel: c.channel, hpai: ctrl, control: { ip: tg.ip, port: tg.port }, data: { ip: c.dataIp, port: c.dataPort }, send: (buf, to) => sendTo(socket, buf, to.port, to.ip), timing: T, reliable: tcp,
-        makeError: (code, detail) => new BusError(code, detail), onFrame: (cemi) => onFrame(c, cemi), onLoss: (code, detail) => drop(c, code, detail), onEvent: (name, fields) => logConn(name, c, fields),
+        makeError: (code, detail) => new BusError(code, detail), onFrame: (cemi) => { c.aliveAt = Date.now(); onFrame(c, cemi); }, onLoss: (code, detail) => drop(c, code, detail), onEvent: (name, fields) => logConn(name, c, fields),
       });
       c.ready = true;
+      c.aliveAt = Date.now();
       if (access?.confirm) { const tunnelIa = Number.isInteger(c.ia) ? iaText(c.ia) : null; setImmediate(() => { try { access.confirm({ tunnelIa }); } catch { } }); }
       logConn('opened', c, { ia: Number.isInteger(c.ia) ? iaText(c.ia) : null, channel: c.channel, data: `${c.dataIp}:${c.dataPort}` });
     } catch (e) {
@@ -192,6 +193,7 @@ export function createTunnelLink({ busmon, T, createSocket, openTcp = openTcpSoc
     if (f.service === S.DISCONNECT_RESPONSE) { const r = parseChannelStatus(f.body); if (r?.channel === c.channel) c.onDisconnected?.(); return; }
     if (c.closing) return;
     if (!c.ready && f.service !== S.TUNNELING_REQUEST) return;
+    if (f.service === S.CONNECTIONSTATE_RESPONSE) { const r = parseChannelStatus(f.body); if (r?.channel === c.channel && r.status === 0) c.aliveAt = Date.now(); }
     if (c.engine?.handle(f, rinfo)) return;
     if (f.service === S.DISCONNECT_REQUEST) {
       const r = parseChannelStatus(f.body);

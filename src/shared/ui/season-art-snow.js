@@ -13,5 +13,4 @@ export const snow = {
   alpha: (dark) => (dark ? .3 : .45),
   floor(c, w, y, k, dark) { ground(c, w, y, dark ? TONES.dark : TONES.light, { height: k ? 11 : 16, step: k ? 38 : 70, seed: k ? 8 : 5 }); },
   logo(c, b, dark) { const s = b.w / 84; cap(c, b.x, b.y, b.w, dark ? TONES.dark : TONES.light, s < .5 ? { up: 5, down: 4, step: 5, seed: 4, over: 1.5 } : { up: 9, down: 10, step: 11, seed: 3 }); },
-  icon(c, b, dark, i) { cap(c, b.x, b.y, b.w, dark ? TONES.dark : TONES.light, { up: 8, down: 8, step: 10, seed: 21 + i * 13 }); },
 };

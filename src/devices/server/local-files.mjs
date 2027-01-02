@@ -2,61 +2,35 @@ import fs from 'node:fs';
 import nodeOs from 'node:os';
 import nodePath from 'node:path';
 import { N_ } from '../../shared/core/i18n.js';
+import { MAX_ENTRIES, DRIVE_LETTERS, pathModule, normalizePath, isInside, folderError, withTimeout as limited, crumbsOf as allCrumbs, fixedRoots } from '../../shared/server/local-folders.js';
 import { ManagedError } from '../store/managed-store.mjs';
 import { crossSite } from './flash.mjs';
 import { networkDriveLetters } from '../drives/drive-watch.mjs';
 import { createCrc32Cksum } from '../checksum/crc.mjs';
 
-export const MAX_ENTRIES = 5000;
+export { MAX_ENTRIES };
 const ROUTE = /^\/api\/local\/(roots|list|mkdir|rename|delete|info)$/;
 const MUTATING = new Set(['mkdir', 'rename', 'delete']);
 const ROOTS_CACHE_MS = 10_000;
 
 const bad = () => new ManagedError(400, 'badPath', N_('Ungültiger Pfad'));
-const modOf = (platform) => (platform === 'win32' ? nodePath.win32 : nodePath.posix);
 
-export function normalizeLocal(value, { platform = process.platform } = {}) {
-  const p = modOf(platform);
-  if (typeof value !== 'string' || !value || value.length > 4096 || value.includes('\0')) throw bad();
-  if (platform === 'win32') {
-    if (/^[\\/]{2}[.?][\\/]/.test(value)) throw bad();
-    const drive = /^[A-Za-z]:[\\/]/.test(value);
-    const unc = /^[\\/]{2}[^\\/]+[\\/]+[^\\/]+/.test(value);
-    if (!drive && !unc) throw bad();
-    if (drive && value.slice(2).includes(':')) throw bad();
-  } else if (!p.isAbsolute(value)) throw bad();
-  const n = p.normalize(value);
-  const root = p.parse(n).root;
-  return n.length > root.length ? n.replace(/[\\/]+$/, '') : n;
-}
-
-export function isInside(root, target, platform = process.platform) {
-  const p = modOf(platform);
-  const rel = p.relative(root, target);
-  const up = rel === '..' || rel.startsWith(`..${p.sep}`) || rel.startsWith('../');
-  return rel === '' || (!up && !p.isAbsolute(rel));
-}
+export const normalizeLocal = (value, { platform = process.platform } = {}) => normalizePath(value, { platform, ErrorClass: ManagedError });
+export { isInside };
 
 export function fsError(e) {
   if (e instanceof ManagedError) return e;
   switch (e?.code) {
-    case 'ENOENT': return new ManagedError(404, 'notFound', N_('Nicht gefunden'));
-    case 'ENOTDIR': return new ManagedError(400, 'notDir', N_('Das ist kein Ordner'));
-    case 'EACCES': case 'EPERM': return new ManagedError(403, 'denied', N_('Kein Zugriff'));
     case 'EEXIST': return new ManagedError(409, 'exists', N_('Es gibt schon eine Datei oder einen Ordner mit diesem Namen'));
     case 'ENOTEMPTY': return new ManagedError(409, 'notEmpty', N_('Der Ordner ist nicht leer'));
     case 'EBUSY': return new ManagedError(409, 'inUse', N_('Wird gerade verwendet'));
     case 'ENOSPC': return new ManagedError(507, 'diskFull', N_('Der Datenträger ist voll'));
     case 'EISDIR': return new ManagedError(409, 'isDir', N_('Das ist ein Ordner'));
-    default: return new ManagedError(500, 'fsError', N_('Dateifehler: {reason}'), { reason: e?.code ?? e?.message ?? String(e) });
+    default: return folderError(e, ManagedError);
   }
 }
 
-function withTimeout(promise, ms) {
-  let id;
-  const limit = new Promise((_, reject) => { id = setTimeout(() => reject(new ManagedError(504, 'timeout', N_('Zeitüberschreitung beim Zugriff auf das Dateisystem'))), ms); });
-  return Promise.race([promise, limit]).finally(() => clearTimeout(id));
-}
+const withTimeout = (promise, ms) => limited(promise, ms, ManagedError);
 
 export function createLocalFiles({ helpers, restricted = false, access = null, network = false, dataDir = null, deps = {} } = {}) {
   const {
@@ -64,7 +38,7 @@ export function createLocalFiles({ helpers, restricted = false, access = null, n
     tmpName = () => `${process.pid}-${Math.random().toString(36).slice(2, 10)}`,
   } = deps;
   const { json, readJson } = helpers;
-  const p = modOf(platform);
+  const p = pathModule(platform);
   const fsp = fsImpl.promises;
   const filesDir = dataDir ? p.join(nodePath.resolve(dataDir), 'files') : null;
   let rootsCache = null;
@@ -96,24 +70,16 @@ export function createLocalFiles({ helpers, restricted = false, access = null, n
       await fsp.mkdir(filesDir, { recursive: true });
       return { roots: [{ kind: 'data', name: null, path: filesDir }], start: filesDir };
     }
-    const roots = [];
-    const home = homedir();
-    if (home) roots.push({ kind: 'home', name: null, path: p.normalize(home) });
-    if (dataDir) roots.push({ kind: 'data', name: null, path: nodePath.resolve(dataDir) });
+    const roots = await fixedRoots({ platform, home: homedir(), volumes: () => withTimeout(fsp.readdir('/Volumes', { withFileTypes: true }), probeMs) });
+    if (dataDir) roots.splice(roots[0]?.kind === 'home' ? 1 : 0, 0, { kind: 'data', name: null, path: nodePath.resolve(dataDir) });
     if (platform === 'win32') {
       const netLetters = await networkDriveLetters(run).catch(() => new Set());
-      const letters = Array.from({ length: 24 }, (_, i) => String.fromCharCode(67 + i));
-      const found = await Promise.all(letters.map(async (l) => {
+      const found = await Promise.all(DRIVE_LETTERS.map(async (l) => {
         const path = `${l}:\\`;
         if (netLetters.has(l)) return { kind: 'network', name: `${l}:`, path };
         try { await withTimeout(fsp.stat(path), probeMs); return { kind: 'drive', name: `${l}:`, path }; } catch { return null; }
       }));
       roots.push(...found.filter(Boolean));
-    } else {
-      roots.push({ kind: 'root', name: null, path: '/' });
-      if (platform === 'darwin') {
-        try { for (const d of await withTimeout(fsp.readdir('/Volumes', { withFileTypes: true }), probeMs)) if (!d.name.startsWith('.')) roots.push({ kind: 'volume', name: d.name, path: `/Volumes/${d.name}` }); } catch { }
-      }
     }
     return { roots, start: roots[0]?.path ?? p.parse(process.cwd()).root };
   }
@@ -124,10 +90,7 @@ export function createLocalFiles({ helpers, restricted = false, access = null, n
   }
 
   const crumbsOf = (dir) => {
-    const root = p.parse(dir).root;
-    const out = [{ name: root, path: root }];
-    let cur = root;
-    for (const seg of dir.slice(root.length).split(/[\\/]+/).filter(Boolean)) { cur = p.join(cur, seg); out.push({ name: seg, path: cur }); }
+    const out = allCrumbs(dir, platform);
     return restricted && filesDir ? out.filter((c) => isInside(filesDir, c.path, platform)).map((c, i) => (i === 0 ? { ...c, name: p.basename(filesDir) } : c)) : out;
   };
 
@@ -315,5 +278,5 @@ export function createLocalFiles({ helpers, restricted = false, access = null, n
     return true;
   }
 
-  return { route, resolve, readFile, writer, roots, restricted };
+  return { route, resolve, list, readFile, writer, roots, restricted };
 }

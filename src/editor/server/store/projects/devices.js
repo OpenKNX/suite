@@ -10,12 +10,12 @@ import { applyIpSecurity, newDevicePassword, passwordFlags, withNewPasswords } f
 import { COM_KEY_RE, walkGa } from '../../../../shared/core/group-addresses.js';
 import { resolveModelKey } from '../../../../shared/core/id-zeros.js';
 import { N_ } from '../../../../shared/core/i18n.js';
-import { applyIpConfig, isIPv4 } from '../../../../shared/core/ip-config.js';
+import { applyIpConfig, ipTabVisible, isIPv4 } from '../../../../shared/core/ip-config.js';
 import { restoreOverlay, VALUES_SCHEMA } from '../../../../shared/core/logic.js';
 import { sharedInitialValues } from '../../../../shared/core/initial-values.js';
 import { activeComRefsKey, comRelevantKey, comRelevantRefs } from '../../../core/device-tables.js';
 import { instanceModelFor, ModelDeferred, onDropMemory } from './derive.js';
-import { catalogItemRefs, deviceProduct, hardware2ProgramMedia, hardwareFlagsOfProduct, hardwareItemFor, hardwareProducts, manufacturerName } from '../../../../shared/core/meta.js';
+import { catalogItemRefs, chosenProduct, deviceProduct, hardware2ProgramMedia, hardwareFlagsOfProduct, hardwareItemFor, hardwareProducts, manufacturerName } from '../../../../shared/core/meta.js';
 import { COMPLETION_DEFAULT } from '../../../../shared/core/project-info.js';
 import { etsCaps } from '../../../../shared/core/schema-caps.js';
 import { startValues } from '../../../../shared/core/start-values.js';
@@ -30,8 +30,8 @@ import { stepsOf } from './state-steps.js';
 import { runInUnit, unitOf } from './unit-scope.js';
 
 export function createDevices(ctx) {
-  const { tunnelAppCache } = ctx;
-  const { residentTemplate } = late(ctx, 'residentTemplate');
+  const { catalog, tunnelAppCache } = ctx;
+  const { residentTemplate, chooseFassung, productZip } = late(ctx, 'residentTemplate', 'chooseFassung', 'productZip');
   const { appStamp, parAffected, koTreeOf, activeFor, activeOf, activeRekey, storeActive, localizedTemplate, xmlDeviceState, fastAckAround, fastAckRelease, fastAckSlots, deviceModels, loadDeviceModel, xmlStageValues, xmlStageView, xmlStageLang, writeView, appSecure, applyAssignedIp, checkAppId, checkComKey, checkPid, checkProductCapabilities, checkProductSchema, checkpoint, currentPasswords, entrySchema, findSpaceOr404, getCatalogEntry, getProduct, appLanguages, requireApp, publicIndex, ipCapable, listDpts, pidOfApp, productView, rawExtras, readIndex, readProject, readProjectShared, readState, requireSchemaFeature, saveProject, backboneAfterDeviceSecurity, autoGroupKeys, gasAffected, proxyFacts, stateFile, tunnelPasswordOf, writePasswordOverrides, writeTunnelPassword, retireTunnelAccess, forgetRetiredAccess } = late(ctx, 'appStamp', 'parAffected', 'koTreeOf', 'activeFor', 'activeOf', 'activeRekey', 'storeActive', 'localizedTemplate', 'xmlDeviceState', 'fastAckAround', 'fastAckRelease', 'fastAckSlots', 'deviceModels', 'loadDeviceModel', 'xmlStageValues', 'xmlStageView', 'xmlStageLang', 'writeView', 'appSecure', 'applyAssignedIp', 'checkAppId', 'checkComKey', 'checkPid', 'checkProductCapabilities', 'checkProductSchema', 'checkpoint', 'currentPasswords', 'entrySchema', 'findSpaceOr404', 'getCatalogEntry', 'getProduct', 'appLanguages', 'requireApp', 'publicIndex', 'ipCapable', 'listDpts', 'pidOfApp', 'productView', 'rawExtras', 'readIndex', 'readProject', 'readProjectShared', 'readState', 'requireSchemaFeature', 'saveProject', 'backboneAfterDeviceSecurity', 'autoGroupKeys', 'gasAffected', 'proxyFacts', 'stateFile', 'tunnelPasswordOf', 'writePasswordOverrides', 'writeTunnelPassword', 'retireTunnelAccess', 'forgetRetiredAccess');
 
   function findDevice(p, dev) {
@@ -107,11 +107,13 @@ export function createDevices(ctx) {
   function checkMediumFits(prj, p, d, line, segment) {
     if (!line) return;
     const bad = mediumRule(prj, d)(p, line, segment);
-    if (!bad) return;
+    if (bad) throw mediumError(bad, d);
+  }
+  function mediumError(bad, d) {
     const name = d.product?.text ?? d.name ?? '';
     const extra = { code: 'mediumMismatch', name, ...(d.product?.manufacturer && { manufacturer: d.product.manufacturer }) };
-    if (bad.kind === 'worldCoupler') throw new StoreError(400, N_('Ein Weltenkoppler kann nur benutzt werden, wenn der Medientyp des Backbones TP ist.'), extra);
-    throw new StoreError(400, N_("Das Gerät '{name}' ist nicht kompatibel zu dem Medientyp der Linie."), extra, { name });
+    if (bad.kind === 'worldCoupler') return new StoreError(400, N_('Ein Weltenkoppler kann nur benutzt werden, wenn der Medientyp des Backbones TP ist.'), extra);
+    return new StoreError(400, N_("Das Gerät '{name}' ist nicht kompatibel zu dem Medientyp der Linie."), extra, { name });
   }
   const isCoupler = (prj, d) => (!!d.address && /\.0$/.test(d.address)) || isCouplerProduct(prj, d);
   function isCouplerProduct(prj, d) {
@@ -132,6 +134,12 @@ export function createDevices(ctx) {
   function withoutImage(d) { if (!d || d.image === undefined) return d; const { image, ...rest } = d; return rest; }
   function getDevice(prj, dev) { return withoutImage(findDevice(readProjectShared(prj), dev)); }
 
+  function tunnelFactsOf(zip, appId) {
+    const entry = zip.getEntries().find((e) => e.entryName === `${appId}.xml` || e.entryName.endsWith(`/${appId}.xml`));
+    if (!entry) return null;
+    const text = zip.readAsText(entry);
+    return Object.freeze({ interfaces: Object.freeze(busInterfacesOfText(text).map((b) => Object.freeze(b))), count: slotCountOfText(text) });
+  }
   function appTunnelFacts(prj, pid, appId) {
     const key = `${prj}/${pid}|${appId}`;
     const stamp = appStamp(prj, pid, appId);
@@ -139,30 +147,36 @@ export function createDevices(ctx) {
     if (hit) return hit;
     try {
       if (!publicIndex(prj).some((e) => e.id === pid)) return null;
-      const zip = productView(prj, pid);
-      const entry = zip.getEntries().find((e) => e.entryName === `${appId}.xml` || e.entryName.endsWith(`/${appId}.xml`));
-      if (!entry) return null;
-      const text = zip.readAsText(entry);
-      hit = Object.freeze({ interfaces: Object.freeze(busInterfacesOfText(text).map((b) => Object.freeze(b))), count: slotCountOfText(text) });
+      hit = tunnelFactsOf(productView(prj, pid), appId);
+      if (!hit) return null;
       tunnelAppCache.set(key, stamp, hit);
       return hit;
     } catch { return null; }
   }
   function warmTunnelSlots(prj, pid, appId) { appTunnelFacts(prj, pid, appId); }
   function appTunnelSlots(prj, d) {
-    const f = appTunnelFacts(prj, d.pid, d.appId);
+    return slotsOfFacts(appTunnelFacts(prj, d.pid, d.appId));
+  }
+  function slotsOfFacts(f) {
     return f ? newTunnelSlots(f.interfaces.map((b) => ({ ...b })), f.count) : null;
   }
   function tunnelsForApp(prj, p, d) {
-    const slots = appTunnelSlots(prj, d);
-    if (!slots) return false;
     const old = tunnelsOf(d);
-    if (!slots.length && !old.length) return false;
+    const next = carriedTunnels(prj, d);
+    if (!next) return false;
     const before = JSON.stringify(old);
-    d.tunnels = carryTunnelSlots(old, slots, { secure: old.some((x) => x?.hasPassword === true) && appSecure(prj, d) });
+    d.tunnels = next;
     syncTunnelFields(d);
     assignTunnelAddresses(p.devices, d, p.etsSchema);
     return JSON.stringify(d.tunnels) !== before;
+  }
+
+  function carriedTunnels(prj, d, target = null) {
+    let slots;
+    try { slots = target ? slotsOfFacts(tunnelFactsOf(target.zip, d.appId)) : appTunnelSlots(prj, d); } catch { slots = null; }
+    const old = tunnelsOf(d);
+    if (!slots || (!slots.length && !old.length)) return null;
+    return carryTunnelSlots(old, slots, { secure: old.some((x) => x?.hasPassword === true) && (target ? target.secure : appSecure(prj, d)) });
   }
 
   const birthStamp = () => ({ modified: now() });
@@ -252,6 +266,38 @@ export function createDevices(ctx) {
     if (d.secureCommissioning === true && newToolKey(prj, p, d)) saveProject(p, { t });
     if (!noApp) { try { ctx.primeNewDeviceFacts?.(prj, d); ctx.primeAfterAdd?.(prj, d); } catch { } }
     return notice ? { ...d, notice } : d;
+  }
+
+  function checkGlobalDevice(prj, { pid, appId = null, item, productRef, orderNumber, name, description, line } = {}) {
+    const p = readProjectShared(prj);
+    checkPid(pid);
+    if (name !== '') checkName(name, false);
+    checkText(description);
+    let entry = catalog?.getEntry(pid);
+    if (!entry) throw new StoreError(404, N_('Produkt nicht im globalen Katalog.'));
+    ({ entry, appId } = chooseFassung(prj, p, entry, appId));
+    checkProductSchema(p, entrySchema(entry, { global: true }));
+    const zip = productZip(prj, entry, true);
+    if (!zip) return;
+    checkProductCapabilities(p, zip, appId);
+    if (line === undefined || line === null || line === '') return;
+    const ln = checkLineTarget(line);
+    if (!findLine(p.topology, ln)) throw new StoreError(404, 'Linie {line} gibt es nicht.', {}, { line: ln });
+    const row = item ? chosenProduct(entry, { appId, item, order: orderNumber })?.item : null;
+    let hw = [], refs = null, flags = null, media = null;
+    try {
+      hw = appId ? hardwareProducts(zip, appId) : [];
+      refs = row ? catalogItemRefs(zip, row.id) : hw.find((x) => x.productRefId === productRef) ?? (hw.length === 1 ? hw[0] : null);
+      flags = refs?.productRefId ? hardwareFlagsOfProduct(zip, refs.productRefId) : null;
+      if (refs?.hardware2ProgramRefId) media = hardware2ProgramMedia(zip, refs.hardware2ProgramRefId);
+    } catch { return; }
+    const coupler = flags?.isCoupler === true || (hw.find((x) => x.productRefId === refs?.productRefId) ?? hw[0])?.coupler === true;
+    if (flags?.hasIndividualAddress !== false && !(coupler && Number(ln.split('.')[0]) > 0) && !nextFreeAddress(p.devices, ln)) throw new StoreError(409, 'Linie {line} hat keine freie Teilnehmeradresse.', {}, { line: ln });
+    if (!refs?.hardware2ProgramRefId) return;
+    const product = { ...(row && { itemId: row.id }), text: row?.product?.text ?? row?.name ?? refs.text ?? '', productRefId: refs.productRefId, hardware2ProgramRefId: refs.hardware2ProgramRefId, manufacturer: manufacturerName(entry.manufacturer) };
+    const ip = ipTabVisible({}, deviceProduct(entry, { pid: entry.id, appId, product })?.product ?? null);
+    const bad = mediumMismatch({ topology: p.topology, line: ln, productMedia: media, coupler, ipCapable: ip });
+    if (bad) throw mediumError(bad, { name: name ?? '', product });
   }
 
   function takenNotice(p, addr, line, exceptId = null) {
@@ -520,7 +566,7 @@ export function createDevices(ctx) {
       d.parkedOn = spaceMove;
     }
   }
-  function updateDevice(prj, dev, { name, address, description, index, line, space, comment, installationHints, status, serialNumber, item, productRef, ipConfig, secureCommissioning, secureTunneling, ipSecurity, assignedIp, segment, unicastBroadcastBlocking, rfRetransmitter } = {}, { t = KEEP } = {}) {
+  function updateDevice(prj, dev, { name, address, description, index, line, space, comment, installationHints, status, serialNumber, item, productRef, ipConfig, secureCommissioning, secureTunneling, ipSecurity, assignedIp, segment, unicastBroadcastBlocking, rfRetransmitter } = {}, { t = KEEP, dryRun = false } = {}) {
     const p = readProject(prj);
     const d = findDevice(p, dev);
     const c = { p, d, filled: false, keyChange: null, pwNext: null, activated: false };
@@ -562,7 +608,8 @@ export function createDevices(ctx) {
     if (c.pwNext) writePasswordOverrides(prj, d, c.pwNext, p);
     if (c.keyChange === 'on') newToolKey(prj, p, d);
     else if (c.keyChange === 'off') backboneAfterDeviceSecurity(prj, p, d);
-    if (c.keyChange || moved) autoGroupKeys(prj, p, new Set([...gasBefore, ...gasAffected(prj, p, d)]));
+    const keys = c.keyChange || moved ? autoGroupKeys(prj, p, new Set([...gasBefore, ...gasAffected(prj, p, d)])) : null;
+    if (dryRun) return { keyedDrop: keys?.drop ?? [] };
     saveProject(p, { t });
     return notice ? { ...d, notice } : d;
   }
@@ -593,7 +640,7 @@ export function createDevices(ctx) {
     }
   }
 
-  function duplicateDevice(prj, dev, { space, links, line, segment, project = null } = {}) {
+  function duplicateDevice(prj, dev, { space, links, line, segment, project = null } = {}, { dryRun = false } = {}) {
     const p = project ?? readProject(prj);
     const d = findDevice(p, dev);
     let targetLine = null;
@@ -624,7 +671,8 @@ export function createDevices(ctx) {
       if (view) xmlStageView(project, copy.id, view);
       return copy;
     }
-    autoGroupKeys(prj, p, gasAffected(prj, p, copy));
+    const keys = autoGroupKeys(prj, p, gasAffected(prj, p, copy));
+    if (dryRun) return { keyedDrop: keys.drop };
     saveProject(p);
     ctx.cloneFacts?.(prj, d.id, copy.id);
     if (view) writeView(prj, copy.id, view);
@@ -847,30 +895,45 @@ export function createDevices(ctx) {
   }
 
   function updateDeviceCom(prj, dev, ref, body) {
+    return updateDeviceComs(prj, dev, [{ ref, body }]);
+  }
+
+  function updateDeviceComs(prj, dev, list) {
     const p = readProject(prj);
     const d = findDevice(p, dev);
-    if (typeof ref !== 'string' || !COM_KEY_RE.test(ref)) throw new StoreError(400, 'Ungültiges Kommunikationsobjekt.');
-    const app = d.appId ? deviceModels(prj, p)(d)?.model ?? null : null;
-    const comId = resolveModelKey(app?.coms, `${d.appId}_${ref}`);
-    const co = app?.coms?.[comId];
-    if (!co) throw new StoreError(404, 'Kommunikationsobjekt nicht gefunden.');
-    const key = comRef(d.appId, comId);
-    const dptList = typeof body?.dpt === 'string' ? listDpts(prj) : null;
-    const dpts = dptList ? new Set(dptList.map((x) => x.id)) : null;
-    const cur = ownComs(prj, p, d);
-    const { patch, error, params, code } = checkComPatch(body, { dpts, com: co, dptBits: dptList && new Map(dptList.map((x) => [x.id, x.bits])), own: cur[key]?.dpt });
-    if (error) throw new StoreError(code === 'dptSize' ? 409 : 400, error, code ? { code } : {}, params ?? null);
-    const next = { ...cur };
-    const s = applyComPatch(cur[key], patch, co);
-    if (s) next[key] = s;
-    else delete next[key];
-    if (Object.keys(next).length || d.ets?.id) d.coms = next;
-    else delete d.coms;
-    const comm = (x) => JSON.stringify([x?.priority ?? null, x?.flags ?? null]);
-    if (comm(cur[key]) !== comm(s)) {
-      resetLoaded(d, 'groups');
-      fastAckSlots(prj, p, deviceModels(prj, p), Object.entries(d.links ?? {}).filter(([k]) => ref === k || ref.startsWith(`${k}_`)).flatMap(([, l]) => l).map((ga) => ({ device: d.id, ga })));
-    }
+    const models = deviceModels(prj, p);
+    let app;
+    let dptList = null;
+    const relinked = [];
+    list.forEach(({ ref, body }, i) => {
+      try {
+        if (typeof ref !== 'string' || !COM_KEY_RE.test(ref)) throw new StoreError(400, 'Ungültiges Kommunikationsobjekt.');
+        app ??= d.appId ? models(d)?.model ?? null : null;
+        const comId = resolveModelKey(app?.coms, `${d.appId}_${ref}`);
+        const co = app?.coms?.[comId];
+        if (!co) throw new StoreError(404, 'Kommunikationsobjekt nicht gefunden.');
+        const key = comRef(d.appId, comId);
+        const types = typeof body?.dpt === 'string' ? (dptList ??= listDpts(prj)) : null;
+        const cur = ownComs(prj, p, d);
+        const { patch, error, params, code } = checkComPatch(body, { dpts: types && new Set(types.map((x) => x.id)), com: co, dptBits: types && new Map(types.map((x) => [x.id, x.bits])), own: cur[key]?.dpt });
+        if (error) throw new StoreError(code === 'dptSize' ? 409 : 400, error, code ? { code } : {}, params ?? null);
+        const next = { ...cur };
+        const s = applyComPatch(cur[key], patch, co);
+        if (s) next[key] = s;
+        else delete next[key];
+        if (Object.keys(next).length || d.ets?.id) d.coms = next;
+        else delete d.coms;
+        const comm = (x) => JSON.stringify([x?.priority ?? null, x?.flags ?? null]);
+        if (comm(cur[key]) !== comm(s)) {
+          resetLoaded(d, 'groups');
+          relinked.push(...Object.entries(d.links ?? {}).filter(([k]) => ref === k || ref.startsWith(`${k}_`)).flatMap(([, l]) => l).map((ga) => ({ device: d.id, ga })));
+        }
+      } catch (e) {
+        if (e instanceof StoreError) e.entry = i;
+        throw e;
+      }
+    });
+    if (relinked.length) fastAckSlots(prj, p, models, relinked);
     d.modified = now();
     saveProject(p);
     return { coms: d.coms ?? {} };
@@ -952,5 +1015,5 @@ export function createDevices(ctx) {
     return { tunnels: d.tunnels };
   }
 
-  return { addDevice, assertFreeAddress, checkMediumFits, mediumFitter, copySource, copyView, isCoupler, isCouplerProduct, placeCopy, startLangOf, getDeviceStateResident, tunnelsForApp, warmTunnelSlots, catalogHardware, activeComsChanged, koRefsRelevant, checkDeviceSpace, currentComs, discardDeviceFiles, duplicateDevice, hasNoAddress, findDevice, getDevice, getDeviceState, getDeviceKoTree, listDevices, ownComs, putDeviceState, removeDevice, updateDevice, updateDeviceCom, updateDeviceTunnel, updateTunnelGroups, applySecureTunneling, withoutImage };
+  return { addDevice, carriedTunnels, checkGlobalDevice, assertFreeAddress, checkMediumFits, mediumFitter, copySource, copyView, isCoupler, isCouplerProduct, placeCopy, startLangOf, getDeviceStateResident, tunnelsForApp, warmTunnelSlots, catalogHardware, activeComsChanged, koRefsRelevant, checkDeviceSpace, currentComs, discardDeviceFiles, duplicateDevice, hasNoAddress, findDevice, getDevice, getDeviceState, getDeviceKoTree, listDevices, ownComs, putDeviceState, removeDevice, updateDevice, updateDeviceCom, updateDeviceComs, updateDeviceTunnel, updateTunnelGroups, applySecureTunneling, withoutImage };
 }

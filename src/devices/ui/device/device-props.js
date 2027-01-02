@@ -2,7 +2,7 @@ import { el } from '../../../shared/ui/dom.js';
 import { t, locale } from '../../../shared/ui/i18n.js';
 import { propsSections, tileInfo } from '../devices-model.js';
 import { reachState } from '../reachability.js';
-import { createPropsShell, propsList } from '../props-shell.js';
+import { createPropsShell, propsList } from '../../../shared/ui/props-shell.js';
 
 const OPEN_KEY = 'openknx.devices.props';
 const TABS = [['general', 'information-outline', 'Allgemein'], ['hardware', 'chip', 'Hardware'], ['firmware', 'package-variant-closed', 'Firmware']];
@@ -10,7 +10,7 @@ const TAB_ACTION = { hardware: ['chipinfo', 'chip', 'Gerätedaten lesen …'], f
 
 export function createDeviceProps({ store, onAction = () => {}, toolState = () => ({}), onOpenCatalog = null }) {
   let node = null;
-  const shell = createPropsShell({ openKey: OPEN_KEY, tabs: TABS, onTab: () => show(node) });
+  const shell = createPropsShell({ openKey: OPEN_KEY, tabs: TABS, cls: 'devices-props', onTab: () => show(node) });
   const { element, rail, body } = shell;
   const tab = () => shell.tab();
 
@@ -29,7 +29,7 @@ export function createDeviceProps({ store, onAction = () => {}, toolState = () =
 
   const formatTime = (v) => new Date(v).toLocaleString(locale());
 
-  const list = (rows) => propsList(rows, { onOpen: onOpenCatalog });
+  const list = (rows) => propsList(rows, { onOpen: onOpenCatalog, noneClass: 'devices-none' });
 
   function show(n) {
     node = n;

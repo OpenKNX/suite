@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 
 export const CLIENT_PING_MS = 15_000;
-const APPS = ['start', 'editor', 'devices', 'virtual'];
+const APPS = ['start', 'editor', 'devices', 'virtual', 'mcp'];
 const MAX_ID = 100;
 const MAX_PROJECTS = 100;
 const POLICY = 1008;

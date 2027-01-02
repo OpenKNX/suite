@@ -22,7 +22,7 @@ function outcomeOf({ status, body }) {
     ...(rest.detail !== undefined && { detail: rest.detail }), ...(rest.device !== undefined && { device: rest.device }), ...(rest.returnCode !== undefined && { returnCode: rest.returnCode }) };
 }
 
-export function createTestRuns({ createRunBus, sendVia, open = null, projectExists = null, bind = null, onValue = null, describeError = null, timers = REAL_TIMERS, now = Date.now, newId = defaultId, log = null }) {
+export function createTestRuns({ createRunBus, sendVia, open = null, projectExists = null, bind = null, onValue = null, describeError = null, byMcp = () => false, timers = REAL_TIMERS, now = Date.now, newId = defaultId, log = null }) {
   const runs = new Map();
   const byProject = new Map();
 
@@ -62,7 +62,7 @@ export function createTestRuns({ createRunBus, sendVia, open = null, projectExis
   }
 
   return {
-    start({ project, steps, t = (s) => s }) {
+    start({ project, steps, t = (s) => s, mcp = false }) {
       if (typeof project !== 'string' || !project || project.length > 200) throw new TestRunError(400, 'invalid', t('Ungültige Angabe „project“.'));
       if (projectExists && !projectExists(project)) throw new TestRunError(404, 'notFound', t('Projekt nicht gefunden.'));
       if (!Array.isArray(steps)) throw new TestRunError(400, 'invalid', t('Ungültige Angabe „steps“.'));
@@ -75,7 +75,7 @@ export function createTestRuns({ createRunBus, sendVia, open = null, projectExis
         try { resolved = bind(project, test.steps); } catch (e) { throw new TestRunError(e?.status ?? 500, e?.extra?.code ?? 'internal', e?.translate?.(t) ?? String(e?.message ?? e)); }
       }
       const id = newId();
-      const e = { project, t, inst: null, listeners: new Set(), run: null, aborted: null, abortNow: null, driven: null };
+      const e = { project, t, mcp: mcp || byMcp(), inst: null, listeners: new Set(), run: null, aborted: null, abortNow: null, driven: null };
       e.aborted = new Promise((r) => { e.abortNow = r; });
       e.run = createTestRun({
         id, project, steps: resolved,
@@ -100,6 +100,7 @@ export function createTestRuns({ createRunBus, sendVia, open = null, projectExis
       return e.run.view();
     },
     get: (id) => runs.get(id)?.run.view() ?? null,
+    mcpProject: (id) => { const e = runs.get(id); return e?.mcp ? e.project : null; },
     latest: (project) => { const id = byProject.get(project); return id ? runs.get(id)?.run.view() ?? null : null; },
     cancel(id) {
       const e = runs.get(id);

@@ -6,6 +6,8 @@ import { ConnectionError } from '../../../shared/server/knxip/connections.js';
 import { sharedEventLog } from './connection-log.js';
 import { validProjectChoice } from './project-connections.js';
 import { createOperationLinks } from './operation-links.js';
+import { createMonitorLive } from './monitor-live.js';
+import { createConnectionsLive } from './connections-live.js';
 import { CLOUD_ERROR_TEXT, cloudSerialOf } from '../../../shared/core/cloud-connect.js';
 import { USB_ERROR_TEXT, usbIdOf, usbKey } from '../../../shared/core/usb-connect.js';
 import { createConnectionTester, accessCandidatesFor } from '../../../shared/server/knxip/connection-test.js';
@@ -31,11 +33,13 @@ import { onlineRoutes } from './online-routes.js';
 import { programQueueRoutes } from './program-queue-routes.js';
 import { MonitorRegistryError, validMonitorId, MONITOR_MODES } from './monitor-registry.js';
 import { createTestRuns, TestRunError } from './test-runs.js';
+import { MCP_HEADER } from '../../../shared/server/access/gateway.js';
+import { callContext } from '../mcp/lease.js';
 
 const projectIdOf = (b) => (typeof b.project === 'string' && b.project.length <= 200 ? b.project : null);
 
 export function busFailure(req, e) {
-  if (Object.hasOwn(CLOUD_ERROR_TEXT, e.code)) return { status: 502, error: req.t(CLOUD_ERROR_TEXT[e.code], { detail: e.detail || '?' }), code: e.code };
+  if (Object.hasOwn(CLOUD_ERROR_TEXT, e.code)) return { status: 502, error: req.t(CLOUD_ERROR_TEXT[e.code], { detail: e.detail || '?' }), code: e.code, ...(e.code === 'localGone' && e.detail && { detail: e.detail }) };
   if (Object.hasOwn(USB_ERROR_TEXT, e.code)) return { status: 409, error: req.t(USB_ERROR_TEXT[e.code], { detail: e.detail || '?' }), code: e.code };
   if (e.params?.users && isNoMoreConnections(e.code, e.detail)) return { status: 502, error: busyText(e, req.t), code: e.code, detail: e.detail, params: { users: e.params.users, ...(e.params.tunnels && { tunnels: e.params.tunnels }), ...(e.params.noAccess && { noAccess: e.params.noAccess }) } };
   switch (e.code) {
@@ -57,12 +61,19 @@ export function busFailure(req, e) {
   }
 }
 
+function sendBusError(req, res, e) {
+  const known = busFailure(req, e);
+  if (known) return res.status(known.status).json({ error: known.error, code: known.code, ...(known.detail !== undefined && { detail: known.detail }), ...(known.params && { params: known.params }) });
+  return res.status(e.code === 'timeout' ? 504 : 502).json({ error: req.t('Fehler bei der Verbindung zum Bus ({detail}).', { detail: e.detail || e.code }), code: e.code });
+}
+
 function groupSendFailure(req, res, e, { read = false } = {}) {
   if (e instanceof GroupSendError) {
     const x = e.extra;
     const text = {
       busy: () => req.t('Es läuft bereits ein gesicherter Sende- oder Lesevorgang.'),
       none: () => req.t('Keine Verbindung gewählt oder gefunden – siehe die Verbindungsauswahl.'),
+      invalid: () => req.t('Ungültiges Telegramm.'),
       busmonitorActive: () => req.t('Im Busmonitor wird nichts gesendet.'),
       noDevice: () => (read ? req.t('Für die gesicherte Gruppenadresse {ga} gibt es kein Gerät, das im Namen des Editors lesen kann (sicher geladen, mit Gruppenschlüssel). Es wurde nichts gesendet.', { ga: x.ga }) : req.t('Für die gesicherte Gruppenadresse {ga} gibt es kein Gerät, das im Namen des Editors senden kann (sicher geladen, mit Gruppenschlüssel). Es wurde nichts gesendet.', { ga: x.ga })),
       secureApduTooSmall: () => req.t('Der Weg zum Gerät erlaubt zu kleine Telegramme für die gesicherte Übertragung (APDU {apdu}, nötig {minimum}). Es wurde nichts gesendet.', { apdu: x.apdu, minimum: x.minimum }),
@@ -111,7 +122,7 @@ function fixedRegistry(bus, busmonitor) {
   };
 }
 
-export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, busmonitor, monitors = null, toolBus = null, toolsBus = null, toolLanes = null, lineScan, device = null, progModeSearch = null, deviceTarget = null, deviceBus = null, deviceBusTarget = null, infoTarget = null, program = null, programHooks = null, programQueue = null, symbolsWrite = null, projectLocked = null, lockedError = null, serverId = null, lastValues = null, projectExists = null, cloudSend = null, groupSend = null, groupSendTargets = null, groupObjects = null, connectionTest = null, routingSecure = null, secureAccess = null, online = null, onlineTarget = null, editGuard = null, log = null, projectConnections = null, multicastOf = null, cloudTokens = null, createRunBus = null, bindTestSteps = null, openSecure = null, usbInfo = null }) {
+export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, busmonitor, monitors = null, toolBus = null, toolsBus = null, toolLanes = null, lineScan, device = null, progModeSearch = null, deviceTarget = null, deviceBus = null, deviceBusTarget = null, infoTarget = null, program = null, programHooks = null, programQueue = null, symbolsWrite = null, projectLocked = null, lockedError = null, serverId = null, lastValues = null, projectExists = null, cloudSend = null, groupSend = null, groupSendTargets = null, groupObjects = null, connectionTest = null, tunnels = null, uses = null, routingSecure = null, secureAccess = null, online = null, onlineTarget = null, editGuard = null, log = null, projectConnections = null, multicastOf = null, cloudTokens = null, createRunBus = null, bindTestSteps = null, openSecure = null, usbInfo = null, topics = null, projectReads = null, projectMark = null, diagMark = null }) {
   const json = express.json({ limit: '16kb', type: 'application/json' });
   const registry = monitors ?? fixedRegistry(bus, busmonitor);
   let testRuns = null;
@@ -138,6 +149,7 @@ export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, b
     try {
       const o = { timeoutMs: body.timeoutMs, interfaces: body.interfaces ?? null, addresses: body.addresses ?? null };
       res.json(monitor ? await monitor.run(o, { manual: true }) : await discovery.search({ ...o, connections: connections?.list() ?? [] }));
+      app.locals.connectionsLive?.check();
     } catch (e) {
       if (e instanceof InvalidTargets) {
         const msg = e.code === 'limit' ? req.t('Zu viele Adressen ({n}): höchstens {max} sind erlaubt (entspricht einem /22-Netz).', { n: e.detail, max: e.max })
@@ -196,7 +208,7 @@ export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, b
     return out;
   };
   const usbView = ({ devices, status }) => ({ devices: devices.map(({ path: _p, timing: _t, ...d }) => { const info = usbInfo?.(usbKey(d.id)); return info ? { ...d, info } : d; }), status });
-  const diagState = (req, prj = null) => {
+  const diagState = (prj = null) => {
     const noMonitor = () => {
       const saved = connections?.getActive() ?? null;
       return { result: null, running: false, error: null, active: null, auto: true, ...(!saved || saved === CONNECTION_AUTO ? { automatic: true } : {}), chosen: saved === CONNECTION_AUTO ? null : saved };
@@ -210,12 +222,12 @@ export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, b
     const sts = insts.map(statusOf);
     const links = linksOf(sts, st.usb);
     const bound = [...globalTools(), ...groups()].filter(Boolean).map((b) => statusOf(b).jobKey).find(Boolean) ?? null;
-    const bmKeys = busmons().map(statusOf).filter((x) => x.running).map((x) => x.connection?.key ?? x.target?.key ?? null).filter((k) => k?.startsWith('tunnel:') || usbIdOf(k));
+    const bmKeys = busmons().map(statusOf).filter((x) => x.running).map((x) => x.connection?.key ?? x.target?.key ?? null).concat(app.locals.mcpDiagnose?.busmonKeys() ?? []).filter((k) => k?.startsWith('tunnel:') || usbIdOf(k));
     const mBound = (b) => { try { const k = b?.bound?.(); return typeof k === 'string' ? k : null; } catch { return null; } };
     const monitorsOut = {};
     for (const { id, mode } of [{ id: 'group', mode: 'group' }, { id: 'busmon', mode: 'busmon' }, ...registry.list()]) {
       const b = registry.get(id);
-      monitorsOut[id] = { ...(st.monitors?.[id] ?? noChoice), mode, ...(mBound(b) && { bound: mBound(b) }) };
+      monitorsOut[id] = { ...(st.monitors?.[id] ?? noChoice), mode, ...(mBound(b) && { bound: mBound(b) }), ...(b?.recording?.() && { running: true }) };
     }
     for (const id of choiceIds) {
       const jobKey = toolLanes.of(id).map((b) => statusOf(b).jobKey).find(Boolean) ?? null;
@@ -223,13 +235,12 @@ export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, b
     }
     return { ...st, ...(st.usb && { usb: usbView(st.usb) }), monitors: monitorsOut, busmonitorKey: bmKeys[0] ?? null, busmonitorKeys: [...new Set(bmKeys)],
       ...missing(st, bound, choiceIds.map((id) => monitorsOut[id]?.bound)),
-      tools: { target: tools ? statusOf(tools).target ?? null : null, ...(bound && { bound }) }, links, link: links[st.active ?? st.chosen] ?? 'idle',
+      tools: { target: tools ? statusOf(tools).target ?? null : null, ...(bound && { bound }) }, links, uses: uses?.() ?? {}, link: links[st.active ?? st.chosen] ?? 'idle',
       ...(prj && { projectBound: globalTools().map(statusOf).find((x) => x.jobKey && x.jobProject === prj)?.jobKey ?? null }) };
   };
   const strip = ({ projectBound: _b, ...out }) => out;
-  const projectView = (req, prj) => {
-    const full = diagState(req, prj);
-    const own = full.projects?.[prj] ?? (() => { const c = projectConnections?.get(prj) ?? null; return { chosen: c, active: null, auto: true, ...(!c && { automatic: true }) }; })();
+  const projectView = (prj, full = diagState(prj)) => {
+    const own = full.projects?.[prj] ?? (() => { const c = projectConnections?.get(prj) ?? null; return { chosen: c, active: c, auto: !c, ...(!c && { automatic: true }) }; })();
     const { projects: _p, projectBound, ...out } = full;
     const { auto: _a, automatic: _m, unreachable: _u, ...base } = out;
     return { ...base, active: own.active ?? null, chosen: own.chosen ?? null, auto: !!own.auto, ...(own.automatic && { automatic: true }), ...(own.unreachable && { unreachable: true }), ...(own.cloud && { cloud: own.cloud }), link: full.links[own.active ?? own.chosen] ?? 'idle',
@@ -242,7 +253,7 @@ export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, b
       if (typeof prj !== 'string' || !prj || prj.length > 200 || (projectExists && !projectExists(prj))) { res.status(404).json({ error: req.t('Projekt nicht gefunden.') }); return null; }
       return prj;
     };
-    app.get('/api/diagnostics/projects/:prj/connection', (req, res) => { const prj = knownProject(req, res); if (prj) res.json(projectView(req, prj)); });
+    app.get('/api/diagnostics/projects/:prj/connection', (req, res) => { const prj = knownProject(req, res); if (prj) res.json(projectView(prj)); });
     app.put('/api/diagnostics/projects/:prj/connection', json, (req, res) => {
       const prj = knownProject(req, res);
       if (!prj) return;
@@ -252,6 +263,7 @@ export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, b
       projectConnections.set(prj, key);
       const own = monitor?.state(prj).projects?.[prj] ?? { chosen: projectConnections.get(prj), active: null };
       res.json({ chosen: own.chosen ?? null, active: own.active ?? null });
+      live?.check();
     });
   }
   if (projectConnections && cloudTokens) {
@@ -270,7 +282,24 @@ export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, b
     app.delete('/api/diagnostics/projects/:prj/cloud/:serial/token', tokenRoute((_req, serial) => cloudTokens.remove(serial)));
   }
   const projectOfView = (v) => (typeof v === 'string' && v && v.length <= 200 && projectExists?.(v) ? v : null);
-  app.get('/api/diagnostics/state', (req, res) => res.json(strip(diagState(req, projectOfView(req.query.project)))));
+  const liveStateOf = (prj) => {
+    if (prj !== null && projectExists && !projectExists(prj)) return undefined;
+    const compute = () => {
+      const full = diagState(prj);
+      return { state: strip(full), ...(prj !== null && projectConnections && { connection: projectView(prj, full) }), mark: prj === null ? diagMark?.() : projectMark?.(prj) };
+    };
+    return projectReads ? projectReads.quietly(compute) : compute();
+  };
+  const live = topics ? createConnectionsLive({ topics, stateOf: liveStateOf, needUsb: () => monitor?.needUsb?.(), log: (m) => console.warn(m) }) : null;
+  app.locals.connectionsLive = live;
+  const monitorStateOf = (id) => {
+    const inst = registry.get(id);
+    if (!inst) return undefined;
+    const compute = () => ({ status: inst.status(undefined, { peek: true }), mark: diagMark?.() });
+    return projectReads ? projectReads.quietly(compute) : compute();
+  };
+  app.locals.monitorsLive = topics ? createMonitorLive({ topics, stateOf: monitorStateOf, needUsb: () => monitor?.needUsb?.(), log: (m) => console.warn(m) }) : null;
+  app.get('/api/diagnostics/state', (req, res) => res.json(strip(diagState(projectOfView(req.query.project)))));
   if (connections) {
     const choose = (id, key, project) => {
       if (String(key ?? '').startsWith('cloud:')) {
@@ -287,6 +316,7 @@ export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, b
       choose(id, key, project);
       const after = monitor?.state(project).monitors?.[id] ?? { chosen: key, active: null };
       res.json({ chosen: after.chosen, active: after.active });
+      live?.check();
     };
     const monitorChoice = (idOf) => guard((req, res) => {
       const id = idOf(req);
@@ -304,6 +334,7 @@ export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, b
       const after = monitor?.state(project).monitors[id] ?? noChoice;
       inst?.reconcile();
       res.json({ chosen: after.chosen, active: after.active });
+      live?.check();
     });
     if (bus) app.put('/api/diagnostics/monitor/connection', json, monitorChoice(() => 'group'));
     if (busmonitor) app.put('/api/diagnostics/busmonitor/connection', json, monitorChoice(() => 'busmon'));
@@ -312,13 +343,19 @@ export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, b
     if (choiceIds.includes('device')) app.put('/api/diagnostics/device/connection', json, monitorChoice(() => 'device'));
     if (choiceIds.includes('progmode')) app.put('/api/diagnostics/progmode/connection', json, monitorChoice(() => 'progmode'));
     app.get('/api/diagnostics/connections', guard((req, res) => res.json(connections.list())));
-    const tester = connectionTest ?? createConnectionTester({ accessCandidates: accessCandidatesFor({ secureAccess, getResult: () => monitor?.state().result ?? null }), onEvent: sharedEventLog(log, 'Verbindungstest', 'Tunnel') });
+    const tester = connectionTest ?? createConnectionTester({ tunnels, accessCandidates: accessCandidatesFor({ secureAccess, getResult: () => monitor?.state().result ?? null }), onEvent: sharedEventLog(log, 'Verbindungstest', 'Tunnel') });
     app.post('/api/diagnostics/connections/test', json, async (req, res) => {
       try { res.json(await tester.test(req.body)); } catch (e) { res.status(500).json({ error: req.t('Interner Fehler: {detail}', { detail: String(e?.message ?? e) }) }); }
     });
-    app.post('/api/diagnostics/connections', json, guard((req, res) => res.status(201).json(connections.add(req.body))));
-    app.put('/api/diagnostics/connections/:id', json, guard((req, res) => res.json(connections.update(req.params.id, req.body))));
-    app.delete('/api/diagnostics/connections/:id', guard((req, res) => res.json(connections.remove(req.params.id))));
+    app.post('/api/diagnostics/connections', json, guard((req, res) => { res.status(201).json(connections.add(req.body)); live?.check(); }));
+    app.put('/api/diagnostics/connections/:id', json, guard((req, res) => {
+      const old = connections.list().find((x) => x.id === req.params.id);
+      const entry = connections.update(req.params.id, req.body);
+      if (old) projectConnections?.follow(`tunnel:${old.ip}:${old.port}`, `tunnel:${entry.ip}:${entry.port}`);
+      res.json(entry);
+      live?.check();
+    }));
+    app.delete('/api/diagnostics/connections/:id', guard((req, res) => { res.json(connections.remove(req.params.id)); live?.check(); }));
   }
   const keyring = secureAccess?.keyring ?? null;
   const unlockKeyring = (password) => unlockKeyringFor(keyring, password);
@@ -540,6 +577,7 @@ export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, b
     });
     const describeError = (x, t) => busFailure({ t }, Object.assign(new BusError(x.code, x.detail), x.params ? { params: x.params } : {}))?.error ?? t('Fehler bei der Verbindung zum Bus ({detail}).', { detail: x.detail || x.code });
     const runs = createTestRuns({ createRunBus, sendVia, open: openSecure, projectExists, bind: bindTestSteps, describeError, log,
+      byMcp: () => Boolean(callContext.getStore()?.token),
       onValue: lastValues && ((project, tg, dir) => { lastValues.receive(project, tg, dir, openSecure); if (tg?.service === 'response') lastValues.cancelRead(project, tg.dst); }) });
     testRuns = runs;
     app.locals.testRuns = runs;
@@ -548,7 +586,7 @@ export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, b
     app.post('/api/diagnostics/testruns', runJson, (req, res) => {
       const b = req.body && typeof req.body === 'object' ? req.body : {};
       try {
-        res.status(202).json(runs.start({ project: b.project, steps: b.steps, t: req.t }));
+        res.status(202).json(runs.start({ project: b.project, steps: b.steps, t: req.t, mcp: req.headers[MCP_HEADER] !== undefined }));
       } catch (e) {
         if (!(e instanceof TestRunError)) return res.status(500).json({ error: req.t('Interner Fehler: {detail}', { detail: String(e?.message ?? e) }) });
         res.status(e.status).json({ error: e.message, code: e.code, ...e.params });
@@ -558,12 +596,20 @@ export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, b
       const project = typeof req.query.project === 'string' ? req.query.project : '';
       res.json((project && runs.latest(project)) || { state: 'idle' });
     });
+    const runHidden = (req, res) => {
+      if (req.headers[MCP_HEADER] === undefined) return false;
+      const prj = runs.mcpProject(req.params.run);
+      return !(prj && res.locals.mcpProjectOpen?.(prj) && !projectLocked?.(prj));
+    };
     app.get('/api/diagnostics/testruns/:run', async (req, res) => {
+      if (runHidden(req, res)) return runGone(req, res);
       const view = await runs.waitChange(req.params.run, req.query.since, req.query.wait);
       if (!view) return runGone(req, res);
+      if (runHidden(req, res)) return runGone(req, res);
       res.json(view);
     });
     app.delete('/api/diagnostics/testruns/:run', (req, res) => {
+      if (runHidden(req, res)) return runGone(req, res);
       const view = runs.cancel(req.params.run);
       if (!view) return runGone(req, res);
       res.json(view);
@@ -585,6 +631,7 @@ export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, b
           job: { tag: jobTag(req, { scope: 'project', project: projectIdOf(b), meta: { line: String(b.line ?? '') } }) } });
         res.status(202).json(lineScan.view(job));
       } catch (e) {
+        if (e instanceof BusError) return sendBusError(req, res, e);
         if (!(e instanceof LineScanError)) return res.status(500).json({ error: req.t('Interner Fehler: {detail}', { detail: String(e?.message ?? e) }) });
         res.status(e.status).json({ error: (refusal[e.code] ?? (() => e.message))(req), code: e.code });
       }
@@ -598,11 +645,7 @@ export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, b
           const text = { ...refusal, invalid: (r) => r.t('Ungültige physikalische Adresse – erwartet wird „Bereich.Linie.Gerät“, z. B. 1.1.5.') };
           return res.status(e.status).json({ error: (text[e.code] ?? (() => e.message))(req), code: e.code });
         }
-        if (e instanceof BusError) {
-          const known = busFailure(req, e);
-          if (known) return res.status(known.status).json({ error: known.error, code: known.code, ...(known.detail !== undefined && { detail: known.detail }), ...(known.params && { params: known.params }) });
-          return res.status(e.code === 'timeout' ? 504 : 502).json({ error: req.t('Fehler bei der Verbindung zum Bus ({detail}).', { detail: e.detail || e.code }), code: e.code });
-        }
+        if (e instanceof BusError) return sendBusError(req, res, e);
         res.status(500).json({ error: req.t('Interner Fehler: {detail}', { detail: String(e?.message ?? e) }) });
       }
     });
@@ -630,6 +673,7 @@ export function diagnosticsRoutes(app, { discovery, connections, monitor, bus, b
         res.status(202).json(progModeSearch.view(progModeSearch.start({ project: b.project ?? null, job: { tag: jobTag(req, { scope: 'project', project: projectIdOf(b) }) } })));
       } catch (e) {
         if (e instanceof ProgModeSearchError) return res.status(e.status).json({ error: e.code, code: e.code });
+        if (e instanceof BusError) return sendBusError(req, res, e);
         res.status(500).json({ error: req.t('Interner Fehler: {detail}', { detail: String(e?.message ?? e) }) });
       }
     });

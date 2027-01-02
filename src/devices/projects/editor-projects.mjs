@@ -17,6 +17,7 @@ import { normalizeKnxSerial } from '../core/identity.mjs';
 import { listZip, readZipFile } from '../../shared/server/openknx-catalog/zip-reader.mjs';
 import { FOLDER, LEGACY, diskName, pickProjectFolder } from '../../shared/server/product-places.js';
 import { createProductView } from './product-view.mjs';
+import { createSettingsStore } from '../store/settings-store.mjs';
 
 export const OPENKNX_MANUFACTURER = 0x00FA;
 const OWN_MAKER = 'M-00FA';
@@ -222,19 +223,15 @@ export function createEditorProjects({ projectsDir: projectsRoot = null, setting
     rememberedId = id;
     if (!settingsFile) return;
     try {
-      const current = readJson(settingsFile);
-      if (current === null && fsImpl.existsSync(settingsFile)) {
+      const store = createSettingsStore({ file: settingsFile, bakFile: settingsBak, fsImpl: fs, rename });
+      if (!store.read().ok) {
         const dir = path.dirname(settingsFile);
         let aside = path.join(dir, 'settings.defekt.json');
         for (let n = 2; fsImpl.existsSync(aside) && n < 100; n += 1) aside = path.join(dir, `settings.defekt-${n}.json`);
         rename(settingsFile, aside);
         log(`Note: unreadable settings file moved aside to ${aside}`);
       }
-      const next = { ...(current && typeof current === 'object' && !Array.isArray(current) ? current : {}), editorProject: id };
-      fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
-      if (settingsBak && current !== null) fs.copyFileSync(settingsFile, settingsBak);
-      fs.writeFileSync(`${settingsFile}.tmp`, JSON.stringify(next, null, 2), { mode: 0o600 });
-      rename(`${settingsFile}.tmp`, settingsFile);
+      store.merge({ editorProject: id });
     } catch (e) { log(`Note: project choice could not be saved: ${e?.message ?? e}`); }
   }
 

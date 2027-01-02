@@ -5,6 +5,7 @@ import esbuild from 'esbuild';
 import { LAYOUT } from '../../src/shared/repo/layout.mjs';
 import { CTX_SEP } from '../../src/shared/core/i18n/context.js';
 import { glyphSvg } from '../../src/shared/desktop-kit/werkzeug-zeichen.mjs';
+import { suiteStufeSvg } from '../../src/shared/desktop-kit/suite-zeichen.mjs';
 import { startCss, START_FILES, START_ICON } from '../../src/shared/server/suite/start-page.js';
 
 const minifyCss = (css) => esbuild.transformSync(css, { loader: 'css', minify: true, legalComments: 'none' }).code;
@@ -24,7 +25,7 @@ export function usedIcons(code, mdiCss) {
   return [...mdiCss.matchAll(/\.mdi-([a-z0-9-]+)::before/g)].map((m) => m[1]).filter((n) => classes.has(n) || parts.has(n) || starts.some((s) => n.startsWith(s)));
 }
 
-const DIALOG_CSS = ['checkbox', 'overlay-scrollbar', 'toolbar', 'buttons', 'catalog', 'controls', 'column-table', 'dialog', 'dialog-frame', 'help-pane', 'input-button', 'form-dialog', 'project-bar', 'project-window', 'topology-tree', 'project-props', 'side-nav', 'settings-view', 'hex-input', 'select', 'active-area', 'update-action', 'update-dialog', 'licenses-dialog', 'suite-settings'];
+const DIALOG_CSS = ['checkbox', 'overlay-scrollbar', 'toolbar', 'buttons', 'catalog', 'controls', 'column-table', 'dialog', 'dialog-frame', 'help-pane', 'input-button', 'search-box', 'search-builder', 'form-dialog', 'project-bar', 'project-window', 'topology-tree', 'project-props', 'side-nav', 'settings-view', 'hex-input', 'device-info', 'select', 'todo-panel', 'active-area', 'update-action', 'update-dialog', 'licenses-dialog', 'suite-settings', 'folder-dialog'];
 
 export function mdiSubsetCss(mdiCss, icons) {
   const head = mdiCss.slice(0, mdiCss.indexOf('.mdi-ab-testing')).replace(/src:url\([^)]*\) format\("woff2"\),url\([^)]*\) format\("woff"\)/, 'src:url("mdi.woff2") format("woff2")');
@@ -59,6 +60,8 @@ function dialogCss(at, mdiCss, icons) {
   const d = LAYOUT.shared.design;
   return [read(`${d}/tokens.css`), read(`${d}/tokens-dark.css`), ...DIALOG_CSS.map((n) => read(`${d}/components/${n}.css`).replaceAll('../../assets/openknx-logo-on-dark.svg', 'openknx-logo-on-dark.svg')),
     'dialog.dlg { font-family: var(--font-family); font-variant-emoji: text; line-height: var(--line-height); }',
+    'body > .topology-menu { z-index: 100001; font-family: var(--font-family); font-size: var(--font-size); font-variant-emoji: text; line-height: var(--line-height); }',
+    'body > .topology-menu .topology-menu-item { max-width: min(360px, calc(100vw - 2px)); box-sizing: border-box; } body > .topology-menu .topology-menu-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }',
     mdiSubsetCss(mdiCss, icons)].join('\n');
 }
 
@@ -66,13 +69,15 @@ const START_ENTRY = `import { wireStartUpdate } from './src/shared/ui/start-upda
 import { wireStartSettings } from './src/shared/ui/start-settings.js';
 import { wireStartClients } from './src/shared/ui/start-clients.js';
 import { quietLinks } from './src/shared/ui/quiet-link.js';
-import { wireSeasonStart } from './src/shared/ui/season-decor.js';
+import { wireSeasonStart } from './src/shared/ui/season-start.js';
+import { wireStartWindows } from './src/shared/ui/start-windows.js';
 import { installOverlayScrollbars } from './src/shared/ui/overlay-scrollbar.js';
 installOverlayScrollbars();
 quietLinks(document, 'a.start-link');
 wireStartSettings({ update: wireStartUpdate() });
 wireStartClients();
 wireSeasonStart();
+wireStartWindows();
 `;
 
 export async function startScript(root) {
@@ -108,9 +113,11 @@ export async function writeStartFiles(root, dir) {
     'start.css': minifyCss(`${startCss(fs.readFileSync(at(`${LAYOUT.shared.boot}/splash.css`), 'utf8'))}\n${css}`),
     ...images,
     'logo-mono.svg': svg(`${LAYOUT.shared.assets}/logo-mono.svg`),
+    'favicon.svg': suiteStufeSvg(16, svg(`${LAYOUT.shared.assets}/favicon.svg`)),
     'editor.svg': glyphSvg('editor', START_ICON).replace(/<!--[\s\S]*?-->\s*/g, ''),
     'devices.svg': glyphSvg('devices', START_ICON).replace(/<!--[\s\S]*?-->\s*/g, ''),
     'virtual.svg': glyphSvg('virtual', START_ICON).replace(/<!--[\s\S]*?-->\s*/g, ''),
+    'mcp.svg': glyphSvg('mcp', START_ICON).replace(/<!--[\s\S]*?-->\s*/g, ''),
     'theme.js': themeScript(fs.readFileSync(at(`${LAYOUT.shared.boot}/splash.js`), 'utf8')),
     'openknx-logo-on-light.svg': svg(`${LAYOUT.shared.assets}/openknx-logo-on-light.svg`),
     'openknx-logo-on-dark.svg': svg(`${LAYOUT.shared.assets}/openknx-logo-on-dark.svg`),

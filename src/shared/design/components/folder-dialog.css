@@ -1,0 +1,18 @@
+.folder-dialog-crumbs { display: flex; align-items: center; min-height: 28px; padding: 0 4px; overflow: hidden; white-space: nowrap; border: 1px solid var(--color-line); border-bottom: 0; background: var(--color-surface-chrome); }
+.folder-dialog-crumb { flex: 0 1 auto; min-width: 24px; overflow: hidden; text-overflow: ellipsis; padding: 0 4px; border: 0; background: transparent; color: var(--color-accent); font: inherit; line-height: 20px; cursor: pointer; }
+.folder-dialog-crumb:hover { background: var(--color-surface-hover); }
+.folder-dialog-sep { flex: none; color: var(--color-text-muted); }
+
+.folder-dialog-browse { display: grid; grid-template-columns: 180px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); height: 300px; border: 1px solid var(--color-line); }
+.folder-dialog-roots { overflow: hidden auto; border-right: 1px solid var(--color-line); }
+.folder-dialog-roots > button { width: 100%; padding: 0 6px 0 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; }
+.folder-dialog-pane { overflow: hidden auto; }
+.folder-dialog-list { outline: none; }
+.folder-dialog-list:focus-visible .cat-tree-item.selected { outline: 1px dotted var(--color-text); outline-offset: -1px; }
+.folder-dialog-pane:has(> .folder-dialog-list:focus-visible:not(:has(> .selected))) { outline: 1px dotted var(--color-text); outline-offset: -1px; }
+
+.folder-dialog-error { position: sticky; top: 0; padding: 4px 6px; background: var(--color-surface); color: var(--color-error-border); overflow-wrap: anywhere; }
+.folder-dialog-empty, .folder-dialog-more { margin: 0; padding: 4px 6px; color: var(--color-text-muted); }
+.folder-dialog-pane > .table-state { position: sticky; bottom: 0; padding: 0 6px; background: var(--color-surface); }
+
+.folder-dialog .dlg-status { flex: 1 1 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

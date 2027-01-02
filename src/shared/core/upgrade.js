@@ -313,6 +313,15 @@ export function hiddenLinks(model, beforeValues, afterValues, links, afterModel 
   return out.sort((a, b) => (a.number ?? Infinity) - (b.number ?? Infinity) || a.com.localeCompare(b.com));
 }
 
+export function comsSwitched(model, beforeValues, afterValues, afterModel = model) {
+  const before = visibleComs(model, beforeValues);
+  const after = visibleComs(afterModel, afterValues);
+  const only = (from, other, m, values) => [...from].filter(([key]) => !other.has(key))
+    .map(([key, { com }]) => ({ com: key.replace(/^_/, ''), number: com.number, text: comName(m, values, com), fn: comFunctionText(m, values, com) }))
+    .sort((a, b) => (a.number ?? Infinity) - (b.number ?? Infinity) || a.com.localeCompare(b.com));
+  return { hidden: only(before, after, model, beforeValues), shown: only(after, before, afterModel, afterValues) };
+}
+
 export function comTransfer(oldModel, oldValues, newModel, newValues) {
   const before = visibleComs(oldModel, oldValues);
   const after = visibleComs(newModel, newValues);

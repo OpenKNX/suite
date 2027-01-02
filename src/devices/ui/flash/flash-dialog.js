@@ -21,14 +21,14 @@ import { createEditorCatalog } from '../editor-catalog.js';
 import { normalizeAppId } from '../../../shared/core/openknx-catalog-model.js';
 import { knxVersionText } from '../../core/identity.mjs';
 import { handoffText } from './editor-handoff.js';
-import { appUpdateNeeded } from './app-update.js';
+import { appUpdateNeeded } from '../../catalog/model/app-update.mjs';
 
 const safeName = (f) => String(f?.name ?? '').split(/[\\/]/).pop();
 const WAY_RANK = { 'rp-drive': 0, 'rp-usb': 1, 'esp-usb': 2, ota: 3, knx: 4 };
 const byRank = (a, b) => (WAY_RANK[a.id] ?? 9) - (WAY_RANK[b.id] ?? 9);
 const WAY_TITLE = { 'rp-drive': () => t('USB'), 'rp-usb': () => t('USB'), 'esp-usb': () => t('USB'), ota: () => t('Netzwerk'), knx: () => t('KNX') };
 
-export function createFlashDialog({ host = document.body, store, deviceName = '', ways: waysIn = [], firmware = null, presetFirmware = null, firmwareOnlyFromProject = false, reportedChips = [], runningVersion = null, place = '', flashEsp = flashEspViaWebSerial, deviceId = null, deviceSn = null, ip = null, beforeFlash = async () => {}, chromium = isChromium(), editor = null, project = null, exportKnxprod = null, setStatus = null, navigate = (url) => globalThis.location.assign(url), job = null, tile = null } = {}) {
+export function createFlashDialog({ host = document.body, store, deviceName = '', ways: waysIn = [], firmware = null, presetFirmware = null, firmwareOnlyFromProject = false, reportedChips = [], runningVersion = null, place = '', flashEsp = flashEspViaWebSerial, deviceId = null, askDeviceId = null, deviceSn = null, ip = null, beforeFlash = async () => {}, chromium = isChromium(), editor = null, project = null, exportKnxprod = null, setStatus = null, navigate = (url) => globalThis.location.assign(url), job = null, tile = null } = {}) {
   let ways = [...waysIn].sort(byRank);
   const hasCatalog = typeof store.catalogAsset === 'function';
   const S = { phase: 'choose', step: 1, file: null, analysis: null, inspecting: false, inspectError: '', way: ways.find((w) => !w.blocked) ?? ways[0] ?? null, confirmed: false, addressConfirmed: false, password: '', progress: null, result: null, mode: null, cancelable: false, source: hasCatalog ? 'catalog' : 'file', knxIssues: [] };
@@ -881,6 +881,13 @@ export function createFlashDialog({ host = document.body, store, deviceName = ''
     if (ipAddr) Promise.resolve(store.ping({ ip: ipAddr })).then(done((r) => { if (r.ip) pinged.ip = r.ip.reachable === true ? true : r.ip.reachable === false ? false : null; }), () => {});
   }
   if (!busy) pingDevice();
+  if (!busy && !deviceId && typeof askDeviceId === 'function') {
+    Promise.resolve().then(askDeviceId).then((id) => {
+      if (closed || !id || deviceId) return;
+      deviceId = id;
+      source.setDeviceId(id, { select: S.phase === 'choose' && S.step === 1 });
+    }, () => {});
+  }
 
   return {
     result, element: dlg, chooseFile, next, back, retry, selectWay, selectEntry: (k) => source.selectEntry(k), selectVersion: (k) => source.selectVersion(k), selectVariant: (v) => source.selectVariant(v), loadAsset: () => source.loadAsset(),

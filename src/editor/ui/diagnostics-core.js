@@ -1,5 +1,6 @@
 import { createRing } from '../core/ring-buffer.js';
 import { DEFAULT_MAX_TELEGRAMS } from '../../shared/core/diagnostics-settings.js';
+import { followTopic } from '../../shared/ui/live-topics.js';
 
 export const POLL_MS = 1000;
 const HIDDEN_EVERY = 3;
@@ -14,7 +15,7 @@ export const statusOf = (r) => ({ running: !!r.running, connected: !!r.connected
 export const secureHidden = (tg) => !!tg.secure && !(tg.secure.status === 'ok' && tg.secure.kind === 'data');
 export const receivable = (x) => x.group && !x.broadcast && (x.service === 'write' || x.service === 'response') && !secureHidden(x);
 
-export function createMonitorCore({ api, shown = null, capacity = DEFAULT_MAX_TELEGRAMS } = {}) {
+export function createMonitorCore({ api, shown = null, capacity = DEFAULT_MAX_TELEGRAMS, live = null } = {}) {
   const map = new Map();
   const views = new Map();
   const fns = new Set();
@@ -93,11 +94,24 @@ export function createMonitorCore({ api, shown = null, capacity = DEFAULT_MAX_TE
     }
   }
 
+  function follow(m) {
+    if (m.follow) { m.follow.sync(); return; }
+    m.follow = followTopic(live, () => {
+      if (alive && !m.removed && !m.blocked && isWatched(m)) { m.followed = true; return { topic: `monitor:${m.id}`, key: `monitor:${keyOf(m.id, m.project)}` }; }
+      if (m.followed) { m.followed = false; queueMicrotask(() => { if (!m.timer && !m.inflight) schedule(m); }); }
+      return null;
+    }, () => (m.failed && m.timer ? undefined : poll(m.id, m.project)), { fallbackMs: POLL_MS });
+    m.follow.start();
+  }
   function schedule(m, ms = POLL_MS) {
     clearTimeout(m.timer);
     m.timer = null;
     if (!alive || m.removed || m.blocked || !anyShown() || !(isWatched(m) || (!m.project && m.status?.running))) { m.polling = false; return; }
     m.polling = true;
+    if (live && isWatched(m)) {
+      follow(m);
+      if (ms !== 0 && !m.failed) return;
+    }
     m.timer = setTimeout(() => {
       m.timer = null;
       if (!isWatched(m) && (++m.skip % HIDDEN_EVERY)) { schedule(m); return; }
@@ -121,7 +135,23 @@ export function createMonitorCore({ api, shown = null, capacity = DEFAULT_MAX_TE
     if (m.inflight || m.timer) return m.inflight ?? undefined;
     return poll(id, project);
   }
+  function noteRunning(id, mode, running, project = '') {
+    const rings = ringsOf(id);
+    if (!rings.length) { if (running) { get(id, mode, project); poll(id, project); } return; }
+    for (const m of rings) if (!!m.status?.running !== running && !isWatched(m)) poll(id, m.project);
+  }
   const noteBase = (m, r) => { if (r && Number.isFinite(r.lastId) && Number.isFinite(r.received)) m.numBase = Math.max(0, r.lastId - r.received); };
+  function purge(m, base) {
+    m.numBase = base;
+    if (!(m.telegrams.length && m.telegrams.at(0).id <= base)) return false;
+    const keep = m.telegrams.toArray().filter((x) => x.id > base);
+    m.telegrams.clear();
+    for (const x of keep) m.telegrams.push(x);
+    for (const [ga, x] of m.recv) if (x.id <= base) m.recv.delete(ga);
+    m.vis = null;
+    m.gen++;
+    return true;
+  }
   async function pollOnce(m) {
     if (!anyShown() || m.removed || m.blocked) { m.polling = false; return; }
     m.polling = true;
@@ -130,6 +160,7 @@ export function createMonitorCore({ api, shown = null, capacity = DEFAULT_MAX_TE
     let more = false;
     try {
       const r = await call(m, (x) => (m.project ? x.status(m.lastId, m.project) : x.status(m.lastId)));
+      m.failed = false;
       if (m.removed) return;
       if (m.statusAt !== at) { m.again = true; return; }
       if (m.gen !== gen) { m.again = true; return; }
@@ -146,11 +177,18 @@ export function createMonitorCore({ api, shown = null, capacity = DEFAULT_MAX_TE
         m.bindSeq = r.bindSeq;
       }
       const reset = r.lastId < m.lastId;
+      const before = m.numBase ?? 0;
       noteBase(m, r);
+      let cleared = false;
+      if (!reset && (m.numBase ?? 0) > before) {
+        const base = m.numBase;
+        cleared = purge(m, base);
+        for (const x of ringsOf(m.id)) if (x !== m && (x.numBase ?? 0) < base && purge(x, base)) emit(m.id, { changed: true, status: x.status, reset: true }, x.project);
+      }
       const fresh = (r.telegrams ?? []).filter((x) => reset || x.id > m.lastId);
       const last = r.telegrams?.length ? r.telegrams[r.telegrams.length - 1].id : null;
       const status = statusOf(r);
-      const changed = !!(fresh.length || JSON.stringify(status) !== JSON.stringify(m.status) || reset);
+      const changed = !!(fresh.length || JSON.stringify(status) !== JSON.stringify(m.status) || reset || cleared);
       if (reset) { m.telegrams.clear(); m.recv.clear(); m.vis = null; m.gen++; }
       if (Number.isInteger(r.capacity) && r.capacity !== m.telegrams.capacity) m.telegrams.resize(r.capacity);
       setStatus(m, status);
@@ -160,8 +198,9 @@ export function createMonitorCore({ api, shown = null, capacity = DEFAULT_MAX_TE
       if (group && !status.running) m.recv.clear();
       more = !!r.more;
       noteBound(m.id);
-      emit(m.id, { changed, status, reset }, m.project);
+      emit(m.id, { changed, status, reset: reset || cleared }, m.project);
     } catch (e) {
+      m.failed = true;
       if (m.removed) return;
       if (!m.blocked) emit(m.id, { error: e }, m.project);
     }
@@ -207,7 +246,7 @@ export function createMonitorCore({ api, shown = null, capacity = DEFAULT_MAX_TE
     seqSeen.delete(id);
     const all = ringsOf(id);
     if (!all.length) return;
-    for (const m of all) { m.removed = true; clearTimeout(m.timer); map.delete(keyOf(id, m.project)); }
+    for (const m of all) { m.removed = true; clearTimeout(m.timer); m.follow?.stop(); map.delete(keyOf(id, m.project)); }
     emit(id, { removed: true });
   }
   function retry(id) {
@@ -229,7 +268,7 @@ export function createMonitorCore({ api, shown = null, capacity = DEFAULT_MAX_TE
     return out;
   }
   return {
-    get, peek: (id, project = '') => map.get(keyOf(id, project)) ?? null, has: (id) => map.has(id), ensure, poll, kick, ids: () => [...new Set([...map.values()].map((m) => m.id))],
+    noteRunning, get, peek: (id, project = '') => map.get(keyOf(id, project)) ?? null, has: (id) => map.has(id), ensure, poll, kick, ids: () => [...new Set([...map.values()].map((m) => m.id))],
     attach(viewId, { shown: isShown, project = '' }) { views.set(viewId, { shown: isShown, project: typeof project === 'function' ? () => project() || '' : () => project || '', ids: new Set() }); return () => views.delete(viewId); },
     watch(viewId, ids) { const v = views.get(viewId); if (v) v.ids = new Set(ids); },
     subscribe(fn) { fns.add(fn); return () => fns.delete(fn); },
@@ -243,6 +282,6 @@ export function createMonitorCore({ api, shown = null, capacity = DEFAULT_MAX_TE
     running: (id) => ringsOf(id).some((m) => m.status?.running),
     blocked: (id) => map.get(id)?.blocked ?? null,
     anyRunning: (mode, except = null) => [...map.values()].some((m) => m.mode === mode && m.id !== except && m.status?.running),
-    destroy() { alive = false; for (const m of map.values()) clearTimeout(m.timer); fns.clear(); views.clear(); },
+    destroy() { alive = false; for (const m of map.values()) { clearTimeout(m.timer); m.follow?.stop(); } fns.clear(); views.clear(); },
   };
 }

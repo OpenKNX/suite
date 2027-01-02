@@ -3,11 +3,13 @@ import path from 'node:path';
 
 const FSYNC_UNSUPPORTED = ['EINVAL', 'ENOTSUP', 'EPERM', 'ENOSYS'];
 
+export function fsyncFd(fd, { fsImpl = fs } = {}) {
+  try { fsImpl.fsyncSync(fd); } catch (e) { if (!FSYNC_UNSUPPORTED.includes(e?.code)) throw e; }
+}
+
 export function fsyncFile(file, { fsImpl = fs } = {}) {
   const fd = fsImpl.openSync(file, 'r+');
-  try {
-    try { fsImpl.fsyncSync(fd); } catch (e) { if (!FSYNC_UNSUPPORTED.includes(e?.code)) throw e; }
-  } finally { fsImpl.closeSync(fd); }
+  try { fsyncFd(fd, { fsImpl }); } finally { fsImpl.closeSync(fd); }
 }
 
 export function fsyncDir(dir, { fsImpl = fs, platform = process.platform } = {}) {

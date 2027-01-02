@@ -4,6 +4,8 @@ const portOf = (node) => node?.found?.port ?? node?.live?.port ?? null;
 const usbOf = (node) => node?.found?.usb ?? node?.live?.usb ?? null;
 import { foundFields, firmwareOfProject } from '../devices-found.js';
 import { knxVersionText } from '../../core/identity.mjs';
+import { chipsFit, reportedChipsOf } from '../../catalog/model/flash-choice.mjs';
+export { chipsFit, deviceIdOf, reportedChipsOf } from '../../catalog/model/flash-choice.mjs';
 import { knxWay, progressView as filesProgress, estimateText } from '../files/files-model.js';
 
 export const WAY_IDS = ['rp-drive', 'rp-usb', 'ota', 'esp-usb', 'knx'];
@@ -17,20 +19,7 @@ function knownChip(found) {
 }
 export const driveIdent = (d) => `${d.id}|${d.since ?? ''}|${d.bootloader?.boardId ?? ''}`;
 export const effectiveChip = (way, deviceChip = null) => deviceChip ?? way?.chipKnown ?? null;
-const chipFrom = (c, exact = false) => { const s = String(c ?? '').toLowerCase(); return s.startsWith('esp32') ? 'esp' : s === 'rp2350' ? (exact ? 'rp2350' : 'rp') : s === 'rp2040' ? (exact ? 'rp2040' : 'rp') : null; };
-export function reportedChipsOf(node) {
-  const found = node?.found ?? node?.live ?? null;
-  const list = [
-    found?.drive?.chip ? chipFrom(found.drive.chip, true) : null,
-    found?.port?.chip ? chipFrom(found.port.chip) : null,
-    found?.usb?.chip ? chipFrom(found.usb.chip) : null,
-    node?.chip?.info?.chip ? chipFrom(node.chip.info.chip) : null,
-    node?.managed?.chip ? chipFrom(node.managed.chip) : null,
-  ];
-  return [...new Set(list.filter(Boolean))];
-}
 export const fileChipOf = (a) => (a?.kind === 'esp-app' || (a?.kind === 'esp-complete' && a.otaApp) ? 'esp' : a?.kind === 'uf2' ? a.chip : a?.kind === 'bin' || a?.kind === 'gzip' ? 'rp' : null);
-export const chipsFit = (file, target) => file === null || target === null || (file === 'esp' ? target === 'esp' : target !== 'esp' && (file === 'rp' || target === 'rp' || file === target));
 
 export function flashWays(node, state = {}, env = {}) {
   const found = node?.found ?? node?.live ?? null;
@@ -71,8 +60,6 @@ export function flashHint(node, state = {}) {
   const esp = found.port?.chip === 'esp32' && Boolean(found.port.path);
   return esp && !found.usb ? t('Ein ESP32 lässt sich auf diesem Server-Betriebssystem nicht direkt über USB aufspielen – über „Remote-USB verbinden“ (Web Serial) oder per OTA.') : null;
 }
-
-export const deviceIdOf = (node) => { const f = node?.found ?? node?.live ?? null; return f?.port?.deviceId ?? f?.usb?.deviceId ?? (f?.drive?.kind === 'openknx' ? f.drive.board : null) ?? null; };
 
 export const runningFirmware = (node) => { const found = node?.found ?? node?.live ?? null; return found ? foundFields(found).firmware : null; };
 

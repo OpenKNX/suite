@@ -3,6 +3,7 @@ import { parseFrame, isRouterTunnel, FAMILY, iaText, pickConnection, classify, r
 import {
   TUNNEL_SERVICE as S, CONNECT_STATUS, buildConnectRequest, parseConnectResponse, buildDisconnectRequest, buildDisconnectResponse, parseChannelStatus, tunnelHpai, TUNNEL_LAYER,
 } from '../../shared/core/knxip-tunnel.js';
+import { withConnections } from '../../shared/server/knxip/discovery.js';
 import { createTunnelEngine, TUNNEL_TIMING } from '../../shared/server/knxip/tunnel-engine.js';
 import { parseAddress, parseLData } from '../../shared/core/line-scan.js';
 import { openSecureSocket } from '../../shared/server/knx-secure/ip-secure-tunnel.js';
@@ -22,14 +23,14 @@ const waitUnref = (ms) => new Promise((r) => { setTimeout(r, ms).unref?.(); });
 const tunnelError = (code, detail = '') => new TunnelError(code, code === 'timeout' ? '' : detail);
 
 export function connectionKeyOf(state, { ia = null } = {}) {
-  if ((state?.automatic || state?.auto) && ia !== null && ia !== undefined) return pickConnection(state.result, { target: ia, avoid: state.avoid }) ?? state.active ?? null;
+  if (state?.automatic && ia !== null && ia !== undefined) return pickConnection(state.result, { target: ia, avoid: state.avoid }) ?? state.active ?? null;
   return state?.active ?? null;
 }
 
 export function connectionTargetOf(state, { ia = null } = {}) {
   const key = connectionKeyOf(state, { ia });
   if (!key) return null;
-  const result = state.result ?? {};
+  const result = state.result ?? withConnections({ devices: [], interfaces: [] }, state.ownConnections);
   if (String(key).startsWith('routing:')) {
     const name = String(key).slice(8);
     const iface = (result.interfaces ?? []).find((x) => x.name === name);
@@ -235,5 +236,5 @@ async function openVia({ target, createSocket, timing, openSecure, openTcp = ope
     closeSocket();
   }
 
-  return { link, close, isOpen: () => ready };
+  return { link, close, isOpen: () => ready, standing: { protocol: tcp ? 'tcp' : 'udp', secure: !!access } };
 }

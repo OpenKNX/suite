@@ -1,5 +1,6 @@
 import { iaText } from '../../../shared/core/knxip.js';
 import { parseAddress } from '../../../shared/core/line-scan.js';
+import { cloudSerialOf } from '../../../shared/core/cloud-connect.js';
 import { usbIdOf } from '../../../shared/core/usb-connect.js';
 import { N_ } from '../../../shared/core/i18n.js';
 import { tunnelsOf, tunnelConflict } from '../../../shared/core/tunnels.js';
@@ -8,13 +9,15 @@ import { PROP } from '../../core/usb/local-cemi.js';
 
 const err = (status, code, text, params, extra) => new InterfaceAddressError(status, code, text, params, extra);
 const normSerial = (s) => String(s ?? '').replace(/[^0-9a-f]/gi, '').toUpperCase();
-const KEY_RE = /^(tunnel:[\d.]{7,15}:\d{1,5}|routing:[^\0\r\n]{1,200}|usb:.{1,200})$/;
+const KEY_RE = /^(tunnel:[\d.]{7,15}:\d{1,5}|routing:[^\0\r\n]{1,200}|usb:.{1,200}|cloud:[0-9A-F]{12})$/;
 
-export function createInterfaceAddress({ hub, state, usbOpen = null, connections, routingSeen, checkOverInterface = null, projects = null, editGuard = null, refresh = null, log = null, secureFor = null, keyring = null }) {
+export function createInterfaceAddress({ hub, state, usbOpen = null, connections, routingSeen, checkOverInterface = null, projects = null, editGuard = null, refresh = null, log = null, secureFor = null, keyring = null, cloud = null }) {
   const say = (name, fields) => { try { log?.(name, fields); } catch { } };
 
   function target(key) {
     if (typeof key !== 'string' || !KEY_RE.test(key)) throw err(400, 'invalid', N_('Ungültige Angabe „{field}“.'), { field: 'key' }, { field: 'key' });
+    const serial = cloudSerialOf(key);
+    if (serial) return { kind: 'cloud', key, serial, name: serial };
     const result = state().result;
     if (key.startsWith('tunnel:')) return { kind: 'tunnel', ...tunnelFromResult(result, key) };
     if (key.startsWith('routing:')) return { kind: 'routing', key, name: key.slice(8) };
@@ -100,7 +103,7 @@ export function createInterfaceAddress({ hub, state, usbOpen = null, connections
     for (const { op, c } of projectSteps(changes)) {
       if (op === 'park') { dv.tunnels[c.index - 1] = { ...dv.tunnels[c.index - 1], address: null }; continue; }
       const to = iaText(c.to);
-      if (!dv.address || lineOfAddr(dv.address) !== lineOfAddr(to) || (c.field === 'slot' && kind !== 'tunnel')) return conflict('otherLine', name, to);
+      if (!dv.address || lineOfAddr(dv.address) !== lineOfAddr(to) || (c.field === 'slot' && kind === 'usb')) return conflict('otherLine', name, to);
       if (c.field === 'own') {
         const n = c.to & 0xff;
         const other = devs.find((x) => x.id !== dv.id && (x.address === to || (lineOfAddr(x.address) === lineOfAddr(to) && tunnelsOf(x).some((t) => t.address === n))));
@@ -136,7 +139,7 @@ export function createInterfaceAddress({ hub, state, usbOpen = null, connections
           if (!d.address || lineOfAddr(d.address) !== lineOfAddr(to)) return { ok: false, code: 'otherLine', done };
           projects.updateDevice(prj, d.id, { address: to });
         } else {
-          if (kind !== 'tunnel' || !d.address || lineOfAddr(d.address) !== lineOfAddr(to)) return { ok: false, code: 'otherLine', done };
+          if (kind === 'usb' || !d.address || lineOfAddr(d.address) !== lineOfAddr(to)) return { ok: false, code: 'otherLine', done };
           projects.updateDeviceTunnel(prj, d.id, c.index - 1, { address: c.to & 0xff });
         }
         done.push(c.field === 'own' ? 'own' : `slot ${c.index}`);
@@ -147,6 +150,18 @@ export function createInterfaceAddress({ hub, state, usbOpen = null, connections
     return { ok: true, done };
   }
 
+  const busyText = N_('Die Schnittstelle wird gerade vom Editor benutzt (Monitor, Busmonitor, Linien-Scan oder ein Auftrag) – bitte zuerst beenden.');
+  const cloudBusy = new Set();
+  async function withCloud(tg, project, fn) {
+    if (!cloud || typeof project !== 'string' || !project) throw err(409, 'cloudProject', N_('Das Projekt ist nicht lesbar – die Verbindung lässt sich nicht bestimmen. Es wurde nichts gesendet.'));
+    if (hub.holds(tg.key) || cloudBusy.has(tg.key)) throw err(409, 'inUse', busyText);
+    cloudBusy.add(tg.key);
+    try {
+      await hub.settled?.();
+      return await cloud.run({ key: tg.key, serial: tg.serial, project }, fn);
+    } finally { cloudBusy.delete(tg.key); }
+  }
+
   async function read({ key, project = null, window = null }) {
     const tg = target(key);
     const base = { kind: tg.kind, key, name: tg.name };
@@ -154,6 +169,11 @@ export function createInterfaceAddress({ hub, state, usbOpen = null, connections
       const stored = connections.routingOwn('editor', key);
       const auto = (() => { try { const c = routingSeen.card(key); return c.own && Date.now() - c.own.ts <= c.ownTtlMs ? c.own.ia : null; } catch { return null; } })();
       return { ...base, own: stored === null ? null : iaText(stored), slots: [], auto: auto === null ? null : iaText(auto), writable: true, source: 'setting', serial: null, projectDevice: null, projectReason: 'notApplicable' };
+    }
+    if (tg.kind === 'cloud') {
+      const { view, device } = await withCloud(tg, project, async (s) => { const st = await s.read(); return { view: { ...viewOf(st), ...(st.reason && { reason: st.reason }) }, device: s.device }; });
+      const pr = projectDeviceOf(project, tg.serial, { edit: true, window });
+      return { ...base, name: `${device.name || tg.serial} (Cloud)`, ...view, writable: true, source: 'device', serial: tg.serial, ...(dataSecureIn(project) && { dataSecureHint: true }), projectDevice: projectView(pr), ...(!pr.ok && { projectReason: pr.code }) };
     }
     if (tg.kind === 'tunnel') {
       const busy = hub.holds(key);
@@ -186,7 +206,7 @@ export function createInterfaceAddress({ hub, state, usbOpen = null, connections
   }
 
   function moveKeyring(tg, changed) {
-    if (tg.kind !== 'tunnel' || !keyring?.moveAddresses || !changed.length) return null;
+    if (!['tunnel', 'cloud'].includes(tg.kind) || !keyring?.moveAddresses || !changed.length) return null;
     const own = changed.find((c) => c.field === 'own');
     const host = own?.from ?? tg.hostIa;
     if (!host) return null;
@@ -201,17 +221,39 @@ export function createInterfaceAddress({ hub, state, usbOpen = null, connections
 
     if (tg.kind === 'routing') return writeRouting(tg, b, force);
 
-    if (hub.holds(tg.key)) throw err(409, 'inUse', N_('Die Schnittstelle wird gerade vom Editor benutzt (Monitor, Busmonitor, Linien-Scan oder ein Auftrag) – bitte zuerst beenden.'));
+    if (tg.kind === 'cloud') {
+      return withCloud(tg, b.project, (s) => writeDevice(tg, b, force, window, cloudIo(tg, b, s)));
+    }
+    if (hub.holds(tg.key)) throw err(409, 'inUse', busyText);
     if (tg.kind === 'usb' && Array.isArray(b.slots) && b.slots.length) throw err(400, 'invalid', N_('Ungültige Angabe „{field}“.'), { field: 'slots' }, { field: 'slots' });
     await hub.settled?.();
+    return writeDevice(tg, b, force, window, null);
+  }
 
+  function cloudIo(tg, b, s) {
+    let first = true;
+    return {
+      ...s,
+      read: async () => {
+        const state = await s.read();
+        if (first) {
+          first = false;
+          tg.hostIa = state.own === null ? null : iaText(state.own);
+          if (state.reason === 'addressConflict' && Array.isArray(b.slots) && b.slots.length) throw err(409, 'addressConflict', N_('Unter der Adresse {address} antwortet mehr als ein Gerät. Die Tunneladressen lassen sich so nicht lesen oder ändern.'), { address: tg.hostIa ?? '?' });
+        }
+        return state;
+      },
+    };
+  }
+
+  async function writeDevice(tg, b, force, window, session) {
     let serialOfUsb = null;
-    const io = tg.kind === 'tunnel'
+    const io = session ?? (tg.kind === 'tunnel'
       ? { read: () => readTunnel(tg), write: (changes) => writeTunnelState({ openMgmt: mgmt(tg, {}) }, changes) }
-      : { read: () => readUsb(tg), write: (changes, before) => writeUsb(tg, changes, before) };
-    const check = checkOverInterface ? (addresses) => checkOverInterface(tg.key, addresses) : null;
+      : { read: () => readUsb(tg), write: (changes, before) => writeUsb(tg, changes, before) });
+    const check = session ? session.check : checkOverInterface ? (addresses) => checkOverInterface(tg.key, addresses) : null;
     if (tg.kind === 'usb' && b.toProject === true) serialOfUsb = hub.usbInfo(tg.key)?.serial ?? (await withUsb(tg, async (s) => s.info.serial ?? null));
-    const serial = tg.kind === 'tunnel' ? tg.serial : serialOfUsb;
+    const serial = tg.kind === 'usb' ? serialOfUsb : tg.serial;
     if (b.toProject === true) {
       const pr = projectDeviceOf(b.project, serial, { edit: true, window });
       if (!pr.ok) throw err(409, 'projectMismatch', N_('Das ausgewählte Projekt passt nicht zu dieser Schnittstelle ({reason}); es wurde nichts geändert.'), { reason: pr.code }, { reason: pr.code });
@@ -227,7 +269,7 @@ export function createInterfaceAddress({ hub, state, usbOpen = null, connections
     const settle = (changed, raw) => {
       say('interface-address', { key: tg.key, kind: tg.kind, changed: changed.map((c) => `${c.field}${c.index ?? ''}:${c.from}>${c.to}`).join(',') });
       if (tg.kind === 'usb' && raw?.own !== null && raw?.own !== undefined) hub.usbInfoUpdate?.(tg.key, { ia: raw.own, deviceIa: raw.own });
-      if (tg.kind === 'tunnel' && changed.length) { try { Promise.resolve(refresh?.()).catch(() => {}); } catch { } }
+      if (tg.kind !== 'usb' && changed.length) { try { Promise.resolve(refresh?.()).catch(() => {}); } catch { } }
       return moveKeyring(tg, changed);
     };
     let r;

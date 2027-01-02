@@ -33,7 +33,7 @@ export function makeAssetsProvider({ baseUrl, entry, version }) {
 export function createDesktopUpdater({
   distribution = '', version = '', loadLib, getTarget = () => null, beforeInstall = null, onInstallFailed = null, log = () => {}, setTimer = (fn, ms) => setTimeout(fn, ms), installDelayMs = 300,
   fetchImpl = (...a) => globalThis.fetch(...a), arch = process.arch, timeoutMs = 10_000, downloadBase = DOWNLOAD_BASE,
-  fileSize = (f) => fs.statSync(f).size, linux = null, onInstalled = null, flashing = () => 0,
+  fileSize = (f) => fs.statSync(f).size, linux = null, onInstalled = null, flashing = () => 0, marker = null,
 } = {}) {
   const paket = LINUX.includes(distribution);
   const possible = UPDATE_DISTRIBUTIONS.includes(distribution) && (paket ? !!linux : typeof loadLib === 'function');
@@ -46,6 +46,7 @@ export function createDesktopUpdater({
   let installStarted = false;
   let loadedTag = null;
   let loaded = null;
+  let installer = null;
   let refused = null;
 
   function normalize() {
@@ -138,6 +139,7 @@ export function createDesktopUpdater({
       if (size !== entry.size) { try { fs.rmSync(file, { force: true }); } catch { } throw new UpdateFailure('checksum', `size ${size} != ${entry.size}`); }
       st = { state: 'ready', percent: 100, error: null };
       loadedTag = tag;
+      installer = file;
     } catch (e) {
       if (token !== mine || mine.cancel?.cancelled || e?.name === 'CancellationError') return;
       fail(e);
@@ -174,6 +176,7 @@ export function createDesktopUpdater({
     installing = false;
     installStarted = false;
     st = { state: 'error', percent: 0, error: e?.installCode ? 'general' : code };
+    if (wasStarted) marker?.clear();
     if (wasStarted) Promise.resolve(onInstallFailed?.(code)).catch((err) => log(`Warning: update: restart after failed install: ${err?.message ?? err}`));
   }
 
@@ -195,7 +198,11 @@ export function createDesktopUpdater({
           return;
         }
         installStarted = true;
-        if (!paket) { lib.autoUpdater.quitAndInstall(true, true); return; }
+        if (!paket) {
+          marker?.write({ tag: loadedTag, installer });
+          lib.autoUpdater.quitAndInstall(true, true);
+          return;
+        }
         await linux.install(loaded.file, loaded.entry);
         await onInstalled?.();
       } catch (e) {

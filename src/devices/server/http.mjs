@@ -14,7 +14,7 @@ import { readInfoNode } from '../serial/serial-node.mjs';
 import { isAutoAskOn, posixResetRisk, resetRisk, serialHint } from '../usb/usb-ids.mjs';
 import { ConnectionError } from '../../shared/server/knxip/connections.js';
 import { createConnectionTester, accessCandidatesFor } from '../../shared/server/knxip/connection-test.js';
-import { createFlash, crossSite } from './flash.mjs';
+import { createFlash, crossSite, driveIdentityOf } from './flash.mjs';
 import { createConsoleHub } from '../serial/console-session.mjs';
 import { createConsoleRoutes } from './console.mjs';
 import { createLoaderRoutes } from './loader-control.mjs';
@@ -27,13 +27,14 @@ import { createPing } from './ping.mjs';
 import { isCanonicalIpv4 } from '../system/ip-ping.mjs';
 import { createBusScan } from './bus-scan.mjs';
 import { createInterfaceAddress, createInterfaceAddressRoutes } from './interface-address.mjs';
+import { createConnectionsLive } from '../../shared/server/knxip/connections-live.js';
 import { routingKeysWithoutKey } from '../filetransfer/routing-link.mjs';
 import { createKeyringRoutes } from './keyring.mjs';
 import { isLanguage } from '../../shared/core/ui-language.js';
 import { createLocalFiles } from './local-files.mjs';
+import { SETTINGS_BACKUP_BODY_LIMIT, settingsBackupSub, nestedFailure } from '../../shared/server/settings-backup/http.js';
 import { fromNetwork } from '../../shared/server/access/gateway.js';
-import { isLoopbackHost } from './access.mjs';
-import { splitHost } from '../../shared/server/access/host-guard.js';
+import { loopbackNameRefusal } from '../../shared/server/access/host-guard.js';
 import { createCatalogRoutes } from './catalog.mjs';
 import { createViewRoutes, VIEW_BODY_LIMIT } from './view.mjs';
 import { createProjectRoutes } from './projects.mjs';
@@ -53,6 +54,15 @@ import { buildCatalog } from '../../shared/core/openknx-catalog-model.js';
 import nodePath from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createDevHash, aboutVersion } from '../../shared/server/dev-version.js';
+import { createSettingsStore } from '../store/settings-store.mjs';
+import { createDevicesMcp } from './mcp/index.mjs';
+import { createHardwareAsk } from './hardware-ask.mjs';
+import { inspectFirmware } from '../flash/inspect.mjs';
+import { internalRequest } from './mcp/internal-request.mjs';
+import { createMcpPolicy } from './mcp/policy.mjs';
+import { createMcpRoutes } from './mcp/routes.mjs';
+import { checkMcpRequest, createMcpRestConfirm } from './mcp/rest-guard.mjs';
+import { MCP_HEADER } from '../../shared/server/access/gateway.js';
 
 const MAX_BODY = 64 * 1024;
 
@@ -93,7 +103,7 @@ export function sameHostOf(req, { viaGateway = false } = {}) {
 
 const LOCAL_FS_ROUTE = /^\/api\/(local\/[a-z]+|files\/(upload-local|download-local))$/;
 
-export async function startServer({ discovery, knx = null, language = null, view = null, keyring = null, secureAccess = null, managed = null, hardware = null, drives = null, serialList = null, serialSpawn = null, serialRead = readInfoNode, serialRetryMs = [2500, 6000], flashDeps = {}, flashLogDeps = {}, consoleDeps = {}, netConsole = null, filesDeps = {}, pingDeps = {}, interfaceAddressDeps = null, loaderDeps = {}, localDeps = {}, projectWatchDeps = {}, dataDir = null, catalog = null, projects = null, assetCache = undefined, importDeps = {}, imageDeps = {}, masterOf = null, knxprodSigner = undefined, port = 0, host = '127.0.0.1', access = null, network = false, password = '', throttle = true, staticRoot, uiDir = null, about = null, behindGateway = false, heartbeatMs = 20000, localOnly = false, log = null, dev = false, boot = randomUUID(), watchUi = watchDirs, listen = true } = {}) {
+export async function startServer({ discovery, knx = null, language = null, settingsBackup = null, view = null, keyring = null, secureAccess = null, managed = null, hardware = null, drives = null, serialList = null, serialSpawn = null, serialRead = readInfoNode, serialRetryMs = [2500, 6000], flashDeps = {}, flashLogDeps = {}, consoleDeps = {}, netConsole = null, filesDeps = {}, pingDeps = {}, interfaceAddressDeps = null, connectionsLiveDeps = {}, backbone: sharedBackbone = null, loaderDeps = {}, localDeps = {}, projectWatchDeps = {}, mcpToken = null, tempfiles = null, editorCatalog = null, tunnelShare = null, dataDir = null, flashLogFile = dataDir ? nodePath.join(dataDir, 'flash.log') : null, catalog = null, projects = null, assetCache = undefined, importDeps = {}, imageDeps = {}, masterOf = null, knxprodSigner = undefined, port = 0, host = '127.0.0.1', access = null, network = false, password = '', throttle = true, staticRoot, uiDir = null, about = null, behindGateway = false, heartbeatMs = 20000, localOnly = false, log = null, dev = false, boot = randomUUID(), watchUi = watchDirs, listen = true } = {}) {
   const devHash = about?.version ? null : createDevHash({ cwd: nodePath.dirname(fileURLToPath(import.meta.url)), live: dev });
   const files = uiDir ? createBuiltUi(uiDir) : createStatic(staticRoot ? { root: staticRoot } : undefined);
   const local = !access;
@@ -113,10 +123,11 @@ export async function startServer({ discovery, knx = null, language = null, view
   const images = catalog?.dir ? createCatalogImages({ source: catalog, dir: nodePath.join(catalog.dir, 'images'), access, userAgent: suiteUserAgent(about?.version), log: (t) => log?.(t), ...imageDeps }) : null;
   const knxprod = createCatalogKnxprod({ source: catalog, assets, imports, masterOf, ...(knxprodSigner && { signer: knxprodSigner }), json, readJson: (req) => readBody(req) });
   const flashSettings = createFlashSettings({ file: dataDir ? nodePath.join(dataDir, 'settings.json') : null, bakFile: dataDir ? nodePath.join(dataDir, 'settings.bak.json') : null, log: (t) => log?.(t) });
-  const flashLog = dataDir ? createFlashLog({ file: nodePath.join(dataDir, 'flash.log'), telegrams: flashSettings.get, info: () => ({ version: about?.version || null, buildTime: about?.buildTime ?? null, platform: process.platform, node: process.version }), warn: (t) => log?.(t), ...flashLogDeps }) : null;
+  const flashLog = flashLogFile ? createFlashLog({ file: flashLogFile, telegrams: flashSettings.get, info: () => ({ version: about?.version || null, buildTime: about?.buildTime ?? null, platform: process.platform, node: process.version }), warn: (t) => log?.(t), ...flashLogDeps }) : null;
   let loaderRoutes = null;
   let consoles = null;
-  const flash = createFlash({
+  const askHardware = (id) => createHardwareAsk({ netInfo })(id);
+  const flash = createFlash({ askHardware,
     closeConsole: async (path) => { await consoles?.closeByPath(path, 'flash'); },
     catalogFile: assets.catalogFile,
     exportRefOf: assets.exportRefOf,
@@ -215,7 +226,7 @@ export async function startServer({ discovery, knx = null, language = null, view
   const localOptions = { helpers: { json, readJson: (req) => readBody(req) }, network, access, dataDir, deps: localDeps };
   const localFiles = createLocalFiles({ ...localOptions, restricted: !localOnly && (network || Boolean(access) || !loopback) });
   const viaNetwork = (req) => behindGateway && Boolean(access) && fromNetwork(req.headers);
-  const backbone = createBackbone({ projects, keyring });
+  const backbone = sharedBackbone ?? createBackbone({ projects, keyring });
   const backboneKey = () => backbone.key();
   const reservedAddresses = () => {
     const out = [];
@@ -232,9 +243,11 @@ export async function startServer({ discovery, knx = null, language = null, view
     try { for (const d of projects?.selection?.()?.devices ?? []) add(d.address); } catch { }
     return out;
   };
-  fileTransfer = createFiles({ deviceIdOfSerial, onFirmware: (ia, firmware) => pingRoutes.recordKnx(ia, { reachable: true, firmware }), knx, maxApdu: knx?.connections?.wayCap ? () => knx.connections.wayCap() : null, send, helpers: { json, readJson: (req) => readBody(req) }, network, access, catalogFile: assets.catalogFile, exportRefOf: assets.exportRefOf, local: localFiles, secureAccess, flashLog, routingKey: backboneKey, routingOpen: backbone.open, reserved: reservedAddresses, multicast: () => projects?.selection?.()?.ipMulticast ?? null, projectDeviceAt: projects?.deviceAt ? (address) => projects.deviceAt(address) : null, projectHasLine: projects?.hasLine ? (line) => projects.hasLine(line) : null, log: (text) => log?.(text), deps: filesDeps });
+  fileTransfer = createFiles({ deviceIdOfSerial, onFirmware: (ia, firmware) => pingRoutes.recordKnx(ia, { reachable: true, firmware }), knx, maxApdu: knx?.connections?.wayCap ? () => knx.connections.wayCap() : null, send, helpers: { json, readJson: (req) => readBody(req) }, network, access, catalogFile: assets.catalogFile, exportRefOf: assets.exportRefOf, local: localFiles, secureAccess, flashLog, routingKey: backboneKey, routingOpen: backbone.open, reserved: reservedAddresses, tunnelShare, multicast: () => projects?.selection?.()?.ipMulticast ?? null, projectDeviceAt: projects?.deviceAt ? (address) => projects.deviceAt(address) : null, projectHasLine: projects?.hasLine ? (line) => projects.hasLine(line) : null, log: (text) => log?.(text), deps: filesDeps });
   const viewRoutes = createViewRoutes({ view, json, readJson: (req) => readBody(req, { limit: VIEW_BODY_LIMIT }), onChange: (c) => send('view', c) });
   const interfaceAddressRoute = knx ? createInterfaceAddressRoutes({ service: createInterfaceAddress({ knx, files: fileTransfer, secureAccess, keyring, log: (name, fields) => log?.(`${name} ${JSON.stringify(fields)}`), refresh: () => knx.monitor.run?.({}, {}), ...(interfaceAddressDeps ?? {}) }), json, readBody: (req) => readBody(req), fail }) : () => false;
+  const settingsStore = dataDir ? createSettingsStore({ file: nodePath.join(dataDir, 'settings.json'), bakFile: nodePath.join(dataDir, 'settings.bak.json') }) : null;
+  const mcpPolicy = createMcpPolicy({ store: settingsStore, access: mcpToken?.access ?? null });
   const keyringRoutes = createKeyringRoutes({ keyring, secureAccess, readJson: (req) => readBody(req) });
   let idleTimer = null;
   const checkIdle = () => {
@@ -310,7 +323,8 @@ export async function startServer({ discovery, knx = null, language = null, view
 
   function deviceIdOfSerial(serial) {
     const s = String(serial ?? '').toUpperCase();
-    return (s && portOfSerial(s)?.entry.info?.deviceId) || (s && drives?.list().find((d) => d.kind === 'openknx' && String(d.serial ?? '').toUpperCase() === s)?.board) || null;
+    return (s && portOfSerial(s)?.entry.info?.deviceId) || (s && netInfo?.snapshot().find((e) => e.status === 'ok' && String(e.info?.serial ?? '').toUpperCase() === s)?.info.deviceId)
+      || (s && drives?.list().find((d) => d.kind === 'openknx' && String(d.serial ?? '').toUpperCase() === s)?.board) || null;
   }
   function portOfSerial(serial) {
     for (const e of serialInfo.values()) {
@@ -349,6 +363,59 @@ export async function startServer({ discovery, knx = null, language = null, view
   const pingRoutes = createPing({ onIpSilent, files: fileTransfer, send, helpers: { json, readJson: (req, o) => readBody(req, o) }, access, managed, onFirmware: (ia, fw) => busScan.observed(ia, fw), ...pingDeps });
   const busScan = createBusScan({ files: fileTransfer, send, helpers: { json, readJson: (req, o) => readBody(req, o) }, access, record: pingRoutes.recordKnx, managed });
   const snapshot = () => ({ devices: discovery.list(), status: discovery.status(), ...(projects ? { project: projectRoutes.snapshot() } : {}), ...(managed ? { managed: managed.list(), storage: managed.status() } : {}), ...(hardware?.list().length ? { hardware: hardware.list() } : {}), ...(drives ? { drives: drives.list(), driveStatus: drives.status() } : {}), ...(serialList ? { serialPorts: serialList.list(), serialStatus: serialList.status(), serialInfo: [...serialInfo.values()] } : {}), ...(flash.snapshot().length ? { flash: flash.snapshot() } : {}), ...(chipInfos.size ? { chipInfo: [...chipInfos.values()] } : {}), ...(consoles.snapshot().length ? { consoles: consoles.snapshot() } : {}), ...(consoleProbe?.snapshot().length ? { consoleNet: consoleProbe.snapshot() } : {}), ...(netInfo?.snapshot().length ? { netInfo: netInfo.snapshot() } : {}), ...(fileTransfer.snapshot().length ? { files: fileTransfer.snapshot() } : {}), ...(pingRoutes.snapshot().length ? { reachability: pingRoutes.snapshot() } : {}), ...(pingRoutes.runs().length ? { pingRuns: pingRoutes.runs() } : {}), ...(assets.snapshot().length ? { assetLoads: assets.snapshot() } : {}), ...(busScan.snapshot() ? { busScan: busScan.snapshot() } : {}) });
+  const actionRoutes = (req, res, url) => managedRoute(req, res, url.pathname) || serialRoute(req, res, url.pathname) || flash.route(req, res, url, fail)
+    || loaderRoutes.route(req, res, url, fail)
+    || consoleRoutes.route(req, res, url, fail)
+    || (/^\/api\/catalog\/imports?(\/|$)/.test(url.pathname) && imports.route(req, res, url, fail))
+    || fileTransfer.route(req, res, url, fail) || pingRoutes.route(req, res, url, fail);
+  const usbPort = (path) => {
+    const port = serialList?.list().find((d) => d.path === path);
+    if (!port?.path || port.kind === 'bootloader') return null;
+    return { chip: port.chip ?? null, ident: identityOf(port), resetRisk: posixResetRisk(port, platformOf()), consoleOpen: consoles.has(path) };
+  };
+  const mcp = createDevicesMcp({ policy: mcpPolicy, language: () => language?.get() ?? '', services: {
+    request: (path, opts) => internalRequest(actionRoutes, path, opts),
+    fileState: (address) => fileTransfer.snapshot().find((e) => e.target === address) ?? null,
+    readFile: (...args) => fileTransfer.readFile(...args),
+    consoleRecent: (path) => {
+      const log = consoles.recent(path);
+      const port = serialList?.list().find((d) => d.path === path);
+      return log && (!port || log.identity === null || log.identity === identityOf(port)) ? log : null;
+    },
+    usbPort,
+    consoleSessions: () => consoles.snapshot(),
+    loadPackage: (url) => assets.loadFiles(url),
+    loadImport: (id) => assets.loadImport(id),
+    firmwareImports: () => assets.firmwareImports(),
+    importedFiles: (id) => assets.importedFiles(id),
+    firmwareArchs: (urls, appId, exceptImport) => assets.firmwareArchs(urls, appId, exceptImport),
+    loaderWay: (query) => flash.loaderWayOf(query),
+    netInfo: (id) => netInfo?.snapshot().find((e) => e.device === id) ?? null,
+    askHardware: (id) => askHardware(id),
+    driveOf: (mount) => { const d = drives?.list().find((x) => x.mount === mount && x.kind === 'bootloader'); return d ? { mount: d.mount, ident: driveIdentityOf(d) } : null; },
+    ...(editorCatalog && { editorCatalog }),
+    buildKnxprod: (body) => knxprod.assemble(body),
+    releaseApplication: (body) => knxprod.application(body),
+    loaderCheck: (kind, id) => {
+      loaderRoutes.check(kind, id);
+      if (kind === 'start' && consoleProbe && consoleProbe.state(id) !== 'yes') throw new ManagedError(409, 'noWebConsole', N_('Die Webkonsole des Geräts steht nicht zur Verfügung'));
+    },
+    loaderImage: async (url, sha256, file, importId = null) => {
+      const { buffer, chosen } = await assets.catalogFile({ url, sha256, file, import: importId });
+      return Boolean(inspectFirmware(buffer, chosen.base).loader);
+    },
+    flashBusy: () => flashRunning() > 0,
+    ...(tempfiles && { tempfiles }),
+    mcpMayRead: () => { const p = mcpPolicy.current(); return p.enabled && p.allowed.has('devices_file_download'); },
+    flashState: (id, run) => flash.snapshot().find((e) => e.id === id && e.run === run) ?? null,
+    flashLogId: (id, run) => flash.snapshot().find((e) => e.id === id && e.run === run)?.logId ?? null,
+    deviceSources: () => ({ discovered: discovery.list(), netInfo: netInfo?.snapshot() ?? [], drives: drives?.list() ?? [], ports: serialList?.list() ?? [], serialInfo: [...serialInfo.values()], chipInfo: [...chipInfos.values()], managed: managed?.list() ?? [], selection: projects?.selection() ?? null, busScan: busScan.snapshot(), reachability: pingRoutes.snapshot() }),
+    catalogState: () => catalog?.state() ?? null,
+    cachedFiles: (url) => assets.cachedFiles(url),
+    flashLog,
+  } });
+  const flashRunning = () => flash.snapshot().filter((e) => e.running).length + fileTransfer.snapshot().filter((e) => e.running && e.op === 'fwupdate').length;
+  const mcpRoutes = createMcpRoutes({ store: settingsStore, tokenStore: mcpToken, json, readJson: (req) => readBody(req), failure, crossSite: (req) => !access && crossSite(req), onChange: () => tempfiles?.prune() });
   const lastIp = new Map();
   const noteIp = (d) => { const ip = d.addresses?.find(isCanonicalIpv4); if (ip) lastIp.set(d.id, ip); };
   for (const d of discovery.list()) noteIp(d);
@@ -382,6 +449,7 @@ export async function startServer({ discovery, knx = null, language = null, view
   }) : () => {};
   const offSerialStatus = serialList ? serialList.on('status', (st) => send('serialstatus', st)) : () => {};
   const offStatus = discovery.on('status', (st) => send('status', st));
+  const offBackup = settingsBackup ? settingsBackup.onChange(() => send('settingsbackup', {})) : () => {};
   const offManaged = managed ? managed.on((ev) => send('managed', { ...ev, storage: managed.status() })) : () => {};
 
   function readBody(req, { limit = MAX_BODY } = {}) {
@@ -417,10 +485,11 @@ export async function startServer({ discovery, knx = null, language = null, view
     let id = null;
     try { id = m[1] ? decodeURIComponent(m[1]) : null; } catch { failure(res, 400, 'badAddress', N_('Ungültige Adresse')); return true; }
     const run = async () => {
-      if (!id && req.method === 'GET') return json(res, 200, { devices: managed.list(), storage: managed.status() });
+      if (!id && req.method === 'GET') return json(res, 200, { devices: managed.list(), storage: req.headers[MCP_HEADER] ? {} : managed.status() });
       if (!id && req.method === 'POST') return json(res, 201, managed.create(await readBody(req)));
       if (id === 'adopt' && req.method === 'POST') {
-        const body = await readBody(req);
+        const sent = await readBody(req);
+        const body = req.headers[MCP_HEADER] === undefined ? sent : { serial: sent?.serial };
         const serial = typeof body?.serial === 'string' ? body.serial.trim().toUpperCase() : '';
         const same = (d) => serial && String(d.serial ?? '').toUpperCase() === serial;
         let found = discovery.list().find(same) ?? drives?.list().filter(same).map(driveSeen)[0] ?? portSeen(serial) ?? derivedPortSeen(serial) ?? null;
@@ -493,6 +562,19 @@ export async function startServer({ discovery, knx = null, language = null, view
     return true;
   }
 
+  function settingsBackupRoute(req, res, route) {
+    const sub = settingsBackup ? settingsBackupSub(route) : null;
+    if (sub === null) return false;
+    const run = async () => {
+      if (!access && crossSite(req)) throw new ManagedError(403, 'forbiddenOrigin', N_('Anfrage von einer fremden Seite abgelehnt'));
+      const r = await settingsBackup.http.handle({ method: req.method, sub, headers: req.headers, network: viaNetwork(req), body: () => readBody(req, { limit: SETTINGS_BACKUP_BODY_LIMIT }) });
+      for (const [name, value] of Object.entries(r.headers)) res.setHeader(name, value);
+      json(res, r.status, r.error ? nestedFailure(r.error) : r.body);
+    };
+    run().catch((e) => fail(res, e));
+    return true;
+  }
+
   function languageRoute(req, res, route) {
     if (route !== '/api/language' || !language) return false;
     const run = async () => {
@@ -520,30 +602,42 @@ export async function startServer({ discovery, knx = null, language = null, view
     try { const k = keyring?.state(); return Boolean(k?.exists && k.protected && k.locked && !k.damaged); } catch { return false; }
   }
 
+  function knxState() {
+    const st = knx.monitor.state();
+    const routingKeyMissing = routingKeysWithoutKey(st.result, backboneKey, backbone.open);
+    const uses = { ...tunnelShare?.()?.uses?.() };
+    for (const [key, users] of Object.entries(fileTransfer.uses?.() ?? {})) uses[key] = [...(uses[key] ?? []), ...users];
+    return { ...st, busmonitorKey: null, links: {}, uses, link: fileTransfer.linkState?.() ?? 'idle', routingKeyMissing, routingKeyLocked: routingKeyMissing.length > 0 && keyringLocked() };
+  }
+
+  const connectionsLive = knx ? createConnectionsLive({
+    topics: { topics: () => (streams.size ? ['connections'] : []), note: () => send('connections', {}) },
+    stateOf: () => backbone.quietly(() => ({ state: knxState(), mark: JSON.stringify(knx.connections.snapshot?.()?.connections ?? knx.connections.list?.()) })),
+    log: (text) => log?.(text), label: 'Connection notifications',
+    ...connectionsLiveDeps,
+  }) : null;
+
   let connectionTester = null;
   function knxRoute(req, res, route) {
     const m = /^\/api\/diagnostics\/(state|active|connections)(?:\/([^/]+))?$/.exec(route);
     if (!m || !knx) return false;
     const [, what, rawId] = m;
-    const { connections, monitor } = knx;
+    const { connections } = knx;
+    const changed = (status, answer) => { json(res, status, answer); connectionsLive?.check(); };
     const run = async () => {
-      if (what === 'state' && !rawId && req.method === 'GET') {
-        const st = monitor.state();
-        const routingKeyMissing = routingKeysWithoutKey(st.result, backboneKey, backbone.open);
-        return json(res, 200, { ...st, busmonitorKey: null, links: {}, link: fileTransfer.linkState?.() ?? 'idle', routingKeyMissing, routingKeyLocked: routingKeyMissing.length > 0 && keyringLocked() });
-      }
+      if (what === 'state' && !rawId && req.method === 'GET') return json(res, 200, knxState());
       if (what === 'active' && !rawId && req.method === 'PUT') {
         const body = await readBody(req);
-        return json(res, 200, { active: connections.setActive(body?.key ?? null) });
+        return changed(200, { active: connections.setActive(body?.key ?? null) });
       }
       if (what === 'connections') {
         let id = null;
         try { id = rawId ? decodeURIComponent(rawId) : null; } catch { throw new ManagedError(400, 'badAddress', N_('Ungültige Adresse')); }
-        if (id === 'test' && req.method === 'POST') return json(res, 200, await (knx.connectionTest ?? (connectionTester ??= createConnectionTester({ accessCandidates: accessCandidatesFor({ secureAccess, getResult: () => knx.monitor?.state().result ?? null }) }))).test(await readBody(req)));
+        if (id === 'test' && req.method === 'POST') return json(res, 200, await (knx.connectionTest ?? (connectionTester ??= createConnectionTester({ tunnels: { reserve: (ip, port) => fileTransfer.reserve(ip, port) }, accessCandidates: accessCandidatesFor({ secureAccess, getResult: () => knx.monitor?.state().result ?? null }) }))).test(await readBody(req)));
         if (!id && req.method === 'GET') return json(res, 200, connections.list());
-        if (!id && req.method === 'POST') return json(res, 201, connections.add(await readBody(req)));
-        if (id && req.method === 'PUT') return json(res, 200, connections.update(id, await readBody(req)));
-        if (id && req.method === 'DELETE') return json(res, 200, connections.remove(id));
+        if (!id && req.method === 'POST') return changed(201, connections.add(await readBody(req)));
+        if (id && req.method === 'PUT') return changed(200, connections.update(id, await readBody(req)));
+        if (id && req.method === 'DELETE') return changed(200, connections.remove(id));
       }
       throw new ManagedError(405, 'method', N_('Diese Methode ist hier nicht erlaubt'));
     };
@@ -562,15 +656,17 @@ export async function startServer({ discovery, knx = null, language = null, view
     res.write(`event: hello\ndata: ${JSON.stringify({ boot, dev: Boolean(dev), rev })}\n\n`);
     res.write(`event: snapshot\ndata: ${JSON.stringify(snapshot())}\n\n`);
     streams.add(res);
+    if (streams.size === 1) connectionsLive?.check();
     projectWatch?.start();
     askMissing();
     discovery.search?.();
     clearTimeout(idleTimer);
     const beat = setInterval(() => { if (!res.writableNeedDrain) res.write(': keepalive\n\n'); }, heartbeatMs);
     beat.unref();
-    req.on('close', () => { clearInterval(beat); streams.delete(res); if (streams.size === 0) projectWatch?.stop(); checkIdle(); });
+    req.on('close', () => { clearInterval(beat); streams.delete(res); if (streams.size === 0) projectWatch?.stop(); connectionsLive?.check(); checkIdle(); });
   }
 
+  const mcpConfirmed = createMcpRestConfirm({ entryOf: (id) => managed?.list().find((d) => d.id === id) ?? null });
   const handle = (req, res) => {
     applySecurityHeaders(req, res);
     try {
@@ -585,7 +681,10 @@ export async function startServer({ discovery, knx = null, language = null, view
       } else if (!hostAllowed(req.headers.host, boundPort)) return failure(res, 403, 'forbiddenHost', N_('Unzulässiger Host-Kopf: Der Zugriff ist nur über 127.0.0.1 erlaubt'));
       const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
       const route = url.pathname;
-      if (localOnly && !viaNetwork(req) && LOCAL_FS_ROUTE.test(route) && !isLoopbackHost(splitHost(req.headers.host)?.name)) return failure(res, 403, 'forbiddenHost', N_('Unzulässiger Host-Kopf: Der Zugriff ist nur über 127.0.0.1 erlaubt'));
+      const mcpRefused = checkMcpRequest(req, route, { policy: mcpPolicy, trusted: behindGateway && Boolean(access) });
+      if (mcpRefused) { req.resume(); return json(res, mcpRefused.status, mcpRefused.body); }
+      const foreign = LOCAL_FS_ROUTE.test(route) ? loopbackNameRefusal(req.headers, { localOnly, network: viaNetwork(req) }) : null;
+      if (foreign) return failure(res, foreign.status, foreign.code, foreign.text);
       if (localGate && isApiRequest(req.url, route)) {
         const r = localGate.state(req.socket?.remoteAddress ?? '', req.headers);
         if ((req.method === 'GET' || req.method === 'HEAD') && route === '/api/auth' && r.state !== 'blocked') return json(res, 200, { required: true, ok: r.state === 'ok' });
@@ -596,9 +695,22 @@ export async function startServer({ discovery, knx = null, language = null, view
           return failure(res, d.status, d.code, d.text, d.params ?? null, d.text);
         }
       }
+      const confirming = mcpConfirmed(req, res, url);
+      if (confirming) { confirming.then((r) => (r.refused ? json(res, r.refused.status, r.refused.body) : serve(r.req, res, url, route))).catch((e) => fail(res, e)); return undefined; }
+      return serve(req, res, url, route);
+    } catch (e) { return crashed(res, e); }
+  };
+  const crashed = (res, e) => {
+    log?.(e);
+    if (!res.headersSent) { const reason = scrubPaths(e?.message ?? String(e)); failure(res, 500, 'internal', N_('Interner Fehler: {reason}'), { reason }, reason); }
+    return undefined;
+  };
+  function serve(req, res, url, route) {
+    try {
       if (route.startsWith('/api/')) {
         if (network && !access?.required && !(route === '/api/about' && (req.method === 'GET' || req.method === 'HEAD'))) return failure(res, 403, 'noPassword', N_('Ohne Passwort im Netzbetrieb nicht erlaubt: Zugriff auf den OpenKNX Gerätemanager. Bitte OPENKNX_PASSWORD setzen.'));
-        if (managedRoute(req, res, route) || serialRoute(req, res, route) || hardwareRoute(req, res, route) || searchRoute(req, res, route) || interfaceAddressRoute(req, res, route, url) || knxRoute(req, res, route) || apduMaxRoute(req, res, route) || languageRoute(req, res, route) || viewRoutes.route(req, res, route, fail) || projectRoutes.route(req, res, route, fail) || flashLogRoutes?.route(req, res, url, fail) || flash.route(req, res, url, fail) || consoleRoutes.route(req, res, url, fail) || loaderRoutes.route(req, res, url, fail) || fileTransfer.route(req, res, url, fail) || pingRoutes.route(req, res, url, fail) || busScan.route(req, res, url, fail) || keyringRoutes.route(req, res, url, fail) || localFiles.route(req, res, url, fail) || imports.route(req, res, url, fail) || assets.route(req, res, url, fail) || images?.route(req, res, url, fail) || knxprod.route(req, res, url, fail) || catalogRoutes.route(req, res, route, fail)) return undefined;
+        if (mcpRoutes(req, res, route, fail) || managedRoute(req, res, route) || serialRoute(req, res, route) || hardwareRoute(req, res, route) || searchRoute(req, res, route) || interfaceAddressRoute(req, res, route, url) || knxRoute(req, res, route) || apduMaxRoute(req, res, route) || languageRoute(req, res, route) || settingsBackupRoute(req, res, route) || viewRoutes.route(req, res, route, fail) || projectRoutes.route(req, res, route, fail) || flashLogRoutes?.route(req, res, url, fail) || flash.route(req, res, url, fail) || consoleRoutes.route(req, res, url, fail) || loaderRoutes.route(req, res, url, fail) || fileTransfer.route(req, res, url, fail) || pingRoutes.route(req, res, url, fail) || busScan.route(req, res, url, fail) || keyringRoutes.route(req, res, url, fail) || localFiles.route(req, res, url, fail) || imports.route(req, res, url, fail) || assets.route(req, res, url, fail) || images?.route(req, res, url, fail) || knxprod.route(req, res, url, fail) || catalogRoutes.route(req, res, route, fail)) return undefined;
+        if (settingsBackupSub(route) !== null) return failure(res, 404, 'notFound', N_('Unbekannte Adresse {path}'), { path: route }, `Unknown address ${route}`);
         if (local && route === '/api/auth' && (req.method === 'GET' || req.method === 'HEAD')) return json(res, 200, { required: false, ok: true });
         if (req.method !== 'GET' && req.method !== 'HEAD') return failure(res, 405, 'method', N_('Diese Methode ist hier nicht erlaubt'));
         if (route === '/api/discovered') return json(res, 200, snapshot());
@@ -611,12 +723,8 @@ export async function startServer({ discovery, knx = null, language = null, view
       }
       if (files.serve(req, res, route)) return undefined;
       return failure(res, 404, 'notFound', N_('Unbekannte Adresse {path}'), { path: route }, `Unknown address ${route}`);
-    } catch (e) {
-      log?.(e);
-      if (!res.headersSent) { const reason = scrubPaths(e?.message ?? String(e)); failure(res, 500, 'internal', N_('Interner Fehler: {reason}'), { reason }, reason); }
-      return undefined;
-    }
-  };
+    } catch (e) { return crashed(res, e); }
+  }
 
   const server = listen ? http.createServer(handle) : null;
   const requests = server ?? new EventEmitter();
@@ -625,7 +733,7 @@ export async function startServer({ discovery, knx = null, language = null, view
     try {
       await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, host, () => { server.removeListener('error', reject); resolve(); }); });
     } catch (e) {
-      offChange(); offStatus(); offManaged(); offHardware(); offDrive(); offDriveStatus(); offSerial(); offSerialStatus(); for (const t of retryTimers.values()) clearTimeout(t); consoles.destroy(); consoleProbe?.close(); netInfo?.close();
+      offChange(); offStatus(); offBackup(); offManaged(); offHardware(); offDrive(); offDriveStatus(); offSerial(); offSerialStatus(); for (const t of retryTimers.values()) clearTimeout(t); consoles.destroy(); consoleProbe?.close(); netInfo?.close();
       throw e;
     }
     boundPort = server.address().port;
@@ -638,12 +746,13 @@ export async function startServer({ discovery, knx = null, language = null, view
 
   return {
     host, port: boundPort, url,
+    mcp: behindGateway ? mcp : null,
     handler: server ? null : (req, res) => { requests.emit('request', req, res); handle(req, res); },
-    flashing: () => flash.snapshot().filter((e) => e.running).length + fileTransfer.snapshot().filter((e) => e.running && e.op === 'fwupdate').length,
+    flashing: () => flashRunning(),
     get active() { return tracker.active; },
     idle: (opts) => tracker.idle(opts),
     close: () => new Promise((resolve) => {
-      offChange(); offStatus(); offManaged(); offHardware(); offDrive(); offDriveStatus(); offSerial(); offSerialStatus(); for (const t of retryTimers.values()) clearTimeout(t);
+      offChange(); offStatus(); offBackup(); offManaged(); offHardware(); offDrive(); offDriveStatus(); offSerial(); offSerialStatus(); for (const t of retryTimers.values()) clearTimeout(t);
       pingRoutes.close();
       uiWatch?.close();
       flash.close();
@@ -651,6 +760,7 @@ export async function startServer({ discovery, knx = null, language = null, view
       busScan.close();
       fileTransfer.close().catch(() => {});
       clearTimeout(idleTimer);
+      connectionsLive?.close();
       projectWatch?.stop();
       consoles.destroy();
       consoleProbe?.close();

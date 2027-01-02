@@ -175,7 +175,7 @@ export const SECTIONS_LEISTEN_REITER = [
                 el('div', 'ui-sel tool-select conn-sel ' + cls, { role: 'combobox', tabindex: '0', 'aria-haspopup': 'menu', 'aria-expanded': 'false',
                   title: st ? 'Aktiv genutzte Verbindung (KNXnet/IP): ' + name + ' – ' + st : 'Noch keine KNXnet/IP-Verbindung gefunden – die Suche läuft weiter.' },
                   el('span', 'ui-sel-body', {}, el('span', 'mdi conn-ic mdi-' + ic, { 'aria-hidden': 'true' }), el('span', 'ui-sel-text', { text: name })))))))),
-        sample('Verbindungsauswahl: gewählte nicht erreichbar (st-err, Name ohne Zusatz, „nicht erreichbar“ im Tooltip, Totzeit) · gesichert (Plakette has-secure-badge auf dem Symbol, 12 px, freigestellt) – auch im Klappmenü · KNX-USB-Schnittstelle (Menü usb, am Feld lan-…; nicht angesteckt st-err)', frame('sg-wide', '',
+        sample('Verbindungsauswahl: gewählte nicht erreichbar (st-err, Name ohne Zusatz, „nicht erreichbar“ im Tooltip, Totzeit) · gesichert (Plakette has-secure-badge auf dem Symbol, 12 px, freigestellt) – auch im Klappmenü (Symbol nach Art; grün = Verbindung offen, sonst blass) · KNX-USB-Schnittstelle (Menü usb, am Feld lan-…; nicht angesteckt st-err)', frame('sg-wide', '',
           ...[['st-err is-unreachable', 'lan-disconnect', 'Enertex KNX IP Secure Router', 'Gewählte Verbindung (KNXnet/IP): Enertex KNX IP Secure Router – zurzeit nicht erreichbar.', true],
             ['st-on', 'lan-connect', 'Enertex KNX IP Secure Router', 'Aktiv genutzte Verbindung (KNXnet/IP): Enertex KNX IP Secure Router – verbunden – Gesicherter Tunnel (KNX IP Secure)', true],
             ['st-on', 'cloud-outline', 'Fernzugang', 'Gerät über die KNX Cloud – verbunden', true], ['st-err', 'cloud-off-outline', 'Fernzugang', 'Gerät über die KNX Cloud – gestört', true],
@@ -186,9 +186,9 @@ export const SECTIONS_LEISTEN_REITER = [
                 el('div', 'ui-sel tool-select conn-sel ' + cls, { role: 'combobox', tabindex: '0', 'aria-haspopup': 'menu', 'aria-expanded': 'false', title: tip },
                   el('span', 'ui-sel-body', {}, el('span', 'mdi conn-ic mdi-' + ic + (sec ? ' has-secure-badge' : ''), { 'aria-hidden': 'true' }), el('span', 'ui-sel-text', { text: name })))))),
           el('div', 'tool-menu tool-menu-split connection-menu', { role: 'menu', style: 'position:static;display:block;width:340px' },
-            ...[['radar', 'Enertex KNX IP Secure Router (10.13.4.24:3671 Udp) (Tunnel)', 'Gesicherter Tunnel (KNX IP Secure)'], ['radar', 'MDT KNX IP Interface (10.13.4.101:3671 Udp) (Tunnel)', ''],
-              ['cloud-outline', 'Fernzugang (1.1.250) (Tunnel, Cloud)', 'Gesicherter Tunnel (KNX IP Secure)'], ['radar', 'vEthernet (KNX) (224.0.23.12) (Routing)', 'Gesichertes Routing (Backbone verschlüsselt)'], ['usb', 'USB 1.1.255 · KNX USB Interface', '']].map(([ic, text, tip]) =>
-              el('div', 'tool-menu-item', { role: 'menuitem', ...(tip && { title: tip }) }, el('span', 'tool-menu-icon mdi mdi-' + ic + (tip ? ' has-secure-badge' : '')), el('span', '', { text })))))),
+            ...[['lan-connect', 'Enertex KNX IP Secure Router (10.13.4.24:3671 Udp) (Tunnel)', 'Gesicherter Tunnel (KNX IP Secure)\nVerbunden – genutzt von: Gruppenmonitor, Gerätemanager', true], ['lan-connect', 'MDT KNX IP Interface (10.13.4.101:3671 Udp) (Tunnel)', '', false],
+              ['cloud-outline', 'Fernzugang (1.1.250) (Tunnel, Cloud)', 'Gesicherter Tunnel (KNX IP Secure)', false], ['sitemap-outline', 'vEthernet (KNX) (224.0.23.12) (Routing)', 'Gesichertes Routing (Backbone verschlüsselt)', false], ['usb', 'USB 1.1.255 · KNX USB Interface', '', false]].map(([ic, text, tip, linked]) =>
+              el('div', 'tool-menu-item', { role: 'menuitem', ...(tip && { title: tip }) }, el('span', 'tool-menu-icon mdi mdi-' + ic + (tip.startsWith('Gesichert') ? ' has-secure-badge' : '') + (linked ? ' is-linked' : ' is-unused')), el('span', '', { text })))))),
         sample('Werkzeuge des Speichers in der Werkzeugleiste (#mem-tools.param-tools: Umschaltknöpfe „Nur geschriebene“ gedrückt, „Markiere Änderung“, Export, Import …)', frame('sg-pad', '',
           el('div', 'device-titlebar', {}, navTitle(['Speicher']),
             el('span', 'param-tools', {},

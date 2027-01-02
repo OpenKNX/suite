@@ -17,7 +17,7 @@ import { randomKey, writeKnxprojXml, writeXml, baselineFromSnapshot, chooseProdu
 import { resolveObjectPath } from '../../../shared/core/todo-path.js';
 import { N_ } from '../../../shared/core/i18n.js';
 import { userPasswordHash } from '../../../shared/core/tunnel-security.js';
-import { nodeCodec } from './codec.js';
+import { nodeCodec } from '../../../shared/server/zip-codec.js';
 import { buildKeyring, tunnelKeyringData, KEYRING_FILE_PASSWORD_MAX } from '../../../shared/server/knx-secure/keyring.js';
 import { tunnelsOf } from '../../../shared/core/tunnels.js';
 import { splitComObjectRef } from '../../../shared/core/knxproj-read.js';

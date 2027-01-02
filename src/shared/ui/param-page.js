@@ -1,9 +1,9 @@
 import { setValue, fmt, renamedText } from '../core/logic.js';
 import { N_ } from '../core/i18n.js';
 import { activeParamRefs } from '../core/memory.js';
-import { decimalComma, floatText, floatDisplay, floatRound, floatStep, sliderStep, singleLine, keepSpaces, timeFormat, timeText, parseTime, checkboxChecked, checkboxOn,
-  parseColor, colorValue, ipValue, ipText } from '../core/format.js';
-import { findPage, buildPages } from '../core/model.js';
+import { floatText, floatDisplay, floatRound, floatStep, sliderStep, singleLine, keepSpaces, timeFormat, timeText, parseTime, checkboxChecked, checkboxOn,
+  parseColor, colorValue, ipValue, ipText, readOnlyText } from '../core/format.js';
+import { findPage, buildPages, contentPage } from '../core/model.js';
 import { flatPages, multiOf, normalizeMulti, keepPage, settlePage, matchRows, refsAt, visibleShared, summaryOf, anyChanged } from '../core/multi-page.js';
 import { setImageSrc } from '../platform/image-src.js';
 import { runEventHandler, runCalculations, validationsOf, validateStored, VALIDATION_FAILED, VALIDATION_TIMEOUT } from '../platform/sandbox.js';
@@ -15,7 +15,7 @@ import { createParamStand, sameNode } from './param-stand.js';
 import { highlightOn } from './highlight-layer.js';
 import { messageBox } from './dialog.js';
 import { createParamOnline } from './param-online.js';
-import { createParamApply, createLinkAnswer, createFocusTarget, createClickRescue, createEffectPrep, DEVICE_LOCKED, rejectionText } from './param-apply.js';
+import { createParamApply, createLinkAnswer, recordScriptRun, createFocusTarget, createClickRescue, createEffectPrep, DEVICE_LOCKED, rejectionText } from './param-apply.js';
 import { createParamPending } from './param-pending.js';
 import { createParamSessions } from './param-session.js';
 import { createDatePicker, dayText, dayMonthText } from './date-picker.js';
@@ -31,17 +31,11 @@ const ALLOCATOR_FULL_MSG = N_('Das Modul für das Gerät „{name}“ konnte nic
 
 const SCRIPT_STALE = N_('Das Gerät wurde währenddessen geändert, das Ergebnis wurde nicht übernommen.');
 
-function readOnlyText(t, val) {
-  const text = String(val ?? '');
-  if (t.kind === 'enum') return t.enums.find((e) => e.v === String(val))?.text ?? text;
-  if (t.kind === 'float') return t.fmt ? floatDisplay(t, val, i18n.decSep()) : decimalComma(text, i18n.decSep());
-  if (t.kind === 'time') return timeText(t, val, i18n.decSep());
-  return t.kind === 'ip' ? ipText(t, val) : text;
-}
+const shownText = (t, val) => readOnlyText(t, val, i18n.decSep());
 export function readOnlyEl(t, val, mixed = false) {
   if (t.kind === 'checkbox') return null;
   if (mixed) return el('span', 'ui-readonly is-multi', { text: i18n.t('Mehrfachauswahl') });
-  return el('span', 'ui-readonly', { text: readOnlyText(t, val) });
+  return el('span', 'ui-readonly', { text: shownText(t, val) });
 }
 
 const putText = (e, text) => { if (e.textContent !== text) e.textContent = text; };
@@ -611,7 +605,7 @@ export function createParamPage(ctx) {
     const side = { set: (v) => (mixed || stR.values[ref] !== v ? set(v) : undefined), locked: ro || locked };
     const asText = ro && t.kind !== 'picture' && t.kind !== 'none';
     const ctrl = asText ? readOnlyEl(t, val, mixed) : controlFor(p, t, ref, id, val, ro || locked, set, mixed, vals, stR, field);
-    if (asText && ctrl) field.sync = (v) => { putText(ctrl, readOnlyText(t, v)); return true; };
+    if (asText && ctrl) field.sync = (v) => { putText(ctrl, shownText(t, v)); return true; };
     const isTextCtrl = t.kind === 'text' && ctrl && /^(INPUT|TEXTAREA)$/.test(ctrl.tagName);
     if (isTextCtrl) ctrl.addEventListener('input', () => checkText(ctrl, t, ref, stR));
     const focusable = ctrl && (/^(INPUT|TEXTAREA)$/.test(ctrl.tagName) || ctrl.classList?.contains('ui-sel') ? ctrl : ctrl.querySelector?.('input, .ui-sel'));
@@ -750,6 +744,7 @@ export function createParamPage(ctx) {
         const stale = (ran) => st.model !== ran.model || !sameValues(ran.base, st.values);
         const blocked = () => !!(st.readonly || st.busy || st.onlineRun);
         const g = ctx.linkGuard;
+        let showRemoved = null;
         const run = async ({ confirm = null, settle = null } = {}) => {
           for (let round = 1; round <= 3; round++) {
             const ran = { model: st.model, base: { ...st.values }, updates: [] };
@@ -774,7 +769,11 @@ export function createParamPage(ctx) {
         };
         const plain = (ready) => {
           const h = ctx.deviceUndo?.begin(st, { label, jump: { area: areaB, ...(pageB && { paramPage: pageB }) } });
-          const job = (async () => adopt(ready ?? await run(), (refs) => h?.touch(refs)))();
+          const job = (async () => {
+            const ran = ready ?? await run();
+            adopt(ran, (refs) => h?.touch(refs));
+            if (!ran.declined && !ran.error) recordScriptRun(g, st, n, ran.base, ran.updates);
+          })();
           h?.end(job);
           return job.catch(fail);
         };
@@ -791,19 +790,21 @@ export function createParamPage(ctx) {
             if (!hidden.length || blocked()) return plain(ran);
             if (!answer.covers(hidden)) {
               if (answer.asked() && ++late < 3) { answer.reset(); continue; }
-              if (!(await answer.confirm(hidden))) return;
+              if (!(await answer.confirm(hidden, { list: true }))) return;
               answer.settle(hidden);
               if (!blocked() && stale(ran)) continue;
             }
-            try { return await g.commit(st, hidden, { label, jump: { kind: 'params', ref: ran.changed[0], area: areaB, ...(pageB && { paramPage: pageB }) } }, () => adopt(ran)); }
+            const record = (removed) => { showRemoved = recordScriptRun(g, st, n, ran.base, ran.updates, removed); };
+            try { return await g.commit(st, hidden, { label, jump: { kind: 'params', ref: ran.changed[0], area: areaB, ...(pageB && { paramPage: pageB }) } }, () => adopt(ran), record); }
             catch (e) { if (!e?.stale || ++late >= 3) throw e; }
           }
         };
         const go = () => (g?.has(st) ? guarded() : plain());
         st.scriptRun = true;
+        st.lastScriptResult = null;
         syncButtons(st);
         const job = async () => { if (pending.hasPending(st)) await pending.commitPending(st); if (ctx.deviceUndo?.unsettled?.(st)) await ctx.deviceUndo.settled(st); return go(); };
-        return job().catch(fail).finally(() => { st.scriptRun = false; syncButtons(st); });
+        return job().catch(fail).finally(() => { st.scriptRun = false; syncButtons(st); showRemoved?.(); });
       });
     }
     const ic = ctx.iconEl(n.icon);
@@ -935,7 +936,7 @@ export function createParamPage(ctx) {
 
   function singlePage(V) {
     let page = findPage(ctx.S.pages ?? [], V.selected.params);
-    if (page?.kind === 'ch' && page.children.length) page = page.children.find(ctx.hasOwnContent) ?? page.children[0];
+    page = contentPage(page, ctx.hasOwnContent);
     return page ? [page] : [];
   }
   function crossMembers(states, pages) {
@@ -985,7 +986,7 @@ export function createParamPage(ctx) {
       return;
     }
     let page = findPage(ctx.S.pages ?? [], V.selected.params);
-    if (page?.kind === 'ch' && page.children.length) { page = page.children.find(ctx.hasOwnContent) ?? page.children[0]; V.selected.params = page.id; }
+    if (page?.kind === 'ch' && page.children.length) { page = contentPage(page, ctx.hasOwnContent); V.selected.params = page.id; }
     if (!page) return host.replaceChildren(el('p', 'empty', { text: i18n.t('Keine Parameterseite.') }));
     if (V.helpPage !== page.id) { V.helpPage = page.id; if (page.node.help) V.help = page.node.help; }
     const st = ctx.S;

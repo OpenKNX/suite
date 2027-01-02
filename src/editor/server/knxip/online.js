@@ -66,16 +66,21 @@ export function createOnlineService({ bus, timing = {}, newId = () => crypto.ran
     if (busy()) throw new OnlineError(409, 'busy');
     const b = busOf(null, forIa);
     const target = b.status(undefined, { forIa }).target;
-    if (!target) throw new OnlineError(409, 'none');
+    if (!target) { b.requireChoice?.({ forIa }); throw new OnlineError(409, 'none'); }
     return b;
+  }
+
+  function targetOf(project, address) {
+    const ia = parseAddress(address);
+    if (ia === null) throw new OnlineError(400, 'invalid');
+    const prj = typeof project === 'string' && project ? project : null;
+    return { ia, forIa: forTarget(address, fixedOf?.(prj) ?? null, multicastOf?.(prj) ?? null, prj) };
   }
 
   async function start({ project = null, address, mode = 'ConnectionOriented', mask = null } = {}) {
     if (!ONLINE_MODES.includes(mode)) throw new OnlineError(400, 'invalid');
     if (mode === 'ConnectionLess') throw new OnlineError(409, 'connectionLessUnsupported');
-    const ia = parseAddress(address);
-    if (ia === null) throw new OnlineError(400, 'invalid');
-    const forIa = forTarget(address, fixedOf?.(typeof project === 'string' && project ? project : null) ?? null, multicastOf?.(typeof project === 'string' && project ? project : null) ?? null, typeof project === 'string' && project ? project : null);
+    const { ia, forIa } = targetOf(project, address);
     const b = gate(address, forIa);
     let id;
     do id = newId(); while (sessions.has(id));
@@ -459,6 +464,7 @@ export function createOnlineService({ bus, timing = {}, newId = () => crypto.ran
 
   return {
     start, get, view, call, busy,
+    check({ project = null, address } = {}) { gate(address, targetOf(project, address).forIa); },
     busyFor: (prj) => [...sessions.values()].some((s) => s.project === prj),
     knows: (token) => typeof token === 'string' && byToken.has(hashOf(token)),
     heartbeat(id, ask) { const s = get(id); if (s) alive(s, ask); return s; },

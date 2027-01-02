@@ -3,8 +3,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mainPlant, stateName, virtualData } from './sim-cli.mjs';
 import { createControl } from '../control/control.mjs';
+import { createVirtualMcp } from '../control/mcp/index.mjs';
 import { startHttp, UI_PORT } from '../control/http.mjs';
-import { passwordFromEnv, PASSWORD_ENV, resolvePassword, insecureFromEnv, throttleOf, passwordLines, RANDOM_ENV } from '../control/access.mjs';
+import { passwordFromEnv, PASSWORD_ENV, resolvePassword, insecureFromEnv, throttleOf, passwordLines, RANDOM_ENV, allowedHostsFromEnv } from '../control/access.mjs';
 import { createSettings, createLanguageFile } from '../control/settings.mjs';
 import { createNetwork, listInterfaces, resolveCard, autoCard } from '../control/network.mjs';
 import { blockedBy } from '../plant/start-sim.mjs';
@@ -12,11 +13,10 @@ import { enText, enMessage } from '../plant/console-text.mjs';
 import { DEFAULT_STATE_NAME } from '../plant/xml-file.mjs';
 import { parseDataArg } from '../bridge/data-layout.mjs';
 import { createMasterSource, raiseConnectAttemptTimeout } from '../bridge/server-master.mjs';
-import { nimmPasswort, nimmRouting, nimmInterface, routingFromEnv, interfaceFromEnv, enabledFromEnv, isIpv4, ISOLATED_ENV, ROUTING_ENV, INTERFACE_ENV } from '../bridge/server-access.mjs';
+import { isLoopbackHost, nimmPasswort, nimmRouting, nimmInterface, routingFromEnv, interfaceFromEnv, enabledFromEnv, isIpv4, ISOLATED_ENV, ROUTING_ENV, INTERFACE_ENV } from '../bridge/server-access.mjs';
 import { createKeyringStore } from '../bridge/server-secure.mjs';
+import { createSettingsBackupService } from '../bridge/server-settings-backup.mjs';
 import { ensureDataFormat } from '../bridge/server-durable.mjs';
-
-const isLoopbackHost = (h) => h === 'localhost' || h === '::1' || h === '[::1]' || /^127(\.\d{1,3}){3}$/.test(h);
 
 export const HILFE = `OpenKNX Virtual – virtual KNX bus (plant file, management UI)
 
@@ -49,7 +49,7 @@ export const repoManifest = () => path.resolve(path.dirname(fileURLToPath(import
 
 const refuse = (e, port) => (e?.code === 'EADDRINUSE' ? new Error(`Port ${port} of the management UI is in use (is OpenKNX Virtual already running?)`) : e);
 
-export async function main(argv, { out = (t) => console.log(t), err = (t) => console.error(t), input = process.stdin.isTTY ? process.stdin : null, signals = true, defaultManifest, networkInterfaces, env = process.env, password, desktop = false, standalone = false, now, defaultUiPort = UI_PORT, simExtra = null, args: extra = {}, settingsFile: settingsOpt, languageFile: languageOpt, staticRoot, uiDir = null, host: hostOpt = '127.0.0.1', suite = false, about = null, knxprodWorker = null, masterDir: masterDirOpt, masterFetch: masterFetchOpt, keyring: keyringOpt, sharedKeyring = null, gateway = null, baseDir = process.cwd(), onStartReleased = null } = {}) {
+export async function main(argv, { out = (t) => console.log(t), err = (t) => console.error(t), input = process.stdin.isTTY ? process.stdin : null, signals = true, defaultManifest, networkInterfaces, env = process.env, password, desktop = false, standalone = false, now, defaultUiPort = UI_PORT, simExtra = null, args: extra = {}, settingsFile: settingsOpt, languageFile: languageOpt, staticRoot, uiDir = null, host: hostOpt = '127.0.0.1', suite = false, about = null, knxprodWorker = null, masterDir: masterDirOpt, masterFetch: masterFetchOpt, keyring: keyringOpt, sharedKeyring = null, gateway = null, baseDir = process.cwd(), onStartReleased = null, mcpToken = null, settingsBackup: sharedBackup = null, settingsBackupProcess = {} } = {}) {
   const inSuite = Boolean(gateway);
   if (inSuite) { input = null; signals = false; }
   if (argv.includes('--help') || argv.includes('-h')) { out(HILFE); return { code: 0 }; }
@@ -128,6 +128,9 @@ export async function main(argv, { out = (t) => console.log(t), err = (t) => con
     const masterSource = createMasterSource({ dir: masterDirOpt !== undefined ? masterDirOpt : settingsOpt === undefined ? data.shared.master : null, fetch: masterFetch });
     const keyring = keyringOpt !== undefined ? keyringOpt : settingsOpt === undefined && !args.isolated && !blockedBy(env)
       ? sharedKeyring ?? createKeyringStore({ file: data.shared.keyring, bak: data.shared.keyringBak, lock: data.shared.keyringLock, damaged: data.shared.keyringDamaged }) : null;
+    const ownBackup = !sharedBackup && settingsOpt === undefined && !args.isolated && !blockedBy(env)
+      ? createSettingsBackupService({ dataDir: data.root, version: about?.version ?? (typeof OPENKNX_VERSION === 'string' && OPENKNX_VERSION ? OPENKNX_VERSION : undefined), log: (line) => out(line), localOnly: !inSuite && isLoopbackHost(uiHost) && !allowedHostsFromEnv().length, ...settingsBackupProcess }) : null;
+    const settingsBackup = sharedBackup ?? ownBackup;
     const hostGiven = args.host !== undefined;
     const chosen = settings.get().network;
     const cards = listInterfaces({ networkInterfaces });
@@ -173,20 +176,22 @@ export async function main(argv, { out = (t) => console.log(t), err = (t) => con
         const devOption = dev ? { dev: true } : {};
         if (inSuite) {
           const byGateway = gateway.passwordByGateway !== false;
+          const mcp = createVirtualMcp(control, { access: mcpToken?.access ?? null });
           try {
-            http = await startHttp(control, { listen: false, behindGateway: true, gatewaySecret: gateway.secret, publicPort: gateway.publicPort || '', passwordByGateway: byGateway, password: byGateway ? '' : gateway.password ?? '', throttle: gateway.throttle !== false, insecure: Boolean(gateway.insecure), allowedHosts: gateway.allowedHosts ?? [], ...(now ? { now } : {}), ...(staticRoot ? { staticRoot } : {}), ...(uiDir ? { uiDir } : {}), ...(about ? { about } : {}), ...(dev ? { dev: true } : {}) });
+            http = await startHttp(control, { listen: false, settingsBackup, mcp, tokenStore: mcpToken, behindGateway: true, gatewaySecret: gateway.secret, publicPort: gateway.publicPort || '', passwordByGateway: byGateway, password: byGateway ? '' : gateway.password ?? '', throttle: gateway.throttle !== false, insecure: Boolean(gateway.insecure), allowedHosts: gateway.allowedHosts ?? [], ...(now ? { now } : {}), ...(staticRoot ? { staticRoot } : {}), ...(uiDir ? { uiDir } : {}), ...(about ? { about } : {}), ...(dev ? { dev: true } : {}) });
           } catch (e) { control.stop(); throw e; }
           out('Management UI (user interface and control API): in the Suite');
-          return { control, http, stop: async () => { await http.close(); control.stop(); } };
+          return { control, http, mcp, stop: async () => { await http.close(); control.stop(); } };
         }
-        try { http = await startHttp(control, { port: uiPort, host: uiHost, password: secret, throttle, insecure: secret === '' && wantInsecure, ...(now ? { now } : {}), ...(staticRoot ? { staticRoot } : {}), ...(uiDir ? { uiDir } : {}), ...(about ? { about } : {}), ...devOption }); } catch (e) { control.stop(); throw refuse(e, uiPort); }
+        try { http = await startHttp(control, { settingsBackup, port: uiPort, host: uiHost, password: secret, throttle, insecure: secret === '' && wantInsecure, ...(now ? { now } : {}), ...(staticRoot ? { staticRoot } : {}), ...(uiDir ? { uiDir } : {}), ...(about ? { about } : {}), ...devOption }); } catch (e) { control.stop(); throw refuse(e, uiPort); }
+        ownBackup?.start();
         out(`Management UI (user interface and control API): ${http.url}`);
         if (!desktop) for (const line of passwordLines({ source, password: secret, tool: 'OpenKNX Virtual' })) out(line);
         if (!isLoopbackHost(uiHost) && !secret && !wantInsecure) out(`Note: network mode without password – every /api route is refused (403 noPassword, only /api/about and /api/auth answer); set ${PASSWORD_ENV} to use Virtual`);
-        return { control, http, stop: async () => { await http.close(); control.stop(); } };
+        return { control, http, settingsBackup: ownBackup, stop: async () => { ownBackup?.stop(); await http.close(); control.stop(); } };
       },
     });
-    return { code: 0, ...h, control: h.attached.control, http: h.attached.http, url: h.attached.http.url };
+    return { code: 0, ...h, control: h.attached.control, http: h.attached.http, mcp: h.attached.mcp ?? null, settingsBackup: h.attached.settingsBackup ?? null, url: h.attached.http.url };
   } catch (e) {
     const message = enMessage(e);
     err(`Error: ${message}`);

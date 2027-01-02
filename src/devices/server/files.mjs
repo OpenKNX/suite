@@ -1,4 +1,5 @@
 import { N_ } from '../../shared/core/i18n.js';
+import { MCP_HEADER } from '../../shared/server/access/gateway.js';
 import { asksForTunnelAccess, busyMessage } from '../../shared/core/bus-status-text.js';
 import { OCCUPANCY_MAX_MS } from '../../shared/server/knxip/tunnel-occupancy.js';
 import { ManagedError } from '../store/managed-store.mjs';
@@ -6,7 +7,7 @@ import { crossSite } from './flash.mjs';
 import { parseAddress, parseLine } from '../../shared/core/line-scan.js';
 import { scanBusLine } from '../filetransfer/bus-scan.mjs';
 import { iaText, connectionAvailable } from '../../shared/core/knxip.js';
-import { connectionTargetOf, TunnelError } from '../filetransfer/tunnel-link.mjs';
+import { connectionTargetOf, connectionKeyOf, TunnelError } from '../filetransfer/tunnel-link.mjs';
 import { isMulticastAddress } from '../../shared/core/backbone-security.js';
 import { openLink } from '../filetransfer/link.mjs';
 import { pingAddress, createPingQueue, serialText, sameSerial, PID_SERIAL_NUMBER } from '../filetransfer/ping.mjs';
@@ -48,9 +49,11 @@ export function asManaged(e) {
   if (e instanceof ManagedError) return e;
   if (e instanceof TunnelError) {
     if (e.code === 'none') return new ManagedError(409, 'noConnection', N_('Es ist keine KNX-Verbindung gewählt'));
+    if (e.code === 'cardGone') return new ManagedError(409, 'noConnection', N_('Die Schnittstelle {name} ist nicht erreichbar. Es wurde keine andere Verbindung benutzt – bitte die Schnittstelle prüfen oder eine andere Verbindung wählen.'), { name: e.detail });
     if (e.code === 'routingKeyMissing') return new ManagedError(409, 'routingKeyMissing', N_('Der Backbone ist gesichert (KNX IP Secure) – im Schlüsselbund fehlt der Backbone Key.'));
     if (e.code === 'noFreeAddress') return new ManagedError(409, 'noFreeAddress', N_('Im Backbone 0.0.x ist keine freie Absenderadresse zu finden.'));
     if (e.code === 'addressInUse') return new ManagedError(502, 'addressInUse', N_('Die Absenderadresse {address} wird von einem anderen Teilnehmer auf dem Bus genutzt.'), { address: e.detail || '?' });
+    if (e.code === 'targetInUse') return new ManagedError(409, 'targetInUse', N_('Mit diesem Gerät besteht über dieselbe Schnittstelle schon eine Verbindung eines anderen Auftrags.'));
     if (e.code === 'secureNoAccess') return new ManagedError(409, 'secureNoAccess', N_('Die Schnittstelle ist gesichert (KNX IP Secure) – für sie sind keine Zugangsdaten hinterlegt.'));
     if (e.code === 'secureNeedsTcp') return new ManagedError(409, 'secureNeedsTcp', N_('Der Tunnel ist gesichert (KNX IP Secure) und geht nur über TCP – Protokoll auf TCP oder Automatisch stellen.'));
     if (e.code === 'secureLogin') return new ManagedError(409, 'secureLogin', N_('Anmeldung an der gesicherten Schnittstelle fehlgeschlagen – Benutzer oder Passwort stimmen nicht.'));
@@ -65,17 +68,24 @@ export function asManaged(e) {
   if (e?.name === 'AbortError') return new ManagedError(409, 'aborted', N_('Abgebrochen'));
   return e;
 }
+function noTarget(state, ia) {
+  const key = state && !state.automatic ? connectionKeyOf(state, { ia }) : null;
+  return key?.startsWith('routing:') ? new TunnelError('cardGone', key.slice(8)) : new TunnelError('none');
+}
 const errorOf = (m) => ({ code: m.code, text: m.text, params: m.params, ...(m.status === 422 && { device: true }) });
 
-export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpers, network = false, access = null, catalogFile = null, exportRefOf = () => null, deviceIdOfSerial = () => null, local = null, secureAccess = null, flashLog = null, routingKey = null, routingOpen = null, reserved = null, multicast = null, projectDeviceAt = null, projectHasLine = null, log = () => {}, onFirmware = null, deps = {} } = {}) {
+export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpers, network = false, access = null, catalogFile = null, exportRefOf = () => null, deviceIdOfSerial = () => null, local = null, secureAccess = null, flashLog = null, routingKey = null, routingOpen = null, reserved = null, multicast = null, projectDeviceAt = null, projectHasLine = null, log = () => {}, onFirmware = null, tunnelShare = null, deps = {} } = {}) {
   const {
-    openTunnel = (target, { signal = null } = {}) => openLink({ target, secureAccess, routingKey, routingOpen, reserved, ...link, signal }), createTransport = createFileTransport, createClient = createFileTransferClient,
+    openTunnel: openOwn = (target, { signal = null } = {}) => openLink({ target, secureAccess, routingKey, routingOpen, reserved, share: tunnelShare, ...link, signal }), createTransport = createFileTransport, createClient = createFileTransferClient,
     apduProbe = (endpoint) => (endpoint?.secured ? null : readInterfaceApdu(endpoint)), idleMs = 5000, progressMs = 200, now = () => Date.now(), timers = { setTimeout, clearTimeout },
     discoverWay = discoverWayPath, wayTiming = {}, wayMaxMs = 120000, wayKeepMs = 1000, link = {}, maxBytes = MAX_UPLOAD, clientTiming = {}, sessionTiming = {}, retryWaitsMs = RETRY_WAITS_MS, retryLongMs = RETRY_LONG_MS, stallMs = STALL_MS, restartTimeoutMs = RESTART_TIMEOUT_MS, restartPollMs = RESTART_POLL_MS, restartSettleMs = 0, restartAskMs = 5000, restartSilentMs = 30000, ackKeepMs = ACK_KEEP_MS, shortTimeoutMs = SHORT_TIMEOUT_MS, defaultPingMs = DEFAULT_PING_MS, hubOpenMs = HUB_OPEN_MS, closeMs = CLOSE_MS, infoReserveMs = INFO_RESERVE_MS, ping: pingDep = pingAddress, pingTiming = {}, pingSlots = PING_SLOTS, scanBus = scanBusLine, scanTiming = {},
   } = deps;
   const { json, readJson } = helpers;
   const infoTimeoutMs = deps.infoTimeoutMs ?? (clientTiming.infoReplyMs ?? FILE_TIMING.infoReplyMs) * ((sessionTiming.appRetries ?? FILE_SESSION_TIMING.appRetries) + 1) + infoReserveMs;
   const limitOf = (op) => (op === 'info' ? Math.max(infoTimeoutMs, shortTimeoutMs) : shortTimeoutMs);
+  const tests = new Map();
+  const openTunnel = (target, opts) => (tests.has(target.key) ? tests.get(target.key).then(() => openTunnel(target, opts)) : openOwn(target, opts));
+  let closingHub = null;
   const jobs = new Map();
   const last = new Map();
   const ackTimers = new Map();
@@ -129,8 +139,27 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
     hub = null;
     if (!h) return;
     h.pingQueue?.dispose();
-    for (const s of [...h.sessions.values()]) await closeSession(s);
-    await within(h.close(), closeMs);
+    const promise = (async () => {
+      for (const s of [...h.sessions.values()]) await closeSession(s);
+      await within(h.close(), closeMs);
+    })();
+    const mine = { key: h.key, promise };
+    closingHub = mine;
+    try { await promise; } finally { if (closingHub === mine) closingHub = null; }
+  }
+  async function reserve(ip, port) {
+    const shared = tunnelShare?.();
+    if (shared) return shared.reserve(ip, port);
+    const key = `tunnel:${ip}:${port}`;
+    for (;;) {
+      const busy = tests.get(key) ?? (hubOpening && hubOpeningKey === key ? hubOpening.catch(() => {}) : null) ?? (closingHub?.key === key ? closingHub.promise : null);
+      if (!busy) break;
+      await busy;
+    }
+    if (hub?.key === key && hub.standing) return { standing: hub.standing, release() {} };
+    let done;
+    tests.set(key, new Promise((resolve) => { done = resolve; }));
+    return { standing: null, release: () => { tests.delete(key); done(); } };
   }
   const wakeHubWaiters = () => { for (const w of hubWaiters.splice(0)) w(); };
   const othersUseHub = (ia) => [...jobs].some(([k, j]) => k !== ia && !j.waiting && !j.paused);
@@ -188,9 +217,9 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
     const target = connectionTargetOf(state, { ia });
     if (pendingKey !== null && ((hub && hub.key === pendingKey) || (hubOpening && hubOpeningKey === pendingKey))) { pendingKey = null; pendingOwner = null; }
     if (target && pendingKey !== null && target.key !== pendingKey) { st.key = target.key; return null; }
-    if (!st.forPing && hub && (state.automatic || state.auto) && hub.sessions.size > 0 && connectionAvailable(state.result, hub.key)) return hub;
+    if (!st.forPing && hub && state.automatic && hub.sessions.size > 0 && connectionAvailable(state.result, hub.key)) return hub;
     if (target?.kind === 'routing') { let m = null; try { m = multicast?.() ?? null; } catch { m = null; } if (isMulticastAddress(m)) target.multicast = m; }
-    if (!target) throw new TunnelError('none');
+    if (!target) throw noTarget(state, ia);
     if (hub && hub.key !== target.key) {
       st.key = target.key;
       if (othersUseHub(ia)) return null;
@@ -206,7 +235,7 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
       const opening = (async () => {
         const t = await openTunnel(target, { signal: ac.signal });
         if (abandoned) { await within(t.close?.(), closeMs); throw new TunnelError('closed'); }
-        const h = { key: target.key, link: tapLink(t.link), close: t.close, sessions: new Map() };
+        const h = { key: target.key, link: tapLink(t.link), close: t.close, standing: t.standing ?? null, sessions: new Map() };
         t.link.listen(flashLog ? (cemi) => tapFrame('in', cemi) : () => {}, () => { if (hub === h) { hub = null; h.pingQueue?.dispose(); for (const s of [...h.sessions.values()]) closeSession(s); } });
         hub = h;
         return h;
@@ -348,7 +377,7 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
     const blocked = blockedBy();
     if (blocked) return blocked;
     if (jobs.size > 0 || pinging > 0 || pingWaiting.length > 0 || pingRuns.size > 0) return new ManagedError(409, 'busy', N_('Die KNX-Verbindung ist gerade belegt (Dateivorgang, Anpingen oder Firmware-Update)'));
-    if (!knx?.monitor || !connectionTargetOf(knx.monitor.state(), { ia })) return asManaged(new TunnelError('none'));
+    if (!knx?.monitor || !connectionTargetOf(knx.monitor.state(), { ia })) return asManaged(noTarget(knx?.monitor?.state(), ia));
     return null;
   }
   function scan(line, { signal = null, progress = () => {} } = {}) {
@@ -493,7 +522,7 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
     return m;
   }
 
-  const NOT_RETRYABLE_TUNNEL = new Set(['none', 'secureNoAccess', 'secureNeedsTcp', 'secureLogin', 'secureServer', 'routingKeyMissing', 'noFreeAddress']);
+  const NOT_RETRYABLE_TUNNEL = new Set(['none', 'targetInUse', 'secureNoAccess', 'secureNeedsTcp', 'secureLogin', 'secureServer', 'routingKeyMissing', 'noFreeAddress']);
   const retryable = (e) => (e instanceof TunnelError ? !NOT_RETRYABLE_TUNNEL.has(e.code) : e instanceof FileTransferError && RETRYABLE.has(e.code));
   const pause = (ms, signal) => new Promise((resolve, reject) => {
     if (signal.aborted) return reject(new FileTransferError('aborted'));
@@ -604,6 +633,24 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
       if (timedOut) { if (sess) closeSession(sess).catch(() => {}); } else release(sess);
       end(job);
     }
+  }
+
+  function readFile(ia, path, limit, timeoutMs) {
+    return short(ia, 'download', async ({ client }, signal) => {
+      const deadline = AbortSignal.timeout(timeoutMs);
+      const chunks = [];
+      try {
+        await client.download(path, {
+          signal: AbortSignal.any([signal, deadline]),
+          onStart: ({ size }) => { if (size > limit) throw new ManagedError(413, 'tooLarge', N_('Die Datei ist zu groß (höchstens {mb} MiB)'), { mb: limit / 1048576 }); },
+          sink: (chunk) => { chunks.push(Buffer.from(chunk)); },
+        });
+      } catch (e) {
+        if (deadline.aborted) throw new ManagedError(504, 'timeout', N_('Zeitüberschreitung: Das Gerät hat nicht rechtzeitig geantwortet'));
+        throw e;
+      }
+      return Buffer.concat(chunks);
+    });
   }
 
   function readOctets(req) {
@@ -754,7 +801,9 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
   }
 
   async function upload(ia, path, pkg, resume, req, res) {
-    return startUpload(ia, path, pkg, resume, await readOctets(req), res, {});
+    const data = await readOctets(req);
+    if (req.headers[MCP_HEADER] !== undefined && (await short(ia, 'exists', async ({ client }) => client.exists(path)))) throw new ManagedError(409, 'exists', N_('Die Datei gibt es schon auf dem Gerät; zum Ersetzen zuerst löschen'));
+    return startUpload(ia, path, pkg, resume, data, res, {});
   }
 
   async function uploadLocal(ia, path, pkg, resume, localPath, res) {
@@ -987,7 +1036,7 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
 
   async function checkAddresses(key, addresses, { signal = null } = {}) {
     let state;
-    try { state = { ...(knx?.monitor?.state?.() ?? {}), active: key, automatic: false, auto: false }; } catch { return null; }
+    try { state = { ...(knx?.monitor?.state?.() ?? {}), active: key, automatic: false }; } catch { return null; }
     const target = connectionTargetOf(state, {});
     if (!target || target.kind === 'routing') return null;
     let conn;
@@ -1005,6 +1054,7 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
 
   return {
     route,
+    readFile: (address, path, limit, timeoutMs) => readFile(targetOf(address), path, limit, timeoutMs),
     ping,
     scan,
     scanBlocker,
@@ -1013,6 +1063,8 @@ export function createFiles({ knx = null, maxApdu = null, send = () => {}, helpe
     usesKey,
     closeIdle,
     checkAddresses,
+    reserve,
+    uses: () => (hub && !(hub.key.startsWith('tunnel:') && tunnelShare?.()) ? { [hub.key]: [{ kind: 'deviceManager', lane: null }] } : {}),
     linkState: () => (scanRun || jobs.size > 0 || pinging > 0 || pingWaiting.length > 0 || hubOpening || now() < busyUntil ? 'busy' : hub ? 'open' : 'idle'),
     snapshot: () => [...[...jobs.values()].filter((j) => !j.quiet).map((j) => j.event), ...last.values()].filter((e, i, a) => a.findIndex((x) => x.target === e.target) === i),
     async close() {

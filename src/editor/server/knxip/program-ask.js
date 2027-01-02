@@ -10,9 +10,9 @@ export function askUser({ meta, item, question, signal, now = () => Date.now(), 
     const onAbort = () => done(reject, Object.assign(new Error('Abgebrochen'), { name: 'AbortError' }));
     if (signal.aborted) { onAbort(); return; }
     signal.addEventListener('abort', onAbort, { once: true });
-    item.ask = { ...question, timeoutMs: ms, deadline: now() + ms };
+    item.ask = { ...question, timeoutMs: ms, deadline: now() + ms, ...(prompt.timeoutAnswer === false && { timeoutAnswer: false }) };
     meta.pending = { id: item.id, answer: (yes) => done(resolve, yes === true) };
-    timer = setTimer(() => done(resolve, true), ms);
+    timer = setTimer(() => done(resolve, prompt.timeoutAnswer !== false), ms);
   });
 }
 

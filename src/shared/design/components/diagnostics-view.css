@@ -43,6 +43,8 @@
 .diag-project { max-width: 240px; gap: 6px; }
 .diag-project-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .diag-project-chevron { color: var(--color-split-chevron); }
+.diag-project-icon.mdi-alert-outline { color: var(--color-warning-border); }
+@media (prefers-reduced-motion: reduce) { .diag-project-icon.mdi-spin::before { animation: none; } }
 .diag-project.is-open { background: var(--color-split-open); }
 .diag-project:disabled, .diag-frame .cat-toolbar .tool-btn:disabled { opacity: .5; }
 .diag-icon-btn:disabled { color: var(--color-text-disabled); cursor: default; }

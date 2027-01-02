@@ -50,6 +50,18 @@ export function createProjectSearchFolders(deps) {
     await loading;
   }
 
+  async function follow() {
+    if (!enabled || !(loaded || failed)) return false;
+    await (loading ?? Promise.resolve());
+    let list;
+    try { list = await api.searchFolders.list({ background: true }); } catch { return false; }
+    if (!Array.isArray(list) || JSON.stringify(list) === JSON.stringify(items)) return false;
+    items = list;
+    loaded = true;
+    failed = false;
+    return true;
+  }
+
   let memo = new WeakMap();
   const memoOf = (project) => {
     let m = memo.get(project);
@@ -171,5 +183,5 @@ export function createProjectSearchFolders(deps) {
     else if (action === 'remove') await remove(d, f);
   }
 
-  return { enabled, ensure, reload, folderOfSel, valid, matches, countIn, nodes, selOf, keyOf, crumbs, props, menu, onMenu };
+  return { enabled, ensure, reload, follow, folderOfSel, valid, matches, countIn, nodes, selOf, keyOf, crumbs, props, menu, onMenu };
 }

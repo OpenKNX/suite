@@ -36,7 +36,6 @@
 .conn-sel .ui-sel-text { flex: 1; min-width: 0; }
 .conn-sel .conn-ic { flex: none; font-size: var(--size-icon); line-height: 1; color: var(--color-text-muted); }
 .conn-sel.is-none .ui-sel-text { color: var(--color-text-muted); font-style: italic; }
-.conn-sel.is-auto .ui-sel-text { font-style: italic; }
 .conn-sel.st-on .conn-ic { color: var(--color-openknx-green); }
 .conn-sel.st-busy .conn-ic { color: var(--color-accent); }
 .conn-sel.st-idle .conn-ic { color: var(--color-text-muted); }

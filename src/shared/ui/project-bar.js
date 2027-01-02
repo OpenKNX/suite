@@ -21,6 +21,7 @@ export function createProjectBar(toolbar, props) {
     el('span', 'mdi mdi-pencil-outline'), el('span', 'tool-btn-text', { text: t('Bearbeitung übernehmen') }));
   takeOverBtn.dataset.fitPrio = String(PRIO.takeover);
   takeOverBtn.addEventListener('click', () => { if (alive) p.onTakeOver?.(); });
+  const assistantIcon = el('span', 'mdi mdi-robot-outline project-readonly-assistant', { role: 'img' });
   const nav = el('span', 'project-bar', {}, crumbs);
   const split = createSplitButton({
     onToggle: () => { if (alive) p.onSplit?.(); },
@@ -48,7 +49,15 @@ export function createProjectBar(toolbar, props) {
     nav.hidden = fixed.hidden = !!p.hidden;
     split.element.hidden = p.split === undefined;
     shareBtn.hidden = !p.onShare;
-    if (p.readOnly) { if (!readOnlyMark.isConnected) { crumbs.after(readOnlyMark); fixed.prepend(takeOverBtn); } } else { readOnlyMark.remove(); takeOverBtn.remove(); }
+    for (const [node, show] of [[readOnlyMark, p.readOnly], [takeOverBtn, p.readOnly && p.onTakeOver !== null]]) {
+      if (!show) node.remove();
+      else if (!node.isConnected) { if (node === takeOverBtn) fixed.prepend(node); else crumbs.after(node); }
+    }
+    if (p.assistant) {
+      assistantIcon.title = t('Der Assistent „{name}“ bearbeitet dieses Projekt', { name: p.assistant.tokenName ?? '?' });
+      assistantIcon.setAttribute('aria-label', assistantIcon.title);
+      if (!assistantIcon.isConnected) readOnlyMark.append(assistantIcon);
+    } else assistantIcon.remove();
     place();
     const titles = p.readonly
       ? { h: t('Unten ein zweites Panel mit eigener Auswahl zeigen (Gebäude, Topologie, Gruppenadressen)'),

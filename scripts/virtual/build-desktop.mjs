@@ -9,6 +9,7 @@ import { assertPrereqs, runLinuxBuilder, buildMacViaLinux, macSteps, wslBuildScr
 import { writeAppIcons } from '../../src/shared/desktop-kit/app-icon.mjs';
 import { copyWindowIcon } from '../../src/shared/desktop-kit/window-icon.mjs';
 import { stufeSvg } from '../../src/shared/desktop-kit/werkzeug-zeichen.mjs';
+import { BACKUP_WORKER_NAME, bundleBackupWorker } from '../../src/shared/desktop-kit/backup-worker-build.mjs';
 import { bundlePreload, PRELOAD_NAME } from '../../src/shared/desktop-kit/preload-build.mjs';
 import { ERLAUBT, ERLAUBTE_DATEIEN, GESPERRT, TYPEN, LICENSES_FILE } from '../../src/virtual/control/static.mjs';
 import { repoRoot } from '../../src/shared/repo/root.mjs';
@@ -18,7 +19,7 @@ import { niedrigePrioritaet } from '../../src/shared/repo/prioritaet.mjs';
 import { desktopStand, writeBuildStand } from '../../src/shared/repo/build-stand.mjs';
 import { parseStufeArgs, stufeAblauf } from '../../src/shared/desktop-kit/stufe.mjs';
 
-export { buildStamp, buildOutDir, builderArgs, zipNameFor, zipBuild, publishMacZip, assertWorkDir, macSteps, wslBuildScript, prereqProblems, nodeVersionOk };
+export { BACKUP_WORKER_NAME, bundleBackupWorker, buildStamp, buildOutDir, builderArgs, zipNameFor, zipBuild, publishMacZip, assertWorkDir, macSteps, wslBuildScript, prereqProblems, nodeVersionOk };
 
 const root = repoRoot(import.meta.url);
 export const VDESKTOP = path.join(root, ...LAYOUT.apps.virtual.desktop.split('/'));
@@ -111,6 +112,7 @@ export function checkPackage({ app = STAGE, payload = PAYLOAD, repo = root, home
   }
   const textExt = /\.(m?js|cjs|css|html|txt|json|svg)$/i;
   if (fs.existsSync(payload) && !fs.existsSync(path.join(payload, WORKER_NAME))) problems.push(`payload/${WORKER_NAME}: fehlt (Worker der eingelesenen knxprods, VIR-57)`);
+  if (fs.existsSync(payload) && !fs.existsSync(path.join(payload, BACKUP_WORKER_NAME))) problems.push(`payload/${BACKUP_WORKER_NAME}: fehlt (Worker der Sicherung, SICH-42)`);
   for (const [base, label] of [[app, 'app'], [payload, 'payload']]) {
     if (!fs.existsSync(base)) { problems.push(`${label}: Ordner fehlt`); continue; }
     for (const f of walk(base)) {
@@ -165,6 +167,7 @@ export async function buildDesktopApp({ stamp, icon = true } = {}) {
   fs.writeFileSync(path.join(STAGE, 'package.json'), `${JSON.stringify(appPackage(stamp.semver), null, 2)}\n`);
   const payload = stagePayload();
   await bundleKnxprodWorker(path.join(PAYLOAD, WORKER_NAME));
+  await bundleBackupWorker(path.join(PAYLOAD, BACKUP_WORKER_NAME));
   if (icon) await writeAppIcons(RESOURCES, (T) => stufeSvg('virtual', T));
   copyWindowIcon(RESOURCES, STAGE);
   return { stage: STAGE, ...payload };

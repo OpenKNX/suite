@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { N_, createLanguageStore, isLanguage, LanguageError } from '../bridge/editor-core.mjs';
+import { N_, createLanguageStore, isLanguage, LanguageError, MCP_GRANTABLE_LEVELS } from '../bridge/editor-core.mjs';
 import { writeFileAtomicSync, moveFileSync, readFileSync, freeAsideName } from '../plant/fs-atomic.mjs';
 import { jsonText } from '../plant/json-text.mjs';
 import { ControlError } from './control-error.mjs';
@@ -33,12 +33,21 @@ export const SCHEMA = {
     },
   },
   routing: { default: false, check: (v) => (v === true || v === false ? v : undefined) },
+  mcpAllowed: { optional: true, check: (v) => (v === null || v === true || v === false ? v : undefined) },
+  mcpLevels: {
+    optional: true,
+    check: (v) => {
+      if (v === null) return null;
+      if (!Array.isArray(v) || !v.every((x) => MCP_GRANTABLE_LEVELS.includes(x)) || new Set(v).size !== v.length) return undefined;
+      return v.length ? MCP_GRANTABLE_LEVELS.filter((x) => v.includes(x)) : null;
+    },
+  },
 };
 
 export const asideSettingsFile = (file) => String(file).replace(/(\.json)?$/i, '.alt.json');
 
 export function createSettings(file, { fsImpl = fs, log = null, io = {}, language = null } = {}) {
-  const values = Object.fromEntries(Object.entries(SCHEMA).map(([k, s]) => [k, s.default]));
+  const values = Object.fromEntries(Object.entries(SCHEMA).filter(([, s]) => !s.optional).map(([k, s]) => [k, s.default]));
   let stored = {};
   let unreadable = false;
   let rest = {};
@@ -74,7 +83,7 @@ export function createSettings(file, { fsImpl = fs, log = null, io = {}, languag
     for (const [k, v] of Object.entries(raw.settings)) {
       if (k === 'enabled' && typeof v === 'boolean') { stored = { enabled: v }; continue; }
       const ok = SCHEMA[k] ? SCHEMA[k].check(v) : undefined;
-      if (ok !== undefined) values[k] = ok; else rest[k] = v;
+      if (ok !== undefined && !(ok === null && SCHEMA[k].optional)) values[k] = ok; else rest[k] = v;
     }
   }
   let backedUp = false;
@@ -113,6 +122,8 @@ export function createSettings(file, { fsImpl = fs, log = null, io = {}, languag
     update(patch) {
       const { lang: newLang, ...own } = checked(patch);
       const next = { ...values, ...own };
+      const removed = Object.keys(own).filter((k) => own[k] === null && SCHEMA[k].optional);
+      for (const k of removed) delete next[k];
       const restNext = { ...rest };
       for (const k of Object.keys(own)) delete restNext[k];
       if (Object.keys(own).length) write(text(next, restNext));
@@ -123,6 +134,7 @@ export function createSettings(file, { fsImpl = fs, log = null, io = {}, languag
       }
       rest = restNext;
       Object.assign(values, next);
+      for (const k of removed) delete values[k];
       for (const fn of [...listeners]) { try { fn(current()); } catch { } }
       return current();
     },

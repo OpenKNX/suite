@@ -21,7 +21,7 @@ export class MonitorRegistryError extends Error {
 export const validMonitorId = validId;
 
 export function createMonitorRegistry({ group, busmon, create = null, connections = null, max = MONITOR_MAX, idleMs = MONITOR_IDLE_MS, now = () => Date.now(),
-  sweepMs = 60_000, setInterval: every = globalThis.setInterval, clearInterval: stopEvery = globalThis.clearInterval } = {}) {
+  sweepMs = 60_000, held = null, setInterval: every = globalThis.setInterval, clearInterval: stopEvery = globalThis.clearInterval } = {}) {
   const items = new Map();
   const maxOf = (mode) => (typeof max === 'number' ? max : max?.[mode] ?? MONITOR_MAX[mode]);
   const add = (id, inst, mode) => { items.set(id, { inst, mode, used: now() }); };
@@ -38,6 +38,7 @@ export function createMonitorRegistry({ group, busmon, create = null, connection
   function sweep() {
     const t = now();
     for (const [id, e] of [...items]) {
+      if (held?.(id)) { e.used = t; continue; }
       if (FIXED.has(id) || e.inst.active?.() || t - e.used < idleMs) continue;
       if (e.inst.lostUnseen?.() && t - e.used < LOST_KEEP_MS) continue;
       items.delete(id);

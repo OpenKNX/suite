@@ -27,6 +27,7 @@ import { plantXml, readXmlFile, asideXmlFile, isXmlText, isXmlPath, XmlFileError
 import { writeFileAtomic, readFileSync as readFileRetry } from './fs-atomic.mjs';
 import { jsonText } from './json-text.mjs';
 import { describeTelegram, createSecureTelegrams } from './telegram.mjs';
+import { gated } from './change-gate.mjs';
 import { fdskOf, certificateOf } from '../device/secure/index.mjs';
 import { RF_INTERFACE_KIND, RfInterfaceStateError, RF_STATE_TEXT } from './rf-interface.mjs';
 
@@ -487,24 +488,24 @@ export async function createPlant(source, {
   }
 
   let tail = Promise.resolve();
-  const queue = (fn) => { const run = tail.then(fn); tail = run.catch(() => {}); return run; };
+  const queue = (fn) => { const run = tail.then(gated(fn)); tail = run.catch(() => {}); return run; };
   let diskText = p.text;
   async function writeConfig(candidateRaw) {
     if (xmlMode) {
       override.raw = candidateRaw;
       try { await sf.save(); } catch (e) {
         if (e?.code === EXTERNAL_CHANGE) throw new PlantError(N_('Die Config „{file}“ wurde seit dem Start außerhalb geändert; sie wird nicht überschrieben'), { file: xmlPath });
-        throw new PlantError(N_('Die Config „{file}“ lässt sich nicht schreiben: {reason}'), { file: xmlPath, reason: e?.message ?? String(e) });
+        throw new PlantError(N_('Die Config „{file}“ lässt sich nicht schreiben: {reason}'), { file: xmlPath, reason: e?.message ?? String(e) }, 'writeFailed');
       } finally { override.raw = null; }
       return;
     }
     if (!cfgFile) return;
     const noteRetry = (text, params) => note('warn', text, params);
     let current = null;
-    try { current = String(fsImpl.readFileSync(cfgFile)); } catch (e) { if (e?.code !== 'ENOENT') throw new PlantError(N_('Die Config „{file}“ lässt sich nicht lesen: {reason}'), { file: cfgFile, reason: e?.message ?? String(e) }); }
+    try { current = String(fsImpl.readFileSync(cfgFile)); } catch (e) { if (e?.code !== 'ENOENT') throw new PlantError(N_('Die Config „{file}“ lässt sich nicht lesen: {reason}'), { file: cfgFile, reason: e?.message ?? String(e) }, 'readFailed'); }
     if (current !== null && p.file === cfgFile && current !== diskText) throw new PlantError(N_('Die Config „{file}“ wurde seit dem Start außerhalb geändert; sie wird nicht überschrieben'), { file: cfgFile });
     const text = jsonText(candidateRaw);
-    try { await writeFileAtomic(cfgFile, text, { ...io, log: noteRetry }); } catch (e) { throw new PlantError(N_('Die Config „{file}“ lässt sich nicht schreiben: {reason}'), { file: cfgFile, reason: e?.message ?? String(e) }); }
+    try { await writeFileAtomic(cfgFile, text, { ...io, log: noteRetry }); } catch (e) { throw new PlantError(N_('Die Config „{file}“ lässt sich nicht schreiben: {reason}'), { file: cfgFile, reason: e?.message ?? String(e) }, 'writeFailed'); }
     diskText = text;
   }
   const lineBus = (entry) => (net.busOf ? net.busOf(segmentName(entry.line, entry.segment)) : net.lines[segmentName(entry.line, entry.segment)]);

@@ -15,6 +15,7 @@ export function createProjectConnections({ onForget = null } = {}) {
       if (typeof prj !== 'string' || !prj) return;
       if (key === null || key === undefined || key === CONNECTION_AUTO) map.delete(prj); else map.set(prj, key);
     },
+    follow(from, to) { if (from !== to) for (const [prj, key] of map) if (key === from) map.set(prj, to); },
     monitorCloud: (id) => monitors.get(id) ?? null,
     setMonitorCloud(id, choice) { if (choice) monitors.set(id, choice); else monitors.delete(id); },
     forget: (prj) => { map.delete(prj); for (const [id, c] of monitors) if (c.project === prj) monitors.delete(id); try { onForget?.(prj); } catch { } },

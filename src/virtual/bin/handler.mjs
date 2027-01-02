@@ -41,5 +41,5 @@ export function createVirtualHandler({ dataRoot, gatewaySecret, baseDir, passwor
     return closing;
   };
 
-  return { handler, start, close, ready: () => Boolean(running) && !closing, plant: () => running?.plant ?? null };
+  return { handler, start, close, ready: () => Boolean(running) && !closing, plant: () => running?.plant ?? null, get mcp() { return running?.mcp ?? null; } };
 }

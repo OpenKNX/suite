@@ -21,6 +21,7 @@
   --color-text: #333333;
   --color-text-menu: #555555;
   --color-text-muted: #808080;
+  --color-conn-unused: color-mix(in srgb, var(--color-text-muted) 70%, transparent);
   --color-text-strong: #000;
   --color-text-param: var(--color-text-strong);
   --color-text-tab: #2d2c2f;
@@ -600,6 +601,11 @@
   --space-card-pad-x: 10px;
   --size-adv-col-min: 380px;
   --space-adv-gap: 16px;
+  --size-mcp-step: 20px;
+  --size-mcp-gap: 10px;
+  --size-mcp-fn: clamp(166px, calc((100cqw - 430px) * .45), 250px);
+  --size-mcp-tn: clamp(204px, calc((100cqw - 430px) * .55), 330px);
+  --size-mcp-fn-narrow: 160px;
   --size-row-action: 24px;
   --size-object-ref-h: 24px;
   --size-empty-icon: 40px;

@@ -379,8 +379,3 @@ export function connectionAvailable(result, key) {
   if (key.startsWith('routing:')) return routingInterfaces(result).some((i) => `routing:${i.name}` === key);
   return (result?.devices ?? []).some((d) => isTunnel(d) && d.control && !d.unreachable && `tunnel:${d.control.ip}:${d.control.port}` === key);
 }
-
-export function effectiveConnection(result, chosen) {
-  if (chosen && connectionAvailable(result, chosen)) return { active: chosen, auto: false };
-  return { active: pickConnection(result), auto: true };
-}

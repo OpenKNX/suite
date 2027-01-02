@@ -1,5 +1,5 @@
 
-export const DIAG_KEYS = { groupmonitor: 'group-monitor', busmonitor: 'bus-monitor', linescan: 'line-scan', progmode: 'programming-mode', device: 'device' };
+export const DIAG_KEYS = { groupmonitor: 'group-monitor', busmonitor: 'bus-monitor', linescan: 'line-scan', mcplog: 'mcp-log', progmode: 'programming-mode', device: 'device' };
 const PARAM_KEYS = new Set(['device', 'group-monitor', 'bus-monitor']);
 
 export function parseViewHash(hash) {

@@ -4,6 +4,7 @@ import { runApp, aboutOf, settleJobs } from './start.js';
 import { isOnlineCapCall } from './online-cap-path.js';
 import { flushDeferred } from './store/projects/deferred.js';
 import { systemUsb } from './usb/system-usb.mjs';
+import { createGlobalCatalogAdd } from './global-catalog-add.js';
 import { gatewaySecretError } from '../../shared/server/access/gateway.js';
 import { applySecurityHeaders } from '../../shared/server/security-headers.js';
 
@@ -41,10 +42,18 @@ export function createEditorHandler({ dataDir, ui = { kind: 'none' }, gatewaySec
 
   const flushNow = () => flushDeferred();
 
-  return { app, handler, flushNow, ownAuth: isOnlineCapCall, start, close, ready: () => Boolean(running) && !closing };
+  const addToGlobalCatalog = (...args) => createGlobalCatalogAdd({ catalog: app.locals.catalog, projects: app.locals.projects, probePool: app.locals.probePool })(...args);
+
+  return { app, handler, flushNow, ownAuth: isOnlineCapCall, start, close, ready: () => Boolean(running) && !closing, mcp: app.locals.mcp, addToGlobalCatalog, busShare: app.locals.busShare };
 }
 
 async function closeUnstarted(app) {
+  app.locals.offSettingsBackup?.();
+  app.locals.projectLive?.close();
+  app.locals.listsLive?.close();
+  app.locals.monitorsLive?.close();
+  app.locals.connectionsLive?.close();
+  app.locals.eventTopics?.close();
   app.locals.events?.closeAll();
   await settleJobs(app.locals.sourceJobs);
   app.locals.projects?.sources?.closeAll();

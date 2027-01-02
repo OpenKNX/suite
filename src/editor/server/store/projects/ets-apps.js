@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { EtsAppError, etsAppPublic, readEtsApp } from '../../../../shared/core/etsapp.js';
-import { nodeCodec } from '../../knxproj/codec.js';
+import { nodeCodec } from '../../../../shared/server/zip-codec.js';
 import { productId, StoreError } from './base.js';
 import { late } from './ctx.js';
 import { background, rethrowFrozen } from './xml-doc.js';

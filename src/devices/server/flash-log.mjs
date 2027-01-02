@@ -1,8 +1,8 @@
 import fs from 'node:fs';
-import path from 'node:path';
 import crypto from 'node:crypto';
 import { describeCemi } from '../../shared/core/cemi-describe.js';
 import { createLogFile, NO_ACTION, fieldCols, errorFields, keyValues } from '../../shared/server/action-log.js';
+import { createSettingsStore } from '../store/settings-store.mjs';
 
 export const FLASH_LOG_NAME = 'flash.log';
 export const ACTION_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -48,6 +48,7 @@ export function createFlashLog({ file, telegrams = () => false, info = () => ({}
 
   async function actions() {
     const byId = new Map();
+    const before = new Set(openIds);
     for await (const line of log.linesOf(await log.files())) {
       const c = line.split('\t');
       if (c[2] === 'HEAD') continue;
@@ -59,10 +60,10 @@ export function createFlashLog({ file, telegrams = () => false, info = () => ({}
       if (c[2] === 'OP') {
         const kv = keyValues(c.slice(4));
         if (c[3] === 'begin') { a.startedAt = c[0]; for (const k of ['way', 'mode', 'device', 'sn', 'file', 'version', 'prev', 'apdu']) a[k] = kv[k] ?? null; }
-        else if (c[3] === 'end') { a.finishedAt = c[0]; a.result = kv.result ?? null; a.code = kv.code ?? null; a.error = kv.error ?? null; a.verify = kv.verify ?? a.verify; for (const k of ['pkg', 'rate', 'restartSeen', 'defaultIa']) a[k] = kv[k] ?? null; }
+        else if (c[3] === 'end') { a.finishedAt = c[0]; a.result = kv.result ?? null; a.code = kv.code ?? null; a.error = kv.error ?? null; a.verify = kv.verify ?? a.verify; for (const k of ['pkg', 'rate', 'restartSeen', 'defaultIa']) a[k] = kv[k] ?? null; if (kv.loader) a.loader = kv.loader; }
       }
     }
-    for (const a of byId.values()) a.open = a.finishedAt === null && openIds.has(a.id);
+    for (const a of byId.values()) a.open = a.finishedAt === null && (before.has(a.id) || openIds.has(a.id));
     return [...byId.values()].reverse();
   }
   const openIds = new Set();
@@ -92,20 +93,15 @@ export function createFlashLog({ file, telegrams = () => false, info = () => ({}
 }
 
 export function createFlashSettings({ file = null, bakFile = null, fsImpl = fs, rename = (a, b) => fs.renameSync(a, b), log = () => {} } = {}) {
-  const read = () => { try { const j = JSON.parse(fsImpl.readFileSync(file, 'utf8')); return j && typeof j === 'object' && !Array.isArray(j) ? j : null; } catch { return null; } };
-  let on = file ? read()?.flashTelegrams === true : false;
+  const store = file ? createSettingsStore({ file, bakFile, fsImpl, rename }) : null;
+  let on = store?.read().data?.flashTelegrams === true;
   return {
     get: () => on,
     set(v) {
       on = v === true;
-      if (!file) return on;
+      if (!store) return on;
       try {
-        const current = read();
-        if (current === null && fsImpl.existsSync(file)) { log('Note: unreadable settings file, the telegram switch is not saved'); return on; }
-        fsImpl.mkdirSync(path.dirname(file), { recursive: true });
-        if (bakFile && current !== null) fsImpl.copyFileSync(file, bakFile);
-        fsImpl.writeFileSync(`${file}.tmp`, JSON.stringify({ ...(current ?? {}), flashTelegrams: on }, null, 2), { mode: 0o600 });
-        rename(`${file}.tmp`, file);
+        if (!store.merge({ flashTelegrams: on })) log('Note: unreadable settings file, the telegram switch is not saved');
       } catch (e) { log(`Note: telegram switch could not be saved: ${e?.message ?? e}`); }
       return on;
     },

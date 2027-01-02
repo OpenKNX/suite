@@ -125,7 +125,7 @@ export function createOpsPanel(host, props) {
         el('div', 'ops-ask-text', { text: t('Möchten Sie das Applikationsprogramm überschreiben (dies kann einige Minuten dauern)?') }),
         el('div', 'ops-serial-row', {}, yes, no)));
     }
-    extra.push(...fallbackHint(r.connection), ...(r.usbHints ?? []).map((text) => el('div', 'ops-hint', { text })));
+    extra.push(...(r.usbHints ?? []).map((text) => el('div', 'ops-hint', { text })));
     const open = openKeys.has(r.key);
     if (open) extra.push(details(r));
     const e = card(`ops-job is-${r.status}${pressing ? ' is-waiting' : ''} is-fin`, STATUS_ICON[r.status] ?? 'progress-download', { 'data-device': r.deviceId, 'data-key': r.key, 'aria-expanded': String(open) }, r, { pct: pctOf(r), text: r.text, right: r.canOpen ? el('span', 'ops-fin-actions', {}, openBtn(r), cancel) : cancel, extra });
@@ -136,9 +136,6 @@ export function createOpsPanel(host, props) {
 
   const openKeys = new Set();
   const connectionText = (c) => (c ? `${c.kind === 'routing' ? t('KNXnet/IP-Routing') : c.kind === 'usb' ? t('KNX-USB-Schnittstelle') : t('KNXnet/IP-Tunnel')}${c.name ? ` ${c.name}` : ''}${c.ia ? ` (${c.ia})` : ''}` : '–');
-  const fallbackHint = (c) => (c?.chosen
-    ? [el('div', 'ops-hint ops-conn-fallback', { text: t('Gewählte Verbindung „{chosen}“ nicht erreichbar – verwendet: {used}', { chosen: String(c.chosen).replace(/^(tunnel|routing|cloud|usb):/, ''), used: connectionText({ ...c, chosen: undefined }) }) })]
-    : []);
   const detailRow = (label, value) => [el('span', 'ops-detail-label', { text: label }), el('span', 'ops-detail-value', { text: value })];
 
   const bytesRow = (r) => {
@@ -180,7 +177,6 @@ export function createOpsPanel(host, props) {
     const pct = h.state === 'done' ? 100 : Math.round((h.fraction ?? 0) * 100);
     const extra = [];
     if (h.hint) extra.push(el('div', 'ops-hint', { text: h.hint }));
-    extra.push(...fallbackHint(h.connection));
     if (open) extra.push(details(h));
     const e = card(`ops-job is-${h.state} is-fin`, DONE_ICON[h.state] ?? 'help-circle-outline', { 'data-key': h.key, 'aria-expanded': String(open) }, { ...h, status: 'done' }, {
       pct, text: h.text, right: el('span', 'ops-fin-actions', {}, ...(h.canOpen ? [openBtn(h)] : []), dismissBtn(h), el('span', 'ops-fin-toggle', {}, mdi(open ? 'chevron-up' : 'chevron-down'))), extra,

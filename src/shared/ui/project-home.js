@@ -24,13 +24,14 @@ export function clipDescription(text) {
 const DAMAGED_NOTE = N_('Projektdateien beschädigt – bitte eine Sicherung wiederherstellen oder neu importieren');
 import { commentPlain } from '../core/rtf.js';
 import { COMPLETION_STATUS, PROJECT_TYPES } from '../core/project-info.js';
-import { setTip } from './tooltip.js';
+import { setTip, refreshTip } from './tooltip.js';
 import { setImageSrc } from '../platform/api-client.js';
 import { scaleCover } from '../core/cover-scale.js';
 import { upgradeTarget, etsClassOf } from '../core/schema-caps.js';
 import { tagBars, schemaBadge, schemaOfNamespace, etsOfNamespace, allTags, keyOf } from './project-tags.js';
 import { viewStorage } from '../platform/view-storage.js';
 import { createToolbarFit } from './toolbar-fit.js';
+import { createPointerHold } from './pointer-hold.js';
 
 const EXPORT_FORMATS = [
   { id: 'knxproj', icon: 'file-code-outline', label: N_('ETS-Projektdatei (.knxproj) …') },
@@ -71,8 +72,11 @@ export function createProjectHome(host, props) {
   let sort = loadSort();
   let tagSel = new Set(loadTagSel());
   let menu = null;
+  let menuId = null;
   const coverCache = new Map();
   const ac = new AbortController();
+  const built = new Map();
+  let filterText = '';
 
   const toolBtn = (action, icon, label, ...more) => el('button', 'tool-btn', { type: 'button', 'data-action': action }, el('span', `mdi mdi-${icon}`), el('span', 'tool-btn-text', { text: label }), ...more);
   const newBtn = toolBtn('new', 'plus', t('Neues Projekt'));
@@ -113,7 +117,7 @@ export function createProjectHome(host, props) {
   const toolbar = el('div', 'cat-toolbar home-toolbar', {}, newBtn, importBtn, exportBtn, shareBtn, el('span', 'spacer'), tagBox, sortBox, searchHost, fileInput);
   [newBtn.dataset.fitPrio, importBtn.dataset.fitPrio, exportBtn.dataset.fitPrio, shareBtn.dataset.fitPrio] = ['3', '2', '1', '0'];
   const toolFit = createToolbarFit(toolbar);
-  const search = createSearchBox(searchHost, { theme: 'startseite', fields: HOME_FIELDS, builder: false, named: false, onChange: (v, query) => { filter = query ?? compileQuery(v, HOME_FIELDS, HOME_OPTIONS); renderTiles(); } });
+  const search = createSearchBox(searchHost, { theme: 'startseite', fields: HOME_FIELDS, builder: false, named: false, onChange: (v, query) => { filterText = v; filter = query ?? compileQuery(v, HOME_FIELDS, HOME_OPTIONS); renderTiles(); } });
   const tiles = el('div', 'home-tiles', { role: 'listbox', 'aria-label': t('Projekte') });
   const empty = el('p', 'empty-hint home-empty');
   const archiveTiles = el('div', 'home-tiles home-archive-tiles', { role: 'listbox', 'aria-label': t('Archiv') });
@@ -129,8 +133,12 @@ export function createProjectHome(host, props) {
   });
 
   let tagOffer = [];
+  let tagSig = null;
   function syncTagFilter() {
     tagOffer = allTags(p.projects);
+    const sig = JSON.stringify([tagOffer, locale()]);
+    if (sig === tagSig) return;
+    tagSig = sig;
     tagBox.hidden = !tagOffer.length;
     const none = { value: NO_TAGS, label: t('Ohne Tags'), dividerAfter: true };
     tagSelect.setOptions(tagOffer.length ? [none, ...tagOffer.map((x) => ({ value: keyOf(x), label: x.text, title: x.color, color: x.color }))] : []);
@@ -218,7 +226,7 @@ export function createProjectHome(host, props) {
     const src = prj.cover && !prj.upgrading ? p.coverSrc?.(prj) : null;
     if (!src) return box;
     const img = el('img', 'tile-cover', { alt: '', draggable: 'false' });
-    img.addEventListener('error', () => { img.remove(); box.classList.add('is-placeholder'); });
+    img.addEventListener('error', () => { img.remove(); box.classList.add('is-placeholder'); box.dataset.failed = '1'; });
     img.addEventListener('load', () => { drawCover(box, img).catch(() => { }); });
     setImageSrc(img, src);
     box.classList.add('has-cover');
@@ -283,27 +291,33 @@ export function createProjectHome(host, props) {
     return { title: singleLine(prj.name), icon: 'mdi-home-city-outline', ...(rows.length && { rows }), ...(note && { note }) };
   }
 
+  const tileClass = (prj) => ['project-tile', prj.id === p.selected && 'is-selected', !prj.archived && isOpen(prj) && 'is-open', prj.archived && 'is-archived', prj.damaged && 'is-legacy', prj.upgrading && 'is-upgrading'].filter(Boolean).join(' ');
+  const tileTipOn = (node, prj) => setTip(node, () => tileTip(prj), { label: prj.name, at: 'mouse' });
+
+  function tileInfo(prj) {
+    return el('div', 'tile-info', {},
+      el('div', 'tile-line', {}, el('span', 'tile-name', { 'data-full': singleLine(prj.name), 'data-cut': '' }, highlight(singleLine(prj.name))),
+        prj.archived ? el('span', 'tile-archive mdi mdi-archive-outline', { title: t('Im Archiv – nur ansehen') }) : null,
+        prj.damaged ? el('span', 'tile-lock mdi mdi-alert-outline', { title: t(DAMAGED_NOTE) }) : null,
+        prj.upgrading ? el('span', 'tile-lock mdi mdi-timer-sand', { title: t(UPGRADING_NOTE), 'aria-label': t(UPGRADING_NOTE) }) : null,
+        prj.journalConflict ? el('span', 'tile-lock mdi mdi-alert-outline', { title: t(CONFLICT_NOTE, { file: prj.journalConflict }), 'aria-label': t(CONFLICT_NOTE, { file: prj.journalConflict }) }) : null,
+        prj.encrypted ? el('span', `tile-lock mdi mdi-${prj.locked ? 'lock-outline' : 'lock-open-variant-outline'}`,
+          { title: prj.locked ? t('Verschlüsselt – zum Öffnen ist das Projektpasswort nötig') : t('Verschlüsselt – geöffnet') }) : null,
+        schemaOf(prj),
+        el('span', 'tile-count', { title: t('{n} Gerät(e)', { n: String(prj.devices) }) }, deviceIconEl(), el('span', '', { text: String(prj.devices ?? 0) }))),
+      tagBars(prj.tags),
+      el('div', 'tile-dates', {},
+        prj.upgrading ? el('div', 'tile-modified tile-upgrading-note', { text: t('Wird angehoben …') }) : prj.damaged ? el('div', 'tile-modified tile-legacy-note', { text: t(DAMAGED_NOTE) }) : prj.modified ? el('div', 'tile-modified', { text: t('Geändert: {date}', { date: fmtDate(prj.modified) }) }) : null,
+        prj.journalConflict ? el('div', 'tile-modified tile-legacy-note tile-journal-note', { text: t(CONFLICT_SHORT), title: t(CONFLICT_NOTE, { file: prj.journalConflict }) }) : null));
+  }
+
   function tile(prj) {
-    const cls = ['project-tile', prj.id === p.selected && 'is-selected', !prj.archived && isOpen(prj) && 'is-open', prj.archived && 'is-archived', prj.damaged && 'is-legacy', prj.upgrading && 'is-upgrading'].filter(Boolean).join(' ');
-    const node = el('div', cls, { role: 'option', tabindex: '0', 'data-id': prj.id, 'data-touch-label': singleLine(prj.name), 'aria-selected': String(prj.id === p.selected) },
-      tileImage(prj),
-      el('div', 'tile-info', {},
-        el('div', 'tile-line', {}, el('span', 'tile-name', { 'data-full': singleLine(prj.name), 'data-cut': '' }, highlight(singleLine(prj.name))),
-          prj.archived ? el('span', 'tile-archive mdi mdi-archive-outline', { title: t('Im Archiv – nur ansehen') }) : null,
-          prj.damaged ? el('span', 'tile-lock mdi mdi-alert-outline', { title: t(DAMAGED_NOTE) }) : null,
-          prj.upgrading ? el('span', 'tile-lock mdi mdi-timer-sand', { title: t(UPGRADING_NOTE), 'aria-label': t(UPGRADING_NOTE) }) : null,
-          prj.journalConflict ? el('span', 'tile-lock mdi mdi-alert-outline', { title: t(CONFLICT_NOTE, { file: prj.journalConflict }), 'aria-label': t(CONFLICT_NOTE, { file: prj.journalConflict }) }) : null,
-          prj.encrypted ? el('span', `tile-lock mdi mdi-${prj.locked ? 'lock-outline' : 'lock-open-variant-outline'}`,
-            { title: prj.locked ? t('Verschlüsselt – zum Öffnen ist das Projektpasswort nötig') : t('Verschlüsselt – geöffnet') }) : null,
-          schemaOf(prj),
-          el('span', 'tile-count', { title: t('{n} Gerät(e)', { n: String(prj.devices) }) }, deviceIconEl(), el('span', '', { text: String(prj.devices ?? 0) }))),
-        tagBars(prj.tags),
-        el('div', 'tile-dates', {},
-          prj.upgrading ? el('div', 'tile-modified tile-upgrading-note', { text: t('Wird angehoben …') }) : prj.damaged ? el('div', 'tile-modified tile-legacy-note', { text: t(DAMAGED_NOTE) }) : prj.modified ? el('div', 'tile-modified', { text: t('Geändert: {date}', { date: fmtDate(prj.modified) }) }) : null,
-          prj.journalConflict ? el('div', 'tile-modified tile-legacy-note tile-journal-note', { text: t(CONFLICT_SHORT), title: t(CONFLICT_NOTE, { file: prj.journalConflict }) }) : null)));
-    setTip(node, () => tileTip(prj), { label: prj.name, at: 'mouse' });
+    const node = el('div', tileClass(prj), { role: 'option', tabindex: '0', 'data-id': prj.id, 'data-touch-label': singleLine(prj.name), 'aria-selected': String(prj.id === p.selected) },
+      tileImage(prj), tileInfo(prj));
+    tileTipOn(node, prj);
     wireTile(node, {
       select: () => select(prj.id), open: () => p.onOpen?.(prj.id), menu: (x, y) => {
+        menuId = prj.id;
         openMenu(x, y, projectMenu(prj.id));
         if (!p.editBusy || prj.upgrading) return;
         const mine = menu;
@@ -312,6 +326,50 @@ export function createProjectHome(host, props) {
       remove: prj.upgrading ? undefined : () => p.onDelete?.(prj.id), rename: prj.archived || prj.upgrading ? undefined : () => p.onRename?.(prj.id),
     });
     return node;
+  }
+
+  function tileFor(prj) {
+    const shell = JSON.stringify([!!prj.archived, !!prj.upgrading, !!prj.damaged]);
+    const image = JSON.stringify([prj.cover ?? null, prj.coverTag ?? null, !!prj.upgrading]);
+    const key = JSON.stringify([prj, isOpen(prj), filterText, locale()]);
+    const dpr = window.devicePixelRatio || 1;
+    const old = built.get(prj.id);
+    if (old && old.shell === shell) syncImage(old, prj, image, dpr);
+    if (old?.key === key) {
+      old.node.classList.toggle('is-selected', prj.id === p.selected);
+      old.node.setAttribute('aria-selected', String(prj.id === p.selected));
+      return old.node;
+    }
+    if (!old || old.shell !== shell) {
+      const node = tile(prj);
+      built.set(prj.id, { node, key, shell, image, dpr });
+      return node;
+    }
+    const { node } = old;
+    node.className = tileClass(prj);
+    node.setAttribute('aria-selected', String(prj.id === p.selected));
+    node.setAttribute('data-touch-label', singleLine(prj.name));
+    node.querySelector('.tile-info').replaceWith(tileInfo(prj));
+    tileTipOn(node, prj);
+    refreshTip(node);
+    old.key = key;
+    return node;
+  }
+
+  function syncImage(old, prj, image, dpr) {
+    const box = old.node.querySelector('.tile-image');
+    if (old.image !== image || box.dataset.failed) box.replaceWith(tileImage(prj));
+    else if (old.dpr !== dpr) {
+      const img = box.querySelector('img.tile-cover');
+      if (img?.complete && img.naturalWidth) drawCover(box, img).catch(() => { });
+    }
+    Object.assign(old, { image, dpr });
+  }
+
+  function place(container, nodes) {
+    const keep = new Set(nodes);
+    for (const child of [...container.children]) if (!keep.has(child)) child.remove();
+    nodes.forEach((node, i) => { if (container.children[i] !== node) container.insertBefore(node, container.children[i] ?? null); });
   }
 
   function highlight(text, cut = null) {
@@ -372,24 +430,35 @@ export function createProjectHome(host, props) {
   }
 
   function renderTiles() {
+    if (hold.defer(renderTiles)) return;
     syncTagFilter();
     const hit = sorted(p.projects.filter((x) => tagMatch(x) && (filter.empty || filter.match((k) => (k === 'name' ? x.name : commentPlain(x.description))))));
     const list = hit.filter((x) => !x.archived);
     const archived = hit.filter((x) => x.archived);
-    tiles.replaceChildren(...list.map(tile));
+    const focused = document.activeElement?.classList.contains('project-tile') && root.contains(document.activeElement) ? document.activeElement.dataset.id : null;
+    const ids = new Set(p.projects.map((x) => x.id));
+    for (const id of [...built.keys()]) if (!ids.has(id)) built.delete(id);
+    if (menuId !== null && !ids.has(menuId)) { closeMenu(); menuId = null; }
+    place(tiles, list.map(tileFor));
     tiles.hidden = !list.length;
     empty.hidden = list.length > 0 || archived.length > 0;
     if (!empty.hidden) renderEmpty(p.projects.length > 0);
-    archiveTiles.replaceChildren(...archived.map(tile));
+    place(archiveTiles, archived.map(tileFor));
     archiveBox.hidden = !archived.length;
+    const node = focused === null ? null : built.get(focused)?.node;
+    if (node?.isConnected && document.activeElement !== node) node.focus({ preventScroll: true });
     syncExport();
     fitNames();
   }
+  const hold = createPointerHold([root.querySelector('.home-body')], { signal: ac.signal });
   renderTiles();
 
   return {
     element: root,
-    update(next = {}) { p = { ...p, ...next }; renderTiles(); },
+    update(next = {}) {
+      if ('coverSrc' in next && next.coverSrc !== p.coverSrc) for (const old of built.values()) old.image = null;
+      p = { ...p, ...next }; renderTiles();
+    },
     destroy() {
       watch?.disconnect();
       closeMenu();

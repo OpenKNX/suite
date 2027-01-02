@@ -6,6 +6,7 @@ import { createHexInput } from '../../shared/ui/hex-input.js';
 import { createSerialInput } from '../../shared/ui/serial-input.js';
 import { createGaInput } from '../../shared/ui/ga-input.js';
 import { createStepBar } from '../../shared/ui/step-bar.js';
+import { createInputButton, createPasswordInput } from '../../shared/ui/input-button.js';
 import { createDatePicker } from '../../shared/ui/date-picker.js';
 import { createColorPicker, luminance } from '../../shared/ui/color-picker.js';
 import { createUiMultiSelect } from '../../shared/ui/ui-multiselect.js';
@@ -13,6 +14,7 @@ import { createDptInput } from '../../editor/ui/dpt-input.js';
 import { createUiSelect } from '../../shared/ui/ui-select.js';
 import { createSegmentSwitch } from '../../shared/ui/segment-switch.js';
 import { createPixelImage } from '../../shared/ui/pixel-image.js';
+import { createPowerSwitch } from '../../shared/ui/power-switch.js';
 import { html, force, sample, frame, row, toolBtn, splitBtn, dropBtn, splitForce, splitOpen, searchBox, helpBox } from './helfer.js';
 
 export const SECTIONS_BAUSTEINE = [
@@ -352,7 +354,7 @@ export const SECTIONS_BAUSTEINE = [
       return () => { for (const s of shots) s(); };
     } },
 
-  { name: 'input-button', bereich: 'bausteine', doku: 'bausteine/eingabefeld-mit-knopf.md', title: 'Eingabefeld mit Knopf', css: 'src/shared/design/components/input-button.css', api: 'Muster „ein Rahmen um Eingabefeld und Knopf“: .date-picker | .color-picker | .search-box · Knopf .date-picker-button | .color-picker-button | .search-drop · Popups .date-calendar | .color-popup (Grundlage mit .tool-menu)',
+  { name: 'input-button', bereich: 'bausteine', doku: 'bausteine/eingabefeld-mit-knopf.md', title: 'Eingabefeld mit Knopf', css: 'src/shared/design/components/input-button.css', api: 'Muster „ein Rahmen um Eingabefeld und Knopf“: .date-picker | .color-picker | .search-box · Knopf .date-picker-button | .color-picker-button | .search-drop · Popups .date-calendar | .color-popup (Grundlage mit .tool-menu) · input-button.js: createInputButton({ id, type, value, readOnly, icon, text, title, onClick }), createPasswordInput(opts) → { element, input, button, setIcon, setDisabled }',
     intro: 'Gemeinsame Grundlage von Datumswähler, Farbwähler und Suchfeld (Nutzervorgabe 2026-10-23): Höhe 24, Knopf 23 px mit Trennlinie links, Text 6 px vom Rand; Maus: Fläche --color-surface-hover und Trennlinie --color-border-hover; offen: --color-surface-pressed; Fokus im Feld: Rahmen in Akzentfarbe; gesperrt: weiße Schicht. Das Suchfeld behält die Maße der ETS6 (kein Akzentrahmen, Chevron in --color-search-chevron). Die Popups (Kalender, Farbwähler) teilen Rahmen, Fläche, Polster und Schatten; die Klappmenüs teilen Rahmen und Fläche. Je Zeile ein Zustand, je Spalte eine Variante.',
     build(body) {
       const cell = (make) => { const box = el('div', 'sg-pad'); const node = make(box); return [box, node]; };
@@ -377,6 +379,17 @@ export const SECTIONS_BAUSTEINE = [
           return sample(`${name} – ${stateName}`, box);
         })));
       }
+      const field = (caption, x) => sample(caption, frame('sg-pad', 'width:280px', x.element));
+      const off = createInputButton({ value: 'D:\\Sicherungen', icon: 'folder-open-outline', title: 'Ordner auswählen' });
+      off.setDisabled(true);
+      body.append(
+        el('h3', 'sg-sub', { text: 'Input + Button (.input-button)' }),
+        row(
+          field('Knopf mit Symbol', createInputButton({ value: '192.168.1.10', icon: 'magnify', title: 'Suchen' })),
+          field('Knopf mit Text', createInputButton({ value: 'rk_beispiel', text: 'Prüfen' })),
+          field('nur lesbar, ganzes Feld anklickbar', createInputButton({ value: 'D:\\Sicherungen', readOnly: true, icon: 'folder-open-outline', title: 'Ordner auswählen', onClick() {} })),
+          field('gesperrt', off),
+          field('Passwort mit Auge', createPasswordInput({ value: 'beispiel' }))));
     } },
 
   { name: 'search-box', bereich: 'bausteine', doku: 'bausteine/suchfeld.md', title: 'Suchfeld', css: 'src/shared/design/components/search-box.css', api: 'search-box.js: createSearchBox(box, { onChange, value, history, theme, themeFields, fields, gaStyle }) → { set, update, destroy } · search-builder.js: createSearchBuilder() → { open({ anchor, owner, fields, gaStyle, text, onApply }), close, isOpen, element, destroy }',
@@ -467,6 +480,18 @@ export const SECTIONS_BAUSTEINE = [
         row(one('mit Symbol und Text, erstes gewählt', {}), one('zweites gewählt', { value: 'image' }), one('unter der Maus (zweites)', {}, { i: 1, state: 'hover' }), one('nur Symbole (iconOnly)', { iconOnly: true })),
         row(one('ein Segment gesperrt', { segments: segs.map((x, i) => ({ ...x, disabled: i === 1 })) }), one('ganzer Schalter gesperrt', { disabled: true }), one('Fokus (zweites)', {}, { i: 1, state: 'focus-visible' }),
           sample('in der Werkzeugleiste (.cat-toolbar, 4 px rundum)', frame('sg-fixed', 'width:360px', el('div', 'cat-top', {}, el('div', 'cat-toolbar', {}, bar.element))))));
+    } },
+
+  { name: 'power-switch', bereich: 'bausteine', doku: 'bausteine/schalter.md', title: 'Schiebeschalter ein/aus', css: 'src/shared/design/components/power-switch.css', api: 'power-switch.js: createPowerSwitch({ label, titleOn(), titleOff(), value(), set(want) → Promise, onError(e) }) → { element, update, destroy }',
+    intro: 'Schalter ein/aus in einer Leiste (Virtual „Virtual ein/aus“, OpenKNX MCP „MCP aktiv“): nur das Symbol, aus rot, ein grün; der Name steht im Tooltip. Solange der Stand unbekannt ist oder die Anfrage läuft, ist er gesperrt.',
+    build(body) {
+      const shot = (caption, start, mark) => {
+        let on = start;
+        const power = createPowerSwitch({ label: 'MCP aktiv', titleOn: () => 'MCP ausschalten', titleOff: () => 'MCP einschalten', value: () => on, set: async (want) => { on = want; } });
+        mark?.(power.element);
+        return sample(caption, el('div', '', { style: 'padding:6px;min-width:110px' }, power.element));
+      };
+      body.append(row(shot('aus', false), shot('ein', true), shot('gesperrt', null), shot('Fokus (Tastatur)', false, (n) => force(n, 'focus-visible'))));
     } },
 
   { name: 'pixel-image', bereich: 'bausteine', doku: 'bausteine/pixelbild.md', title: 'Pixelbild', css: 'src/shared/design/components/pixel-image.css', api: 'pixel-image.js: createPixelImage(host, { width, height, gray, mode: "fit" | "grow", size, label }) → { element, update, destroy } · pixelScale · pixelScaleGrow',

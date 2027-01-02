@@ -1,9 +1,8 @@
 import { newState, fetchState, useTemplate, pickLang } from '../device/state.js';
-import { etsVersion } from '../core/format.js';
+import { tradeNames as coreTradeNames, deviceRow as coreDeviceRow, makerOfDevice } from '../core/project-rows.js';
 import { isProjectBusy } from '../core/busy-codes.js';
-import { secureState } from '../core/device-security.js';
 import { projectBackboneSecure } from '../core/backbone-security.js';
-import { compareDevicesByAddress, deviceLabel, deviceName } from '../core/device-label.js';
+import { compareDevicesByAddress, deviceLabel } from '../core/device-label.js';
 import { treeDeviceLabel } from '../platform/description-in-name.js';
 import { ask, YES_NO_SAFE } from './dialog.js';
 import { askForm } from './form-dialog.js';
@@ -16,32 +15,26 @@ import { createProjectBuildings, tunnelNodes } from './project-buildings.js';
 import { createLimiter } from './load-queue.js';
 import { createProjectGroups, gaIcon } from './project-groups.js';
 import { createProjectFunctions } from './project-functions.js';
-import { stampText } from './project-search-fields.js';
 import { createProjectSearchFolders, FOLDER_LOAD_KEY } from './project-search-folders.js';
 import { askAdd } from './add-dialog.js';
 import { walk as walkSpaces } from '../core/buildings.js';
-import { walkTrades } from '../core/functions.js';
-import { lineDefaultName, ownLineName, findLine, findArea, findSegment, deviceLine, devicesInArea, deviceSegment, segmentLabel, segmentsOf } from '../core/topology.js';
-import { COMPLETION_STATUS, COMPLETION_DEFAULT, downloadRequired, isDummyApp, serialText } from '../core/project-info.js';
+import { findLine, findArea, findSegment, deviceLine, devicesInArea, deviceSegment, segmentLabel, segmentsOf } from '../core/topology.js';
+import { downloadRequired, isDummyApp } from '../core/project-info.js';
 import { t } from './i18n.js';
-import { deviceProduct, displayManufacturer, displayManufacturerOf } from '../core/meta.js';
-import { parseAppProgramId } from '../core/etsapp-match.js';
+import { deviceProduct } from '../core/meta.js';
 import { withModuleInstance } from '../core/knxproj-write.js';
-import { busCurrentOf } from '../core/bus-current.js';
 import { BUILDING_SELS, GROUP_SELS, deviceTreeIconFor, deviceTreeTitle, lineIconFor, rootOf, segmentIcon, topoLabel } from './project-kit.js';
 import { extensionsAccess } from './extensions-access.js';
 import { redrawPropsAfterSave } from './deferred-redraw.js';
 
 export function createProjectTreeData(sh) {
   const { ctx, api, P, RO, setStatus, tabKey } = sh;
-  const appLabel = (...a) => sh.appLabel(...a);
   const deviceState = (...a) => sh.deviceState(...a);
   const foldersChanged = (...a) => sh.foldersChanged(...a);
   const hasDeviceTree = (...a) => sh.hasDeviceTree(...a);
   const hashOf = (...a) => sh.hashOf(...a);
   const loadDpts = (...a) => sh.loadDpts(...a);
   const nav = (...a) => sh.nav(...a);
-  const optionLabel = (...a) => sh.optionLabel(...a);
   const panesOf = (...a) => sh.panesOf(...a);
   const redrawDevice = (...a) => sh.redrawDevice(...a);
   const refresh = (...a) => sh.refresh(...a);
@@ -54,36 +47,9 @@ export function createProjectTreeData(sh) {
   const entryOf = (d, dv) => d.catalog.find((e) => e.id === dv.pid);
   const appSecureOf = (d, dv) => !!d && !!entryOf(d, dv)?.apps?.find((a) => a.id === dv.appId)?.secure;
   const itemOf = deviceProduct;
-  const makerOfDevice = (e, app, dv) => {
-    if (e) return displayManufacturerOf(e, app) ?? dv.product?.manufacturer;
-    const no = parseAppProgramId(dv.appId)?.number;
-    return displayManufacturer(dv.product?.manufacturerId, dv.product?.manufacturer, no ? Number.parseInt(no, 16) : undefined);
-  };
-  function tradeNames(d) {
-    const m = new Map();
-    walkTrades(d.project.trades, (tr) => { for (const id of tr.devices ?? []) if (!m.has(id)) m.set(id, tr.name); });
-    return m;
-  }
-  function deviceRow(d, dv, trades = null) {
-    const e = entryOf(d, dv);
-    const app = e?.apps?.find((a) => a.id === dv.appId);
-    const item = itemOf(e, dv);
-    const modified = [dv.modified ?? dv.created, ctx.tabs.find((x) => x.key === tabKey(d.id, dv.id))?.state?.changedAt].filter(Boolean).sort().pop() ?? '';
-    return {
-      id: dv.id, address: dv.address ?? '', line: deviceLine(dv) ?? '', lineName: deviceLine(dv) ? ownLineName(findLine(d.project.topology, deviceLine(dv))?.name, deviceLine(dv), t) || lineDefaultName(deviceLine(dv), findLine(d.project.topology, deviceLine(dv))?.medium, t) : '', room: B.spaceNameOf(d, dv.space), description: dv.description ?? '', name: deviceName(dv),
-      app: app ? `${appLabel(app)} ${etsVersion(app.version)}` : dv.appId, manufacturer: makerOfDevice(e, app, dv) ?? '',
-      order: item?.product?.orderNumber ?? dv.product?.orderNumber ?? '', product: item?.name ?? dv.product?.text ?? '',
-      loaded: dv.loaded ?? {}, serial: serialText(dv.serialNumber),
-      secureCommissioning: dv.secureCommissioning === true && !!app?.secure,
-      secureState: secureState(dv, !!app?.secure),
-      modified,
-      lastDownload: dv.lastDownload ?? '',
-      trade: (trades ?? tradeNames(d)).get(dv.id) ?? '', completion: optionLabel(COMPLETION_STATUS, dv.status || COMPLETION_DEFAULT), completionKey: dv.status || COMPLETION_DEFAULT,
-      spaceType: (dv.space && B.spaceOf(d, dv.space)?.type) || '',
-      programmed: stampText(dv.lastDownload), changed: stampText(modified), linked: Object.values(dv.links ?? {}).some((l) => Array.isArray(l) && l.length > 0),
-      busCurrent: busCurrentOf(item?.product?.busCurrent) || null, productKnown: !!item, powerSupply: item?.product?.powerSupply === true,
-    };
-  }
+  const tradeNames = (d) => coreTradeNames(d.project);
+  const deviceRow = (d, dv, trades = null) => coreDeviceRow(dv, { project: d.project, catalog: d.catalog, t, lang: ctx.config?.lang?.(), trades,
+    changedAt: ctx.tabs.find((x) => x.key === tabKey(d.id, dv.id))?.state?.changedAt });
 
   function devicesOf(d) {
     if (d.sel.kind === 'tfolder' || d.sel.kind === 'bfolder') return folderDevices(d);
@@ -400,6 +366,7 @@ export function createProjectTreeData(sh) {
     ctx.searchFolderCount = (kind, query) => SF.countIn(current(), kind, query);
     ctx.searchFolderGaStyle = () => { const d = current(); return d ? gaStyleOf(d.project.groupAddresses) : 'ThreeLevel'; };
     ctx.refreshSearchFolders = async () => { await SF.reload(); foldersChanged(current()); };
+    ctx.followSearchFolders = async () => { if (await SF.follow()) foldersChanged(current(), { soft: true }); };
   }
 
   const G = createProjectGroups({

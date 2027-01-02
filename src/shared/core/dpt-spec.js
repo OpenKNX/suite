@@ -50,6 +50,7 @@ export function dptInfo(id) {
 export const isKnownDpt = (id) => dptInfo(id) !== null;
 
 export const dptSizeBits = (id) => dptInfo(id)?.bits ?? null;
+export const fitsApci = (bits) => Number.isInteger(bits) && bits > 0 && bits <= 6;
 export const dptKoSize = (id) => dptInfo(id)?.size ?? null;
 
 export function dptsForSize(bits) {

@@ -16,7 +16,7 @@ import { parseXml } from '../../../../shared/core/xml.js';
 import { applyEditsToBytes } from '../../../../shared/server/xml-journal.js';
 import { N_ } from '../../../../shared/core/i18n.js';
 import { schemaOfXml } from '../../../../shared/knx-convert/src/index.js';
-import { nodeCodec } from '../../knxproj/codec.js';
+import { nodeCodec } from '../../../../shared/server/zip-codec.js';
 import { afterSave, changedKeys, now, RENAMED, runSteps, StoreError } from './base.js';
 import { resetCouplerGroups } from './checks.js';
 import { late } from './ctx.js';
@@ -169,6 +169,46 @@ export function createXmlWrite(ctx) {
     for (const m of list) for (const [k, n] of Object.entries(m && typeof m === 'object' ? m : {})) if (Number.isInteger(n) && n > 0) out[k] = Math.max(out[k] ?? 0, n);
     return out;
   };
+  function sameData(a, b) {
+    if (a === b) return true;
+    if (typeof a !== 'object' || a === null || typeof b !== 'object' || b === null) return false;
+    if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((v, i) => sameData(v, b[i]));
+    let n = 0;
+    for (const k in a) { if (a[k] === undefined) continue; n++; if (!sameData(a[k], b[k])) return false; }
+    for (const k in b) if (b[k] !== undefined) n--;
+    return n === 0;
+  }
+  function savedDevices(before, p, staged) {
+    try {
+      if (Object.values(securedOf(p)).some((v) => v && Object.keys(v).length)) return null;
+      const was = new Map(before.devices.map((d) => [d.id, d]));
+      const ids = new Set([...staged.keys()].map((id) => afterSave(p, id)));
+      for (const d of p.devices) {
+        if (!was.has(d.id) || !sameData(was.get(d.id), d)) ids.add(d.id);
+        was.delete(d.id);
+      }
+      for (const id of was.keys()) ids.add(id);
+      return [...ids];
+    } catch { return null; }
+  }
+  function restoredDevices(prj, prior, etsIds) {
+    if (!prior || !etsIds) return null;
+    try {
+      if (!etsIds.size) return [];
+      const known = new Map();
+      for (const d of [...prior.devices, ...readXmlProject(prj, { shared: true }).devices]) {
+        if (!etsIds.has(d.ets?.id)) continue;
+        if (!known.has(d.ets.id)) known.set(d.ets.id, []);
+        known.get(d.ets.id).push(d.id);
+      }
+      const ids = new Set();
+      for (const etsId of etsIds) {
+        if (!known.has(etsId)) return null;
+        for (const id of known.get(etsId)) ids.add(id);
+      }
+      return [...ids];
+    } catch { return null; }
+  }
   function dropRawCaches(prj, { own = false } = {}) {
     xmlFiles.delete(prj);
     for (const c of [rawCache, infoCache]) c.delete(prj);
@@ -189,7 +229,9 @@ export function createXmlWrite(ctx) {
   }
   function replaceRaw(prj, box, files) {
     if (unitOf(ctx, prj)) throw new Error('Schreiben der XML innerhalb einer Einheit des Vorbereitens');
+    ctx.historyMayWrite?.(prj);
     ctx.productsXmlReady?.(prj, { look: true });
+    ctx.bumpState?.(prj);
     let prev = xmlFilesEntry(prj, box);
     const data = files.map((f) => ({ rel: `project/${f.name}`, data: f.bytes ?? spliceBytes(prev, f) ?? Buffer.from(f.text, 'utf8') }));
     let items = null;
@@ -248,6 +290,7 @@ export function createXmlWrite(ctx) {
     try { if (replace) replace(files); else replaceRawFiles(box, files.map((f) => ({ rel: `project/${f.name}`, data: f.bytes })), { settled: ctx.rawSettled }); done = true; } finally { dropRawCaches(prj, { own: done && !!prev }); }
     const docError = done && prev ? primeAfterRestoreDoc(prj, box, prev, files) : null;
     openProjects.add(prj); ctx.writtenProjects?.add(prj);
+    ctx.bumpState?.(prj);
     if (prior && changedEts) {
       let linkOnly = new Set();
       let verifyError = null;
@@ -257,11 +300,13 @@ export function createXmlWrite(ctx) {
       if (deferred && linkOnly.noValues?.size) { deferred.noValues ??= new Set(); for (const id of linkOnly.noValues) deferred.noValues.add(id); }
       if (nonParam && stepEts) for (const id of stepEts) if (!linkOnly.paramOnly?.has(id)) nonParam.add(id);
       if (nonLink && stepEts) for (const id of stepEts) if (!linkOnly.has(id)) nonLink.add(id);
+      ctx.projectWritten?.(prj, () => restoredDevices(prj, prior, stepEts ?? changedEts));
       ctx.refreshSummary?.(prj);
       verifyError ??= docError;
       if (verifyError) { if (deferred) deferred.error ??= verifyError; else throw verifyError; }
       return;
     }
+    ctx.projectWritten?.(prj, null);
     ctx.refreshSummary?.(prj);
     if (docError) { if (deferred) deferred.error ??= docError; else throw docError; }
   }
@@ -558,10 +603,12 @@ export function createXmlWrite(ctx) {
 
     let stamps = new Map();
     try { stamps = afterWrite(prj, p, box, beforeById, staged, changed.length > 0, memo, linkOnly) ?? stamps; } catch (e) {
+      if ((e instanceof StoreError && e.status === 423) || e instanceof DeriveVerifyError) { if (changed.length) ctx.projectWritten?.(prj, null); }
       if (e instanceof StoreError && e.status === 423) throw e;
       if (e instanceof DeriveVerifyError) throw e;
       console.warn(`Projekt ${prj}: Nacharbeit nach dem Speichern fehlgeschlagen (${e?.message ?? e}) – der Stand steht in der XML.`);
     }
+    if (changed.length) ctx.projectWritten?.(prj, () => savedDevices(before, p, staged));
     const staged2 = Object.hasOwn(p, VIEWS) ? p[VIEWS] : new Map();
     let viewError = null;
     for (const [devId, { view, opts }] of staged2) {

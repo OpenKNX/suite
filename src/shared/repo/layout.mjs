@@ -48,6 +48,8 @@ const virtual = {
   bridgeDurable: 'src/virtual/bridge/server-durable.mjs',
   bridgeMaster: 'src/virtual/bridge/server-master.mjs',
   bridgeSecure: 'src/virtual/bridge/server-secure.mjs',
+  bridgeMcp: 'src/virtual/bridge/server-mcp.mjs',
+  bridgeBackup: 'src/virtual/bridge/server-settings-backup.mjs',
   buildOutputs: ['src/virtual/desktop/app', 'src/virtual/desktop/resources', 'src/virtual/desktop/payload'],
 };
 
@@ -62,6 +64,15 @@ const devices = {
   docker: 'src/devices/docker',
   scripts: 'scripts/devices',
   buildOutputs: ['src/devices/desktop/app', 'src/devices/desktop/resources', 'src/devices/desktop/payload'],
+};
+
+const mcp = {
+  name: 'OpenKNX MCP',
+  root: 'src/mcp',
+  server: 'src/mcp/server',
+  ui: 'src/mcp/ui',
+  page: 'src/mcp/ui/index.html',
+  entry: 'src/mcp/ui/main.js',
 };
 
 const suite = {
@@ -88,6 +99,7 @@ const shared = {
   core: 'src/shared/core',
   ui: 'src/shared/ui',
   server: 'src/shared/server',
+  settingsBackupWorker: 'src/shared/server/settings-backup/worker.mjs',
   device: 'src/shared/device',
   platform: 'src/shared/platform',
   extensions: 'src/shared/extensions',
@@ -105,16 +117,16 @@ const shared = {
 };
 
 const clientDirs = [
-  'src/editor/web', 'src/editor/ui', 'src/editor/core', 'src/editor/extensions', 'src/viewer/web', viewer.worker,
+  'src/editor/web', 'src/editor/ui', 'src/editor/core', 'src/editor/extensions', 'src/viewer/web', viewer.worker, mcp.ui,
   'src/shared/core', 'src/shared/ui', 'src/shared/device', 'src/shared/platform', 'src/shared/assets', 'src/shared/boot', 'src/shared/design', 'src/shared/extensions',
 ];
 
 export const LAYOUT = {
-  apps: { editor, viewer, virtual, devices, suite, styleguide },
+  apps: { editor, viewer, virtual, devices, mcp, suite, styleguide },
   shared,
   clientDirs,
 
-  uiRoots: ['src/editor', 'src/viewer', 'src/shared', 'src/styleguide'],
+  uiRoots: ['src/editor', 'src/viewer', 'src/shared', 'src/styleguide', 'src/mcp'],
 
   build: {
     script: 'scripts/shared/build.js',
@@ -142,10 +154,10 @@ export const LAYOUT = {
     { dir: 'src/styleguide', exclude: [] },
   ],
 
-  devReload: { skip: ['src/shared/core', 'src/shared/knx-convert', 'src/editor/core', 'src/viewer/worker', 'src/editor/server', 'src/editor/desktop', 'src/shared/desktop-kit', 'src/shared/repo', 'src/shared/server'] },
+  devReload: { skip: ['src/shared/core', 'src/shared/knx-convert', 'src/editor/core', 'src/viewer/worker', 'src/editor/server', 'src/editor/desktop', 'src/shared/desktop-kit', 'src/shared/repo', 'src/shared/server', 'src/mcp/server'] },
 
   i18n: {
-    sourceDirs: ['src/editor', 'src/viewer', 'src/shared/core', 'src/shared/ui', 'src/shared/server', 'src/shared/device', 'src/shared/platform', 'src/shared/extensions', 'src/shared/boot', 'src/shared/desktop-kit/menu.mjs', 'src/suite/desktop'],
+    sourceDirs: ['src/editor', 'src/viewer', 'src/mcp', 'src/shared/core', 'src/shared/ui', 'src/shared/server', 'src/shared/device', 'src/shared/platform', 'src/shared/extensions', 'src/shared/boot', 'src/shared/desktop-kit/menu.mjs', 'src/suite/desktop'],
     pages: [editor.page, viewer.page],
     skipPrefixes: ['src/shared/server/suite/config.js', 'src/shared/server/suite/gateway.js', 'src/shared/core/i18n/', 'src/editor/desktop/app/', 'src/editor/desktop/resources/', 'src/editor/desktop/payload/', 'src/viewer/desktop/', 'src/suite/desktop/app/', 'src/suite/desktop/resources/', 'src/suite/desktop/payload/'],
     skipFiles: ['src/viewer/worker/adm-zip.js', 'src/viewer/worker/buffer-inject.js', 'src/shared/core/dpt-spec-data.js'],
@@ -195,12 +207,12 @@ export const LAYOUT = {
   },
 
   runtime: {
-    node: ['src/editor/server/**/*.{js,mjs}', 'src/editor/desktop/*.{js,mjs}', 'src/suite/**/*.{js,mjs}', 'src/shared/server/**/*.{js,mjs}', 'src/shared/desktop-kit/**/*.mjs', 'src/shared/repo/**/*.mjs', 'scripts/**/*.{js,mjs}', '*.config.mjs', 'tests/**/*.mjs'],
+    node: ['src/mcp/server/**/*.{js,mjs}', 'src/editor/server/**/*.{js,mjs}', 'src/editor/desktop/*.{js,mjs}', 'src/suite/**/*.{js,mjs}', 'src/shared/server/**/*.{js,mjs}', 'src/shared/desktop-kit/**/*.mjs', 'src/shared/repo/**/*.mjs', 'scripts/**/*.{js,mjs}', '*.config.mjs', 'tests/**/*.mjs'],
     libSource: ['src/shared/knx-convert/src/**/*.js'],
     libTests: ['tests/shared/unit/knx-convert/**/*.mjs'],
     core: ['src/shared/core/**/*.js', 'src/editor/core/**/*.js'],
     worker: ['src/viewer/worker/**/*.js'],
-    browser: ['src/shared/ui/**/*.js', 'src/editor/ui/**/*.js', 'src/editor/extensions/**/*.js', 'src/shared/extensions/**/*.js', 'src/shared/device/**/*.js', 'src/shared/platform/**/*.js', 'src/shared/boot/**/*.js',
+    browser: ['src/mcp/ui/**/*.js', 'src/shared/ui/**/*.js', 'src/editor/ui/**/*.js', 'src/editor/extensions/**/*.js', 'src/shared/extensions/**/*.js', 'src/shared/device/**/*.js', 'src/shared/platform/**/*.js', 'src/shared/boot/**/*.js',
       'src/editor/web/**/*.js', 'src/viewer/web/**/*.js', 'src/styleguide/**/*.js'],
     noModuleState: ['src/shared/ui/**/*.js', 'src/editor/ui/**/*.js', 'src/shared/device/**/*.js', 'src/shared/core/**/*.js', 'src/editor/core/**/*.js'],
     noFetch: ['src/shared/ui/**/*.js', 'src/editor/ui/**/*.js', 'src/shared/device/**/*.js'],
@@ -218,6 +230,7 @@ export const LAYOUT = {
       ['src/editor/', 'OpenKNX Editor (Server, Oberfläche, Kern, Desktop)'],
       ['src/viewer/', 'OpenKNX Viewer (Oberfläche, Worker)'],
       ['src/styleguide/', 'Musterseite'],
+      ['src/mcp/', 'OpenKNX MCP'],
       ['src/shared/boot/', 'App-Start von Editor und Viewer'],
       ['src/shared/knx-convert/', 'Konverter-Bibliothek'],
       ['src/shared/server/', 'Node-Bausteine für Server (KNXnet/IP-Suche, Verbindungsablage)'],
@@ -238,6 +251,9 @@ export const LAYOUT = {
       [`${testsSupport}/`]: { layers: ['tests', 'scripts'], reason: 'gemeinsame Test-Infrastruktur (nur aus tests/virtual und scripts/virtual, z. B. die Test-Applikationen des Simulators)' },
     },
     accessDir: 'src/shared/server/access/',
+    mcpDir: 'src/shared/server/mcp/',
+    backupDir: 'src/shared/server/settings-backup/',
+    backupCompanions: ['src/shared/server/local-folders.js'],
     scrubFile: 'src/shared/server/path-scrub.js',
     staticFile: 'src/shared/server/static-files.js',
     staticCompanions: ['src/shared/server/csp.js', 'src/shared/server/security-headers.js'],
@@ -251,7 +267,7 @@ export const LAYOUT = {
     connectFile: 'src/shared/server/connect-timeout.js',
     splashFiles: ['src/shared/boot/splash.js', 'src/shared/boot/splash.css'],
     assetDirs: ['src/shared/design/', 'src/shared/assets/'],
-    noImportFrom: ['src/editor', 'src/viewer', 'src/shared', 'src/styleguide'],
+    noImportFrom: ['src/editor', 'src/viewer', 'src/shared', 'src/styleguide', 'src/mcp'],
   },
 };
 

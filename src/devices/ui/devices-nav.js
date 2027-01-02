@@ -10,7 +10,7 @@ import { tabIcon, CONSOLE_ICON, FILES_ICON } from './devices-tabs.js';
 
 const enc = encodeURIComponent;
 const dec = (x) => { try { return decodeURIComponent(x); } catch { return x; } };
-export function hashOf({ tab, sel = null, list = null, app = null, group = null, category = null, sub = null, version = null, main = null }) {
+export function hashOf({ tab, sel = null, list = null, app = null, group = null, category = null, sub = null, version = null, main = null, area = null }) {
   const appTail = main === 'devices' ? '?tab=devices' : version ? `/${enc(version)}` : '';
   if (tab === 'devices') {
     if (!list) return sel ? `#/devices/${enc(sel)}` : '#/devices';
@@ -23,7 +23,7 @@ export function hashOf({ tab, sel = null, list = null, app = null, group = null,
     if (group === 'imported') return '#/catalog/imported';
   }
   if (tab === 'catalog') return app ? `#/catalog/applications/${enc(app)}${appTail}` : '#/catalog';
-  if (tab === 'settings') return '#/settings';
+  if (tab === 'settings') return area && area !== 'general' ? `#/settings/${enc(area)}` : '#/settings';
   return sel ? `#/tab/${enc(tab)}/${enc(sel)}` : `#/tab/${enc(tab)}`;
 }
 export function parseHash(text) {
@@ -39,7 +39,7 @@ export function parseHash(text) {
     return { tab: 'devices', sel: a1 ? dec(a1) : null };
   }
   if (kind === 'catalog') return parseCatalog(a1, a2, a3, query);
-  if (kind === 'settings') return { tab: 'settings', sel: null };
+  if (kind === 'settings') return { tab: 'settings', sel: null, ...(a1 && dec(a1) !== 'general' ? { area: dec(a1) } : {}) };
   if (kind === 'tab' && a1) return { tab: dec(a1), sel: a2 ? dec(a2) : null };
   return null;
 }

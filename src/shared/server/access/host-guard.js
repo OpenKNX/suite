@@ -12,6 +12,16 @@ export function splitHost(host) {
   return m ? { name: m[1], port: m[2] ?? '' } : null;
 }
 
+export function isLoopbackHost(host) {
+  const h = String(host ?? '').trim().toLowerCase();
+  return h === 'localhost' || h === '::1' || h === '[::1]' || /^127(\.\d{1,3}){3}$/.test(h);
+}
+
+export function loopbackNameRefusal(headers, { localOnly = false, network = false } = {}) {
+  if (!localOnly || network || isLoopbackHost(splitHost(headers.host)?.name)) return null;
+  return { status: 403, code: 'forbiddenHost', text: N_('Unzulässiger Host-Kopf: Der Zugriff ist nur über 127.0.0.1 erlaubt') };
+}
+
 export function parseAllowedHosts(value) {
   return String(value ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
 }

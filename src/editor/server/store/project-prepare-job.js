@@ -47,7 +47,7 @@ export async function runPrepareJob({ id, prepare: job, key, stop, port }) {
     const store = createProjects({
       dataDir: job.dataDir, catalog: lazyCatalog(job.dataDir), backup: () => job.backup, liftRunner: createLiftRunner({ inline: true }),
       ...(job.parser !== undefined && { modelDiskOpts: { parser: job.parser } }),
-      guest: { token: job.token, hostToken: job.hostToken, hostRaise: job.hostRaise, stopped: () => level() > 0, heapTight, holdHost, releaseHost, ready: (c) => { ctx = c; } },
+      guest: { token: job.token, hostToken: job.hostToken, hostRaise: job.hostRaise, stopped: () => level() > 0, heapTight, holdHost, releaseHost, backupCreated: () => post({ backup: true }), ready: (c) => { ctx = c; } },
     });
     if (secrets) ctx.keys.set(job.prj, secrets);
     for (const k of job.checked) ctx.prepareChecked.add(k);

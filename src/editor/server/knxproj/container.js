@@ -1,6 +1,6 @@
 import * as core from '../../../shared/core/knxproj-container.js';
 import { StoreError } from '../store/projects.js';
-import { nodeCodec } from './codec.js';
+import { nodeCodec } from '../../../shared/server/zip-codec.js';
 
 export { ETS_PASSWORD_SALT, ETS_PASSWORD_ITERATIONS, PASSWORD_SCHEMES, decodeText, cp437Decode, signatureFiles, projectXmlTexts } from '../../../shared/core/knxproj-container.js';
 

@@ -76,7 +76,7 @@ export function createDeviceService({ bus, buses = null, chosenKey = null, ignor
     const forIa = forTarget(address, fixedOf?.(project) ?? null, multicastOf?.(project) ?? null, project);
     const b = busFor(from)(key, forIa);
     const target = key ?? b.status(undefined, { forIa }).target;
-    if (!target) throw new DeviceError(409, 'none');
+    if (!target) { b.requireChoice?.({ forIa }); throw new DeviceError(409, 'none'); }
     return { ia, b, forIa };
   }
 

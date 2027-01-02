@@ -1,6 +1,8 @@
 
 export { t, tn, pt, N_, locale, uiLang, setUiLang } from '../../../shared/ui/i18n.js';
 export { LANGUAGES, languageOptions, uiLangForLang } from '../../../shared/ui/ui-language.js';
+export { createSettingsBackupClient } from '../../../shared/ui/settings-backup-client.js';
+export { renderSettingsBackupSection } from '../../../shared/ui/settings-backup-section.js';
 export { appStateKey, appStateText, appStateDetail, APPSTATE_ORDER, APPSTATE_TEXT, loadText, runText } from '../../../shared/ui/app-state.js';
 export { createVendorImages } from '../../../shared/ui/vendor-images.js';
 export { createCrumbPath } from '../../../shared/ui/crumb-path.js';
@@ -49,6 +51,7 @@ export { createViewFrame } from '../../../shared/ui/side-nav.js';
 export { createReadonlyParams } from '../../../shared/ui/readonly-params.js';
 export { createSearchBox } from '../../../shared/ui/search-box.js';
 export { GROUP_FIELDS, BUS_FIELDS } from '../../../shared/ui/monitor-search-fields.js';
+export { createPowerSwitch } from '../../../shared/ui/power-switch.js';
 export { installRegionMark } from '../../../shared/ui/region-mark.js';
 export { installOverlayScrollbars } from '../../../shared/ui/overlay-scrollbar.js';
 export { createTooltips, setTip } from '../../../shared/ui/tooltip.js';

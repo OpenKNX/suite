@@ -6,6 +6,7 @@ import { repoRoot } from '../../src/shared/repo/root.mjs';
 import { LAYOUT } from '../../src/shared/repo/layout.mjs';
 import { execFileSync } from 'node:child_process';
 import { buildDate, buildStamp } from '../../src/shared/desktop-kit/stamp.mjs';
+import { BACKUP_WORKER_NAME, bundleBackupWorker } from '../../src/shared/desktop-kit/backup-worker-build.mjs';
 import { fingerprint, writeBuildStand } from '../../src/shared/repo/build-stand.mjs';
 import { isMain } from '../../src/shared/repo/main.mjs';
 import { niedrigePrioritaet } from '../../src/shared/repo/prioritaet.mjs';
@@ -252,6 +253,7 @@ export async function buildEditor({ out = EDITOR_OUT, date } = {}) {
   fs.writeFileSync(path.join(out, 'server.mjs'), server.js);
   fs.writeFileSync(path.join(out, 'THIRD-PARTY-LICENSES.txt'), server.legal);
   await bundleProbeWorker(path.join(out, PROBE_WORKER_NAME));
+  await bundleBackupWorker(path.join(out, BACKUP_WORKER_NAME));
   writeBuildStand('editor', { root, stand });
   return { out, server: path.join(out, 'server.mjs'), public: ui.out, app: ui.app, version, buildTime: stamp.iso };
 }
@@ -290,14 +292,16 @@ export async function buildSuite({ out = SUITE_OUT, date, ohneStart = false } = 
   const stamp = stampFor(date);
   const apps = LAYOUT.apps;
   const rooted = (app, entry) => ({ page: at(app.page), entry: at(entry), base: '.', worker: false, standalone: false, stamp, rootRefs: true, extraRoots: [app.root] });
-  const uiLegal = { editor: [], devices: [], virtual: [] };
+  const uiLegal = { editor: [], devices: [], virtual: [], mcp: [] };
   await buildUi({ ...uiOf('editor'), out: path.join(out, 'editor', 'public'), legal: uiLegal.editor });
   await buildUi({ ...rooted(apps.devices, apps.devices.entry), out: path.join(out, 'devices', 'public'), legal: uiLegal.devices });
   await buildUi({ ...rooted(apps.virtual, `${apps.virtual.ui}/main.js`), out: path.join(out, 'virtual', 'public'), legal: uiLegal.virtual });
+  await buildUi({ ...rooted(apps.mcp, apps.mcp.entry), out: path.join(out, 'mcp', 'public'), legal: uiLegal.mcp });
   const legal = [];
   const bundles = [
     ...(ohneStart ? [] : [['suite', at(`${apps.suite.server}/bin.mjs`), path.join(out, 'start.mjs')]]),
     ['editor-worker', at(apps.editor.probeWorker), path.join(out, 'editor', PROBE_WORKER_NAME)],
+    ['backup-worker', at(LAYOUT.shared.settingsBackupWorker), path.join(out, BACKUP_WORKER_NAME)],
     ['virtual-worker', at(`${apps.virtual.root}/plant/knxprod-worker.mjs`), path.join(out, 'virtual', 'knxprod-worker.mjs')],
   ];
   for (const [name, entry, outfile] of bundles) {

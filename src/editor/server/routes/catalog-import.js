@@ -7,9 +7,12 @@ import express from 'express';
 import { jobRoutes, NOT_FOUND } from './jobs.js';
 import { jobTag, jobWish } from './kit.js';
 
-export async function importCatalogFiles({ catalog, projects, probePool, files, overwrite, t, onFile = () => {}, signal }) {
+export async function importCatalogFiles({ catalog, projects, probePool, files, overwrite, t, onFile = () => {}, signal, beforeWrite }) {
   const names = files.map((f) => Buffer.from(f.originalname, 'latin1').toString('utf8'));
   const results = [];
+  const marked = (result, failed) => Object.defineProperty(result, 'failed', { value: failed });
+  const REFUSED_FILES = ['NO_APPLICATION', 'LEGACY_VD', 'ZIP_FILE', 'CORRUPT', 'SCHEMA_OLD', 'PRODUCT_BLOCKED'];
+  const refusedFile = (e) => REFUSED_FILES.includes(e.code) || e.status < 500 || String(e.message).startsWith('ADM-ZIP:');
   let storeFailure = null;
   const ahead = new Map();
   const probeOf = (i) => {
@@ -34,6 +37,7 @@ export async function importCatalogFiles({ catalog, projects, probePool, files, 
       checkProductFileName(name);
       const { entry, isNew, conflict, superseded, replaced, check } = await catalog.addProductAsync(files[i].buffer, name, {
         overwrite,
+        ...(beforeWrite && { beforeWrite: () => { try { beforeWrite(); } catch (e) { throw Object.assign(e, { denied: true }); } } }),
         prepare: () => probePool.prepare(files[i].buffer, { file: names[i], signal }),
         probe: () => { for (let k = 1; k <= lookahead && i + k < files.length; k++) probeOf(i + k); return probeOf(i); },
       });
@@ -41,15 +45,16 @@ export async function importCatalogFiles({ catalog, projects, probePool, files, 
       if (!conflict && !superseded) projects.adoptKnxprodMaster(files[i].buffer);
       results.push(conflict ? { ok: false, conflict, file: name } : superseded ? { ok: false, superseded, file: name } : { ok: true, isNew, entry, replaced, ...(check && { report: translateProductCheck(check, t) }) });
     } catch (e) {
+      if (e?.denied) throw e;
       if (e?.name === 'AbortError') {
         results.push({ ok: false, file: name, cancelled: true, error: t('Import abgebrochen – die Datei wurde nicht aufgenommen.') });
       } else if (e instanceof StoreError) {
         storeFailure ??= e;
-        results.push({ ok: false, file: name, error: e.translate(t), ...e.extra });
+        results.push(marked({ ok: false, file: name, error: e.translate(t), ...e.extra }, e.status >= 500));
       } else {
-        if (e.code === 'NO_APPLICATION' || e.code === 'ZIP_FILE' || e.code === 'CORRUPT' || e.code === 'SCHEMA_OLD') console.log(`${name}: ${e.message}`);
+        if (['NO_APPLICATION', 'ZIP_FILE', 'CORRUPT', 'SCHEMA_OLD'].includes(e.code)) console.log(`${name}: ${e.message}`);
         else console.error(name, e);
-        results.push({ ok: false, file: name, error: importErrorText(e, t), ...(e.code === 'NO_APPLICATION' && { reason: e.code, products: e.products }) });
+        results.push(marked({ ok: false, file: name, error: importErrorText(e, t), ...(e.code === 'NO_APPLICATION' && { reason: e.code, products: e.products }) }, !refusedFile(e)));
       }
     }
     ahead.delete(i);

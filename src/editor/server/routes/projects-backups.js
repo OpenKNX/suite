@@ -46,10 +46,12 @@ export function backupRoutes({ app, json, P, projects, startOut, restoreJobs, up
   app.delete(`${P}/:prj/checkpoints/:id`, handle((req, res) => res.json(projects.removeCheckpoint(req.params.prj, req.params.id))));
   app.post(`${P}/:prj/snapshots/:kind/:id/restore/jobs`, json, handle((req, res) => {
     const { prj, kind, id } = req.params;
-    const job = startOut(restoreJobs, ({ progress, signal }) => projects.restoreSnapshot(prj, { kind, id }, { progress, signal })
+    const leaseEnd = res.locals.mcpWrite?.signal;
+    const job = startOut(restoreJobs, ({ progress, signal }) => projects.restoreSnapshot(prj, { kind, id }, { progress, signal: leaseEnd ? AbortSignal.any([signal, leaseEnd]) : signal })
       .catch((e) => { if (!(e instanceof StoreError)) console.error(e); throw e; }), { id: jobWish(req), tag: jobTag(req, { scope: 'window', project: prj, meta: { kind, id } }) });
     job.prj = prj;
-    res.status(202).json(restoreJobs.view(job));
+    if (res.locals.mcpWrite) return job.settled.catch(() => {}).then(() => res.json(restoreJobs.view(job)));
+    return res.status(202).json(restoreJobs.view(job));
   }));
   jobRoutes(app, { path: `${P}/:prj/restore/jobs`, jobs: restoreJobs, busy: N_('Das Projekt wird bereits zurückgesetzt – Abbrechen ist nicht mehr möglich.') });
 

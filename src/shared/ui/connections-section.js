@@ -7,6 +7,7 @@ import { KNXIP_PORT } from '../core/knxip.js';
 import { tunnelSecure, secureText, createLivePoll } from './connection-select.js';
 import { USB_ERROR_TEXT } from '../core/usb-connect.js';
 import { SECURE_BADGE_CLS } from './secure-shield.js';
+import { followTopic } from './live-topics.js';
 import { createColumnTable } from './column-table.js';
 import { createContextMenu } from './context-menu.js';
 import { createTableSelection } from './table-select.js';
@@ -40,6 +41,7 @@ function attemptWhy(a) {
   if (a.code === 'passwordRequired') {
     return a.detail === 'rejected' ? t('Der gefundene Zugang wurde abgelehnt – Passwort für den Test eingeben und erneut testen.') : t('Für diesen gesicherten Tunnel wurde kein Zugang gefunden – Passwort für den Test eingeben und erneut testen.');
   }
+  if (a.code === 'standing') return t('Zu diesem Tunnel besteht schon eine Verbindung über {protocol} – ein anderes Protokoll lässt sich erst prüfen, wenn sie beendet ist.', { protocol: protocolName(a.detail) });
   if (a.code === 'secureNeedsTcp') return t('Der Tunnel ist gesichert (KNX IP Secure) und geht nur über TCP – Protokoll auf TCP oder Automatisch stellen.');
   if (a.code === 'invalid') return t('Ungültige Eingabe.');
   if (a.detail === 'closedAfterLogin') return t('Anmeldung erfolgreich, aber das Gerät hat die Verbindung beim Tunnelaufbau geschlossen.');
@@ -57,6 +59,8 @@ const SOURCE_NAMES = { keyring: () => t('Schlüsselbund'), project: () => t('Pro
 
 export function testText(r) {
   const cap = r.capabilities ? ` ${t('Gerät: {caps}.', { caps: capabilitiesText(r.capabilities) })}` : '';
+  if (r.ok && r.standing && r.user === undefined) return t('Zu diesem Tunnel besteht schon eine Verbindung über {protocol} – kein zweiter Aufbau.', { protocol: protocolName(r.protocol) });
+  if (r.ok && r.standing) return t('Anmeldung an der gesicherten Schnittstelle geprüft – die Verbindung besteht schon und bleibt die einzige.');
   if (r.ok && r.secure) {
     const from = SOURCE_NAMES[r.source] ? ` ${t('Zugang: {source}.', { source: SOURCE_NAMES[r.source]() })}` : '';
     const who = r.user === 1 ? ` ${t('Benutzer 1 = Verwaltung.')}` : r.user > 1 ? ` ${t('Benutzer {user} = Tunnel-Platz {slot}.', { user: r.user, slot: r.user - 1 })}` : '';
@@ -164,12 +168,13 @@ export function renderConnectionsSection(ctx, { sectionHead }) {
     restoreFocus(focus);
   }
 
-  async function load({ quiet = false, focus } = {}) {
+  async function load({ quiet = false, focus, get = null, rethrow = false } = {}) {
     const stand = () => JSON.stringify([state.items, state.error, [...state.secure]]);
     const before = stand();
-    try { state.items = await api().list(); state.error = ''; } catch (e) { if (quiet) return; state.error = e?.message ?? String(e); }
+    try { state.items = await api().list(); state.error = ''; } catch (e) { if (rethrow) throw e; if (quiet) return; state.error = e?.message ?? String(e); }
     try {
-      const found = await ctx.config.api.diagnostics.state?.();
+      const ask = () => ctx.config.api.diagnostics.state?.();
+      const found = await (get ? get(ask) : ask());
       const devices = found?.result?.devices ?? [];
       const usb = usbStatusText(found?.usb?.status);
       if (usb !== usbHint.textContent) { usbHint.textContent = usb; if (usb) body.before(usbHint); else usbHint.remove(); }
@@ -177,6 +182,12 @@ export function renderConnectionsSection(ctx, { sectionHead }) {
     } catch { state.secure = new Set(); }
     if (ended) return;
     state.loaded = true;
+    const wanted = ctx.connectionFocus;
+    if (wanted && !state.error && root.isConnected) {
+      ctx.connectionFocus = null;
+      const c = state.items.find((x) => `tunnel:${x.ip}:${x.port}` === wanted);
+      if (c) { selected = c.id; draw('row'); return; }
+    }
     if (quiet && before === stand()) return;
     draw(focus);
   }
@@ -242,11 +253,18 @@ export function renderConnectionsSection(ctx, { sectionHead }) {
   draw();
   load();
   let first = true;
-  const follow = createLivePoll(async () => {
-    if (first) { first = false; return; }
-    if (!root.isConnected) { root.destroy(); return; }
-    await load({ quiet: true });
-  }, () => 3000);
+  let absent = 0;
+  const follow = ctx.liveTopics
+    ? followTopic(ctx.liveTopics, () => {
+      if (root.isConnected) { absent = 0; return root.closest('[hidden]') ? null : { topic: 'connections', key: 'state:' }; }
+      if (++absent > 6) queueMicrotask(() => root.destroy());
+      return null;
+    }, (get) => load({ quiet: true, get, rethrow: true }), { fallbackMs: 3000 })
+    : createLivePoll(async () => {
+      if (first) { first = false; return; }
+      if (!root.isConnected) { root.destroy(); return; }
+      await load({ quiet: true });
+    }, () => 3000);
   root.destroy = () => { ended = true; follow.stop(); teardown(); ctxMenu.destroy?.(); };
   follow.start();
   root.append(

@@ -7,10 +7,13 @@ import { createServer } from './app.js';
 import { flushDeferred } from './store/projects/deferred.js';
 import { watchUi } from './dev-reload.js';
 import { passwordFromEnv, trustProxyFromEnv } from './auth-guard.js';
+import { parseAllowedHosts } from './api-guard.js';
+import { isLoopbackHost } from '../../shared/server/access/host-guard.js';
 import { PORTS } from '../../shared/core/ports.js';
 import { passwordLines } from '../../shared/server/access/password-source.js';
 import { gatewayConfigError, GATEWAY_HOST, GATEWAY_ENV } from '../../shared/server/access/gateway.js';
 import { installProcessGuards } from '../../shared/server/process-guard.js';
+import { createSettingsBackupService } from '../../shared/server/settings-backup/service.js';
 import { raiseConnectAttemptTimeout } from '../../shared/server/connect-timeout.js';
 
 export const portBusyText = (port) => `Port ${port} ist bereits belegt – läuft dort schon ein anderes Programm (z. B. ein zweiter Editor/Viewer)? Anderen Port wählen: PORT=<Port> (Windows PowerShell: $env:PORT=3011; npm run start:editor:dev) oder erstes Argument (Entwicklung: node src/editor/server/index.js 3011 --dev; gebauter Editor: npm run start:editor -- 3011).`;
@@ -48,7 +51,7 @@ export const LOG_SETTLE_MS = 2000;
 export const TUNNEL_SETTLE_MS = 3000;
 export const DEV_STOP_MESSAGE = 'dev-watch:stop';
 
-export function startServer({ dataDir, port = PORTS.editor, host, ui, name = 'OpenKNX Editor', version, buildTime, shutdown = false, localOnly = false, dev = false, password = passwordFromEnv(), passwordSource, throttle = true, trustProxy = trustProxyFromEnv(), behindGateway = false, publicPort = '', gatewaySecret = '', insecure = false, calcSpawn, probeWorker, usb = null, log = console.log }) {
+export function startServer({ dataDir, port = PORTS.editor, host, ui, name = 'OpenKNX Editor', version, buildTime, shutdown = false, localOnly = false, dev = false, password = passwordFromEnv(), passwordSource, throttle = true, trustProxy = trustProxyFromEnv(), behindGateway = false, publicPort = '', gatewaySecret = '', insecure = false, calcSpawn, probeWorker, usb = null, settingsBackupProcess = {}, log = console.log }) {
   if (behindGateway) {
     const bad = (localOnly ? `The gateway mode (${GATEWAY_ENV}) cannot be combined with the desktop program` : null)
       ?? gatewayConfigError({ host, publicPort, secret: gatewaySecret })
@@ -58,7 +61,8 @@ export function startServer({ dataDir, port = PORTS.editor, host, ui, name = 'Op
   }
   raiseConnectAttemptTimeout();
   fs.mkdirSync(dataDir, { recursive: true });
-  const app = createServer({ dataDir, ui, localOnly, throttle, dev, password, trustProxy, ...(behindGateway ? { behindGateway: true, publicPort: publicPort ?? '', gatewaySecret } : {}), calcSpawn, usb, ...(probeWorker && { probeWorker }), log, about: aboutOf({ version, buildTime, dev }) });
+  const settingsBackup = createSettingsBackupService({ dataDir, version, log, localOnly: isLoopbackHost(host) && !behindGateway && !trustProxy && !parseAllowedHosts().length, ...settingsBackupProcess });
+  const app = createServer({ dataDir, ui, settingsBackup, localOnly, throttle, dev, password, trustProxy, ...(behindGateway ? { behindGateway: true, publicPort: publicPort ?? '', gatewaySecret } : {}), calcSpawn, usb, ...(probeWorker && { probeWorker }), log, about: aboutOf({ version, buildTime, dev }) });
   const { catalog } = app.locals;
 
   return new Promise((resolve, reject) => {
@@ -72,8 +76,9 @@ export function startServer({ dataDir, port = PORTS.editor, host, ui, name = 'Op
       log(`${name}${version ? ` ${version}` : ''}${buildTime ? ` (Build ${buildTime})` : ''} läuft auf http://localhost:${actual} (${catalog.listProducts().length} Produkte im Katalog)`);
       if (passwordSource) for (const line of passwordLines({ source: passwordSource, password, tool: name })) log(line);
       const running = runApp(app, { dev, ui, log });
-      const close = () => running.close(() => closeServer(server));
-      const handle = { app, server, port: actual, close };
+      settingsBackup.start();
+      const close = () => { settingsBackup.stop(); return running.close(() => closeServer(server)); };
+      const handle = { app, server, port: actual, settingsBackup, close };
       if (shutdown) installShutdown(handle, log);
       resolve(handle);
     };
@@ -97,6 +102,12 @@ export function runApp(app, { dev = false, ui, log = console.log } = {}) {
     try { flushDeferred(); } catch (e) { log(`Zusammenschreiben beim Beenden fehlgeschlagen (${e?.message ?? e}) – das Protokoll bleibt, der nächste Start spielt es nach.`); }
     uiWatch?.close();
     backup.stop();
+    app.locals.projectLive?.close();
+    app.locals.offSettingsBackup?.();
+    app.locals.listsLive?.close();
+    app.locals.monitorsLive?.close();
+    app.locals.connectionsLive?.close();
+    app.locals.eventTopics?.close();
     app.locals.events?.closeAll();
     app.locals.monitor?.stop();
     await catalog.stopRebuild();
@@ -108,6 +119,7 @@ export function runApp(app, { dev = false, ui, log = console.log } = {}) {
     await settleJobs(app.locals.online, DEVICE_SETTLE_MS);
     await settleJobs(app.locals.lineScan, DEVICE_SETTLE_MS);
     await app.locals.testRuns?.closeAll?.().catch?.(() => {});
+    app.locals.mcpDiagnose?.closeAll();
     const extraMonitors = app.locals.monitors?.closeAll();
     app.locals.bus?.close();
     app.locals.busmonitor?.close();
@@ -155,6 +167,7 @@ export function installShutdown(handle, log, proc = process) {
   const stop = async (signal) => {
     if (stopping) return;
     stopping = true;
+    handle.settingsBackup?.stop();
     log(`${signal} empfangen – beende laufende Anfragen …`);
     let code = 0;
     try { await handle.close(); log('Server beendet.'); } catch (e) { log(`Fehler beim Beenden: ${e?.message ?? e}`); code = 1; }

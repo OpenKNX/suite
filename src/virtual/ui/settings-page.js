@@ -1,10 +1,11 @@
-import { el, t, createViewFrame, uiSelect, labelSelect, ask, createStatusNotify, createMasterSection, renderAboutSection, sectionHead as head, globalHead, resetButton, renderLanguageSection, renderThemeSection, createNetworkAccess } from './bridge/editor-ui.mjs';
+import { el, t, createViewFrame, uiSelect, labelSelect, ask, createStatusNotify, createMasterSection, renderAboutSection, sectionHead as head, globalHead, resetButton, renderLanguageSection, renderThemeSection, createNetworkAccess, renderSettingsBackupSection } from './bridge/editor-ui.mjs';
 import { errorText } from './labels.js';
 import { couplingStatus } from './coupling-status.js';
 
 const suiteHead = globalHead('suite');
 
 const cardText = (c) => `${c.name} – ${c.address}/${c.prefix}`;
+const withoutInPlace = ({ routing, ...rest }) => rest;
 
 export function createSettingsView({ host, api, store, langOverride = null, onSettings = () => {}, area: startArea = 'general', notify: notifyIn = null }) {
   const ownNotify = notifyIn ? null : createStatusNotify({ statusEl: null, ask });
@@ -19,6 +20,7 @@ export function createSettingsView({ host, api, store, langOverride = null, onSe
   let routingBusy = false;
   let loadError = null;
   let master = null;
+  let backup = null;
   const ac = new AbortController();
   const content = el('div', 'settings-sections', {});
   const access = createNetworkAccess({ fail: (text) => notify.setStatus(text, true), sectionHead: suiteHead });
@@ -69,6 +71,11 @@ export function createSettingsView({ host, api, store, langOverride = null, onSe
   function masterCard() {
     master = createMasterSection({ api: api.master, sectionHead: suiteHead, errorText, showError: (text) => notify.setStatus(text, true), purpose: 'virtual' });
     return master.element;
+  }
+
+  function backupCard() {
+    backup = renderSettingsBackupSection({ config: { api }, setStatus: (text, isError) => notify.setStatus(text, isError) }, { sectionHead: suiteHead });
+    return backup;
   }
 
   function networkCard() {
@@ -161,13 +168,15 @@ export function createSettingsView({ host, api, store, langOverride = null, onSe
   const areas = () => [
     { id: 'general', icon: 'cog-outline', title: t('Allgemein'), build: () => [langCard(), aboutCard(), renderThemeSection({ sectionHead: suiteHead, id: 'virtual-settings-theme' }), ...(api.master ? [masterCard()] : [])] },
     { id: 'network', icon: 'ethernet', title: t('Netzwerk'), build: () => [networkCard(), routingCard()] },
+    ...(api.settingsBackup ? [{ id: 'backup', icon: 'backup-restore', title: t('Sicherung'), build: () => [backupCard()] }] : []),
   ];
 
+  const page = el('div', 'settings-page', {}, content);
   const frame = createViewFrame({
     icon: 'cog-outline', title: t('Einstellungen'), items: areas(), selected: current, cls: 'settings-frame virtual-settings', tabbed: true,
     onSelect: (id) => { show(id); },
   });
-  frame.main.append(el('div', 'settings-page', {}, content));
+  frame.main.append(page);
   const status = el('p', 'settings-hint', { text: t('Einstellungen werden geladen …') });
   content.append(status);
   host.append(frame.element);
@@ -177,53 +186,65 @@ export function createSettingsView({ host, api, store, langOverride = null, onSe
     master = null;
     rt = null;
     current = id;
-    const shown = id === 'access' && !access.state ? 'general' : id;
+    const shown = id === 'access' && !access.available ? 'general' : id;
     frame.select(shown);
-    if (shown === 'access') { content.dataset.area = shown; access.keepFocus(() => content.replaceChildren(access.node())); return; }
-    if (loadError) { content.replaceChildren(); notify.setStatus(errorText(loadError), true); return; }
+    if (shown === 'backup' && backup?.isConnected) return;
+    backup?.destroy();
+    backup = null;
+    if (shown === 'access') { content.dataset.area = shown; access.fill(content); return; }
+    if (loadError) {
+      content.replaceChildren();
+      notify.setStatus(errorText(loadError), true);
+      return;
+    }
     if (!settings || !net || !coupling) { content.replaceChildren(status); return; }
-    content.dataset.area = shown;
-    content.replaceChildren(...areas().find((a) => a.id === shown).build());
+    const area = areas().find((a) => a.id === shown) ?? areas()[0];
+    content.dataset.area = area.id;
+    content.replaceChildren(...area.build());
   }
 
   async function load() {
+    const asked = Promise.resolve().then(() => api.about?.()).catch(() => null);
     try {
-      const [s, n, c, a] = await Promise.all([api.settings(), api.network(), api.coupling(), Promise.resolve().then(() => api.about?.()).catch(() => null)]);
+      const [s, n, c] = await Promise.all([api.settings(), api.network(), api.coupling()]);
       if (destroyed) return;
-      about = a ?? null;
       settings = s.settings;
       net = n;
       coupling = c;
       loadError = null;
     } catch (e) { if (!destroyed) loadError = e; }
-    if (!destroyed) show(current);
+    const a = await asked;
+    if (destroyed) return;
+    about = a ?? null;
+    show(current);
   }
   const off = store.on((ev) => {
     if (ev.kind === 'settings' && !destroyed) {
       const prev = settings;
       settings = ev.settings;
-      const { routing: a, ...restNew } = settings ?? {};
-      const { routing: b, ...restOld } = prev ?? {};
-      if (prev && JSON.stringify(restNew) === JSON.stringify(restOld)) syncRouting(); else show(current);
+      if (prev && settings && JSON.stringify(withoutInPlace(settings)) === JSON.stringify(withoutInPlace(prev))) syncRouting(); else show(current);
     }
+    if (ev.kind === 'settingsBackup' || ev.kind === 'hello') backup?.syncSettings().catch(() => {});
     if ((ev.kind === 'coupling' || ev.kind === 'enabled') && !destroyed) api.coupling().then((c) => { if (!destroyed) { coupling = c; syncRouting(); } }, () => {});
   });
   access.listen(() => {
     frame.setItem(access.item(), 'network');
     if (current === 'access' && content.dataset.area !== 'access') show('access');
+    else if (content.dataset.area === 'access') access.fill(content);
   });
   access.start();
   load();
 
   return {
-    element: frame.element,
+    get element() { return frame.element; },
     area: () => current,
-    show() { access.start(); load(); },
+    show() { access.start(); backup?.syncSettings().catch(() => {}); load(); },
     hide() { access.stop(); },
     destroy() {
       destroyed = true;
       access.stop();
       master?.destroy();
+      backup?.destroy();
       ownNotify?.destroy();
       off();
       ac.abort();

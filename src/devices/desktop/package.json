@@ -29,6 +29,10 @@
       {
         "from": "payload/serial-reader.cjs",
         "to": "serial-reader.cjs"
+      },
+      {
+        "from": "payload/settings-backup-worker.mjs",
+        "to": "settings-backup-worker.mjs"
       }
     ],
     "electronFuses": {

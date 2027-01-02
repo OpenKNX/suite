@@ -32,8 +32,13 @@ export function createSearchFolderStore({ dataDir }) {
   const load = () => clean(loadRaw().folders);
 
   function write(folders, doc = {}) {
+    const before = JSON.stringify(load());
     file.save({ ...doc, searchFolders: folders, savedAt: now() });
+    if (JSON.stringify(clean(folders)) === before) return;
+    for (const fn of [...changeSubs]) { try { fn(); } catch (e) { console.warn(`Suchordner: Änderung nicht weitergemeldet (${e?.message ?? e}).`); } }
   }
+  const changeSubs = new Set();
+  const onChange = (fn) => { changeSubs.add(fn); return () => changeSubs.delete(fn); };
 
   const list = () => load();
 
@@ -68,5 +73,5 @@ export function createSearchFolderStore({ dataDir }) {
     return { removed: id };
   }
 
-  return { list, add, update, remove };
+  return { list, add, update, remove, onChange };
 }

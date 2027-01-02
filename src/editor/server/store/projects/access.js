@@ -5,7 +5,7 @@ import { N_ } from '../../../../shared/core/i18n.js';
 import { zipPasswordBytes as coreZipPasswordBytes } from '../../../../shared/core/knxproj-container.js';
 import { isSealed, openVault, seal, unseal, VaultError } from '../../../../shared/server/vault.js';
 import { renameSync, writeFileDurable } from '../../fs-retry.js';
-import { nodeCodec } from '../../knxproj/codec.js';
+import { nodeCodec } from '../../../../shared/server/zip-codec.js';
 import { folderUnreadable, isMissing } from '../read-safe.js';
 import { migrateBackupsDir, STATE_DIRS } from '../snapshots.js';
 import { APP_RE, isId, PID_RE, StoreError } from './base.js';

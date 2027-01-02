@@ -549,5 +549,5 @@ export function createModelDiskCache({ dir, versions, maxBytes = modelDiskLimits
 
   if (enabled && pruneAfterMs > 0) setTimeout(() => { try { prune(); } catch (e) { log(e); } }, pruneAfterMs).unref?.();
 
-  return { enabled, reason, tag, dir, hashOf: modelDiskHash, fileOf, headFileOf, templateFileOf, read, readHead, readTemplate, readTemplateAsync, hasTemplate, store, storeHead, storeTemplate, settle, room, prune, usage, clear, stats, get stopped() { return stopped; }, get pending() { return queue.length + (running ? 1 : 0); } };
+  return { enabled, reason, tag, dir, versions, maxBytes, hashOf: modelDiskHash, fileOf, headFileOf, templateFileOf, read, readHead, readTemplate, readTemplateAsync, hasTemplate, store, storeHead, storeTemplate, settle, room, prune, usage, clear, stats, get stopped() { return stopped; }, get pending() { return queue.length + (running ? 1 : 0); } };
 }

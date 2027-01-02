@@ -15,10 +15,10 @@ const GEMEINSAM = ['package.json', 'package-lock.json', 'LICENSES.md'];
 export const RELEVANT = {
   editor: ['src/editor', LAYOUT.shared.root, buildScript, START_DATEIEN, ...GEMEINSAM],
   viewer: [LAYOUT.apps.viewer.watch[0], LAYOUT.shared.root, buildScript, START_DATEIEN, ...GEMEINSAM],
-  suite: ['src/editor', 'src/devices', 'src/virtual', LAYOUT.apps.suite.root, LAYOUT.shared.root, buildScript, START_DATEIEN, ...GEMEINSAM],
+  suite: ['src/editor', 'src/devices', 'src/virtual', 'src/mcp', LAYOUT.apps.suite.root, LAYOUT.shared.root, buildScript, START_DATEIEN, ...GEMEINSAM],
   'editor-desktop': ['src/editor', LAYOUT.shared.root, buildScript, START_DATEIEN, `${LAYOUT.apps.editor.scripts}/build-desktop.mjs`, NATIVE_HID, ...ELEKTRON, ...GEMEINSAM],
   'virtual-desktop': [LAYOUT.apps.virtual.root, LAYOUT.shared.root, `${LAYOUT.apps.virtual.scripts}/build-desktop.mjs`, ...ELEKTRON, ...GEMEINSAM],
-  'suite-desktop': [LAYOUT.apps.suite.root, 'src/editor', 'src/devices', 'src/virtual', LAYOUT.shared.root, buildScript, START_DATEIEN, `${LAYOUT.apps.suite.scripts}/build-desktop.mjs`, `${LAYOUT.apps.suite.scripts}/linux-pakete.mjs`, KPS_HOLEN, NATIVE_HID, ...ELEKTRON, ...GEMEINSAM],
+  'suite-desktop': [LAYOUT.apps.suite.root, 'src/editor', 'src/devices', 'src/virtual', 'src/mcp', LAYOUT.shared.root, buildScript, START_DATEIEN, `${LAYOUT.apps.suite.scripts}/build-desktop.mjs`, `${LAYOUT.apps.suite.scripts}/linux-pakete.mjs`, KPS_HOLEN, NATIVE_HID, ...ELEKTRON, ...GEMEINSAM],
   'devices-desktop': [LAYOUT.apps.devices.root, LAYOUT.shared.root, `${LAYOUT.apps.devices.scripts}/build-desktop.mjs`, KPS_HOLEN, ...ELEKTRON, ...GEMEINSAM],
 };
 const AUSGABEN = [...LAYOUT.apps.suite.buildOutputs, ...LAYOUT.apps.editor.buildOutputs, ...LAYOUT.apps.virtual.buildOutputs, ...LAYOUT.apps.devices.buildOutputs];

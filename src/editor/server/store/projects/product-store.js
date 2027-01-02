@@ -295,6 +295,8 @@ export function productsAt(dir, { entryOf, box = undefined }) {
   const directory = (pid) => at.look(pid);
   return {
     appZips: at.appZips, appFilesOf: (pid, appId) => facts.appFilesOf(directory(pid), appId),
+    appHash: (pid, file) => facts.appHash(null, file),
+    assetsOf: (pid, refs) => facts.assetsOf(directory(pid), refs),
     has: at.has, view: at.view, open: at.open, bytes: at.bytes, place: at.place,
     stamp: (pid) => at.look(pid)?.stamp ?? null,
     state: (pid) => at.look(pid)?.state ?? null,

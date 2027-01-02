@@ -18,12 +18,14 @@ import { createKnxprodSigner } from '../../shared/server/openknx-catalog/knxprod
 import { createEditorProjects } from '../projects/editor-projects.mjs';
 import { suiteRoot, dataLayout, parseDataArg } from '../../shared/repo/data-layout.mjs';
 import { ensureDataFormat } from '../../shared/server/data-version.js';
+import { takeOverToolLogs } from '../../shared/server/data-takeover.js';
 import { raiseConnectAttemptTimeout } from '../../shared/server/connect-timeout.js';
 import { suiteUserAgent } from '../../shared/server/user-agent.mjs';
 import { createDiscovery } from '../../shared/server/knxip/discovery.js';
 import { createConnectionStore } from '../../shared/server/knxip/connections.js';
 import { createMonitor } from '../../shared/server/knxip/monitor.js';
 import { createKeyringStore } from '../../shared/server/knx-secure/keyring-store.js';
+import { createSettingsBackupService } from '../../shared/server/settings-backup/service.js';
 import { createNodeLanguageStore } from '../../shared/server/ui-language.js';
 import { createViewStore, VIEW_PREFIX } from '../../shared/server/view-store.js';
 import { createSecureAccess } from '../../shared/server/knxip/secure-access.js';
@@ -75,7 +77,7 @@ const keyringNote = (info) => { const n = KEYRING_NOTES[info?.code]; return type
 const refuse = (e, port) => (e?.code === 'EADDRINUSE' ? new Error(`Port ${port} of the user interface is in use (is OpenKNX Devices already running?)`) : e);
 
 const DEV_STOP_MESSAGE = 'dev-watch:stop';
-export async function main(argv, { out = (t) => console.log(t), err = (t) => console.error(t), signals = true, defaultPort = UI_PORT, env = {}, staticRoot, about = null, dataRoot = null, managed = null, hardware, knx, keyring, language, view, catalog, catalogDeps = null, projects, drives, serialList, serialSpawn = null, netConsole, kpsPath = null, password: passwordOpt = '', standalone = false, remote: remoteOpt = false, uiDir = null, discovery = null, discoveryOptions = {}, gateway = null, localDeps = {} } = {}) {
+export async function main(argv, { out = (t) => console.log(t), err = (t) => console.error(t), signals = true, defaultPort = UI_PORT, env = {}, staticRoot, about = null, dataRoot = null, managed = null, hardware, knx, keyring, language, view, catalog, catalogDeps = null, projects, drives, serialList, serialSpawn = null, netConsole, mcpToken = null, tempfiles = null, editorCatalog = null, tunnelShare = null, kpsPath = null, password: passwordOpt = '', standalone = false, remote: remoteOpt = false, uiDir = null, discovery = null, discoveryOptions = {}, gateway = null, localDeps = {}, settingsBackup, settingsBackupProcess = {} } = {}) {
   if (argv.includes('--help') || argv.includes('-h')) { out(HILFE); return { code: 0 }; }
   if (argv.includes('--version') || argv.includes('-v')) {
     out(typeof OPENKNX_VERSION === 'string' && OPENKNX_VERSION ? OPENKNX_VERSION : JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
@@ -116,6 +118,7 @@ export async function main(argv, { out = (t) => console.log(t), err = (t) => con
       err(`Error: ${e.message}`);
       return { code: 1, error: e };
     }
+    takeOverToolLogs({ root: layout.root, programs: ['devices'], log: (line) => out(line) });
   }
   const dataDir = layout.devices.dir;
   const browser = discovery ?? createMdnsBrowser(discoveryOptions);
@@ -129,6 +132,8 @@ export async function main(argv, { out = (t) => console.log(t), err = (t) => con
   editorProjects?.restore();
   const keyringStore = keyring === undefined ? (discovery ? null : makeKeyring(layout.shared)) : keyring;
   const languageStore = language === undefined ? (discovery ? null : createNodeLanguageStore({ file: layout.shared.language, bak: layout.shared.languageBak })) : language;
+  const ownBackup = settingsBackup === undefined && !discovery ? createSettingsBackupService({ dataDir: layout.root, version: about?.version, log: (line) => out(line), ...settingsBackupProcess }) : null;
+  const backup = settingsBackup ?? ownBackup;
   const viewStore = view === undefined ? (discovery ? null : createViewStore(layout.devices.view, { prefix: VIEW_PREFIX, rename: renameRetrySync(), log: (line) => out(`Note: ${line}`) })) : view;
   if (knxip?.connections?.routingOwn) setFixedRoutingOwn((key) => knxip.connections.routingOwn('devices', key));
   const secureAccess = knxip || keyringStore ? createSecureAccess({ keyring: keyringStore, projectSource: (tg) => (tg?.serial ? editorProjects?.interfaceAccess?.(tg.serial, { purpose: tg.purpose ?? null }) ?? null : null), log: (_text, info) => out(`Note: ${keyringNote(info)}`) }) : null;
@@ -153,13 +158,14 @@ export async function main(argv, { out = (t) => console.log(t), err = (t) => con
   try {
     if (inSuite) {
       const access = createAccess({ password, throttle, allowedHosts: gateway.allowedHosts ?? [], trustProxy: GATEWAY_TRUST_PROXY, ...(gateway.publicPort ? { ownPort: gateway.publicPort } : {}), gatewaySecret: gateway.secret, passwordByGateway: gateway.passwordByGateway !== false });
-      http = await startServer({ listen: false, localOnly: gateway.localOnly === true && !remote, localDeps, network: !insecure, access, discovery: browser, knx: knxip, keyring: keyringStore, language: languageStore, view: viewStore, secureAccess, catalog: catalogSource, masterOf, knxprodSigner: createKnxprodSigner({ kpsPath }), projects: editorProjects, managed: store, hardware: hardwareStore, drives: driveWatch, serialList: serials, serialSpawn, netConsole: netConsoles, dataDir, ...(staticRoot ? { staticRoot } : {}), ...(uiDir ? { uiDir } : {}), dev, about: { ...(about ?? {}), localUsb: !remote, suite: true }, behindGateway: true, log: (e) => err(`Error: ${e?.message ?? e}`) });
+      http = await startServer({ listen: false, localOnly: gateway.localOnly === true && !remote, localDeps, network: !insecure, access, discovery: browser, knx: knxip, keyring: keyringStore, language: languageStore, settingsBackup: backup, view: viewStore, secureAccess, catalog: catalogSource, masterOf, knxprodSigner: createKnxprodSigner({ kpsPath }), projects: editorProjects, backbone, managed: store, hardware: hardwareStore, drives: driveWatch, serialList: serials, serialSpawn, netConsole: netConsoles, dataDir, flashLogFile: layout.logs.flash, ...(staticRoot ? { staticRoot } : {}), ...(uiDir ? { uiDir } : {}), dev, about: { ...(about ?? {}), localUsb: !remote, suite: true }, behindGateway: true, mcpToken, tempfiles, editorCatalog, tunnelShare, log: (e) => err(`Error: ${e?.message ?? e}`) });
     } else
-    http = await startServer({ ...(mode.network ? { host: mode.host, network: !insecure, access: createAccess({ password, throttle, allowedHosts: mode.allowedHosts, localNamesOnly: !password && !mode.behindGateway, trustProxy: mode.trustProxy, ...(mode.behindGateway ? { ownPort: mode.publicPort, gatewaySecret: mode.gatewaySecret } : {}) }) } : { password, throttle }), discovery: browser, knx: knxip, keyring: keyringStore, language: languageStore, view: viewStore, secureAccess, catalog: catalogSource, masterOf, knxprodSigner: createKnxprodSigner({ kpsPath }), projects: editorProjects, managed: store, hardware: hardwareStore, drives: driveWatch, serialList: serials, serialSpawn, netConsole: netConsoles, dataDir, port, ...(staticRoot ? { staticRoot } : {}), ...(uiDir ? { uiDir } : {}), dev, about: { ...(about ?? {}), localUsb: !remote, suite: Boolean(mode.behindGateway) }, behindGateway: Boolean(mode.behindGateway), log: (e) => err(`Error: ${e?.message ?? e}`) });
+    http = await startServer({ ...(mode.network ? { host: mode.host, network: !insecure, access: createAccess({ password, throttle, allowedHosts: mode.allowedHosts, localNamesOnly: !password && !mode.behindGateway, trustProxy: mode.trustProxy, ...(mode.behindGateway ? { ownPort: mode.publicPort, gatewaySecret: mode.gatewaySecret } : {}) }) } : { password, throttle }), discovery: browser, knx: knxip, keyring: keyringStore, language: languageStore, settingsBackup: backup, view: viewStore, secureAccess, catalog: catalogSource, masterOf, knxprodSigner: createKnxprodSigner({ kpsPath }), projects: editorProjects, backbone, managed: store, hardware: hardwareStore, drives: driveWatch, serialList: serials, serialSpawn, netConsole: netConsoles, dataDir, flashLogFile: layout.logs.flash, port, ...(staticRoot ? { staticRoot } : {}), ...(uiDir ? { uiDir } : {}), dev, about: { ...(about ?? {}), localUsb: !remote, suite: Boolean(mode.behindGateway) }, behindGateway: Boolean(mode.behindGateway), log: (e) => err(`Error: ${e?.message ?? e}`) });
   } catch (e) {
     err(`Error: ${refuse(e, port).message}`);
     return { code: 1 };
   }
+  ownBackup?.start();
   out(inSuite ? 'User interface: in the Suite' : `User interface: ${http.url}`);
   if (mode.behindGateway) out(`Behind the gateway: listening on ${mode.host} only`);
   if (!mode.behindGateway && !inSuite) for (const line of passwordLines({ source, password, tool: 'OpenKNX Devices' })) out(line);
@@ -187,16 +193,16 @@ export async function main(argv, { out = (t) => console.log(t), err = (t) => con
 
   let stopped = null;
   const stop = () => {
-    stopped ??= (async () => { browser.stop(); knxip?.monitor.stop(); driveWatch?.stop(); serials?.stop(); await http.close(); })();
+    stopped ??= (async () => { ownBackup?.stop(); browser.stop(); knxip?.monitor.stop(); driveWatch?.stop(); serials?.stop(); await http.close(); })();
     return stopped;
   };
-  const ende = () => { out('Stopping …'); stop().catch((e) => err(`Error: ${e?.message ?? e}`)).finally(() => process.exit(0)); };
+  const ende = () => { ownBackup?.stop(); out('Stopping …'); stop().catch((e) => err(`Error: ${e?.message ?? e}`)).finally(() => process.exit(0)); };
   if (signals) for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, ende);
   if (signals && process.channel) {
     process.on('message', (m) => { if (m?.type === DEV_STOP_MESSAGE) ende(); });
     process.channel.unref?.();
   }
-  return { code: 0, stop, http, discovery: browser, view: viewStore, url: http.url };
+  return { code: 0, stop, http, settingsBackup: ownBackup, discovery: browser, view: viewStore, url: http.url };
 }
 
 const builtVersion = typeof OPENKNX_VERSION === 'string' ? { version: OPENKNX_VERSION, buildTime: typeof OPENKNX_BUILD_TIME === 'string' ? OPENKNX_BUILD_TIME : null } : null;

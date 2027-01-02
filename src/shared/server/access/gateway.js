@@ -5,6 +5,8 @@ export const GATEWAY_ENV = 'OPENKNX_BEHIND_GATEWAY';
 export const PUBLIC_PORT_ENV = 'OPENKNX_PUBLIC_PORT';
 export const GATEWAY_SECRET_ENV = 'OPENKNX_GATEWAY_SECRET';
 export const GATEWAY_HEADER = 'x-openknx-gateway';
+export const MCP_HEADER = 'x-openknx-mcp';
+export const MCP_TOKEN_ID_HEADER = 'x-openknx-mcp-token';
 export const GATEWAY_SECRET_MIN = 32;
 export const NETWORK_HEADER = 'x-openknx-network';
 export const fromNetwork = (headers = {}) => headers[NETWORK_HEADER] === '1';

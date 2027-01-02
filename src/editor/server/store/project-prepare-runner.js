@@ -54,6 +54,7 @@ export function createPrepareRunner({ workerFile = DEFAULT_WORKER, gate = create
         if (m.log !== undefined) return on.log?.(m.log);
         if (m.console) return on.console?.(m.console.level, m.console.text);
         if (m.release) return on.release?.();
+        if (m.backup) return on.backup?.();
         if (m.hold) {
           Promise.resolve(on.hold?.() ?? true).catch(() => false).then((ok) => { if (!ended) worker.postMessage({ id, hold: ok === true }); });
           return undefined;

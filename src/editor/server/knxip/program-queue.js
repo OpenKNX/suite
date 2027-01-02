@@ -144,7 +144,7 @@ export function createProgramQueue({ program, targets, onDevice, closeFor = null
         rec.planning = null;
         if (rec.dropped) { end(rec, 'cancelled'); return; }
         const keepIa = step.keepIa === true;
-        job = program.start({ kind: step.kind, project: rec.project, items, mode: rec.mode, keepIa, batch: rec.batch.id, startedAt: iso(rec.startedAt), receivedAt: now(), onDevice: onDevice({ project: rec.project, keepIa }) });
+        job = program.start({ kind: step.kind, project: rec.project, items, mode: rec.mode, keepIa, batch: rec.batch.id, startedAt: iso(rec.startedAt), receivedAt: now(), onDevice: onDevice({ project: rec.project, keepIa }), ...(rec.manualAsk && { manualAsk: true }) });
       } catch (e) {
         if (active === rec) fail(rec, errorOf(e));
         return;
@@ -207,10 +207,10 @@ export function createProgramQueue({ program, targets, onDevice, closeFor = null
 
   const knownBatch = (batch) => (typeof batch === 'string' && batch ? all().filter((r) => r.batch.id === batch || r.batch.prev.includes(batch)) : []);
   const stackOf = (batch) => ({ id: typeof batch === 'string' && batch ? batch : newId(), serialAll: false, prev: [] });
-  const recordOf = ({ project, projectName, stack, action, device: d, steps, oldIas = null, data = null }) => ({
+  const recordOf = ({ project, projectName, stack, action, device: d, steps, oldIas = null, data = null, manualAsk = false }) => ({
     id: newId(), project, projectName: cut(projectName), batch: stack, action,
     device: { id: String(d.id), label: cut(d.label), address: cut(d.address), name: cut(d.name) },
-    dev: d, oldIas, data,
+    dev: d, oldIas, data, manualAsk,
     steps, i: 0, mode: steps[0].mode ?? 'button', state: 'queued', reason: null, ask: null, error: null,
     startedAt: null, finishedAt: null, view: null, job: null, abort: null, planning: null, ended: null, cancelled: false,
     serialNow: false, again: false, secureN: 0, askError: null, dropped: false,
@@ -231,7 +231,7 @@ export function createProgramQueue({ program, targets, onDevice, closeFor = null
     return enqueue(prj, [recordOf({ project: prj, projectName, stack: stackOf(batch), action, device, steps: QUEUE_TASKS[action].map((s) => ({ ...s })), data })]);
   }
 
-  function start({ project, projectName = '', action, devices, oldIas = null, batch = null } = {}) {
+  function start({ project, projectName = '', action, devices, oldIas = null, batch = null, manualAsk = false } = {}) {
     const known = knownBatch(batch);
     if (known.length) return known.map(entryOf);
     if (closed || !isProgramAction(action) || !Array.isArray(devices) || !devices.length) return [];
@@ -241,7 +241,7 @@ export function createProgramQueue({ program, targets, onDevice, closeFor = null
     const created = order.map((d) => {
       const act = action === 'prog-partial' && d.adr === false ? 'prog-ia-full' : action;
       const steps = PROGRAM_JOBS[act].map((s) => ({ ...s }));
-      return recordOf({ project: prj, projectName, stack, action: act, device: d, steps, oldIas: oldIas && typeof oldIas === 'object' ? oldIas : null });
+      return recordOf({ project: prj, projectName, stack, action: act, device: d, steps, oldIas: oldIas && typeof oldIas === 'object' ? oldIas : null, manualAsk: manualAsk === true });
     });
     return enqueue(prj, created);
   }
@@ -322,13 +322,13 @@ export function createProgramQueue({ program, targets, onDevice, closeFor = null
     return program.answer(rec.job.id, yes === true) === true;
   }
 
-  function takeover(project) {
-    const hit = waiting.filter((w) => w.project === project);
+  function takeover(project, { assistant = false, reason = 'takeover' } = {}) {
+    const hit = waiting.filter((w) => w.project === project && (!assistant || w.manualAsk));
     if (!hit.length) return 0;
     for (const rec of hit) {
       waiting.splice(waiting.indexOf(rec), 1);
       rec.state = 'cancelled';
-      rec.reason = 'takeover';
+      rec.reason = reason;
       rec.data = null;
       rec.finishedAt = now();
       toHistory(rec);
@@ -386,6 +386,7 @@ export function createProgramQueue({ program, targets, onDevice, closeFor = null
     state: () => ({ entries: [...failed, ...(active ? [active] : []), ...waiting].map(entryOf), historyRev }),
     history: () => ({ historyRev, history: history.map(entryOf) }),
     projectOf: (id) => find(id)?.project ?? null,
+    entry: (id) => { const rec = find(id); return rec ? entryOf(rec) : null; },
     cancel, cancelProject, dismiss, clearHistory,
   };
 }

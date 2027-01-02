@@ -2,7 +2,6 @@ import { PANELS } from './project-window.js';
 import { FUNCTION_SELS } from './project-functions.js';
 import { lineLabel, findLine } from '../core/topology.js';
 import { t, tn, locale } from './i18n.js';
-import { N_ } from '../core/i18n.js';
 import { secureState } from '../core/device-security.js';
 import { DEVICE_ICON_PROPS } from './device-icon.js';
 import { secureBadgeProps } from './secure-shield.js';
@@ -42,7 +41,7 @@ export function panelsOf(ctx, ro = false) {
 export const hostsCatalog = (v) => v === 'products' || v === 'catalog';
 export const isDevSel = (s) => s?.kind === 'dev' || s?.kind === 'page';
 export const rootOf = (x) => (x?.isLower ? Object.getPrototypeOf(x) : x);
-export const PRIORITY = { Low: N_('Niedrig'), High: N_('Hoch'), Alert: N_('Alarm'), System: N_('System') };
+export { PRIORITY } from '../core/project-rows.js';
 export const OK = () => [{ label: t('OK'), value: true, primary: true }];
 export const fmtDate = (iso) => (iso ? new Date(iso).toLocaleString(locale()) : '');
 export const parseAddr = (a) => (a ? a.split('.').map(Number) : null);

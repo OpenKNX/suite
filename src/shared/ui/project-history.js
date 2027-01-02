@@ -1,6 +1,10 @@
 import { controlOf, settingOf } from './device-undo.js';
+import { redrawPropsAfterSave } from './deferred-redraw.js';
 import { deriveJump, createdSel } from './project-step.js';
 import { comKey } from '../core/group-addresses.js';
+import { deviceLine } from '../core/topology.js';
+import { parentSelOf } from './project-tree-actions.js';
+import { isDevSel } from './project-kit.js';
 import { holdsProduct } from '../core/meta.js';
 export { deriveJump };
 
@@ -43,37 +47,103 @@ export function createProjectHistory(sh) {
 
   const tabOf = (prj, dev) => ctx.tabs.find((x) => x.key === tabKey(prj, dev));
 
-  async function afterProjectHistory(prj, resp) {
-    for (const f of ctx.afterHistory ?? []) await f(prj, resp);
+  async function afterProjectHistory(prj, resp, { alive } = {}) {
+    if (!alive) for (const f of ctx.afterHistory ?? []) await f(prj, resp);
     if (resp?.changed?.addin && resp.changed.project === false) return;
     const d = P.data.get(prj);
     if (!d?.project) return;
-    sh.advancedInvalidate?.();
+    const live = () => !alive || (alive() && P.data.get(prj) === d);
+    if (!alive) sh.advancedInvalidate?.();
     const appBefore = new Map(d.project.devices.map((v) => [v.id, v.appId]));
     const targeted = resp?.changed?.links && sh.adoptHistoryLinks ? await sh.adoptHistoryLinks(d, resp.changed.links) : false;
     const byValues = !targeted && resp?.changed?.values && sh.adoptHistoryValues ? await sh.adoptHistoryValues(d, resp.changed.values) : false;
-    if (!targeted && !byValues) await afterLinks(d, ...(sh.followHistory ? [() => sh.followHistory(d, resp?.jump)] : []));
+    const onFresh = sh.followHistory ? () => sh.followHistory(d, resp?.jump) : null;
+    if (alive) {
+      const before = new Map(d.project.devices.map((v) => [v.id, v]));
+      await afterLinks(d, () => { leaveGoneDevices(d, before); onFresh?.(); }, { alive: live });
+      if (!live()) return;
+      sh.advancedFollow?.(d);
+      for (const f of ctx.afterHistory ?? []) await f(prj, resp);
+      if (!live()) return;
+    } else if (!targeted && !byValues) await afterLinks(d, ...(onFresh ? [onFresh] : []));
     const dvs = resp?.changed?.devices ?? [];
     let droppedKo = false;
+    let failure = null;
+    const shownUpper = (id) => ctx.view === 'device' && P.upperState?.prj === prj && P.upperState.dev === id && isActive(prj);
+    const dropLower = (st) => { if (!alive || !st || P.lowerState !== st) return false; P.lowerState = null; sh.dropLowerArea?.(); return true; };
     for (const { id, changedAt, removed } of dvs) {
       const dv = removed ? null : d.project?.devices.find((x) => x.id === id);
       const tb = tabOf(prj, id);
       if (!tb) { const had = [d.koCache?.delete(id), d.koFailed?.delete(id)]; if (had.some(Boolean)) droppedKo = true; continue; }
-      if (!dv) { try { await dropDeviceTabs(prj, id, { forget: false }); } catch { } continue; }
-      if (appBefore.get(id) !== dv.appId) {
-        const showing = ctx.view === 'device' && ctx.S?.prj === prj && ctx.S.dev === id;
-        await dropDeviceTabs(prj, id, { forget: false });
-        sh.forgetDevicePart(prj, id);
-        await reopenAfterApplication(d, id, showing, '', false);
+      if (!dv) {
+        const shown = !!alive && shownUpper(id);
+        try { await dropDeviceTabs(prj, id, { forget: false, ...(alive && { save: false }) }); } catch { continue; }
+        if (dropLower(tb.state) && live() && isActive(prj)) sh.renderWindow?.(d, 'lower');
+        if (shown && live()) await sh.redirect(sh.hashOf(d.id, d.sel));
+        if (!live()) return;
         continue;
       }
+      if (((alive && tb.state?.appId) || appBefore.get(id)) !== dv.appId) {
+        const showing = alive ? shownUpper(id) : ctx.view === 'device' && ctx.S?.prj === prj && ctx.S.dev === id;
+        const wasLower = !!alive && P.lowerState === tb.state;
+        const lowerFocus = !!alive && d.focus === 'lower' && !wasLower;
+        await dropDeviceTabs(prj, id, { forget: false, ...(alive && { save: false }) });
+        sh.forgetDevicePart(prj, id);
+        dropLower(tb.state);
+        if (!live()) return;
+        if (alive && showing) sh.replaceHash(sh.stamp(d, `#/prj/${d.id}/dev/${id}`));
+        await reopenAfterApplication(d, id, showing, '', false);
+        if (!live()) return;
+        if (showing && lowerFocus && d.lowerOpen && P.lowerState) { d.focus = 'lower'; ctx.S = P.lowerState; P.win?.update({ focus: 'lower' }); }
+        continue;
+      }
+      if (alive && !tb.state?.model && tb.state?.loading) {
+        await tb.state.loading.catch(() => { });
+        if (!live()) return;
+      }
       if (tb.state?.model) {
-        if (!targeted && !byValues) await adoptServerValues(prj, id);
+        if (!targeted && !byValues) {
+          if (!alive) await adoptServerValues(prj, id);
+          else try { await adoptServerValues(prj, id, { alive: live }); } catch (e) { failure ??= e; }
+        }
+        if (!live()) return;
         if (changedAt && !byValues) tb.state.changedAt = changedAt;
       }
     }
     syncDeviceTabs(d);
     if (droppedKo) sh.renderPanes?.(d, (x) => sh.hasDeviceTree?.(x));
+    if (alive) { ctx.renderTabs?.(); if (isActive(prj)) redrawPropsAfterSave(ctx); }
+    if (failure) throw failure;
+  }
+
+  function leaveGoneDevices(d, before) {
+    const gone = [...before.keys()].filter((id) => !d.project.devices.some((v) => v.id === id));
+    if (!gone.length) return;
+    const isGone = (sel) => isDevSel(sel) && gone.includes(sel.dev);
+    let fix = isGone(sh.pendingSel?.(d));
+    for (const x of d.lower ? [d, d.lower] : [d]) {
+      if (gone.includes(x.tableSel)) x.tableSel = null;
+      if (!isGone(x.sel)) continue;
+      const dv = before.get(x.sel.dev);
+      const tree = x !== d || d.panel === 'buildings' || d.panel === 'topology';
+      const to = tree ? parentSelOf(x.panel, { space: dv.space, line: deviceLine(dv) }, d.project, { checkLine: false })
+        : deviceLine(dv) ? { kind: 'line', line: deviceLine(dv) } : { kind: 'none' };
+      sh.applySel(x, x !== d && to.kind === 'none' ? { kind: 'root' } : to);
+      if (x !== d) d.pendingLowerPart = null;
+      fix = true;
+    }
+    for (const id of gone) sh.forgetDevice?.(d.id, id);
+    if (fix) sh.fixHash?.(d);
+  }
+
+  async function followProject(prj, devices, { alive = () => true } = {}) {
+    const d = P.data.get(prj);
+    if (!d?.project) return;
+    const ids = devices ?? [...new Set([...ctx.tabs.filter((x) => x.prj === prj).map((x) => x.dev), ...(d.koCache?.keys() ?? []), ...(d.koFailed?.keys() ?? [])])];
+    const done = sh.holdView?.(d);
+    try {
+      await afterProjectHistory(prj, { changed: { project: true, devices: ids.map((id) => ({ id })), addinUnknown: true } }, { alive });
+    } finally { done?.(); }
   }
 
   function focusEl(el) {
@@ -281,5 +351,5 @@ export function createProjectHistory(sh) {
 
   const stepJump = (o) => (o ? { ...o } : undefined);
 
-  return { afterProjectHistory, jumpToStep, stepJump };
+  return { afterProjectHistory, followProject, jumpToStep, stepJump };
 }

@@ -38,7 +38,6 @@ function annotate(model) {
   })(model.dynamic ?? [], []);
   for (const c of chooses) {
     Object.defineProperty(c, 'occ', { value: occ.get(c.ref) ?? [], writable: true, configurable: true, enumerable: false });
-    if (model.preEts4) Object.defineProperty(c, 'lenient', { value: true, writable: true, configurable: true, enumerable: false });
   }
   Object.defineProperty(model, '_renames', { value: renames, configurable: true, enumerable: false });
   Object.defineProperty(model, '_occ', { value: occ, configurable: true, enumerable: false });
@@ -226,7 +225,7 @@ export function dynamicEffect(model, ref, before, after) {
   return { branches, assigns: branches || !!u?.assign };
 }
 
-export const unconditional = (c) => c.occ === undefined || (!c.occ.length && !!c.lenient);
+export const unconditional = (c) => c.occ === undefined;
 const hasOcc = (c) => !unconditional(c);
 
 function resolveActive(root, values, memo) {

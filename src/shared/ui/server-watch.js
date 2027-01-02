@@ -27,14 +27,28 @@ export function createServerWatch(ctx, { retryMs = [1000, 2000, 5000], wait = sl
       clearOffline();
       try { viewStorage().resync?.()?.catch?.(() => {}); } catch { }
       reloadWatch.hello(data);
+      ctx.liveTopics?.hello(data?.client);
+      ctx.listsFollow?.hello();
       try { ctx.operationsResume?.run()?.catch?.(() => {}); } catch { }
+      try { ctx.onEventsHello?.()?.catch?.(() => {}); } catch { }
+      ctx.onMcpLog?.({ reload: true });
       ctx.programOps?.refresh?.();
+    } else if (type === 'changed') {
+      ctx.liveTopics?.changed(data.topic);
+    } else if (type === 'listChanged') {
+      ctx.listsFollow?.changed(data?.what);
     } else if (type === 'reload') {
       reloadWatch.reload();
     } else if (type === 'view') {
       viewStorage().applyRemote?.(data);
     } else if (type === 'editLock') {
       ctx.onEditLock?.(data);
+    } else if (type === 'mcp-log') {
+      ctx.onMcpLog?.(data);
+    } else if (type === 'mcpLease') {
+      ctx.onMcpLease?.(data);
+    } else if (type === 'projectChanged') {
+      ctx.onProjectChanged?.(data);
     } else if (type === 'projectClosed') {
       ctx.onProjectClosed?.(data);
     } else if (type === 'projectUpgrade') {
@@ -53,6 +67,8 @@ export function createServerWatch(ctx, { retryMs = [1000, 2000, 5000], wait = sl
       let failed = null;
       try { await ctx.config.api.events({ onEvent, signal: my.signal }); } catch (e) { failed = e; }
       if (!running || ctl !== my) return;
+      ctx.liveTopics?.lost();
+      ctx.listsFollow?.lost();
       const appAnswer = failed instanceof ApiError && !isServerGone(failed);
       if (!appAnswer && offlineTimer == null) offlineTimer = setTimeout(() => { offlineTimer = null; if (running) ctx.serverOffline?.show(); }, OFFLINE_AFTER_MS);
       await wait(retryMs[Math.min(attempt, retryMs.length - 1)]);
@@ -72,6 +88,8 @@ export function createServerWatch(ctx, { retryMs = [1000, 2000, 5000], wait = sl
     ctl = null;
     clearOffline();
     c?.abort();
+    ctx.liveTopics?.lost();
+    ctx.listsFollow?.lost();
   }
 
   return {
@@ -83,6 +101,7 @@ export function createServerWatch(ctx, { retryMs = [1000, 2000, 5000], wait = sl
         document.addEventListener('visibilitychange', () => { if (visible()) { attempt = 0; connect(); } else disconnect(); }, { signal: docCtl.signal });
       }
       if (visible()) connect();
+      else ctx.listsFollow?.lost();
     },
     destroy() {
       running = false;

@@ -3,6 +3,7 @@ import { askDeviceFields, askRemove } from './devices-dialogs.js';
 import { foundSeen, reportedFields, nodeTitle } from './devices-found.js';
 import { normalizeKnxSerial } from '../core/identity.mjs';
 import { t } from '../../shared/ui/i18n.js';
+import { answeredIdOf } from '../catalog/model/flash-choice.mjs';
 import { flashWays, flashJobFor, runningFirmware, presetFirmware, firmwareOnlyFromProject, reportedChipsOf, runningVersion, placeOf, deviceIdOf, deviceSnOf } from './flash/flash-model.js';
 import { createFlashDialog } from './flash/flash-dialog.js';
 import { projectOfNode } from './flash/editor-handoff.js';
@@ -33,6 +34,11 @@ export function createDeviceActions({ store, onError, onNote = () => {}, onBefor
   async function guard(fn) {
     try { return await fn(); } catch (e) { if (alive()) onError(e); return null; }
   }
+
+  const askDeviceId = (node) => {
+    const mdns = mdnsOf(node);
+    return mdns && !mdns.loader && !answeredIdOf(node) && typeof store.askHardware === 'function' ? () => store.askHardware(mdns.id) : null;
+  };
 
   async function run(action, node, way = null) {
     if (!alive()) return undefined;
@@ -65,7 +71,7 @@ export function createDeviceActions({ store, onError, onNote = () => {}, onBefor
       const ways = flashWays(node, store.state, flashEnv());
       const job = flashJobFor(node, store.state, store.jobVisible);
       if (!ways.length && !job) return undefined;
-      const r = await guard(() => createFlashDialog({ store, beforeFlash: onBeforeFlash, deviceName: nodeTitle(node), ways, job, tile: node.key ?? null, firmware: runningFirmware(node), presetFirmware: presetFirmware(node), firmwareOnlyFromProject: firmwareOnlyFromProject(node), reportedChips: reportedChipsOf(node), runningVersion: runningVersion(node), place: placeOf(node), deviceId: deviceIdOf(node), deviceSn: deviceSnOf(node), ip: ipOf(node), editor, setStatus: onNote, project: projectOfNode(node) }).result);
+      const r = await guard(() => createFlashDialog({ store, beforeFlash: onBeforeFlash, deviceName: nodeTitle(node), ways, job, tile: node.key ?? null, firmware: runningFirmware(node), presetFirmware: presetFirmware(node), firmwareOnlyFromProject: firmwareOnlyFromProject(node), reportedChips: reportedChipsOf(node), runningVersion: runningVersion(node), place: placeOf(node), deviceId: deviceIdOf(node), askDeviceId: askDeviceId(node), deviceSn: deviceSnOf(node), ip: ipOf(node), editor, setStatus: onNote, project: projectOfNode(node) }).result);
       if (r?.ok && r.mode === 'esp' && alive()) {
         const port = portOf(node);
         const usb = usbOf(node);

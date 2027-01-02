@@ -60,7 +60,7 @@ const UNREADABLE_REASON = {
   readFailed: N_('Lesen abgelehnt oder unvollständig'),
   timeout: N_('Zeitüberschreitung'),
 };
-const ROLE_TEXT = { groupMonitor: N_('Gruppenmonitor'), busMonitor: N_('Busmonitor'), tools: N_('Werkzeuge') };
+const ROLE_TEXT = { groupMonitor: N_('Gruppenmonitor'), busMonitor: N_('Busmonitor'), tools: N_('Werkzeuge'), deviceManager: N_('Gerätemanager') };
 const LAYER_TEXT = { link: N_('{users} (Link Layer)'), busmon: N_('{users} (Busmonitor-Schicht)') };
 const CLOSING_TEXT = N_('eine Verbindung wird gerade getrennt');
 const NOBODY_TEXT = N_('ohne Abnehmer');
@@ -68,8 +68,18 @@ const LANE_TEXT = N_('{role} „{lane}“');
 const LANE_NAMES = {
   Programmieren: N_('Programmieren'), 'Gruppe senden': N_('Gruppe senden'), 'Gruppe senden (Cloud)': N_('Gruppe senden (Cloud)'), Online: N_('Online'),
   Projekt: N_('Projekt'), 'Linien-Scan': N_('Linien-Scan'), 'Linien-Scan, Gerät': N_('Linien-Scan, Gerät'), Gerät: N_('Gerät'),
+  Programmiermodus: N_('Programmiermodus'), 'Programmiermodus, Gerät': N_('Programmiermodus, Gerät'), 'Programmieren, Planung': N_('Programmieren, Planung'),
+  'Adresse der Schnittstelle prüfen': N_('Adresse der Schnittstelle prüfen'),
 };
 const laneText = (lane, t) => (Object.hasOwn(LANE_NAMES, lane) ? t(LANE_NAMES[lane]) : String(lane));
+
+export function usedByNames(users, t) {
+  const names = (Array.isArray(users) ? users : []).map((u) => {
+    if (u?.kind === 'tools' && u.lane) return laneText(u.lane, t);
+    return Object.hasOwn(ROLE_TEXT, u?.kind ?? '') ? t(ROLE_TEXT[u.kind]) : null;
+  });
+  return [...new Set(names.filter(Boolean))];
+}
 
 export const isUniqueError = (code, detail) => code === 'status' && detail === NO_MORE_UNIQUE;
 

@@ -1,5 +1,6 @@
 import { ipcRenderer } from 'electron';
 import { createViewMirror, VIEW_CHANNELS } from './view-mirror.mjs';
+import './folder-preload.mjs';
 
 try {
   createViewMirror({

@@ -46,12 +46,43 @@ export function accessRoutes({ app, json, P, projects, startOut, passwordJobs, d
     if (e instanceof StoreError && e.extra?.retryAfter) res.set('Retry-After', String(e.extra.retryAfter));
     return sendError(req, res, e);
   };
-  app.get(P, handle((req, res) => res.json(projects.listProjects())));
+  app.get(P, handle((req, res) => {
+    const rows = projects.listProjects();
+    const short = res.locals.mcpProjectRow;
+    res.json(short ? rows.map(short) : rows);
+  }));
 
   app.post(`${P}/:prj/unlock`, json, async (req, res) => {
     try {
       const { password } = req.body ?? {};
       res.json(await withPasswordLimit(req.params.prj, password, () => projects.unlockProject(req.params.prj, { password })));
+    } catch (e) { sendPwError(req, res, e); }
+  });
+  const archivedError = () => new StoreError(409, N_('Das Projekt ist archiviert und lässt sich so nicht öffnen.'), { code: 'projectArchived' });
+  async function openForAssistant(prj, password) {
+    if (!projects.exists(prj)) throw new StoreError(404, 'Projekt nicht gefunden.');
+    if (projects.isOpen(prj)) return { open: true, already: true };
+    const { encrypted, locked } = projects.lockState(prj);
+    if (projects.listProjects().find((r) => r.id === prj)?.archived) throw archivedError();
+    if (!encrypted) {
+      if (projects.readProjectShared(prj).archived) throw archivedError();
+      projects.markOpen(prj);
+      return { open: true };
+    }
+    if (typeof password !== 'string' || !password) throw new StoreError(409, N_('Das Projekt ist verschlüsselt – zum Öffnen ist das Projektpasswort nötig.'), { code: 'projectEncrypted' });
+    await withPasswordLimit(prj, password, () => projects.unlockProject(prj, { password }));
+    if (projects.readProjectShared(prj).archived) {
+      if (locked) projects.lockProject(prj);
+      throw archivedError();
+    }
+    projects.markUnlockedOpen(prj);
+    return { open: true };
+  }
+  app.locals.openForAssistant = openForAssistant;
+  app.post(`${P}/:prj/open`, json, async (req, res) => {
+    try {
+      await openForAssistant(req.params.prj, req.body?.password);
+      res.json({ open: true });
     } catch (e) { sendPwError(req, res, e); }
   });
   const dropIfLocked = (prj) => { try { if (projects.lockState(prj).locked) app.locals.programQueue?.dropProject(prj); } catch { } };

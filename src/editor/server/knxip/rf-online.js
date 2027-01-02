@@ -3,7 +3,7 @@ import { defaultSleep } from '../../../shared/core/abort.js';
 import { createDeviceSession, ProgModeError, RF_MULTI_MODE, setRfBidirTimeout, RF_BIDIR_TIMEOUT } from '../../../shared/core/prog-mode.js';
 import { parseAddress } from '../../../shared/core/line-scan.js';
 import { APDU_STD } from '../../../shared/core/apdu.js';
-import { isRfMultiPath, rfContextOf } from '../../core/rf-path.js';
+import { isRfMultiPath, rfContextOf, rfDomainOf } from '../../core/rf-path.js';
 import { LoadRunError } from '../../core/load-run.js';
 import { rfRouteOf } from './program-target.js';
 import { findLine, lineOf } from '../../../shared/core/topology.js';
@@ -13,10 +13,11 @@ export const RF_BIDIR_REPLY_MS = 2000;
 
 export function rfOnlineContextOf({ projects, project, address, local = null }) {
   try {
-    if (!project || !address || typeof projects?.programInputs !== 'function') return null;
-    const d = projects.readProjectShared(project)?.devices?.find((x) => x.address === address);
-    if (!d) return null;
-    const x = projects.programInputs(project, d.id);
+    if (!project || !address || typeof projects?.rfInputs !== 'function') return null;
+    const p = projects.readProjectShared(project);
+    const d = p?.devices?.find((x) => x.address === address);
+    if (!d || rfDomainOf(p.topology, d) === null) return null;
+    const x = projects.rfInputs(project, d.id);
     const route = rfRouteOf(x, local);
     if (!route) return null;
     const ctx = rfContextOf({ address, device: x.device, mask: null, ...route, requireDoa: false });
@@ -144,14 +145,14 @@ export const RF_SCAN_MODES = Object.freeze({ ready: RF_MULTI_MODE.ready, fast: R
 
 export function rfLineScanOf({ projects, project, line, local = null }) {
   try {
-    if (!project || typeof projects?.programInputs !== 'function') return null;
+    if (!project || typeof projects?.rfInputs !== 'function') return null;
     const p = projects.readProjectShared(project);
     const ln = findLine(p?.topology, line);
     if (!ln || String(ln.medium ?? '').toUpperCase() !== 'RF') return null;
     if (String(local?.medium ?? '').toUpperCase() === 'RF' && local.address && lineOf(local.address) === line) return null;
     const coupler = (p.devices ?? []).find((d) => d.address === `${line}.0`);
     if (!coupler) return null;
-    const inputs = projects.programInputs(project, coupler.id);
+    const inputs = projects.rfInputs(project, coupler.id);
     const caps = inputs.rfCatalog?.(coupler)?.rf?.coupler;
     if (!caps || !(caps.multiFast || caps.multiSlow)) return null;
     const slow = (p.devices ?? []).some((d) => d.address && lineOf(d.address) === line && d.address !== coupler.address && inputs.rfCatalog?.(d)?.rf?.rx?.includes?.('Slow'));

@@ -1,7 +1,9 @@
 import { spawn as nodeSpawn } from 'node:child_process';
-import { withoutOpenknxEnv } from '../../shared/server/access/child-env.js';
 import * as VBS from '../../shared/core/calc/vbs.js';
 import { INLINE_RUNNER_SOURCE, MAX_OUTPUT_LENGTH, compileInline, jobKey, parseOutputs, outputError } from '../../shared/core/calc/inline.js';
+import { HANDLER_CHILD_SOURCE } from './handler-child.js';
+import { HARDEN_SOURCE } from './harden-source.js';
+import { ONLINE_HOST_SOURCE } from './online-child.js';
 
 export const MAX_BUNDLE = 200;
 const MAX_BUNDLE_BYTES = 400000;
@@ -36,7 +38,12 @@ export const CHILD_SOURCE = `(function (require, ipc) {
   'use strict';
   const vm = require('node:vm');
   const { randomUUID } = require('node:crypto');
-  let ctx = null, key = '', script = '';
+${HARDEN_SOURCE}  let handler = null;   // Ausführer der Schaltflächen-Skripte (handler-child.js), erst bei Bedarf
+  let handlerJob = null;   // Skript, Auftrag und Startwerte einer Schaltfläche: einmal übertragen, für jeden ihrer Läufe
+  let ctx = null, key = '', script = '';   // script: Skript der Applikation (Func-Form), einmal je Kind übertragen; key: Schlüssel der Bündel-Schleife je Kontext
+  // frischer Kontext → Dauer in ms (zählt zur Rechenzeit). Danach friert ein leerer Lauf die eingebauten Objekte ein (harden des Ausführers), noch vor fremdem Code und deshalb
+  // ohne Frist: so geht das Einfrieren nicht von der Frist des ersten Laufs ab (unter Last bis rund 290 ms je Kontext, gemessen 2026-11-22; ein Lauf, der nach einem Abbruch
+  // in frischem Kontext wiederholt wird, verlöre sonst unter Last seine Frist an das Einfrieren).
   const fresh = () => {
     const t0 = performance.now();
     ctx = vm.createContext(Object.create(null), { codeGeneration: { strings: true, wasm: false }, microtaskMode: 'afterEvaluate' });
@@ -46,7 +53,30 @@ export const CHILD_SOURCE = `(function (require, ipc) {
     vm.runInContext('$okxCalcRun("", [], [], [])', ctx);
     return performance.now() - t0;
   };
+  // Bündel: m.jobs = Liste von Läufen { code, names, vals, outs, func }, m.timeout = Zeitgrenze je Lauf, m.budget = Rechenzeit, die dem Bündel noch bleibt (ms). Antwort gesammelt
+  // { id, outs: [Text | null, …], spent }: null = Zeitüberschreitung dieses Laufs (danach rechnet das Bündel nicht weiter). Weniger Antworten als Läufe: Rest nicht gerechnet
+  // (Rechenzeit des Bündels aufgebraucht oder Antwort groß genug) – der Server schickt ihn bei Bedarf neu.
+  //
+  // Die vm-Frist gilt für Auswertungen und deren Mikroaufgaben, nicht für alles: Rückrufe an Zusagen, die Node selbst ablehnt (import()), können als Mikroaufgaben des Kinds danach laufen,
+  // ohne Frist. Äußere Schranke ist die Wache des Servers (ask), die das Kind beendet.
+  //
+  // Eine Zeitwache je Auswertung statt je Lauf: die Läufe rechnen in der Bündel-Schleife im Kontext (BATCH_SOURCE), jede Auswertung mit vm-Frist m.timeout. Kein Lauf rechnet
+  // länger als m.timeout, denn er läuft innerhalb einer Auswertung, die nach m.timeout abbricht. Als Zeitüberschreitung (null) gilt ein Lauf nur, wenn er der ERSTE seiner
+  // Auswertung war (er hatte die volle Frist, wie bisher je Lauf); bricht die Wache einen späteren Lauf ab, rechnet das Kind die fertigen davor in einem frischen Kontext
+  // nochmals (ihre Mikroaufgaben liefen nicht) und dann den abgebrochenen als ersten einer neuen Auswertung. Die Mikroaufgaben aller Läufe laufen nach der Schleife (microtaskMode
+  // afterEvaluate, innerhalb der Frist); danach die Nachprüfung des globalen Bereichs. Schlägt sie fehl oder bricht die Wache in den Mikroaufgaben ab, ist der Verursacher
+  // nicht bekannt: diese Läufe rechnen dann wie bisher einzeln (Einzelweg single, je Lauf eine Auswertung mit Frist und Nachprüfung) – der Fehlschlag gehört dem Verursacher
+  // („!!“), nicht dem nächsten, fremden Lauf (dritte Prüfung 2026-11-17).
+  // Budget: ein abgebrochener Lauf hinter anderen kostet die Frist der abgebrochenen Auswertung, die Wiederholung seiner Vorgänger und seinen eigenen Lauf (bis rund das Doppelte).
+  // Die Nachprüfung nach dem Bündel läuft OHNE eigene Frist (sonst eine zweite Wache je Bündel; unter Last kostete sie rund 58 ms, gemessen 2026-11-22): sie führt nur den
+  // Ausführer aus (restore, Quelltext vor fremdem Code ausgewertet), ruft keinen fremden Code auf (nur Deskriptoren lesen, definieren, löschen – keine Getter, Setter oder Fallen: Proxy und Reflect sind im Kontext unerreichbar)
+  // und findet keine offenen Mikroaufgaben vor (die Auswertung davor endete regulär, ihre Mikroaufgaben liefen bis zur leeren Warteschlange); ihre Dauer wächst nur mit der Zahl
+  // der Globalen, die die Läufe innerhalb ihrer Frist angelegt haben. Die eigentliche Schranke dafür ist die Heapgrenze des Kinds (memoryMb, 64 MB; Sicherheitsreview
+  // 2026-11-22: 150 000 Globale → Nachprüfung 0,45–0,61 s, ab rund 300 000 endet das Kind am Heap) – wer memoryMb erhöht, verlängert die fristlose Phase; zusätzlich
+  // begrenzt die Wache des Servers. Mit Frist bleiben: jede Auswertung mit fremdem Code,
+  // das Lesen des Stands nach einem Abbruch (dort können Mikroaufgaben offen sein) und der Einzelweg. spent = Dauer der Auswertungen im Kind (ohne Rundreisen).
   const MAX_REPLY = ${MAX_BUNDLE_REPLY};
+  // Ausgabeliste aus dem Kontext ('e' | 'c' | 'f' + JSON-Liste von Texten) → { tag, list } | null; nur ein Text kommt heraus, nie ein Objekt des Kontexts
   const parse = (r) => {
     if (typeof r !== 'string' || r.length < 3) return null;
     let list;
@@ -54,6 +84,13 @@ export const CHILD_SOURCE = `(function (require, ipc) {
     return Array.isArray(list) && list.every((x) => typeof x === 'string') ? { tag: r[0], list } : null;
   };
   ipc.on((m) => {
+    // Schaltflächen-Skript (handler-vm.js): { handler: { script, request, fixed } } einmal, danach je Lauf { id, fx, timeout, maxReply } → { id, init, event, tooLong? }
+    if (m.handler) { handlerJob = m.handler; return; }
+    if (typeof m.fx === 'string') {
+      handler ??= ${HANDLER_CHILD_SOURCE}(vm, randomUUID);
+      ipc.send({ id: m.id, ...handler({ ...handlerJob, fx: m.fx, timeout: m.timeout, maxReply: m.maxReply }) });
+      return;
+    }
     if (typeof m.script === 'string') { script = m.script; return; }
     const jobs = Array.isArray(m.jobs) ? m.jobs : [];
     const outs = [];
@@ -63,21 +100,27 @@ export const CHILD_SOURCE = `(function (require, ipc) {
       const t0 = performance.now();
       try { return vm.runInContext(src, ctx, { timeout: m.timeout }); } finally { spent += performance.now() - t0; }
     };
+    // nur für die Nachprüfung nach einem regulär beendeten Bündel (siehe oben): ohne Frist
     const check = () => {
       const t0 = performance.now();
       try { return vm.runInContext('$okxCalcRun(null)', ctx); } finally { spent += performance.now() - t0; }
     };
     const push = (r) => { const out = typeof r === 'string' ? r.slice(0, ${MAX_OUTPUT_LENGTH + 2}) : '!Antwort ungültig'; outs.push(out); chars += out.length; };
+    // Bündel voll: Antwort groß genug, oder Rechenzeit aufgebraucht – Letzteres auch ohne Ergebnis, sobald in dieser Nachricht eine Auswertung lief (sonst hielte ein wiederholter
+    // Abbruch hinter fertigen Läufen, deren Neuberechnung wieder abbricht, das Kind bis zur Wache des Servers; Sicherheitsreview 2026-11-22). Der erste Lauf einer Nachricht läuft immer.
     const full = () => (outs.length > 0 && chars >= MAX_REPLY) || ((outs.length > 0 || evaluated) && spent >= m.budget);
+    // Einzelweg: ein Lauf je Auswertung; danach – seine Mikroaufgaben sind mit runInContext schon gelaufen – sofort aufräumen
     const once = (j) => {
       if (!ctx) spent += fresh();
       let r = run('$okxCalcRun(' + JSON.stringify((j.func ? script + '\\n' : '') + j.code) + ',' + JSON.stringify(j.names) + ',' + JSON.stringify(j.vals) + ',' + JSON.stringify(j.outs) + ')');
       if (typeof r === 'string' && !r.startsWith('!!') && run('$okxCalcRun(null)') !== '') r = '!!' + (r[0] === '!' ? r.slice(1) : 'globaler Bereich nach Mikroaufgaben verändert');
       return r;
     };
+    // → Text | null (Zeitüberschreitung)
     const single = (j) => {
       try {
         let r = once(j);
+        // Rest eines früheren Laufs im Kontext (kommt nach dem Aufräumen nicht mehr vor, Sicherheitsnetz): Kontext erneuern, diesen Auftrag einmal wiederholen
         if (typeof r === 'string' && r.startsWith('!!~')) { ctx = null; r = once(j); }
         if (typeof r === 'string' && r.startsWith('!!')) ctx = null;
         return r;
@@ -85,6 +128,7 @@ export const CHILD_SOURCE = `(function (require, ipc) {
     };
     let pos = 0, hi = jobs.length, again = -1, stop = false;
     const accepted = () => { if (pos >= hi) hi = jobs.length; };
+    // Läufe pos … to-1 einzeln (Einzelweg)
     const slow = (to) => {
       while (pos < to) {
         if (full()) { stop = true; return; }
@@ -105,29 +149,32 @@ export const CHILD_SOURCE = `(function (require, ipc) {
       let r, cut = false;
       try { r = run(src); } catch (e) { cut = true; }
       if (cut) {
+        // Abbruch durch die Wache: Stand lesen (auch dieser Aufruf mit Frist), dann frischer Kontext
         let st = null;
         try { st = parse(run('$okxCalcBatch(' + JSON.stringify(key) + ',"",null,0,0,0,' + nr + ')')); } catch (e) { st = null; }
         ctx = null;
         if (st && st.tag === 'c' && st.list.length < part.length) {
-          if (!st.list.length) { outs.push(null); stop = true; break; }
-          hi = pos + st.list.length;
+          if (!st.list.length) { outs.push(null); stop = true; break; }   // der erste Lauf der Auswertung hatte die volle Frist: Zeitüberschreitung
+          hi = pos + st.list.length;   // ein späterer Lauf wurde abgebrochen: die fertigen nochmals (mit Mikroaufgaben und Nachprüfung), dann er als erster
           continue;
         }
-        slow(pos + (st && st.tag === 'f' ? Math.min(st.list.length, part.length) : part.length));
+        slow(pos + (st && st.tag === 'f' ? Math.min(st.list.length, part.length) : part.length));   // Abbruch in den Mikroaufgaben oder Stand unbekannt: einzeln
         continue;
       }
       const res = parse(r);
-      if (!res || res.tag !== 'e' || !res.list.length || res.list.length > part.length) { ctx = null; slow(to); continue; }
+      if (!res || res.tag !== 'e' || !res.list.length || res.list.length > part.length) { ctx = null; slow(to); continue; }   // Sicherheitsnetz: unerwartete Antwort
       const list = res.list, last = list[list.length - 1];
       if (last.startsWith('!!')) {
+        // Kontext verdorben (Ausführer meldet „!!“): die Läufe davor nochmals in frischem Kontext (ihre Mikroaufgaben liefen in den verdorbenen), dann dieser Lauf als erster
         ctx = null;
         if (list.length > 1) { hi = pos + list.length - 1; continue; }
-        if (last.startsWith('!!~') && again !== pos) { again = pos; continue; }
+        if (last.startsWith('!!~') && again !== pos) { again = pos; continue; }   // Rest eines früheren Laufs (Sicherheitsnetz): einmal in frischem Kontext wiederholen
         push(last);
         pos++;
         accepted();
         continue;
       }
+      // Nachprüfung nach den Mikroaufgaben aller Läufe der Auswertung
       let clean = false;
       try { clean = check() === ''; } catch (e) { clean = false; }
       if (!clean) { ctx = null; slow(pos + list.length); continue; }
@@ -147,17 +194,24 @@ export function desktopChildEntry(memoryMb = 64) {
   return `'use strict';
 const { Worker } = require('node:worker_threads');
 const port = process.parentPort;
-const w = new Worker(${JSON.stringify(worker)}, { eval: true, env: {}, resourceLimits: { maxOldGenerationSizeMb: ${Number(memoryMb)}, maxYoungGenerationSizeMb: 3, stackSizeMb: 1 } });
+if (process.argv.includes('online')) {
+  (${ONLINE_HOST_SOURCE})(require, { on: (f) => port.on('message', (e) => f(e.data)), send: (m) => port.postMessage(m), onClose: () => {} });
+} else {
+const limits = { maxOldGenerationSizeMb: ${Number(memoryMb)}, maxYoungGenerationSizeMb: 3, stackSizeMb: 1 };
+const heap = Number(process.argv[process.argv.length - 1]);
+if (heap) limits.maxOldGenerationSizeMb = heap;
+const w = new Worker(${JSON.stringify(worker)}, { eval: true, env: {}, resourceLimits: limits });
 w.on('message', (m) => port.postMessage(m));
 w.on('error', () => process.exit(1));
 w.on('exit', () => process.exit(1));
 port.on('message', (e) => w.postMessage(e.data));
+}
 `;
 }
 
-export function defaultSpawn(memoryMb) {
+export function defaultSpawn(memoryMb, { threads = false } = {}) {
   if (process.versions.electron) return null;
-  return () => nodeSpawn(process.execPath, [`--max-old-space-size=${memoryMb}`, '--max-semi-space-size=1', '--stack-size=900', '-e', BOOT], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true, shell: false, env: { ...withoutOpenknxEnv(process.env), NODE_OPTIONS: '' } });
+  return () => nodeSpawn(process.execPath, ['--permission', ...(threads ? ['--allow-worker'] : []), `--max-old-space-size=${memoryMb}`, '--max-semi-space-size=1', '--stack-size=900', '-e', BOOT], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true, shell: false, env: {} });
 }
 
 export function createServerCalc({ timeout = 1000, budget = 10000, memoryMb = 64, vbs = VBS, spawn, idleMs = 5000, maxParallel = 2 } = {}) {

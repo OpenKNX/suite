@@ -14,7 +14,7 @@ const FRAME_MS = 50;
 const NAME_GAP = 34;
 const DIM = 'brightness(.82) saturate(.9)';
 
-export function mountSeasonLayers(host, season, { flakes, size, speed, floorOn = null, logo = null, icon = null, small = false, stack = false }) {
+export function mountSeasonLayers(host, season, { flakes, size, speed, floorOn = null, logo = null, icon = null, icons = null, order = null, small = false, stack = false }) {
   const doc = host.ownerDocument, win = doc.defaultView, art = ART[season];
   const ac = new AbortController(), { signal } = ac;
   const stacked = stack ? { position: host.style.position, zIndex: host.style.zIndex } : null;
@@ -55,7 +55,8 @@ export function mountSeasonLayers(host, season, { flakes, size, speed, floorOn =
       c.restore();
     });
     each(logo, art.logo);
-    each(icon, art.icon);
+    const motifs = icons?.[season];
+    if (motifs) each(icon, (ctx, b, night, i) => motifs[order[i % motifs.length]](ctx, b, night));
   }
   function drawFlakes(dt) {
     const c = clear(back);

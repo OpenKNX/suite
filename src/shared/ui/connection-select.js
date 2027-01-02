@@ -5,20 +5,23 @@ import { isTunnel, routingInterfaces, isRouterTunnel, routingSecuredBySearch, KN
 import { usbKey } from '../core/usb-connect.js';
 import { SECURE_BADGE_CLS } from './secure-shield.js';
 import { usbAddress, usbDetails } from './usb-info.js';
+import { usedByNames } from '../core/bus-status-text.js';
+import { followTopic } from './live-topics.js';
 
-const AUTO_ICON = 'radar';
-const MANUAL_ICON = 'pencil-box-outline';
-export const MANUAL_OFF_ICON = 'pencil-off-outline';
+const TUNNEL_ICON = 'lan-connect';
+const ROUTING_ICON = 'sitemap-outline';
+const OFF_ICON = 'lan-disconnect';
 const CLOUD_ICON = 'cloud-outline';
 const CLOUD_OFF_ICON = 'cloud-off-outline';
 const CLOUD_BUSY_ICON = 'cloud-sync-outline';
 export const isCloud = (key) => String(key).startsWith('cloud:');
 const USB_ICON = 'usb';
+const isRoutingKey = (key) => String(key).startsWith('routing:');
 export const isUsb = (key) => String(key).startsWith('usb:');
 export const linkIcons = (key) => (isCloud(key) ? [CLOUD_ICON, CLOUD_BUSY_ICON, CLOUD_OFF_ICON] : ['lan-connect', 'lan-pending', 'lan-disconnect']);
-export const offIcon = (key) => (isCloud(key) ? CLOUD_OFF_ICON : key.startsWith('routing:') || isUsb(key) ? 'lan-disconnect' : MANUAL_OFF_ICON);
+export const offIcon = (key) => (isCloud(key) ? CLOUD_OFF_ICON : OFF_ICON);
+const typeIcon = (key) => (isCloud(key) ? CLOUD_ICON : isUsb(key) ? USB_ICON : isRoutingKey(key) ? ROUTING_ICON : TUNNEL_ICON);
 const AUTOMATIC_ICON = 'auto-fix';
-const tunnelIcon = (d) => (d.connection || d.manual ? (d.unreachable ? MANUAL_OFF_ICON : MANUAL_ICON) : AUTO_ICON);
 
 const securedFamily = (d, id) => (d?.secured ?? []).some((f) => f.id === id && f.version > 0);
 export const tunnelSecure = (d) => securedFamily(d, FAMILY.TUNNELLING);
@@ -51,13 +54,13 @@ export function connectionOptions(result, { multicast = null, cloud = null, usb 
   const devices = (result?.devices ?? []).filter((d) => d.control);
   const keyOf = (d) => `tunnel:${d.control.ip}:${d.control.port}`;
   const auto = devices.filter((d) => isTunnel(d) && !d.manual).map((d) => ({
-    id: keyOf(d), key: keyOf(d), ...build(tunnelParts(d, d.name || d.control.ip, false)), name: d.name || d.control.ip, icon: AUTO_ICON, own: false, ...(isRouterTunnel(result, keyOf(d)) && { router: true }), ...(tunnelSecure(d) && { secure: 'tunnel' }),
+    id: keyOf(d), key: keyOf(d), ...build(tunnelParts(d, d.name || d.control.ip, false)), name: d.name || d.control.ip, icon: TUNNEL_ICON, own: false, ...(isRouterTunnel(result, keyOf(d)) && { router: true }), ...(tunnelSecure(d) && { secure: 'tunnel' }),
   }));
   const remote = (cloud ?? []).map((c) => ({
     id: c.key, key: c.key, ...build({ head: `${t('Tunnel (Cloud)')}${c.individualAddress ? ` ${c.individualAddress}` : ''}`, tail: `${c.individualAddress ? `(${c.individualAddress}) ` : ''}${t('(Tunnel, Cloud)')}`, name: c.name || plainKey(c.key) }), name: c.name || plainKey(c.key), icon: CLOUD_ICON, own: false, secure: 'tunnel',
   }));
   const routing = routingInterfaces(result).map((i) => ({
-    id: `routing:${i.name}`, key: `routing:${i.name}`, ...build({ head: `${t('Routing')} ${multicast || KNXIP_MULTICAST}`, tail: `(${multicast || KNXIP_MULTICAST}) ${t('(Routing)')}`, name: i.name }), name: i.name, icon: AUTO_ICON, own: false, ...(routingSecuredBySearch(result, i) && { secure: 'routing' }),
+    id: `routing:${i.name}`, key: `routing:${i.name}`, ...build({ head: `${t('Routing')} ${multicast || KNXIP_MULTICAST}`, tail: `(${multicast || KNXIP_MULTICAST}) ${t('(Routing)')}`, name: i.name }), name: i.name, icon: ROUTING_ICON, own: false, ...(routingSecuredBySearch(result, i) && { secure: 'routing' }),
   }));
   const local = usbNamed(usb?.devices ?? []).map(({ d, name }) => {
     const address = usbAddress(d.info);
@@ -65,7 +68,7 @@ export function connectionOptions(result, { multicast = null, cloud = null, usb 
   });
   const own = devices.filter((d) => d.connection || d.manual).map((d) => {
     const name = d.connection?.name || d.name || d.control.ip;
-    return { id: `own:${keyOf(d)}`, key: keyOf(d), ...build(tunnelParts(d, name, d.connection?.nat)), name, icon: tunnelIcon({ connection: true, unreachable: d.unreachable }), own: true, ...(isRouterTunnel(result, keyOf(d)) && { router: true }), ...(tunnelSecure(d) && { secure: 'tunnel' }) };
+    return { id: `own:${keyOf(d)}`, key: keyOf(d), ...build(tunnelParts(d, name, d.connection?.nat)), name, icon: d.unreachable ? OFF_ICON : TUNNEL_ICON, ...(d.unreachable && { off: true }), own: true, ...(isRouterTunnel(result, keyOf(d)) && { router: true }), ...(tunnelSecure(d) && { secure: 'tunnel' }) };
   });
   return [...auto, ...remote, ...routing, ...local, ...own];
 }
@@ -91,23 +94,34 @@ export function createLivePoll(fetch, delay) {
   }
   return { start: tick, now: tick, stop() { alive = false; clearTimeout(timer); timer = null; } };
 }
-export const addressGear = (o, onAddress, done) => (onAddress && !o.own && /^(tunnel|routing|usb):/.test(o.key)
+export const addressGear = (o, onAddress, done) => (onAddress && !o.own && /^(tunnel|routing|usb|cloud):/.test(o.key)
   ? { extra: { icon: 'cog-outline', title: t('Physikalische Adresse ändern …'), onAction: async () => { try { await onAddress({ key: o.key, name: o.name }); } finally { done(); } } } } : {});
+export const editGear = (o, onManage) => (onManage && o.own && !o.missing
+  ? { extra: { icon: 'pencil-outline', title: t('In den Einstellungen bearbeiten …'), onAction: () => onManage(o.key) } } : {});
 export const plainKey = (k) => String(k).replace(/^(tunnel|routing|cloud|usb):/, '');
 export const keyText = (k) => (isUsb(k) ? shortText(t('USB'), plainKey(k)) : plainKey(k));
 export const usbRow = (row, o, context) => (o.usb !== undefined ? { ...row, title: [row.title, o.full, usbDetails(o.usb, context)].filter(Boolean).join('\n') } : row);
+export function linkedRow(row, key, uses) {
+  if (!uses) return row;
+  const users = Object.hasOwn(uses, key) ? uses[key] : null;
+  const iconCls = [row.iconCls, users ? 'is-linked' : 'is-unused'].filter(Boolean).join(' ');
+  if (!users) return { ...row, iconCls };
+  const names = usedByNames(users, t);
+  const tip = names.length ? t('Verbunden – genutzt von: {names}', { names: names.join(', ') }) : t('Verbunden');
+  return { ...row, iconCls, title: row.title ? `${row.title}\n${tip}` : tip };
+}
 
 const withName = (o, name) => (o.head === undefined ? { ...o, name } : { ...o, name, label: shortText(o.head, name, o.ip), full: fullText(name, o.tail) });
 export function withDeviceNames(options, deviceNames, ownKey = null) {
   return options.map((o) => (o.own && o.key !== ownKey && deviceNames.has(o.key) && !options.some((x) => !x.own && x.key === o.key) ? withName(o, deviceNames.get(o.key)) : o));
 }
 
-export function createConnectionSelect(host, { api, pollMs = 3000, livePollMs = LIVE_POLL_MS, onManage = null, onAddress = null, onError = null, separator = true, usbContext = null } = {}) {
+export function createConnectionSelect(host, { api, pollMs = 3000, livePollMs = LIVE_POLL_MS, onManage = null, onAddress = null, onError = null, separator = true, usbContext = null, live = null } = {}) {
   let alive = true;
   let epoch = 0;
   let rounds = 0;
   let picking = 0;
-  const blank = () => ({ active: null, chosen: null, auto: false, automatic: false, unreachable: false, bound: null, options: [], ownPick: false, link: 'idle', links: {}, busmonitorKey: null });
+  const blank = () => ({ active: null, chosen: null, automatic: false, unreachable: false, bound: null, options: [], ownPick: false, link: 'idle', links: {}, uses: null, busmonitorKey: null });
   let state = blank();
   const names = new Map();
   const deviceNames = new Map();
@@ -123,17 +137,17 @@ export function createConnectionSelect(host, { api, pollMs = 3000, livePollMs = 
   host.hidden = false;
 
   function entries() {
-    const list = withDeviceNames(state.options, deviceNames, state.ownPick ? state.chosen : null).map((o) => (state.auto && !o.own && o.key === state.active ? { ...o, hint: true } : o));
+    const list = withDeviceNames(state.options, deviceNames, state.ownPick ? state.chosen : null).map((o) => (state.automatic && !o.own && o.key === state.active ? { ...o, hint: true } : o));
     const a = state.chosen;
     if (a && !state.options.some((o) => o.key === a)) {
       const text = t('{name} (nicht verfügbar)', { name: names.get(a)?.label ?? keyText(a) });
-      list.push({ id: `own:${a}`, key: a, label: text, name: text, icon: offIcon(a), own: true, ...(isCloud(a) && { secure: 'tunnel' }) });
+      list.push({ id: `own:${a}`, key: a, label: text, name: text, icon: offIcon(a), off: true, missing: true, own: true, ...(isCloud(a) && { secure: 'tunnel' }) });
     }
     return list;
   }
   function selectedEntry() {
     const same = entries().filter((o) => o.key === state.active);
-    if (!same.length && state.automatic && state.active) { const name = nameOf(state.active); return { id: state.active, key: state.active, label: name, full: fullOf(state.active), name, icon: AUTO_ICON, own: false }; }
+    if (!same.length && state.automatic && state.active) { const name = nameOf(state.active); return { id: state.active, key: state.active, label: name, full: fullOf(state.active), name, icon: typeIcon(state.active), own: false }; }
     return same.find((o) => o.own === state.ownPick) ?? same[0] ?? null;
   }
   function shownEntry() {
@@ -141,55 +155,60 @@ export function createConnectionSelect(host, { api, pollMs = 3000, livePollMs = 
     if (!key) return selectedEntry();
     const same = entries().filter((o) => o.key === key);
     const name = nameOf(key);
-    return same.find((o) => o.own === state.ownPick) ?? same[0] ?? { id: key, key, label: name, full: fullOf(key), name, icon: AUTO_ICON, own: false };
+    return same.find((o) => o.own === state.ownPick) ?? same[0] ?? { id: key, key, label: name, full: fullOf(key), name, icon: typeIcon(key), own: false };
   }
   function menuItems() {
     const list = entries();
     const found = list.filter((o) => !o.own);
     const own = list.filter((o) => o.own);
     const context = usbContext?.() ?? null;
-    const row = (o) => usbRow(secureRow(state.busmonitorKey && o.key === state.busmonitorKey && !String(o.key).startsWith('routing:')
+    const row = (o) => linkedRow(usbRow(secureRow(state.busmonitorKey && o.key === state.busmonitorKey && !String(o.key).startsWith('routing:')
       ? { kind: o.id, label: t('{name} (Busmonitor)', { name: o.hint ? t('{name} – automatisch', { name: o.label }) : o.label }), icon: o.icon, title: t('Die Schnittstelle ist im Busmonitor-Modus.') }
-      : { kind: o.id, label: o.hint ? t('{name} – automatisch', { name: o.label }) : o.label, icon: o.icon }, o), o, context);
+      : { kind: o.id, label: o.hint ? t('{name} – automatisch', { name: o.label }) : o.label, icon: o.icon }, o), o, context), o.key, state.uses);
     const gear = (o) => addressGear(o, onAddress, () => { if (alive) refresh(); });
     const manage = onManage ? [{ separator: true }, { kind: MANAGE, label: t('Verbindungen verwalten …'), icon: 'cog-outline' }] : [];
     const automatic = [{ kind: AUTOMATIC, label: t('Automatisch'), icon: AUTOMATIC_ICON }, ...(list.length ? [{ separator: true }] : [])];
-    return [...automatic, ...found.map((o) => ({ ...row(o), ...gear(o) })), ...(found.length && own.length ? [{ separator: true }] : []), ...own.map(row), ...manage];
+    return [...automatic, ...found.map((o) => ({ ...row(o), ...gear(o) })), ...(found.length && own.length ? [{ separator: true }] : []), ...own.map((o) => ({ ...row(o), ...editGear(o, onManage) })), ...manage];
   }
 
   const checkedId = () => (state.automatic ? AUTOMATIC : selectedEntry()?.id ?? null);
 
-  function linkState(cur, boundShown, unreach) {
+  function linkState(cur, boundShown, unreach, connected) {
     if (!cur) return 'none';
     if (boundShown) return 'busy';
     if (unreach) return 'err';
     if (state.link === 'error') return 'err';
-    if ((state.auto && state.chosen) || cur.icon === MANUAL_OFF_ICON || cur.icon === 'lan-disconnect') return 'err';
+    if (cur.off && !connected) return 'err';
     return state.link === 'busy' ? 'busy' : state.link === 'open' ? 'on' : 'idle';
   }
   const usbLines = (key, live) => { const text = isUsb(key) ? usbDetails(optOf(key)?.usb, usbContext?.() ?? null, { live }) : ''; return text ? `\n${text}` : ''; };
+  const usbSig = () => JSON.stringify(state.options.filter((o) => o.usb).map((o) => usbDetails(o.usb, usbContext?.() ?? null)));
+  const stateSig = () => JSON.stringify([state, usbSig()]);
+  let drawn = '';
+  let drawnUsb = '';
   function apply() {
+    if (live) { drawn = stateSig(); drawnUsb = usbSig(); }
     const cur = shownEntry();
     const boundShown = !!cur && !!state.bound && cur.key === state.bound && state.bound !== state.active;
-    const unreach = !!cur && !boundShown && state.unreachable && (cur.key === state.chosen || (state.automatic && cur.key === state.active));
-    const st = linkState(cur, boundShown, unreach);
+    const connected = !state.automatic && (state.link === 'open' || state.link === 'busy');
+    const unreach = !!cur && !boundShown && !connected && state.unreachable && (cur.key === state.chosen || (state.automatic && cur.key === state.active));
+    const st = linkState(cur, boundShown, unreach, connected);
     const secure = cur ? (cur.secure ?? state.options.find((o) => o.key === cur.key && o.secure)?.secure ?? null) : null;
     const [on, busy, off] = linkIcons(cur?.key);
     icon.className = `mdi mdi-${st === 'busy' ? busy : st === 'on' || st === 'idle' ? on : off} conn-ic${secure ? ` ${SECURE_BADGE_CLS}` : ''}`;
     const sec = secure ? ` – ${secureText(secure)}` : '';
     const automatic = state.automatic;
     const autoKey = boundShown ? cur.key : (state.active ?? null);
-    label.textContent = automatic ? (cur && autoKey && st !== 'idle' ? t('Automatisch ({name})', { name: nameOf(autoKey) }) : t('Automatisch')) : !cur ? t('Keine Verbindung') : unreach || boundShown ? nameOf(cur.key) : cur.label;
+    label.textContent = automatic ? (cur && autoKey && st !== 'idle' ? t('Automatisch ({name})', { name: nameOf(autoKey) }) : t('Automatisch')) : !cur ? t('Keine Verbindung') : unreach || boundShown || cur.missing ? nameOf(cur.key) : cur.label;
     button.classList.remove('st-on', 'st-busy', 'st-idle', 'st-err', 'is-none');
     button.classList.add(st === 'none' ? 'is-none' : `st-${st}`);
-    button.classList.toggle('is-auto', !!cur && state.auto && !state.automatic && !boundShown);
     button.classList.toggle('is-unreachable', unreach);
     const stText = { on: t('verbunden'), busy: t('verbunden – in Benutzung'), idle: t('nicht verbunden'), err: t('gestört') }[st];
     const plain = cur ? (state.options.find((o) => o.id === cur.id)?.full ?? cur.full ?? cur.label) : '';
     if (unreach && automatic) { button.title = t('Automatisch – genutzt: {name} – zurzeit nicht erreichbar. Sie bleibt; erst nach längerer Zeit ohne Antwort nimmt die Automatik eine andere.', { name: fullOf(cur.key) }) + sec; return; }
     if (unreach && isCloud(cur.key)) { button.title = t('Gewählte Verbindung über die KNX Cloud: {name} – das Gerät steht nicht mehr im Projekt. Bitte eine andere Verbindung wählen.', { name: fullOf(cur.key) }) + sec; return; }
     if (unreach && isUsb(cur.key)) { button.title = t('Gewählte Verbindung (USB): {name} – nicht angesteckt. Die Wahl bleibt, es wird keine andere Verbindung genommen.', { name: fullOf(cur.key) }) + usbLines(cur.key); return; }
-    if (unreach) { button.title = t('Gewählte Verbindung (KNXnet/IP): {name} – zurzeit nicht erreichbar. Die Wahl bleibt; erst nach längerer Zeit ohne Antwort wird eine andere genommen.', { name: fullOf(cur.key) }) + sec; return; }
+    if (unreach) { button.title = t('Gewählte Verbindung (KNXnet/IP): {name} – nicht erreichbar. Die Wahl bleibt, es wird keine andere Verbindung genommen.', { name: fullOf(cur.key) }) + sec; return; }
     if (boundShown) { button.title = t('Ein laufender Auftrag nutzt: {name} – gewählt: {chosen}', { name: fullOf(cur.key), chosen: state.chosen ? fullOf(state.chosen) : (state.active ? fullOf(state.active) : '–') }) + sec + usbLines(cur.key, true); return; }
     if (automatic) {
       if (cur && st === 'idle') { button.title = t('Automatisch – nicht verbunden, die Verbindung wird erst bei Bedarf gewählt.') + sec; return; }
@@ -198,24 +217,24 @@ export function createConnectionSelect(host, { api, pollMs = 3000, livePollMs = 
       return;
     }
     const base = !cur ? t('Noch keine KNXnet/IP-Verbindung gefunden – die Suche läuft weiter.')
-      : state.auto && state.chosen ? t('Aktiv genutzte Verbindung (KNXnet/IP): {name} – automatisch, weil „{chosen}“ nicht verfügbar ist', { name: plain, chosen: plainKey(state.chosen) })
-        : state.auto ? t('Aktiv genutzte Verbindung (KNXnet/IP): {name} – automatisch gewählt', { name: plain })
-          : isUsb(cur.key) ? t('Aktiv genutzte Verbindung (USB): {name}', { name: plain })
-            : t('Aktiv genutzte Verbindung (KNXnet/IP): {name}', { name: plain });
+      : isUsb(cur.key) ? t('Aktiv genutzte Verbindung (USB): {name}', { name: plain })
+        : t('Aktiv genutzte Verbindung (KNXnet/IP): {name}', { name: plain });
     button.title = (stText ? `${base} – ${stText}` : base) + sec + usbLines(cur?.key, st === 'on' || st === 'busy');
   }
 
   function show(s) {
     const options = connectionOptions(s?.result, { multicast: s?.multicast, cloud: s?.cloud, usb: s?.usb });
-    for (const o of options) { if (!o.own || !names.has(o.key)) names.set(o.key, o); if (!o.own) deviceNames.set(o.key, o.name); }
-    state = { ...state, active: s?.active ?? null, chosen: s?.chosen ?? null, auto: !!s?.auto, automatic: !!s?.automatic, unreachable: !!s?.unreachable, bound: s?.tools?.bound ?? null, options, link: s?.link ?? 'idle', links: s?.links ?? {}, busmonitorKey: s?.busmonitorKey ?? null };
-    if (alive) { apply(); liveMenu(); }
+    for (const o of options) { if (!o.own || (names.get(o.key)?.own ?? true)) names.set(o.key, o); if (!o.own) deviceNames.set(o.key, o.name); }
+    state = { ...state, active: s?.active ?? null, chosen: s?.chosen ?? null, automatic: !!s?.automatic, unreachable: !!s?.unreachable, bound: s?.tools?.bound ?? null, options, link: s?.link ?? 'idle', links: s?.links ?? {}, uses: s?.uses ?? null, busmonitorKey: s?.busmonitorKey ?? null };
+    if (!alive) return;
+    if (!live || stateSig() !== drawn) apply();
+    liveMenu();
   }
-  async function refresh() {
+  async function refresh(get = null) {
     const round = epoch;
     const mine = ++rounds;
     try {
-      const s = await api.state();
+      const s = await (get ? get(() => api.state()) : api.state());
       if (round !== epoch || mine !== rounds || picking) return;
       show(s);
     } catch { }
@@ -229,7 +248,13 @@ export function createConnectionSelect(host, { api, pollMs = 3000, livePollMs = 
     shownItems = sig;
     menu.update({ items, selected: checkedId() });
   }
-  const poll = createLivePoll(refresh, () => (menu.isOpen(button) ? livePollMs : pollMs));
+  const delay = () => (menu.isOpen(button) ? livePollMs : pollMs);
+  const channel = () => {
+    if (!alive) return null;
+    if (usbSig() !== drawnUsb) { apply(); liveMenu(); }
+    return live.channel();
+  };
+  const poll = live ? followTopic(live.topics, channel, refresh, { fallbackMs: delay }) : createLivePoll(() => refresh(), delay);
 
   async function pick(id) {
     if (id === MANAGE) { onManage?.(); return; }
@@ -237,9 +262,9 @@ export function createConnectionSelect(host, { api, pollMs = 3000, livePollMs = 
     const round = epoch;
     const automatic = id === AUTOMATIC;
     const key = automatic ? CONNECTION_AUTO : id.replace(/^own:/, '');
-    state = automatic ? { ...state, chosen: null, auto: true, automatic: true, unreachable: false }
-      : { ...state, active: key, chosen: key, auto: false, automatic: false, unreachable: false, ownPick: id.startsWith('own:') };
-    if (isUsb(key) || isUsb(before.active)) state.link = before.links[key] ?? 'idle';
+    state = automatic ? { ...state, chosen: null, automatic: true, unreachable: false }
+      : { ...state, active: key, chosen: key, automatic: false, unreachable: false, ownPick: id.startsWith('own:') };
+    if (!automatic || isUsb(before.active)) state.link = before.links[key] ?? 'idle';
     apply();
     picking++;
     try { await api.setActive(key); } catch (e) {
@@ -256,7 +281,7 @@ export function createConnectionSelect(host, { api, pollMs = 3000, livePollMs = 
     shownItems = JSON.stringify(items);
     menu.open({
       items, anchor: button, owner: button, selected: checkedId(),
-      check: true, cls: 'tool-menu-split connection-menu', minWidth: button.getBoundingClientRect().width, focus, onPick: pick,
+      check: true, tips: true, cls: 'tool-menu-split connection-menu', minWidth: button.getBoundingClientRect().width, focus, onPick: pick,
     });
     poll.now();
   }
@@ -268,7 +293,8 @@ export function createConnectionSelect(host, { api, pollMs = 3000, livePollMs = 
   poll.start();
 
   return {
-    button, menu, refresh,
+    button, menu, refresh: () => refresh(),
+    follow() { if (!live || !alive) return false; poll.now(); return true; },
     usbInfo: (key) => optOf(key)?.usb ?? null,
     show,
     reset() { epoch++; picking = 0; state = blank(); names.clear(); deviceNames.clear(); shownItems = ''; if (menu.isOpen(button)) menu.close(); if (alive) apply(); },

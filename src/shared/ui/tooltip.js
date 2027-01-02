@@ -7,7 +7,8 @@ const ARROW = 5;
 const GAP = 4;
 const EDGE = 4;
 const BLOCKING = '[role="menu"]';
-const menuOpen = (doc) => Array.from(doc.querySelectorAll(BLOCKING)).some((m) => !m.closest('[hidden]'));
+const WITH_TIPS = '[role="menu"][data-tooltips]';
+const blocked = (doc, el) => !el.closest(WITH_TIPS) && Array.from(doc.querySelectorAll(BLOCKING)).some((m) => !m.closest('[hidden]'));
 const MOUSE_DX = 12;
 const MOUSE_DY = 18;
 
@@ -230,7 +231,7 @@ export function createTooltips({ doc = document, delay = 500 } = {}) {
 
   function show(el) {
     timer = 0;
-    if (dead || el !== current || !el.isConnected || menuOpen(doc)) return;
+    if (dead || el !== current || !el.isConnected || blocked(doc, el)) return;
     const c = contentOf(el);
     if (!c) return;
     tip = tipNode(c, doc);

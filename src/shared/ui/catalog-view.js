@@ -24,10 +24,11 @@ import { registerRegionKeys } from './region-keys.js';
 import { N_ } from '../core/i18n.js';
 import { isUnreachable } from '../platform/api-client.js';
 import { buildCatalogTree, pathUnder } from '../core/catalog-tree.js';
-import { appName, fassungenOf, fassungSummary, displayManufacturerOf, makerSymbol, makerIconId, compareMakers } from '../core/meta.js';
+import { appName, mapAppId, fassungenOf, fassungSummary, displayManufacturerOf, makerSymbol, makerIconId, compareMakers } from '../core/meta.js';
 import { etsClassOf } from '../core/schema-caps.js';
 import { createOnlineCatalogDialog } from './online-catalog-dialog.js';
 import { createToolbarFit } from './toolbar-fit.js';
+import { createPointerHold } from './pointer-hold.js';
 
 const TOOL_PRIO = { 'catalog-open': 2, 'catalog-delete': 2, 'catalog-export': 1, 'catalog-online': 1, 'catalog-maker-icons': 0, 'catalog-wipe': 0 };
 
@@ -174,6 +175,10 @@ export function createCatalogView(host, props) {
   let columns = null;
   const imp = { busy: false, dlg: null };
   let exporting = false;
+  let removing = false;
+  let missed = false;
+  let destroyed = false;
+  const hold = createPointerHold([q('#catalog-list'), treeEl], { signal: ac.signal });
   const menu = createContextMenu();
 
   const compiled = { kind: '', text: null, query: null };
@@ -237,6 +242,10 @@ export function createCatalogView(host, props) {
     if (gen !== loadGen) return loadRun;
     try { await props.makerIcons?.()?.load(); } catch { }
     if (gen !== loadGen) return loadRun;
+    return applyProducts(products);
+  }
+
+  function applyProducts(products) {
     C.products = products;
     everLoaded = true;
     syncMakerButton();
@@ -261,6 +270,42 @@ export function createCatalogView(host, props) {
     }
     sel.prune(C.rows.map((r) => r.key));
     return C.products;
+  }
+
+  async function refresh() {
+    if (!everLoaded || destroyed) return false;
+    if (imp.busy || removing) { missed = true; return false; }
+    const gen = loadGen;
+    const products = await props.api.catalog.list({ background: true });
+    if (gen !== loadGen || destroyed) return false;
+    if (imp.busy || removing) { missed = true; return false; }
+    if (JSON.stringify(products) === JSON.stringify(C.products)) return false;
+    const apply = () => {
+      if (gen !== loadGen || destroyed) return;
+      loadGen++;
+      const replaced = [], removed = [];
+      for (const old of C.products.filter((p) => !products.some((x) => x.id === p.id))) {
+        const next = products.find((x) => x.supersedes?.includes(old.id));
+        if (next) replaced.push({ from: old.id, to: next.id, apps: (old.apps ?? []).map((a) => [a.id, mapAppId(old, a.id, next)]).filter(([, to]) => to) });
+        else removed.push(old.id);
+      }
+      const boxes = [q('#catalog-list'), treeEl, treeEl.parentElement].filter(Boolean);
+      const scroll = boxes.map((b) => [b, b.scrollTop, b.scrollLeft]);
+      applyProducts(products);
+      loadRun = Promise.resolve(C.products);
+      if (replaced.length) props.onReplaced?.(replaced);
+      if (removed.length) props.onRemoved?.(removed);
+      render();
+      for (const [b, top, left] of scroll) { b.scrollTop = top; b.scrollLeft = left; }
+    };
+    if (hold.defer(apply)) return false;
+    apply();
+    return true;
+  }
+  function catchUp() {
+    if (!missed) return;
+    missed = false;
+    refresh().catch(() => {});
   }
 
   function productEntry(id) { return C.products.find((p) => p.id === id); }
@@ -296,6 +341,7 @@ export function createCatalogView(host, props) {
       + (extra ? `\n\n${t('Die Dateien enthalten {n} weitere Produkte, die ebenfalls entfernt werden.', { n: extra })}` : '');
     if (!(await ask(text, { title: t('Aus dem Katalog entfernen'), kind: 'danger', icon: 'alert-outline', buttons: [{ label: t('Ja'), value: true }, { label: t('Nein'), value: false, primary: true }] }))) return;
     const removed = [];
+    removing = true;
     for (const p of files) {
       props.onStatus(t('Entferne {i} von {n} …', { i: removed.length + 1, n: files.length }));
       try { if (await props.api.catalog.remove(p.id)) removed.push(p.id); } catch { }
@@ -303,8 +349,10 @@ export function createCatalogView(host, props) {
     const done = removed.length;
     quietly(() => sel.clear());
     const loadError = await reloadSafe();
+    removing = false;
     if (removed.length) props.onRemoved?.(removed);
     render();
+    catchUp();
     if (loadError) return;
     props.onStatus(files.length === 1 && done === 1 ? t('{datei} entfernt.', { datei: files[0].file })
       : t('{i} von {n} Dateien entfernt.', { i: done, n: files.length }), done < files.length);
@@ -380,6 +428,7 @@ export function createCatalogView(host, props) {
       imp.busy = false;
     }
     finishImport(run);
+    catchUp();
   }
 
   async function sendOne(run, i, f, overwrite) {
@@ -429,6 +478,7 @@ export function createCatalogView(host, props) {
       run.dlg.setBusy(false);
     }
     finishImport(run);
+    catchUp();
   }
 
   async function flushBeforeOverwrite(run, jobs) {
@@ -827,7 +877,7 @@ export function createCatalogView(host, props) {
   }
 
   return {
-    load, render, importFiles, productEntry, stats, details, selection, nodePath,
+    load, refresh, render, importFiles, productEntry, stats, details, selection, nodePath,
     createProjectTree(host, o) {
       let node = 'all';
       const expanded = new Set();
@@ -859,6 +909,7 @@ export function createCatalogView(host, props) {
     paths: () => C.rows.map((row) => row.path),
     update(next = {}) { props = { ...props, ...next }; },
     destroy() {
+      destroyed = true;
       toolFit?.destroy();
       menu.destroy();
       online?.destroy();

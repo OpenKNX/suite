@@ -16,7 +16,7 @@ export function projectPanels(ctx) {
   ctx.testRun = createTestRunControl({ api: ctx.config.api, registry,
     setStatus: (text) => ctx.setStatus(text, true), note: (text) => ctx.setStatus(text, 'note'), onlineRuns: ctx.onlineRuns });
   (ctx.projectSavers ??= []).push({ pending: (prj) => !!registry.peek(prj)?.busy(), settle: (prj) => registry.peek(prj)?.flush() });
-  (ctx.afterHistory ??= []).push((prj, resp) => (resp?.changed?.addin?.some((a) => a.addinId === TESTSUITE_ADDIN_ID) ? registry.peek(prj)?.refresh() : undefined));
+  (ctx.afterHistory ??= []).push((prj, resp) => (resp?.changed?.addinUnknown || resp?.changed?.addin?.some((a) => a.addinId === TESTSUITE_ADDIN_ID) ? registry.peek(prj)?.refresh() : undefined));
   (ctx.historyBlocks ??= []).push((prj, step) => {
     if (step?.object?.kind !== 'testtool') return '';
     const s = ctx.testRun.stateOf(prj, step.object.id);

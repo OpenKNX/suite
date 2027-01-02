@@ -152,8 +152,9 @@ export function createDummyLine({ devices = [], ia = OWN, confirms = true, ackAl
       listen: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
       deliver: (cemi) => { for (const fn of [...listeners]) fn(cemi); },
       observe: (fn) => link.observe((cemi, meta) => { if (rfSees(tool, cemi) && (meta?.hears?.(tool) ?? true)) fn(cemi, meta); }),
-      async send(cemi) {
+      async send(cemi, { before = null } = {}) {
         while (burst) await new Promise((resolve) => { burst.held.push(resolve); });
+        before?.();
         const rfServer = rf && !!tool.rf;
         const b = rfServer ? rfFromClient(cemi) : Uint8Array.from(cemi);
         sent.push(b);

@@ -14,7 +14,7 @@ import { secureLock } from './schema-lock.js';
 import { addText as spaceAddText } from './project-buildings.js';
 import { isFolderSel, isFolderKey, FOLDER_LOAD_KEY } from './project-search-folders.js';
 import { canHoldDevices } from '../core/buildings.js';
-import { lineDefaultName, ownLineName, findLine, findArea, findSegment, devicesInArea, deviceLine, deviceSegment, segmentLabel, segmentsOf, ownSegmentName, segmentDefaultName } from '../core/topology.js';
+import { findLine, findArea, findSegment, devicesInArea, deviceLine, deviceSegment, segmentLabel, segmentsOf, ownSegmentName, segmentDefaultName } from '../core/topology.js';
 import { etsCaps } from '../core/schema-caps.js';
 import { createSplitter, SPLITTER_PLACE } from './splitter.js';
 import { t, tn } from './i18n.js';
@@ -23,6 +23,7 @@ import { slotName, slotIconProps } from './tunnel-slot.js';
 import { tunnelSecure } from '../core/tunnel-security.js';
 import { projectBackboneSecure } from '../core/backbone-security.js';
 import { BUILDING_SELS, groupHead, extViewOf, panelsOf, isDevSel, lineIcon, lineIconFor, deviceIconFor, lineKind, rootOf, segmentIcon, topoLabel } from './project-kit.js';
+import { lineRow } from '../core/project-rows.js';
 import { redrawPropsAfterSave } from './deferred-redraw.js';
 
 const EDIT_CALLBACKS = ['onDeviceDelete', 'onDevicesDelete', 'onTableDrop', 'onGaDrop', 'onGaMapDrop', 'onGaDpt', 'onAssocUnlink', 'onAssocSend', 'onAssocCut', 'onAssocCopy', 'onBusifDrop', 'onBusifUnlink', 'onCatalogDrop', 'onRemoveEntry', 'onRemoveEntries', 'onCleanup'];
@@ -360,7 +361,7 @@ export function createProjectRender(sh) {
     const topo = d.project.topology;
     const devs = d.project.devices;
     const b = +d.sel.line.split('.')[0];
-    const row = (line, x, count) => ({ key: line, address: line, name: ownLineName(x.name, line, t) || lineDefaultName(line, x.medium, t), description: x.description ?? '', medium: x.medium, devices: count, ...lineIcon(line, topo) });
+    const row = (line, x, count) => ({ ...lineRow(line, x, count, t), ...lineIcon(line, topo) });
     const perLine = new Map();
     for (const x of devs) { const l = deviceLine(x); perLine.set(l, (perLine.get(l) ?? 0) + 1); }
     const lines = findArea(topo, b)?.lines.map((l) => row(`${b}.${l.address}`, l, perLine.get(`${b}.${l.address}`) ?? 0)) ?? [];

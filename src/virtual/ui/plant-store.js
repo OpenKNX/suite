@@ -86,6 +86,8 @@ export function createPlantStore(api) {
         emit({ kind: 'enabled' });
       } else if (ev.type === 'externPort') {
         refreshExternPorts();
+      } else if (ev.type === 'settingsBackup') {
+        emit({ kind: 'settingsBackup' });
       } else if (ev.type === 'settings' && ev.settings) {
         emit({ kind: 'settings', settings: ev.settings });
       } else if (ev.type === 'plant' && ev.action === 'products') {

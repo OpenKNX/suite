@@ -1,4 +1,4 @@
-import { rng, T, shape } from './season-draw.js';
+import { rng, T, shape, fit, side } from './season-draw.js';
 
 const PARTY = ['#ffd23f', '#ff5d73', '#3fb8ff', '#ff9a3d', '#b57bff', '#ffffff'];
 function streamer(c, x, y, len, amp, color, width) { c.strokeStyle = color; c.lineWidth = width; c.lineCap = 'round'; c.beginPath(); for (let v = 0; v <= len; v += 1.5) c.lineTo(x + Math.sin(v / (amp * 1.25)) * amp * (.45 + v / len * .55), y + v); c.stroke(); }
@@ -7,7 +7,7 @@ function balloon(c, x, y, q, color, kx, ky) {
   shape(c, color, () => { c.moveTo(x, y + q * 1.15); c.bezierCurveTo(x - q * 1.35, y + q * .35, x - q * 1.05, y - q * 1.2, x, y - q * 1.2); c.bezierCurveTo(x + q * 1.05, y - q * 1.2, x + q * 1.35, y + q * .35, x, y + q * 1.15); }, 'rgba(50,0,60,.35)'); c.fillStyle = color; c.beginPath(); c.moveTo(x, y + q * 1.1); c.lineTo(x - q * .16, y + q * 1.32); c.lineTo(x + q * .16, y + q * 1.32); c.fill();
   c.fillStyle = 'rgba(255,255,255,.55)'; c.beginPath(); c.ellipse(x - q * .38, y - q * .55, q * .16, q * .3, .5, 0, T); c.fill();
 }
-function clownHead(c, x, y, q) {
+export function clownHead(c, x, y, q) {
   c.fillStyle = '#ff7a1f'; for (const d of [-1, 1]) for (const [u, v, z] of [[.95, -.35, .5], [1.15, .1, .5], [.9, .45, .42], [.72, -.72, .4]]) { c.beginPath(); c.arc(x + d * u * q, y + v * q, z * q, 0, T); c.fill(); }
   shape(c, '#ffe3cc', () => c.arc(x, y, q, 0, T), 'rgba(90,30,0,.4)'); c.fillStyle = '#ffffff'; for (const d of [-1, 1]) { c.beginPath(); c.ellipse(x + d * q * .38, y - q * .25, q * .24, q * .34, 0, 0, T); c.fill(); } c.beginPath(); c.ellipse(x, y + q * .5, q * .62, q * .33, 0, 0, T); c.fill();
   c.fillStyle = '#23262e'; for (const d of [-1, 1]) { c.beginPath(); c.arc(x + d * q * .36, y - q * .2, q * .11, 0, T); c.fill(); } c.strokeStyle = '#d8292f'; c.lineWidth = q * .13; c.lineCap = 'round'; c.beginPath(); c.arc(x, y + q * .3, q * .42, .35, Math.PI - .35); c.stroke(); shape(c, '#ff2f3f', () => c.arc(x, y + q * .12, q * .25, 0, T), 'rgba(90,0,0,.5)');
@@ -23,18 +23,17 @@ function clown(c, x, y, h) {
   for (const d of [-1, 1]) { c.strokeStyle = '#1f9e6a'; c.lineWidth = h * .025; c.beginPath(); c.moveTo(...P(d * .09, .66)); c.lineTo(...P(d * .1, .4)); c.stroke(); } c.fillStyle = '#ffffff'; for (let n = -3; n <= 3; n++) { c.beginPath(); c.arc(...P(n * .045, .665 - Math.abs(n) * -.004), h * .036, 0, T); c.fill(); }
   clownHead(c, x, y - h * .79, h * .105);
 }
-function drum(c, x, y, q) {
+export function drum(c, x, y, q) {
   const h = q * .62; c.lineCap = 'round'; shape(c, '#d8292f', () => c.rect(x - q / 2, y - h, q, h), 'rgba(50,0,60,.5)'); c.strokeStyle = '#ffd23f'; c.lineWidth = Math.max(.6, q * .035); c.beginPath(); for (let n = 0; n <= 6; n++) c.lineTo(x - q / 2 + n * q / 6, y - (n % 2 ? h * .9 : h * .1)); c.stroke();
   c.fillStyle = '#ffd23f'; c.fillRect(x - q * .53, y - h * .12, q * 1.06, h * .13); c.fillRect(x - q * .53, y - h * 1.02, q * 1.06, h * .13); shape(c, '#fff6e0', () => c.ellipse(x, y - h, q * .52, q * .11, 0, 0, T), 'rgba(110,70,0,.6)');
   for (const d of [-1, 1]) { c.strokeStyle = '#e9b95c'; c.lineWidth = Math.max(.8, q * .05); c.beginPath(); c.moveTo(x + d * q * .1, y - h * 1.05); c.lineTo(x + d * q * .52, y - h * 1.75); c.stroke(); c.fillStyle = '#ffffff'; c.beginPath(); c.arc(x + d * q * .1, y - h * 1.05, q * .055, 0, T); c.fill(); }
 }
-const KOELN = ['#e2202c', '#ffffff', '#ffc72e', '#1f9e4f'];
-function kamelle(c, x, y, q, color) { shape(c, color, () => { c.moveTo(x - q * .6, y); c.lineTo(x - q * 1.5, y - q * .6); c.lineTo(x - q * 1.5, y + q * .6); c.lineTo(x - q * .6, y); c.lineTo(x + q * .6, y); c.lineTo(x + q * 1.5, y - q * .6); c.lineTo(x + q * 1.5, y + q * .6); c.lineTo(x + q * .6, y); }, 'rgba(70,0,10,.4)'); shape(c, color, () => c.ellipse(x, y, q * .8, q * .62, 0, 0, T), 'rgba(70,0,10,.4)'); c.strokeStyle = 'rgba(255,255,255,.85)'; c.lineWidth = q * .2; c.beginPath(); c.moveTo(x - q * .25, y - q * .45); c.lineTo(x + q * .1, y + q * .5); c.stroke(); }
-function struessje(c, x, y, h) {
+export const KOELN = ['#e2202c', '#ffffff', '#ffc72e', '#1f9e4f'];
+export function kamelle(c, x, y, q, color) { shape(c, color, () => { c.moveTo(x - q * .6, y); c.lineTo(x - q * 1.5, y - q * .6); c.lineTo(x - q * 1.5, y + q * .6); c.lineTo(x - q * .6, y); c.lineTo(x + q * .6, y); c.lineTo(x + q * 1.5, y - q * .6); c.lineTo(x + q * 1.5, y + q * .6); c.lineTo(x + q * .6, y); }, 'rgba(70,0,10,.4)'); shape(c, color, () => c.ellipse(x, y, q * .8, q * .62, 0, 0, T), 'rgba(70,0,10,.4)'); c.strokeStyle = 'rgba(255,255,255,.85)'; c.lineWidth = q * .2; c.beginPath(); c.moveTo(x - q * .25, y - q * .45); c.lineTo(x + q * .1, y + q * .5); c.stroke(); }
+export function struessje(c, x, y, h) {
   shape(c, '#ffffff', () => { c.moveTo(x, y); c.lineTo(x - h * .34, y - h * .52); c.lineTo(x + h * .34, y - h * .52); }, 'rgba(60,60,90,.45)'); c.fillStyle = '#2b9a4f'; for (const u of [-.32, 0, .32]) { c.beginPath(); c.ellipse(x + u * h, y - h * .56, h * .17, h * .09, u, 0, T); c.fill(); }
   for (const [u, v, n] of [[-.24, .68, 0], [.24, .68, 2], [0, .62, 1], [-.1, .86, 2], [.13, .87, 0]]) { const px = x + u * h, py = y - v * h; c.fillStyle = KOELN[n]; for (let m = 0; m < 5; m++) { c.beginPath(); c.arc(px + Math.cos(m * T / 5) * h * .08, py + Math.sin(m * T / 5) * h * .08, h * .075, 0, T); c.fill(); } c.fillStyle = n === 2 ? '#b5642a' : '#ffc72e'; c.beginPath(); c.arc(px, py, h * .05, 0, T); c.fill(); }
 }
-function koelsch(c, x, y, h) { const q = h * .17; shape(c, '#ffc53a', () => c.rect(x - q, y - h * .8, q * 2, h * .8), 'rgba(255,255,255,.95)'); c.fillStyle = 'rgba(255,255,255,.5)'; c.fillRect(x - q * .6, y - h * .72, q * .4, h * .6); c.fillStyle = '#ffffff'; c.beginPath(); c.roundRect(x - q * 1.1, y - h, q * 2.2, h * .25, q * .7); c.fill(); }
 function funk(c, x, y, h) {
   const P = (u, v) => [x + u * h, y - v * h], ink = 'rgba(60,0,10,.6)', arm = (pts, col, z) => { c.lineCap = c.lineJoin = 'round'; c.strokeStyle = col; c.lineWidth = z * h; c.beginPath(); c.moveTo(...P(...pts[0])); c.quadraticCurveTo(...P(...pts[1]), ...P(...pts[2])); c.stroke(); };
   for (const d of [-1, 1]) { shape(c, '#ffffff', () => c.rect(x + (d * .06 - .043) * h, y - .38 * h, .086 * h, .24 * h), 'rgba(80,80,110,.4)'); shape(c, '#1d1a22', () => { c.moveTo(...P(d * .06 - .046, .2)); c.lineTo(...P(d * .06 + .046, .2)); c.lineTo(...P(d * .06 + (d > 0 ? .085 : .043), 0)); c.lineTo(...P(d * .06 - (d < 0 ? .085 : .043), 0)); }, null); }
@@ -62,7 +61,7 @@ export const carnival = {
     const flags = (y0, sp, sag, h, step, off) => { const at = (x) => { const u = ((x + off) % sp) / sp; return y0 + sag * 4 * u * (1 - u); }; c.strokeStyle = 'rgba(255,255,255,.85)'; c.lineWidth = k ? .8 : 1.5; c.beginPath(); for (let x = 0; x <= w; x += 5) c.lineTo(x, at(x)); c.stroke();
       for (let x = step / 2, n = 0; x < w; x += step, n++) shape(c, n % 2 ? '#ffffff' : '#e2202c', () => { const q = step * .4; c.moveTo(x - q, at(x - q)); c.lineTo(x + q, at(x + q)); c.lineTo(x, at(x) + h); }, 'rgba(90,0,10,.45)'); }; flags(k ? 0 : 3, k ? 150 : 300, k ? 3 : 24, k ? 8 : 26, k ? 14 : 32, 0);
     if (k) { funk(c, w - 235, y - 1, 36); drum(c, w * .66, y - 1, 12); return; }
-    clown(c, w * .185, y - 5, 205); funk(c, w * .845, y - 5, 225); drum(c, w * .735, y - 5, 58);
+    const z = fit(w, y); const fx = side(w, y, .845, 225 * z * .26); clown(c, side(w, y, .185, 205 * z * .37), y - 5, 205 * z); funk(c, fx, y - 5, 225 * z); drum(c, fx - 162 * z, y - 5, 58 * z);
     for (let x = 20, n = 0; x < w; x += 46 * (.6 + r() * .8), n++) if (n % 4 === 3) struessje(c, x, y - 1, 24); else { c.save(); c.translate(x, y - 6); c.rotate((r() - .5) * 1.2); kamelle(c, 0, 0, 7, KOELN[[0, 2, 3][n % 3]]); c.restore(); }
   },
   logo(c, b) {
@@ -72,10 +71,5 @@ export const carnival = {
     shape(c, '#ffc72e', () => { c.moveTo(...P(-19, -2)); c.bezierCurveTo(...P(-22, -30), ...P(-12, -46), ...P(2, -62)); c.bezierCurveTo(...P(12, -46), ...P(22, -30), ...P(19, -2)); }, ink); c.fillStyle = '#1f9e4f'; for (const [u, v] of [[-7, -16], [7, -16], [0, -29], [1, -44]]) { c.beginPath(); c.arc(...P(u, v), 2.8 * s, 0, T); c.fill(); }
     bell(-58, -12); bell(58, -12); bell(2, -63); shape(c, '#1f9e4f', () => { c.moveTo(...P(-43, -7)); c.lineTo(...P(43, -7)); for (let n = 0; n < 7; n++) { const u = 43 - n * 86 / 7; c.lineTo(...P(u - 43 / 7, 11)); c.lineTo(...P(u - 86 / 7, 1)); } }, ink);
     if (s > .5) for (let n = 0; n < 7; n++) { c.fillStyle = '#ffd23f'; c.beginPath(); c.arc(...P(43 - 43 / 7 - n * 86 / 7, 11), 2.4 * s, 0, T); c.fill(); }
-  },
-  icon(c, b, dark, i) {
-    const y = b.y; if (i % 3 === 0) { clownHead(c, b.x + b.w * .34, y - 12, 12); return; }
-    if (i % 3 === 2) { struessje(c, b.x + b.w * .7, y + 2, 38); return; }
-    const x = b.x + b.w / 2; for (const d of [-1.5, -.5, .5, 1.5]) koelsch(c, x + d * 11, y - 3, 21); shape(c, '#8a5a34', () => c.roundRect(x - 25, y - 5, 50, 6, 3)); c.strokeStyle = '#6b4226'; c.lineWidth = 3; c.beginPath(); c.moveTo(x, y - 4); c.lineTo(x, y - 27); c.stroke(); shape(c, '#8a5a34', () => c.arc(x, y - 28, 3.6, 0, T));
   },
 };

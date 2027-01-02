@@ -1,10 +1,11 @@
 
-import { app, BrowserWindow, Menu, dialog, shell, screen, ipcMain, session, nativeTheme } from 'electron';
+import { app, BrowserWindow, Menu, dialog, shell, screen, ipcMain, session, utilityProcess, nativeTheme } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { main as startVirtual } from '../bin/openknx-virtual.mjs';
 import { createLog, loadWindowState, saveWindowState, initialWindow, isAppUrl, isExternalUrl, claimSingleInstance, redirectElectronPaths, MIN_SIZE, needsNoSandbox, APPARMOR_USERNS_FILE } from '../../shared/desktop-kit/runtime.mjs';
+import { takeOverToolLogs } from '../../shared/desktop-kit/data-takeover.mjs';
 import { createViewStore, attachViewStore } from '../../shared/desktop-kit/view-store.mjs';
 import { themeChoice, windowBackground } from '../../shared/desktop-kit/theme.mjs';
 import { attachZoom, loadZoom } from '../../shared/desktop-kit/zoom.mjs';
@@ -13,7 +14,8 @@ import { showWindowSafely } from '../../shared/desktop-kit/show-window.mjs';
 import { windowIconOption } from '../../shared/desktop-kit/window-icon.mjs';
 import { ensureLinuxDesktopEntry } from '../../shared/desktop-kit/linux-desktop-entry.mjs';
 import { attachPermissionPolicy } from '../../shared/desktop-kit/permissions.mjs';
-import { APP_NAME, macMenuTemplate, virtualPaths, cliArgs, resourcePaths, dialogLang, startupErrorText, crashText, startOnFreePort, attachPassword } from './launch.mjs';
+import { attachFolderPicker } from '../../shared/desktop-kit/folder-dialog.mjs';
+import { APP_NAME, macMenuTemplate, virtualPaths, cliArgs, resourcePaths, dialogLang, startupErrorText, crashText, startOnFreePort, attachPassword, folderDialogTitle } from './launch.mjs';
 import { randomPassword } from '../control/access.mjs';
 
 const version = typeof OPENKNX_VERSION === 'string' ? OPENKNX_VERSION : app.getVersion();
@@ -23,6 +25,8 @@ fs.mkdirSync(paths.states, { recursive: true });
 const noSandbox = needsNoSandbox();
 if (noSandbox) app.commandLine.appendSwitch('no-sandbox');
 app.setName(APP_NAME);
+const takeoverLines = [];
+takeOverToolLogs({ root: paths.root, programs: ['virtual'], log: (line) => takeoverLines.push(line) });
 redirectElectronPaths(app, paths);
 
 let win = null;
@@ -31,6 +35,7 @@ if (claimSingleInstance(app, () => win)) run();
 function run() {
   const log = createLog(paths.log);
   for (const level of ['log', 'info', 'warn', 'error']) console[level] = (...a) => log(...a);
+  for (const line of takeoverLines) log(line);
   const lang = () => dialogLang(paths.language);
   const origCwd = process.cwd();
   const { argv, ignored } = cliArgs(process.argv.slice(app.isPackaged ? 1 : 2), origCwd);
@@ -98,7 +103,7 @@ function run() {
     try {
       const r = await startOnFreePort(startVirtual, argv, {
         out: (line) => log(line), err: (line) => { errors.push(line); log(line); }, input: null, signals: false, desktop: true,
-        args: { data: paths.root }, staticRoot: res.webRoot, defaultManifest: res.manifest, knxprodWorker: res.worker, about: { version, buildTime }, password,
+        args: { data: paths.root }, staticRoot: res.webRoot, defaultManifest: res.manifest, knxprodWorker: res.worker, settingsBackupProcess: { workerFile: res.backupWorker, utilityProcess }, about: { version, buildTime }, password,
       });
       if (r.code !== 0) throw r.error ?? new Error(errors.length ? errors.join(' ').replace(/^Error: /, '') : `Code ${r.code}`);
       handle = r;
@@ -113,6 +118,7 @@ function run() {
     attachPermissionPolicy(session.defaultSession, { isOwnUrl: (u) => isAppUrl(u, origin), log });
     attachPassword(session.defaultSession, origin, password);
     attachViewStore({ ipcMain, store: view, log, isTrusted: (e) => !!win && e.sender === win.webContents && isAppUrl(e.senderFrame?.url ?? '', origin) });
+    attachFolderPicker({ ipcMain, dialog, log, contents: () => (win ? [win.webContents] : []), windowOf: () => win, isOwnUrl: (u) => isAppUrl(u, origin), title: () => folderDialogTitle(lang()) });
     createWindow();
     app.on('activate', () => { if (!win && !quitting) createWindow(); });
   });
@@ -121,6 +127,7 @@ function run() {
 
   function shutdown() {
     if (!handle) return Promise.resolve();
+    handle.settingsBackup?.stop();
     stopped ??= (async () => {
       quitting = true;
       for (const w of BrowserWindow.getAllWindows()) w.hide();

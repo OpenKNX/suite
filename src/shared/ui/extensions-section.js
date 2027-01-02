@@ -118,5 +118,12 @@ export function renderExtensionsSection(ctx, { sectionHead, saveSettings, loadSe
     sectionHead('puzzle-outline', t('Erweiterungen')),
     el('p', 'settings-hint', { text: t('Gerätespezifische Oberflächen, die als zusätzlicher Reiter direkt am Gerät erscheinen. Sie gehören zum Stand des Editors; hier lassen sie sich einzeln ein- und ausschalten.') }),
     el('div', 'settings-master-list', {}, bar, box));
-  return Object.assign(root, { destroy() { destroyed = true; sel?.destroy(); tbl?.destroy?.(); barFit?.destroy(); ctxMenu.destroy?.(); sel = null; tbl = null; barFit = null; } });
+  let seenOff = JSON.stringify([...disabled()]);
+  const syncSettings = () => {
+    const off = JSON.stringify([...disabled()]);
+    if (destroyed || !tbl || off === seenOff) return;
+    seenOff = off;
+    draw();
+  };
+  return Object.assign(root, { syncSettings, destroy() { destroyed = true; sel?.destroy(); tbl?.destroy?.(); barFit?.destroy(); ctxMenu.destroy?.(); sel = null; tbl = null; barFit = null; } });
 }

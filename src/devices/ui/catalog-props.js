@@ -5,7 +5,7 @@ import { saveBlob } from '../../shared/ui/save-blob.js';
 import { createTableSelection } from '../../shared/ui/table-select.js';
 import { createColumnTable } from '../../shared/ui/column-table.js';
 import { setTip } from '../../shared/ui/tooltip.js';
-import { createPropsShell, propsList } from './props-shell.js';
+import { createPropsShell, propsList } from '../../shared/ui/props-shell.js';
 import { dateText, dateTimeText, sizeText } from './catalog-format.js';
 import { errorText } from './labels.js';
 import { variantLabel, shownNames } from '../catalog/model/variant.mjs';
@@ -49,7 +49,7 @@ export function createCatalogProps({ store, menu, onError = () => {}, onOpenApp 
   let ctx = null;
   let alive = true;
   const fw = new Map();
-  const shell = createPropsShell({ openKey: OPEN_KEY, tabs: TABS, cls: 'catalog-props', onTab: () => { draw(); if (current()) probe(current()); } });
+  const shell = createPropsShell({ openKey: OPEN_KEY, tabs: TABS, cls: 'devices-props catalog-props', onTab: () => { draw(); if (current()) probe(current()); } });
   const { element, rail, body } = shell;
   const ac = new AbortController();
   let fwTable = null;
@@ -59,7 +59,7 @@ export function createCatalogProps({ store, menu, onError = () => {}, onOpenApp 
   const entryOf = (a) => { const k = keyOf(a); if (!k) return null; if (!fw.has(k)) fw.set(k, { cached: a.import ? true : null, state: 'idle', files: [], sha256: null, error: '', progress: null, probing: false }); return fw.get(k); };
   const current = () => ctx?.asset ?? null;
   const yesNo = (v) => (v === null || v === undefined ? null : v ? t('Ja') : t('Nein'));
-  const list = (rows) => propsList(rows.filter(([, v]) => v !== null && v !== undefined && v !== ''), { onOpen: onOpenApp });
+  const list = (rows) => propsList(rows.filter(([, v]) => v !== null && v !== undefined && v !== ''), { onOpen: onOpenApp, noneClass: 'devices-none' });
   let img = { id: null, url: null, failed: false };
   const releaseImage = () => { if (img.url) URL.revokeObjectURL(img.url); img = { id: null, url: null, failed: false }; };
   async function loadImage(id) {

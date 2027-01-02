@@ -9,7 +9,7 @@ import { linkSuiteHome } from '../../shared/ui/suite-home-link.js';
 import { wireSeasonTitle } from '../../shared/ui/season-decor.js';
 import { startSuiteClient } from '../../shared/ui/suite-client.js';
 import { setLogoTooltip } from '../../shared/ui/logo-tooltip.js';
-import { createCrumbBar } from './crumb-bar.js';
+import { createCrumbBar } from '../../shared/ui/crumb-bar.js';
 import { ask } from '../../shared/ui/dialog.js';
 import { createConnectionNotice } from './connection-notice.js';
 import { createStatusNotify } from '../../shared/ui/status-notify.js';
@@ -28,7 +28,7 @@ import { createLogout } from '../../shared/ui/logout.js';
 import { errorText } from './labels.js';
 import { createLogin } from '../../shared/ui/login.js';
 import { loadViewStorage, useViewStorage, viewStorage } from '../../shared/platform/view-storage.js';
-import { wireConnectionSelect } from './connection-wire.js';
+import { createConnectionLive, wireConnectionSelect } from './connection-wire.js';
 import { createServerStatus } from '../../shared/ui/server-status.js';
 import { createDevicesNav, positionCrumbs, navigateCrumb, separatorShown, recordCatalogPlace, recordListPlace, activatesCatalog } from './devices-nav.js';
 import { chooseUsbMode } from './usb-mode.js';
@@ -93,6 +93,7 @@ useViewStorage(await loadViewStorage(api, { win: window }));
 splashStep(N_('Oberfläche wird aufgebaut …'), 88);
 const onUnlocked = () => { connectionSelect.refresh(); };
 const store = createDevicesStore(withSecureAccess(api, { onUnlocked }), { ensureRoutingKey: () => ensureRoutingKey(api, { onUnlocked }) });
+const connectionLive = createConnectionLive(store);
 const views = document.getElementById('views');
 const viewTools = document.getElementById('view-tools');
 
@@ -105,6 +106,7 @@ const drawConnection = () => connectionNotice.update();
 let current = 'devices';
 let catalogView = null;
 let settingsPage = null;
+let settingsArea = 'general';
 let view = null;
 let failure = null;
 let devs = null;
@@ -133,12 +135,16 @@ function showTab(key) {
     if (activatesCatalog({ created, changed })) catalogView.activate();
   } else if (catalogView) { catalogView.element.hidden = true; }
   if (key === 'settings' && !failure) {
-    settingsPage ??= createSettingsPage({ host: views, api, setStatus: (text, isError) => notify.setStatus(text, isError) });
+    settingsPage ??= createSettingsPage({ host: views, api, liveTopics: connectionLive.topics, setStatus: (text, isError) => notify.setStatus(text, isError), area: settingsArea, onArea: recordArea });
     settingsPage.setVisible(true);
   } else settingsPage?.setVisible(false);
   devs?.show(key);
-  if (changed && nav) nav.record({ tab: key, sel: key === 'devices' ? (view?.selected() ?? null) : null, ...(key === 'devices' && view ? { list: view.list() } : {}), ...(key === 'catalog' ? (catalogView?.address() ?? {}) : {}) }, { leaving });
+  if (changed && nav) nav.record({ tab: key, sel: key === 'devices' ? (view?.selected() ?? null) : null, ...(key === 'devices' && view ? { list: view.list() } : {}), ...(key === 'catalog' ? (catalogView?.address() ?? {}) : {}), ...(key === 'settings' && settingsPage ? { area: settingsPage.area() } : {}) }, { leaving });
   drawPosition();
+}
+function recordArea(area, { replace = false } = {}) {
+  settingsArea = area;
+  if (current === 'settings' && nav && !nav.applying()) nav.record({ tab: 'settings', sel: null, area }, { replace });
 }
 function recordCatalog(info) {
   if (current === 'catalog' && catalogView) recordCatalogPlace(nav, catalogView.address(), info);
@@ -165,10 +171,14 @@ nav = createDevicesNav({
   win: window,
   go: (stelle, state) => applyStelle(stelle, state),
   capture: () => (current === 'catalog' && catalogView ? catalogView.snapshot() : null),
-  actual: (stelle) => (stelle.tab === 'catalog' && catalogView && store.state.catalog ? { tab: 'catalog', sel: null, ...catalogView.address() } : null),
+  actual: (stelle) => {
+    if (stelle.tab === 'settings' && settingsPage) return { tab: 'settings', sel: null, area: settingsPage.area() };
+    return stelle.tab === 'catalog' && catalogView && store.state.catalog ? { tab: 'catalog', sel: null, ...catalogView.address() } : null;
+  },
 });
-function applyStelle({ tab, sel = null, list = null, app = null, group = null, category = null, sub = null, version = null, main = null }, state = null) {
+function applyStelle({ tab, sel = null, list = null, app = null, group = null, category = null, sub = null, version = null, main = null, area = null }, state = null) {
   if (!tabs.has(tab)) return;
+  if (tab === 'settings') { settingsArea = area ?? 'general'; settingsPage?.setArea(settingsArea); }
   tabs.select(tab);
   showTab(tab);
   if (tab === 'devices' && view) {
@@ -205,7 +215,7 @@ store.on((ev) => {
     view.restoreList(lastList).finally(() => { restoring = false; });
   }
 });
-const connectionSelect = wireConnectionSelect({ host: document.getElementById('connection-tools'), api, showNote: (text) => notify.setStatus(text, true), onActive: (key, info) => store.setKnxEffective(key, info), onManage: () => { tabs.select('settings'); showTab('settings'); } });
+const connectionSelect = wireConnectionSelect({ host: document.getElementById('connection-tools'), api, showNote: (text) => notify.setStatus(text, true), onActive: (key, info) => store.setKnxEffective(key, info), live: connectionLive, onManage: (key = null) => { tabs.select('settings'); showTab('settings'); if (key) settingsPage.showConnection(key); } });
 serverStatus = createServerStatus(document.getElementById('server-status'), api.busy);
 serverStatus.attach(suiteLink);
 let linkTimer = null;
@@ -215,6 +225,7 @@ chooseUsbMode({ api, store, createWatch: createUsbWatch, whenLoaded: loaded }).c
 restoring = true;
 loaded.then(() => view?.restoreList(startList)).then(() => { if (startStelle.sel) view?.select(startStelle.sel); }).catch(() => {}).finally(() => { restoring = false; });
 store.on((ev) => {
+  if (ev.kind === 'settingsBackup' || ev.kind === 'hello') settingsPage?.followBackup();
   if (ev.kind === 'view') viewStorage().applyRemote?.(ev.event);
   if (ev.kind === 'loaded') viewStorage().resync?.()?.catch?.(() => {});
 });

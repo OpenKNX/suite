@@ -9,6 +9,6 @@ export const createConnectionsClient = (call) => ({
 });
 
 export const createApduMaxClient = (call) => ({
-  get: () => call('GET', 'apdu-max'),
+  get: (opts) => call('GET', 'apdu-max', undefined, opts),
   set: (apduMax) => call('PUT', 'apdu-max', { apduMax }),
 });

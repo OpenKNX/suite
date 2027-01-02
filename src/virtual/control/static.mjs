@@ -8,7 +8,7 @@ export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url
 
 export const ERLAUBT = ['src/virtual/ui/', 'src/virtual/i18n/', 'src/shared/design/', 'src/shared/ui/', 'src/shared/core/', 'src/shared/assets/'];
 export const ERLAUBTE_DATEIEN = [
-  'src/shared/platform/sandbox.js', 'src/shared/platform/sandbox-worker.js', 'src/shared/platform/image-src.js',
+  'src/shared/platform/sandbox.js', 'src/shared/platform/image-src.js',
   'src/shared/device/source.js', 'src/shared/device/structure.js', 'src/shared/device/app-title.js', 'src/shared/device/calc-hold.js',
   'src/shared/boot/splash.js', 'src/shared/boot/splash.css',
   'src/shared/platform/view-storage.js',

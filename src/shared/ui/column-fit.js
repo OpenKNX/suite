@@ -53,7 +53,7 @@ export function fitColumns({ avail, cols }) {
   const widths = {};
   for (const c of kept) widths[c.key] = Math.floor(needOf(c));
   const need = sumNeed();
-  const growers = kept.filter((c) => !c.fixed);
+  const growers = kept.filter((c) => !c.fixed && c.spare !== false);
   if (need <= room && growers.length) {
     const spare = room - kept.reduce((s, c) => s + widths[c.key], 0);
     const each = Math.floor(spare / growers.length);

@@ -1,6 +1,7 @@
 import { t } from './i18n.js';
 import { BUS_ACCESS_MIN_SCHEMA, busAccessKey, busAccessLabel, busAccessSchemaOk, busAccessWritable } from '../core/bus-access.js';
 import { redrawPropsAfterSave } from './deferred-redraw.js';
+import { followTopic } from './live-topics.js';
 
 const BUS_AUTO = 'auto';
 const BUS_SAVED = '__saved';
@@ -16,6 +17,7 @@ const REASON = {
 
 export function createBackboneConnection({ ctx, RO = false } = {}) {
   const live = { list: null, at: 0, busy: false, mod: null };
+  let shownProject = null;
   const diagnostics = () => (RO || !ctx.config?.modules?.backboneConnection ? null : ctx.config?.api?.diagnostics ?? null);
   const choiceOf = (key) => live.list?.find((c) => c.key === key);
 
@@ -48,16 +50,38 @@ export function createBackboneConnection({ ctx, RO = false } = {}) {
 
   function refresh(project) {
     const api = diagnostics();
-    if (!api?.state || live.busy || Date.now() - live.at < POLL_MS) return;
+    if (!api?.state) return;
+    shownProject = project;
+    if (ctx.liveTopics) { follow(api); return; }
+    if (live.busy || Date.now() - live.at < POLL_MS) return;
     live.busy = true;
-    const sig = () => JSON.stringify(choices(project));
+    load(() => api.state()).finally(() => { live.busy = false; live.at = Date.now(); });
+  }
+  async function load(ask) {
+    const sig = () => JSON.stringify(choices(shownProject));
     const before = sig();
-    Promise.resolve().then(async () => {
-      live.mod ??= await ctx.config.modules.backboneConnection();
-      const s = await api.state();
-      if (s?.result && Array.isArray(s.result.devices)) live.list = live.mod.liveChoices(s.result, s.multicast);
-    }).catch(() => {})
-      .finally(() => { live.busy = false; live.at = Date.now(); if (sig() !== before) redrawPropsAfterSave(ctx); });
+    try {
+      const answer = ask();
+      const [s, mod] = await Promise.all([answer, live.mod ?? ctx.config.modules.backboneConnection()]);
+      live.mod = mod;
+      if (s?.result && Array.isArray(s.result.devices)) live.list = mod.liveChoices(s.result, s.multicast);
+    } catch { }
+    if (sig() !== before) redrawPropsAfterSave(ctx);
+  }
+  let follower = null;
+  let drawing = false;
+  const fieldShown = () => [...document.querySelectorAll('[data-key="busAccess"]')].some((e) => !e.closest('[hidden]'));
+  function follow(api) {
+    if (follower) return;
+    drawing = true;
+    follower = followTopic(ctx.liveTopics, () => {
+      if (drawing || fieldShown()) return { topic: 'connections', key: 'state:' };
+      follower?.stop();
+      follower = null;
+      return null;
+    }, (get) => load(() => get(() => api.state())), { fallbackMs: POLL_MS });
+    follower.start();
+    queueMicrotask(() => { drawing = false; });
   }
 
   function schemaLock(project) {

@@ -79,6 +79,7 @@ export function lifecycleRoutes({ app, json, P, projects, catalog, upload, diskU
     try {
       const created = projects.createProject(req.body ?? {}, { t: req.t, etsSchema: req.body?.etsSchema });
       await projects.ensureMaster(created.id);
+      res.locals.mcpCreated?.(created.id);
       res.status(201).json(created);
     } catch (e) { sendError(req, res, e); }
   });

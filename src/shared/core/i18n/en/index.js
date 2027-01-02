@@ -21,6 +21,9 @@ import testsuite from './testsuite.js';
 import update from './update.js';
 import interfaceAddress from './interface-address.js';
 import suiteSettings from './suite-settings.js';
+import settingsBackup from './settings-backup.js';
+import mcp from './mcp.js';
+import mcpTools from './mcp-tools.js';
 
-export const PARTS = { common, shell, catalog, device, project, buildings, groups, server, start, date, color, diagnostics, desktop, onlineCatalog, select, programming, searchFolders, master, extensions, testsuite, update, interfaceAddress, suiteSettings };
+export const PARTS = { common, shell, catalog, device, project, buildings, groups, server, start, date, color, diagnostics, desktop, onlineCatalog, select, programming, searchFolders, master, extensions, testsuite, update, interfaceAddress, suiteSettings, settingsBackup, mcp, mcpTools };
 export const en = Object.assign({}, ...Object.values(PARTS));

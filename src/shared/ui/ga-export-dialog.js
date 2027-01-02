@@ -6,14 +6,14 @@ import { uiSelect, labelSelect } from './ui-select.js';
 import { ask } from './dialog.js';
 import { saveBlob } from './save-blob.js';
 import { namesOptions, addressOptions, radioGroup } from './ga-transfer-ui.js';
-import { GaExportError, exportGaXml, exportGaCsvDetailed, exportOpenKnxTsv, gaExportBytes, GA_EXPORT_CHARSET, GA_EXPORT_FORMATS, CSV_NAMES, CSV_ADDRESS, CSV_SEPARATORS, TSV_FILE_NAME, csvOptionsOf, csvLevelsOf } from '../core/ga-export.js';
+import { GaExportError, exportGaXml, exportGaCsvDetailed, exportOpenKnxTsv, gaExportBytes, GA_EXPORT_CHARSET, GA_EXPORT_FORMATS, CSV_NAMES, CSV_ADDRESS, CSV_SEPARATORS, TSV_FILE_NAME, csvOptionsOf, csvLevelsOf, gaExportFileName } from '../core/ga-export.js';
 import { gaStyleOf } from '../core/group-addresses.js';
 import { FILE_CHARSETS } from '../core/text-file.js';
 import { viewStorage } from '../platform/view-storage.js';
 
+export { gaExportFileName };
 export const GA_EXPORT_KEY = 'openknx.gaExport';
 const ids = { n: 0 };
-const EXT = { xml: 'xml', csv: 'csv', tsv: 'tsv', esf: 'esf' };
 const MIME = { xml: 'application/xml', csv: 'text/csv', tsv: 'text/tab-separated-values' };
 const FORMAT_LABEL = { xml: 'ETS-XML', csv: 'CSV', tsv: 'OpenKNX TSV' };
 const CHARSET_LABEL = { 'utf-8': N_('UTF-8'), 'utf-8-bom': N_('UTF-8 mit BOM'), 'windows-1252': N_('Windows-1252 (ANSI)'), 'iso-8859-1': N_('ISO 8859-1') };
@@ -35,12 +35,6 @@ export function loadGaExportPrefs(storage = viewStorage()) {
 }
 export function saveGaExportPrefs(prefs, storage = viewStorage()) {
   try { storage?.setItem(GA_EXPORT_KEY, JSON.stringify(prefs)); } catch { }
-}
-
-export function gaExportFileName(projectName, format) {
-  if (format === 'tsv') return TSV_FILE_NAME;
-  const base = String(projectName ?? '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim() || 'Gruppenadressen';
-  return `${base}.${EXT[format]}`;
 }
 
 export function buildGaExport(tree, { format, charset, names, address, header, separator, selection = null }) {

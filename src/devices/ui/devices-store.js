@@ -230,6 +230,8 @@ export function createDevicesStore(api, { setTimer = setTimeout, clearTimer = cl
       onProject: (sel) => { applyProject(sel); },
       onProjects: () => { followProjects(); },
       onHello: (h) => { emit({ kind: 'hello', event: h }); },
+      onConnections: () => { emit({ kind: 'connections' }); },
+      onSettingsBackup: () => { emit({ kind: 'settingsBackup' }); },
       onReload: () => { emit({ kind: 'reload' }); },
       onView: (ev) => { emit({ kind: 'view', event: ev }); },
       onAssetLoad: (ev) => { applyAssetLoad(ev); },
@@ -341,6 +343,20 @@ export function createDevicesStore(api, { setTimer = setTimeout, clearTimer = cl
     }, releaseMs);
   }
   const hasServerPort = (id) => state.sameHost && state.localUsb !== false && [...state.serialPorts.values()].some((p) => p.vendorId === id?.vendorId && p.productId === id?.productId);
+
+  function askHardware(device, { timeoutMs = 15000 } = {}) {
+    const known = () => { const e = state.netInfo.get(device); return e?.status === 'ok' ? e.info?.deviceId ?? null : null; };
+    if (state.netInfo.get(device)?.status === 'ok') return Promise.resolve(known());
+    return new Promise((resolve) => {
+      let timer = null;
+      const finish = () => { listeners.delete(listen); clearTimeout(timer); resolve(known()); };
+      const listen = (ev) => { if (ev.kind === 'netinfo' && ev.event.device === device && ev.event.status !== 'asking') finish(); };
+      listeners.add(listen);
+      timer = setTimeout(finish, timeoutMs);
+      timer?.unref?.();
+      Promise.resolve().then(() => api.consoleInfo(device)).catch((e) => { if (e?.code !== 'busy') finish(); });
+    });
+  }
 
   async function askSerial(path) {
     const entry = await api.askSerial(path);
@@ -465,7 +481,7 @@ export function createDevicesStore(api, { setTimer = setTimeout, clearTimer = cl
       remove: (t, p) => api.filesDelete(t, p), mkdir: (t, p) => api.filesMkdir(t, p), rmdir: (t, p) => api.filesRmdir(t, p), rmtree: (t, p) => api.filesRmtree(t, p), rename: (t, a, b) => api.filesRename(t, a, b),
       format: (t) => api.filesFormat(t), cancel: (t) => api.filesCancel(t), uploadLocal: (t, p, l, o) => api.filesUploadLocal(t, p, l, o), downloadLocal: (t, p, l, o) => api.filesDownloadLocal(t, p, l, o), uploadFile: (t, p, f, o) => api.filesUploadFile(t, p, f, o),fwupdate: (f, o) => api.filesFwupdate(f, o), firmware: (t, o) => api.filesFirmware(t, o), retryNow: (t) => api.filesRetryNow(t),
     },
-    on: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, start, stop, askSerial, consolePaths, consoleOpen: (path) => api.consoleOpen(path), consoleKeys: (id, data) => api.consoleKeys(id, data), consoleClose: (id, reason) => api.consoleClose(id, reason), consoleOpenNet: (device) => api.consoleOpenNet(device), consoleLine: (id, line) => api.consoleLine(id, line), consoleCheck: (device) => api.consoleCheck(device), loaderStart: (device, o) => api.loaderStart(device, o), loaderStop: (device, o) => api.loaderStop(device, o), askNet: (device) => api.consoleInfo(device), loadCatalog, refreshCatalog, loadImports, importZip, removeImport, loadFavorites, setFavorites, toggleFavorite, flashInspect: (file, o) => api.flashInspect(file, o), flashRp: (file, o) => api.flashRp(file, o), flashOta: (file, o) => api.flashOta(file, o), flashCancel: (...a) => api.flashCancel(...a), flashLog: api.flashLog, reportEspWeb: (body) => api.flashEspReport(body), flashEspUsb: (file, o) => api.flashEspUsb(file, o), flashEspInfo: (o) => api.flashEspInfo(o), reportEspInfo: (info, path) => api.reportEspInfo(info, path), catalogAsset: (o) => api.catalogAsset(o), catalogAssetState: (url) => api.catalogAssetState(url), catalogAssetStates: (o) => api.catalogAssetStates(o), catalogAssetRemove: (url) => api.catalogAssetRemove(url), catalogDeviceImage: (id) => api.catalogDeviceImage(id), knxprodSign: () => api.catalogKnxprodSign(), knxprodExport: (o) => api.catalogKnxprod(o), catalogApplication: (ref) => api.catalogApplication(ref), zipExport: (o) => api.catalogZip(o), catalogAssetFile: (o) => api.catalogAssetFile(o), portOfUsb: (id) => usbWatch?.portOf?.(id) ?? null, setEspLocal, setLocalUsb, setWebSerial, setSameHost, setAskLocked, attachUsb, detachUsb, requestUsb, askUsb, releasedUsb, noteWebChip, hasServerPort,
+    on: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, start, stop, askSerial, consolePaths, consoleOpen: (path) => api.consoleOpen(path), consoleKeys: (id, data) => api.consoleKeys(id, data), consoleClose: (id, reason) => api.consoleClose(id, reason), consoleOpenNet: (device) => api.consoleOpenNet(device), consoleLine: (id, line) => api.consoleLine(id, line), consoleCheck: (device) => api.consoleCheck(device), loaderStart: (device, o) => api.loaderStart(device, o), loaderStop: (device, o) => api.loaderStop(device, o), askNet: (device) => api.consoleInfo(device), askHardware, loadCatalog, refreshCatalog, loadImports, importZip, removeImport, loadFavorites, setFavorites, toggleFavorite, flashInspect: (file, o) => api.flashInspect(file, o), flashRp: (file, o) => api.flashRp(file, o), flashOta: (file, o) => api.flashOta(file, o), flashCancel: (...a) => api.flashCancel(...a), flashLog: api.flashLog, reportEspWeb: (body) => api.flashEspReport(body), flashEspUsb: (file, o) => api.flashEspUsb(file, o), flashEspInfo: (o) => api.flashEspInfo(o), reportEspInfo: (info, path) => api.reportEspInfo(info, path), catalogAsset: (o) => api.catalogAsset(o), catalogAssetState: (url) => api.catalogAssetState(url), catalogAssetStates: (o) => api.catalogAssetStates(o), catalogAssetRemove: (url) => api.catalogAssetRemove(url), catalogDeviceImage: (id) => api.catalogDeviceImage(id), knxprodSign: () => api.catalogKnxprodSign(), knxprodExport: (o) => api.catalogKnxprod(o), catalogApplication: (ref) => api.catalogApplication(ref), zipExport: (o) => api.catalogZip(o), catalogAssetFile: (o) => api.catalogAssetFile(o), portOfUsb: (id) => usbWatch?.portOf?.(id) ?? null, setEspLocal, setLocalUsb, setWebSerial, setSameHost, setAskLocked, attachUsb, detachUsb, requestUsb, askUsb, releasedUsb, noteWebChip, hasServerPort,
     create: act('added', (fields) => api.createDevice(fields)),
     adopt: act('added', (serial, extra) => api.adopt(serial, extra)),
     reloadManaged,

@@ -174,7 +174,9 @@ export function createProjectRouting(sh) {
     const prj = sh.routeId?.(hash) || null;
     if (prj) (P.routeSeqOf ??= new Map()).set(prj, start);
     const full = sh.views?.take?.(hash) ?? null;
+    P.routing = (P.routing ?? 0) + 1;
     try { return await routeProjectsRun(hash, full, fresh); } finally {
+      P.routing--;
       if (P.forceParams && start > P.forceParams.seq) endForce();
       releaseRouteWaiters(hash);
       if (prj && P.routeSeqOf?.get(prj) === start) { P.routeSeqOf.delete(prj); sh.releasePrepare?.(prj); }

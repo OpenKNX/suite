@@ -77,6 +77,12 @@ export function createDeviceBus({ device, isProgramming = () => false, valid = n
     if (s.timer) { clearTimer(s.timer); s.timer = null; }
     return job.finally(() => { if (!s.dead) arm(s); });
   }
+  const restartKey = (project, deviceId) => `${project}\0${deviceId}`;
+  const checkRestartGap = (project, deviceId) => {
+    const t = now();
+    for (const [k, at] of restarts) if (t - at >= restartGapMs) restarts.delete(k);
+    if (restarts.has(restartKey(project, deviceId))) throw new DeviceBusError(429, 'restartTooSoon', N_('Das Gerät wurde gerade erst neu gestartet – bitte kurz warten.'));
+  };
   const systemDenied = () => new DeviceBusError(403, 'systemArea', N_('Schreiben in einen Systembereich des Geräts ist nicht erlaubt.'));
   async function propWriteAllowed(s, session, obj, pid) {
     if (!SYSTEM_PIDS.includes(pid)) return;
@@ -131,7 +137,7 @@ export function createDeviceBus({ device, isProgramming = () => false, valid = n
     } catch (e) { throw memError(e instanceof ProgModeError && e.code === 'refused' ? new ProgModeError('noReply') : e); }
   }
 
-  return {
+  const api = {
     async open({ project, deviceId, address, task = false }) {
       if (isProgramming(project, deviceId, task)) throw new DeviceBusError(409, 'deviceBusy', N_('Das Gerät wird gerade programmiert.'));
       await Promise.all([...sessions.values()].filter((x) => x.project === project && x.deviceId === deviceId).map(drop));
@@ -208,11 +214,8 @@ export function createDeviceBus({ device, isProgramming = () => false, valid = n
     },
     async restart(id, o) {
       const s = find(id, o);
-      const key = `${s.project}\0${s.deviceId}`;
-      const t = now();
-      for (const [k, at] of restarts) if (t - at >= restartGapMs) restarts.delete(k);
-      if (restarts.has(key)) throw new DeviceBusError(429, 'restartTooSoon', N_('Das Gerät wurde gerade erst neu gestartet – bitte kurz warten.'));
-      restarts.set(key, t);
+      checkRestartGap(s.project, s.deviceId);
+      restarts.set(restartKey(s.project, s.deviceId), now());
       return run(s, async (session) => {
         await session.restart({ wait: false });
         const h = s.handle;
@@ -222,6 +225,15 @@ export function createDeviceBus({ device, isProgramming = () => false, valid = n
         await h?.close().catch(() => {});
         return { ok: true };
       });
+    },
+    async restartOnce({ project, deviceId, address }) {
+      checkRestartGap(project, deviceId);
+      const o = { project, deviceId };
+      const { sessionId } = await api.open({ ...o, address });
+      try {
+        if ((await api.deviceDescriptor(sessionId, o)).mask === 0xffff) throw new DeviceBusError(409, 'secureUnsupported', N_('Das Gerät arbeitet im sicheren Modus (KNX Secure), im Projekt ist die sichere Inbetriebnahme aber nicht aktiviert – bitte im Eigenschaften-Panel des Geräts aktivieren (mit dem Gerätezertifikat) oder das Gerät zurücksetzen.'));
+        return await api.restart(sessionId, o);
+      } finally { await api.close(sessionId, o); }
     },
     async close(id, o) {
       const s = sessions.get(id);
@@ -234,4 +246,5 @@ export function createDeviceBus({ device, isProgramming = () => false, valid = n
     async closeAll(project = null) { await Promise.all([...sessions.values()].filter((s) => project === null || (!s.task && s.project === project)).map(drop)); },
     size: () => sessions.size,
   };
+  return api;
 }

@@ -17,6 +17,7 @@ async function attempt({ link, ia, createSession, timing, signal, queue, serial:
     } catch (e) {
       if (e instanceof ProgModeError && e.code === 'noReply') return { r: 'free', firmware: null, serial: null };
       if (e instanceof ProgModeError && e.code === 'closed') return { r: 'yes', firmware: null, serial: null };
+      await session.close().catch(() => {});
       throw e;
     }
     try {

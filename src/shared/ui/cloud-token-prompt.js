@@ -6,19 +6,19 @@ export const isCloudTokenCode = (code) => code === 'cloudToken' || code === 'clo
 
 const shared = { running: null };
 
-async function deviceOf(api, project) {
+async function deviceOf(api, project, serial = null) {
   let conn = null;
   try { conn = await api?.diagnostics?.projectConnection?.get(project); } catch { return null; }
   const list = Array.isArray(conn?.cloud) ? conn.cloud : [];
   const bySerial = (s) => (s ? list.find((c) => String(c.serial ?? '').toUpperCase() === s) : null);
   const bare = list.filter((c) => !c.token);
-  return bySerial(cloudSerialOf(conn?.active)) ?? bySerial(cloudSerialOf(conn?.chosen)) ?? (list.length === 1 ? list[0] : null) ?? (bare.length === 1 ? bare[0] : null);
+  return bySerial(serial) ?? bySerial(cloudSerialOf(conn?.active)) ?? bySerial(cloudSerialOf(conn?.chosen)) ?? (list.length === 1 ? list[0] : null) ?? (bare.length === 1 ? bare[0] : null);
 }
 
-async function run({ api, project, code, host }) {
+async function run({ api, project, code, host, serial: wanted = null }) {
   const put = api?.diagnostics?.cloudToken?.set;
   if (!put || !project) return 'none';
-  const dev = await deviceOf(api, project);
+  const dev = await deviceOf(api, project, wanted);
   const serial = dev?.serial ? String(dev.serial).toUpperCase() : null;
   if (!serial) return 'none';
   const dlg = createCloudTokenDialog(host ?? document.body, {

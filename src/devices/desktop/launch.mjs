@@ -17,7 +17,7 @@ export function devicesPaths(env = process.env, platform = process.platform, hom
   return { root: p.root, home: p.dir, profile: p.profile, window: p.window, view: p.view, logsDir: p.logsDir, log: p.log, language: p.layout.shared.language, languageBak: p.layout.shared.languageBak };
 }
 
-export const resourcePaths = (resourcesPath) => ({ webRoot: path.join(resourcesPath, 'web'), serialReader: path.join(resourcesPath, 'serial-reader.cjs'), kps: path.join(resourcesPath, 'kps.exe') });
+export const resourcePaths = (resourcesPath) => ({ webRoot: path.join(resourcesPath, 'web'), serialReader: path.join(resourcesPath, 'serial-reader.cjs'), backupWorker: path.join(resourcesPath, 'settings-backup-worker.mjs'), kps: path.join(resourcesPath, 'kps.exe') });
 
 export const kpsPathFor = ({ packaged, platform = process.platform, res }) => (packaged && platform === 'win32' ? res.kps : null);
 
@@ -31,6 +31,8 @@ export function chosenLanguage(file, bak = file.replace(/.json$/i, '.bak.json'))
 export const dialogLang = (systemLocale = Intl.DateTimeFormat().resolvedOptions().locale, chosen = '') => (chosen ? uiLangForLang(chosen) : String(systemLocale).toLowerCase().startsWith('en') ? 'en' : 'de');
 
 const tr = (lang, text, params) => createI18n(lang, { dicts: { en: { ...DICTS.en, ...en } } }).t(text, params);
+
+export const folderDialogTitle = (lang) => tr(lang, N_('Ordner auswählen'));
 
 export const appTitle = (lang) => tr(lang, N_('OpenKNX Gerätemanager'));
 

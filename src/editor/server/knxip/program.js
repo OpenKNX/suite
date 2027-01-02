@@ -4,7 +4,7 @@ import { scanLine } from '../../../shared/core/line-scan.js';
 import { createDeviceSession, PROGRAM_SESSION_TIMING, PROGRAM_RECONNECT_MS, switchProgModeOff, setRfBidirTimeout, setProgMode, RF_BIDIR_TIMEOUT, ProgModeError } from '../../../shared/core/prog-mode.js';
 import { createSecureSession, etsSequence } from '../../../shared/server/knx-secure/session.js';
 import { withSecureIa } from './ia-secure.js';
-import { runProcedure, LoadRunError, maskHasLongApdu, secureBcu1Mask, stepsUnsupported, maskAccepted } from '../../core/load-run.js';
+import { runProcedure, LoadRunError, maskHasLongApdu, secureBcu1Mask, stepsUnsupported, maskAccepted, familyOfMask } from '../../core/load-run.js';
 import { checkDeviceForPartial, runDeviceCompare } from '../../core/partial-check.js';
 import { readCurrentIp } from '../../core/ip-read.js';
 import { askUser as askUserNow, askView, answerPending } from './program-ask.js';
@@ -12,7 +12,7 @@ import { createApduCache, effectiveApdu, normalizeApdu, etsInterfaceApdu, etsFal
 import { discoverWayPath, learnCouplerApdu, readDeviceApdu } from '../../../shared/core/apdu-discover.js';
 import { iaText } from '../../../shared/core/knxip.js';
 import { isRfMultiPath, sameRfTool } from '../../core/rf-path.js';
-import { localOfLink, isCouplerItem, couplersFirst, startOrder } from './program-target.js';
+import { localOfLink, isCouplerItem, couplersFirst, letEventLoopPoll, startOrder } from './program-target.js';
 import { createRfCouplerAccess, RfCouplerError, RF_COUPLER_MODE } from './rf-coupler.js';
 import { createRfOnline, secureBidirOf, RF_BIDIR_REPLY_MS } from './rf-online.js';
 import { parseAddress } from '../../../shared/core/line-scan.js';
@@ -36,6 +36,7 @@ const RECONNECT_WAIT_MS = 30000;
 const RECONNECT_EVERY_MS = 1000;
 const LOSS_WAIT_MS = 3500;
 const PENDING_RESTART_MS = 60000;
+const MANUAL_ASK_MS = 300000;
 export const PROGRAM_KINDS = Object.freeze(['ia', 'full', 'partial', 'unloadApp', 'unloadIa', 'unloadAll', 'factoryReset', 'restart']);
 const fail = (status, code) => { throw new DeviceError(status, code); };
 
@@ -238,7 +239,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
     if (busy()) fail(409, 'busy');
     const b = busOf(bound, bound ? null : forIa);
     const target = bound ? (b.targetFor?.(bound) ?? b.status().target) : b.status(undefined, { forIa }).target;
-    if (!target) fail(409, 'none');
+    if (!target) { b.requireChoice?.({ key: bound, forIa }); fail(409, 'none'); }
     return b;
   }
 
@@ -270,7 +271,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
     }
   }
 
-  const askUser = (meta, item, question, signal) => askUserNow({ meta, item, question, signal, now, prompt: timing.prompt });
+  const askUser = (meta, item, question, signal) => askUserNow({ meta, item, question, signal, now, prompt: meta.manualAsk ? { ...timing.prompt, ms: timing.prompt?.manualMs ?? MANUAL_ASK_MS, timeoutAnswer: false } : timing.prompt });
 
   async function overwriteRfSecure({ spec, item, ctx, signal, opts, secured, rfOf, couplerSecure }) {
     const T = timing;
@@ -511,6 +512,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
           }
           return { ...(await read(createDeviceSession({ link, ia, own: link.ia, timing: sessionTiming, maxApdu: T.apdu ?? APDU_STD, repeats: 3 }))), secured: false, noSync };
         };
+        const pollTunnel = async () => { await letEventLoopPoll(); if (signal?.aborted) throw Object.assign(new Error('Abgebrochen'), { name: 'AbortError' }); };
         const answersFdsk = async () => {
           const run = secureRunOf(link, ssOf(), () => ({ fdsk: secureLoad.keys().fdsk, toolKey: null, loaded: null, writing: null }), secureLoad.onSecure);
           let session = null;
@@ -547,7 +549,12 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
           if (back?.reason === 'deviceAp2Mismatch') throw new LoadRunError('ap2ProgramMismatch', { found: report.found?.id ?? null, expected: spec.deviceCheck.applicationId2 ?? null });
           if (report.silent && spec.plan.standardCheck === true) throw Object.assign(new LoadRunError('noReply'), { stepIndex: 0, op: 'Connect' });
           if (back?.reason === 'deviceCheckFailed' && spec.plan.standardCheck === true) { item.upToDate = true; return { upToDate: true }; }
-          if (back) spec.plan = { ...spec.replanFull(), fallback: back };
+          if (back) {
+            await pollTunnel();
+            const full = spec.replanFull();
+            await pollTunnel();
+            spec.plan = { ...full, fallback: back };
+          }
           spec.deviceCheck = null;
         }
         let plan = spec.plan;
@@ -596,6 +603,11 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
           item.sub = fullPlan.sub;
           item.fallback = fullPlan.fallback;
         };
+        if (plan.part && typeof spec.replanFull === 'function' && plan.tablePolicy?.bridgeGaps === true && plan.preferPartial !== true && familyOfMask(plan.mask) === 'systemB') {
+          await pollTunnel();
+          try { fullOf(); } catch { }
+          await pollTunnel();
+        }
         const ranFull = (x) => x?.partialToFull === true || (x?.issues ?? []).some((i) => i?.code === 'partialToFull');
         for (;;) {
           delete spec.objectFullPlan;
@@ -744,7 +756,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
     return new Date(Number.isFinite(v) && v <= receivedAt ? v : receivedAt).toISOString();
   }
 
-  function start({ kind, project = null, items, mode = 'button', keepIa = false, keepProgMode = false, onDevice = null, batch = null, startedAt = null, receivedAt = Date.now(), job: wish = null } = {}) {
+  function start({ kind, project = null, items, mode = 'button', keepIa = false, keepProgMode = false, onDevice = null, batch = null, startedAt = null, receivedAt = Date.now(), job: wish = null, manualAsk = false } = {}) {
     if (!PROGRAM_KINDS.includes(kind)) fail(400, 'invalid');
     if (!Array.isArray(items) || !items.length) fail(400, 'invalid');
     items = startOrder(kind, items);
@@ -756,7 +768,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
     const first = bound ?? (auto ? null : b.status(undefined, { forIa }).target?.key ?? null);
     const hold = !!bound && batchLinks.connected(batch);
     const meta = {
-      kind, project, mode, keepIa: keepIa === true, keepProgMode: keepProgMode === true, startedAt: startOf(startedAt, receivedAt), finishedAt: null, source: null, failure: null, current: -1,
+      kind, project, mode, manualAsk: manualAsk === true, keepIa: keepIa === true, keepProgMode: keepProgMode === true, startedAt: startOf(startedAt, receivedAt), finishedAt: null, source: null, failure: null, current: -1,
       items: items.map((i) => ({ id: i.id, address: i.address ?? null, name: i.name ?? '', state: 'pending', startedAt: null, finishedAt: null, phase: null, step: null, bytes: null, work: null, sub: null, fallback: null, upToDate: false, result: null, error: null, projectError: null, apdu: null, ask: null })),
       pending: null,
     };
@@ -778,9 +790,7 @@ export function createProgramService({ fixedOf = null, multicastOf = null, bus, 
         const used = first ?? linkKey(b);
         batchLinks.bind(batch, used, { active: true });
         const named = b.status().target;
-        let chosen = null;
-        try { chosen = chosenKey?.(project) ?? null; } catch { chosen = null; }
-        meta.source = { ...opened.source, ...(used && { key: used }), ...(named?.key === used && named?.name && { name: named.name }), ...(chosen && used && chosen !== used && { chosen }) };
+        meta.source = { ...opened.source, ...(used && { key: used }), ...(named?.key === used && named?.name && { name: named.name }) };
         guard = guardLink(opened.link, signal, { onLoss: () => lostLinks.set(linkKey(b), { at: now() }) });
         if (restartPending(b) && opened.link?.routing !== true) guard.tolerateLoss();
         const ctx = { action, link: opened.link, cache: createApduCache({ now }), gate: couplerGate, tag: gateTag(batch, `job:${++jobSeq}`) };

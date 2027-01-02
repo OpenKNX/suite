@@ -75,7 +75,6 @@ export default {
   'Für alle weiteren Aufträge': 'For all further jobs',
   'Alle abbrechen': 'Cancel All',
   'Verbindung:': 'Connection:',
-  'Gewählte Verbindung „{chosen}“ nicht erreichbar – verwendet: {used}': 'Selected connection "{chosen}" unreachable – used: {used}',
   'Start {time} · Dauer {dur}': 'Start {time} · Duration {dur}',
   '{n} s': '{n} s',
   'KNXnet/IP-Routing': 'KNXnet/IP routing',

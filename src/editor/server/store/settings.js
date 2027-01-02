@@ -6,11 +6,12 @@ import { isBackupPatch, readStoredBackup } from '../../../shared/core/backup.js'
 import { isDiagnosticsPatch } from '../../../shared/core/diagnostics-settings.js';
 import { isIdleLockMinutes } from '../../../shared/core/idle-lock.js';
 import { isLanguage } from '../../../shared/core/ui-language.js';
+import { MCP_GRANTABLE_LEVELS, normalizeLevels } from '../../../shared/core/mcp-levels.js';
 import { isProductSearchToken } from '../../../shared/core/product-search-token.js';
 import { createNodeLanguageStore } from '../../../shared/server/ui-language.js';
 import { dataLayout } from '../../../shared/repo/data-layout.mjs';
 
-export const SETTING_KEYS = ['charset', 'backup', 'diagnostics', 'telegramLog', 'askDeviceCertificate', 'developerMode', 'showWelcome', 'idleLockMinutes', 'apduLimit239', 'productSearchToken', 'tablesAllDevices', 'extensionsDisabled'];
+export const SETTING_KEYS = ['charset', 'backup', 'diagnostics', 'telegramLog', 'askDeviceCertificate', 'developerMode', 'showWelcome', 'idleLockMinutes', 'apduLimit239', 'productSearchToken', 'tablesAllDevices', 'extensionsDisabled', 'mcpAllowed', 'mcpLevels'];
 export const MAX_EXTENSIONS_DISABLED = 200;
 const EXTENSION_ID_RE = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 const VALID = {
@@ -26,6 +27,8 @@ const VALID = {
   productSearchToken: (v) => isProductSearchToken(v),
   tablesAllDevices: (v) => typeof v === 'boolean',
   extensionsDisabled: (v) => Array.isArray(v) && v.length <= MAX_EXTENSIONS_DISABLED && v.every((x) => typeof x === 'string' && x.length <= 60 && EXTENSION_ID_RE.test(x)),
+  mcpAllowed: (v) => typeof v === 'boolean',
+  mcpLevels: (v) => Array.isArray(v) && v.every((x) => MCP_GRANTABLE_LEVELS.includes(x)) && new Set(v).size === v.length,
 };
 
 const now = () => new Date().toISOString();
@@ -37,6 +40,9 @@ function clean(obj) {
     if (k === 'backup') {
       const b = readStoredBackup(obj.backup);
       if (b && Object.keys(b).length) out.backup = b;
+    } else if (k === 'mcpLevels') {
+      const list = [...normalizeLevels(obj.mcpLevels)].filter((id) => id !== 'read');
+      if (list.length) out.mcpLevels = list;
     } else if (VALID[k](obj[k])) out[k] = obj[k];
   }
   return out;
@@ -85,8 +91,18 @@ export function createSettingsStore({ dataDir, language }) {
     return l ? { lang: l, ...withDesc } : withDesc;
   }
 
+  const changeSubs = new Set();
+  const onChange = (fn) => { changeSubs.add(fn); return () => changeSubs.delete(fn); };
+  const shown = () => { try { return JSON.stringify(getSettings()); } catch { return null; } };
+  function announce(before) {
+    const after = shown();
+    if (after !== null && after === before) return;
+    for (const fn of [...changeSubs]) { try { fn(); } catch (e) { console.warn(`Einstellungen: Änderung nicht weitergemeldet (${e?.message ?? e}).`); } }
+  }
+
   function updateSettings(patch) {
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new StoreError(400, 'Ungültige Einstellungen.');
+    const before = shown();
     const onlyLang = Object.keys(patch).every((k) => k === 'lang' || k === 'descriptionInName');
     const next = onlyLang ? {} : { ...current(true).settings };
     let newLang, newDesc;
@@ -109,6 +125,7 @@ export function createSettingsStore({ dataDir, language }) {
         if (list.length === 0) delete next[k]; else next[k] = list;
         continue;
       }
+      if (k === 'mcpLevels' && v.length === 0) { delete next[k]; continue; }
       next[k] = k === 'backup' || k === 'diagnostics' ? { ...(next[k] ?? {}), ...v } : v;
       if (k === 'backup' && 'checkpoint' in v) delete next.backup.interval;
     }
@@ -119,6 +136,7 @@ export function createSettingsStore({ dataDir, language }) {
       try { lang.setDescription(newDesc); } catch (e) { if (e?.name === 'LanguageError') throw new StoreError(e.status, e.text, {}, e.params); throw e; }
     }
     const written = onlyLang ? current().settings : write(next);
+    announce(before);
     return withLang(masked(written));
   }
 
@@ -126,5 +144,5 @@ export function createSettingsStore({ dataDir, language }) {
     return masked(current(true).settings);
   }
 
-  return { getSettings, getSettingsStrict, updateSettings, productSearchToken };
+  return { getSettings, getSettingsStrict, updateSettings, productSearchToken, onChange };
 }

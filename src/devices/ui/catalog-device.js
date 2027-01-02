@@ -3,6 +3,7 @@ import { N_ } from '../../shared/core/i18n.js';
 import { categoryLabel } from '../../shared/core/openknx-categories.js';
 import { compileQuery } from '../../shared/core/search-query.js';
 import { NATURAL_BASE } from '../../shared/ui/collator.js';
+import { newestFirmware } from '../core/firmware-releases.mjs';
 
 const NETWORK = { 'knx-tp': N_('KNX TP'), 'knx-rf': N_('KNX RF'), lan: N_('LAN'), wifi: N_('WLAN') };
 const POWER = { 'knx-tp': N_('KNX-Bus'), dc: N_('Gleichspannung'), ac: N_('Netzspannung'), poe: N_('PoE'), usb: N_('USB') };
@@ -37,11 +38,7 @@ export const importHit = (i, q, app) => q.match((k) => (k === 'app' ? app : i[k]
 const byText = (a, b) => NATURAL_BASE.compare(String(a), String(b));
 export const sortedDevices = (model, { hit = () => true } = {}) => (model?.devices ?? []).filter(hit).sort((a, b) => byText(a.name, b.name) || byText(a.id, b.id));
 
-export function newestFirmware(model, dev, app) {
-  if (!model || !app) return null;
-  const hits = model.binariesFor(dev.id, app.key);
-  return hits.find((h) => !h.asset.prerelease) ?? hits[0] ?? null;
-}
+export { newestFirmware };
 
 export const deviceRows = (model, dev) => dev.applications.map((a) => ({
   key: a.key, app: a.app, label: a.app?.label ?? a.key, category: a.app?.category ?? null, status: a.app?.status ?? null, since: a.since, last: a.last, hit: newestFirmware(model, dev, a.app),

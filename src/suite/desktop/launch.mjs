@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { N_, createI18n } from '../../shared/core/i18n.js';
 import { desktopPlace } from '../../shared/desktop-kit/runtime.mjs';
+import { SERVER_LOG_NAME, suiteAreaPlaces } from '../../shared/server/data-takeover.js';
 import { dataNewerText } from '../../shared/desktop-kit/data-newer.mjs';
 import { titleWithVersion } from '../../shared/desktop-kit/window-title.mjs';
 import { PORTS } from '../../shared/core/ports.js';
@@ -8,14 +9,18 @@ import { appTitle as devicesTitle, dialogLang, chosenLanguage, quitWhileFlashing
 import { TOOL_WINDOWS, WINDOW_NAMES } from './routing.mjs';
 
 export const APP_NAME = 'OpenKNX Suite';
-export const LOG_NAME = 'suite.log';
+export const LOG_NAME = SERVER_LOG_NAME;
 export const APP_ID = 'org.openknx.suite';
 const windowAppId = (name) => (name === 'start' ? APP_ID : `${APP_ID}.${name}`);
 export const SUITE_PORT = PORTS.suite;
 
-export function suitePaths(env = process.env, platform = process.platform, home, argv = process.argv) {
+export function suitePaths(env = process.env, platform = process.platform, home, argv = process.argv, { legacy = false } = {}) {
   const p = desktopPlace({ program: 'suite', logName: LOG_NAME }, { env, platform, argv, ...(home ? { home } : {}) });
-  return { root: p.root, home: p.dir, profile: p.profile, window: p.window, logsDir: p.logsDir, log: p.log, language: p.layout.shared.language, languageBak: p.layout.shared.languageBak };
+  const area = suiteAreaPlaces(p.root, legacy);
+  return {
+    root: p.root, customRoot: p.customRoot, area, home: area.home, profile: area.browser, window: area.window, themeDir: area.themeDir, updateDir: area.update, logsDir: area.logsDir, log: area.log,
+    language: p.layout.shared.language, languageBak: p.layout.shared.languageBak, updateInstall: area.updateInstall,
+  };
 }
 
 const pathFor = (p) => (/^[A-Za-z]:|\\/.test(p) ? path.win32 : path.posix);
@@ -46,8 +51,13 @@ export const argsOf = (argv, packaged) => (Array.isArray(argv) ? (packaged === n
 export const QUIT_ARG = '--quit';
 export const isQuitRequest = (args) => Array.isArray(args) && args.includes(QUIT_ARG);
 
+export const NEW_EDITOR_ARG = '--new-editor';
+
+export const BACKGROUND_ARG = '--background';
+export const withoutBackground = (args) => args.filter((a) => a !== BACKGROUND_ARG);
+
 export function relaunchArgs(args, windows, tools = TOOL_WINDOWS) {
-  const drop = new Set([QUIT_ARG, ...tools.map((t) => `--${t}`)]);
+  const drop = new Set([QUIT_ARG, NEW_EDITOR_ARG, BACKGROUND_ARG, ...tools.map((t) => `--${t}`)]);
   return [...args.filter((a) => !drop.has(a)), ...windows.filter((w) => w !== 'start').map((w) => `--${w}`)];
 }
 
@@ -57,12 +67,16 @@ export function launchArgs(args) {
   const virtual = {};
   let routingOn = false;
   let routingOff = false;
+  let newEditor = false;
+  let background = false;
   const list = Array.isArray(args) ? args.map(String) : [];
   for (let i = 0; i < list.length; i++) {
     const a = list[i];
     const tool = a.startsWith('--') ? a.slice(2) : null;
     if (tool && TOOL_WINDOWS.includes(tool)) { if (!windows.includes(tool)) windows.push(tool); continue; }
     if (a === QUIT_ARG) continue;
+    if (a === NEW_EDITOR_ARG) { newEditor = true; continue; }
+    if (a === BACKGROUND_ARG) { background = true; continue; }
     if (a === '--data') { if (list[i + 1] !== undefined && !list[i + 1].startsWith('--')) i++; continue; }
     if (a.startsWith('--data=')) continue;
     if (a === '--routing') { virtual.routing = true; routingOn = true; continue; }
@@ -72,8 +86,26 @@ export function launchArgs(args) {
     if (a.startsWith('--')) ignored.push(a);
   }
   if (routingOn && routingOff) { virtual.routing = false; ignored.push('--routing --no-routing (exclude each other, routing stays off)'); }
-  return { windows: windows.length ? windows : ['start'], ignored, virtual };
+  if (windows.length || newEditor) background = false;
+  return { windows: windows.length || newEditor || background ? windows : ['start'], ignored, virtual, ...(newEditor ? { newEditor } : {}), ...(background ? { background } : {}) };
 }
+
+export function planOpen({ windows, newEditor = false }, { editorOpen = false, blocked = false } = {}) {
+  return { windows, another: newEditor && !blocked && (editorOpen || !windows.includes('editor')) };
+}
+
+export function startsQuiet({ windows, newEditor = false, background = false }, openedAtLogin = () => false) {
+  if (background) return true;
+  return !newEditor && windows.join() === 'start' && openedAtLogin();
+}
+
+export function startOutcome({ running, quiet, interrupted }) {
+  if (!running) return 'quit';
+  if (!quiet) return 'own';
+  return interrupted ? 'pending' : 'background';
+}
+
+export const restartWindowsOf = ({ windows, newEditor = false }) => (newEditor && !windows.includes('editor') ? [...windows, 'editor'] : windows);
 
 export function virtualEnv(virtual = {}, processEnv = {}) {
   const env = {};
@@ -86,6 +118,8 @@ export function virtualEnv(virtual = {}, processEnv = {}) {
 const tr = (lang, text, params) => createI18n(lang).t(text, params);
 
 export const languageOf = (paths, systemLocale) => dialogLang(systemLocale, chosenLanguage(paths.language, paths.languageBak));
+
+export const folderDialogTitle = (lang) => tr(lang, N_('Ordner auswählen'));
 
 export function toolTitle(name, lang) {
   if (name === 'editor') return 'OpenKNX Editor';
@@ -126,6 +160,10 @@ export function installFailedText(lang, code) {
   return `${tr(lang, N_('Das Update konnte nicht installiert werden.'))} ${reason}\n\n${tr(lang, N_('Die OpenKNX Suite wird neu gestartet.'))}`;
 }
 
+export const installRunningText = (lang) => tr(lang, N_('Das Update wird gerade installiert, die Suite startet danach von selbst.'));
+
+export const alreadyRunningText = (lang) => tr(lang, N_('Es läuft bereits eine OpenKNX Suite.'));
+
 export function unloadQuestion(lang) {
   return {
     message: tr(lang, N_('Änderungen werden noch gespeichert. Trotzdem schließen?')),
@@ -138,6 +176,10 @@ export function unloadQuestion(lang) {
 export const translator = (lang) => (text, params) => tr(lang, text, params);
 
 const OPEN_TEXT = { editor: N_('Editor öffnen'), devices: N_('Gerätemanager öffnen'), virtual: N_('Virtual öffnen') };
+
+const ANOTHER_WINDOW = N_('Weiteres Fenster öffnen');
+
+const newEditorAction = () => ({ id: 'new-editor', name: tr('de', ANOTHER_WINDOW), names: { en: tr('en', ANOTHER_WINDOW) }, args: [NEW_EDITOR_ARG] });
 
 export function desktopActions() {
   return TOOL_WINDOWS.map((tool) => ({ id: tool, name: tr('de', OPEN_TEXT[tool]), names: { en: tr('en', OPEN_TEXT[tool]) }, args: [`--${tool}`] }));
@@ -155,12 +197,28 @@ export function linuxEntries() {
     id: windowAppId(name), name: toolTitle(name, 'de'), names: { en: toolTitle(name, 'en') },
     ...(ENTRY_COMMENT[name] ? { comment: tr('de', ENTRY_COMMENT[name]), comments: { en: tr('en', ENTRY_COMMENT[name]) } } : {}),
     ...(name === 'start' ? { actions: desktopActions() } : { args: [`--${name}`] }),
+    ...(name === 'editor' ? { actions: [newEditorAction()] } : {}),
     window: name,
   }));
 }
 
 export function userTasks({ exe, lang, iconOf }) {
   return TOOL_WINDOWS.map((tool) => ({ program: exe, arguments: `--${tool}`, iconPath: iconOf(tool), iconIndex: 0, title: tr(lang, OPEN_TEXT[tool]), description: toolTitle(tool, lang) }));
+}
+
+export function editorTasks({ exe, lang, iconOf }) {
+  return [{ program: exe, arguments: NEW_EDITOR_ARG, iconPath: iconOf('editor'), iconIndex: 0, title: tr(lang, ANOTHER_WINDOW), description: toolTitle('editor', lang) }];
+}
+
+export function writeEditorTasks(app, tasks, log = () => {}) {
+  try {
+    app.setAppUserModelId(windowAppId('editor'));
+    if (!app.setUserTasks(tasks)) log('Sprungliste des Editors nicht geschrieben');
+  } catch (e) {
+    log('Sprungliste des Editors:', e);
+  } finally {
+    app.setAppUserModelId(APP_ID);
+  }
 }
 
 export function windowAppDetails({ name, exe, iconPath, lang, platform = process.platform }) {
@@ -189,8 +247,11 @@ export function trayIconFile(resourcesPath, platform) {
   return path.join(resourcePaths(resourcesPath).tools, 'tray', name);
 }
 
-export function trayModel(lang, { flashing = false } = {}) {
-  const states = flashing ? [tr(lang, N_('Firmware wird aufgespielt'))] : [];
+export function trayModel(lang, { flashing = false, port = null } = {}) {
+  const states = [
+    ...(port ? [tr(lang, N_('Port {port} belegt, erreichbar über {actual}'), { port: port.wanted, actual: port.actual })] : []),
+    ...(flashing ? [tr(lang, N_('Firmware wird aufgespielt'))] : []),
+  ];
   return {
     tooltip: [APP_NAME, ...states].join(' – '), states,
     open: WINDOW_NAMES.map((name) => ({ name, label: name === 'start' ? tr(lang, N_('Startseite öffnen')) : tr(lang, OPEN_TEXT[name]) })),

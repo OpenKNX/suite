@@ -21,6 +21,7 @@ import { linksChangeOf, valuesChangeOf } from './links-undo.js';
 import { isProductRel } from '../../../../shared/server/product-places.js';
 
 export const HISTORY_LIMITS = { steps: 200, bytes: 64 * 1024 * 1024, total: 256 * 1024 * 1024, staged: 64 * 1024 * 1024 };
+export const ASSISTANT_OWNER = 'mcp assistant';
 const DROP_REASONS = new Set(['lock', 'delete', 'close', 'takeover']);
 
 class Blob {
@@ -187,6 +188,7 @@ export function createHistory(ctx) {
   const als = new AsyncLocalStorage();
   let seq = 0;
   const pending = new Set();
+  const assistants = new Set();
 
   const holderIs = (prj, win) => !!win && ctx.editHolder?.(prj)?.win === win;
   const histOf = (prj, win) => { const H = histories.get(prj); return H && H.win === win ? H : null; };
@@ -224,9 +226,39 @@ export function createHistory(ctx) {
     res.once('close', () => { try { finish(sc); } catch { } });
     return als.run(sc, next);
   }
+  function assistant(prj, { owner = null, op, label = null }, fn) {
+    const sc = {
+      prj, win: owner ?? ASSISTANT_OWNER, assistant: true, ended: false, addin: false, op, done: false, step: null, merging: false, touched: new Set(), loadedReset: new Set(), cleared: null, dropped: 0, ownLabel: !!label,
+      routeLabel: { key: DEFAULT_LABEL, params: {} },
+      meta: { label: label ?? { key: DEFAULT_LABEL, params: {} }, object: null, jump: null },
+    };
+    assistants.add(sc);
+    const close = () => { assistants.delete(sc); finish(sc); };
+    return als.run(sc, () => {
+      let out;
+      try { out = fn(); } catch (e) { close(); throw e; }
+      if (typeof out?.then === 'function') return out.then((v) => { close(); return v; }, (e) => { close(); throw e; });
+      close();
+      return out;
+    });
+  }
+  function assistantEnd(prj) {
+    for (const sc of [...assistants]) {
+      if (sc.prj !== prj) continue;
+      sc.ended = true;
+      assistants.delete(sc);
+      try { finish(sc); } catch { clear(prj, 'replaced', sc); }
+    }
+  }
+  function mayWrite(prj) {
+    const sc = als.getStore();
+    if (!sc?.assistant || sc.prj !== prj) return;
+    const holder = sc.done ? null : ctx.editHolder?.(prj)?.win ?? null;
+    if (sc.ended || (holder !== null && holder !== sc.win)) throw new StoreError(409, N_('Das Projekt wird in einem anderen Fenster bearbeitet.'), { code: 'editLocked', prj });
+  }
   const loadedReset = (prj, ids) => { const sc = als.getStore(); if (sc && !sc.done && sc.prj === prj) for (const id of ids) sc.loadedReset.add(id); };
   const exit = (fn) => als.exit(fn);
-  const active = (prj) => { const sc = als.getStore(); return sc && !sc.done && sc.prj === prj && holderIs(prj, sc.win) ? sc : null; };
+  const active = (prj) => { const sc = als.getStore(); return sc && !sc.done && sc.prj === prj && (sc.assistant || holderIs(prj, sc.win)) ? sc : null; };
   const setLabel = (prj, label) => {
     const sc = active(prj);
     if (!sc || sc.ownLabel || sc.merging) return;
@@ -234,12 +266,12 @@ export function createHistory(ctx) {
     if (sc.step) sc.step.label = label;
   };
 
-  const newStep = (sc) => ({ id: null, op: sc.op, era: sc.era, at: new Date().toISOString(), label: sc.meta.label, object: sc.meta.object, jump: sc.meta.jump, addin: sc.addin, files: new Map(), bytes: 0, todos: null });
+  const newStep = (sc) => ({ id: null, ...(sc.assistant && { assistant: true }), op: sc.op, era: sc.era, at: new Date().toISOString(), label: sc.meta.label, object: sc.meta.object, jump: sc.meta.jump, addin: sc.addin, files: new Map(), bytes: 0, todos: null });
   const xmlEntry = (name, key, before, after) => ({ kind: 'xml', name, key, pb: before, pa: after, gap: null, fwd: null, reopen: false });
   function stepOf(sc) {
     if (sc.step) return sc.step;
     let H = histories.get(sc.prj);
-    if (H && H.win !== sc.win) { forget(sc.prj); H = null; }
+    if (H && H.win !== sc.win) { if (sc.assistant && sc.win === ASSISTANT_OWNER) H.win = sc.win; else { forget(sc.prj); H = null; } }
     sc.era = H?.era ?? 0;
     const last = H?.steps[H.cursor];
     if (last && H.cursor === H.steps.length - 1 && last.op === sc.op && !!last.addin === sc.addin) {
@@ -336,6 +368,7 @@ export function createHistory(ctx) {
     }
   }
   function touchFile(prj, abs, { loose = false } = {}) {
+    mayWrite(prj);
     const sc = active(prj);
     if (!sc || sc.addin) return;
     const rel = path.relative(dirOf(prj), abs).split(path.sep).join('/');
@@ -413,6 +446,7 @@ export function createHistory(ctx) {
       return;
     }
     let H = histories.get(sc.prj);
+    if (sc.assistant && H && H.win !== sc.win) { sc.step = null; return; }
     if (sc.merging && !(H && H.win === sc.win && H.steps.includes(step))) { sc.step = null; return; }
     try {
       for (const [key, e] of [...step.files]) {
@@ -632,7 +666,7 @@ export function createHistory(ctx) {
     if (!own) histories.get(prj).noticeCleared = 'repaired';
   }
   function forget(prj) { kill(histories.get(prj)); histories.delete(prj); dropSteps(dirOf(prj)); }
-  function ownerChanged(prj, win) { const H = histories.get(prj); if (H && H.win !== win) forget(prj); }
+  function ownerChanged(prj, win) { const H = histories.get(prj); if (H && H.win === ASSISTANT_OWNER) H.win = win; else if (H && H.win !== win) forget(prj); }
   const drop = (prj) => forget(prj);
   const programmed = (prj) => { const H = histories.get(prj); if (H) H.era++; };
   onDropMemory((prj, reason) => clear(prj, reason ?? 'replaced'));
@@ -652,7 +686,7 @@ export function createHistory(ctx) {
     if (!H) return { rev: 0, steps: [], cursor: -1 };
     catchUp(prj, H);
     H.used = Date.now();
-    return { rev: H.rev, steps: H.steps.map((s) => ({ id: s.id, at: s.at, label: s.label, object: s.object, jump: s.jump })), cursor: H.cursor, ...(H.cleared && { cleared: H.cleared }), ...(H.dropped && { dropped: H.dropped }) };
+    return { rev: H.rev, steps: H.steps.map((s) => ({ id: s.id, at: s.at, label: s.label, object: s.object, jump: s.jump, ...(s.assistant && { assistant: true }) })), cursor: H.cursor, ...(H.cleared && { cleared: H.cleared }), ...(H.dropped && { dropped: H.dropped }) };
   }
 
   const moved = () => new StoreError(409, 'Der Verlauf hat sich geändert – bitte neu laden.', { code: 'historyMoved' });
@@ -1142,7 +1176,7 @@ export function createHistory(ctx) {
   }
 
   return {
-    historyScope: scope, historyExit: exit, historyLabel: setLabel, historyRecording: recording, historyContinues: continues, historyRecordXml: recordXml, historySplit: split, historyPlain: plain, historyAddinRecording: addinRecording, historyRecordAddin: recordAddin, historyTouchFile: touchFile, historyClear: clear, historyClearRepaired: clearRepaired,
+    historyScope: scope, historyExit: exit, historyAssistant: assistant, historyAssistantEnd: assistantEnd, historyMayWrite: mayWrite, historyLabel: setLabel, historyRecording: recording, historyContinues: continues, historyRecordXml: recordXml, historySplit: split, historyPlain: plain, historyAddinRecording: addinRecording, historyRecordAddin: recordAddin, historyTouchFile: touchFile, historyClear: clear, historyClearRepaired: clearRepaired,
     historyOwner: ownerChanged, historyDrop: drop, historyProgrammed: programmed, historyLoadedReset: loadedReset, historyIdle: idle, historyStats: stats, historyState: (prj) => histories.get(prj), historyKoTracker: koTracker, historyList: list, historyUndo: undo, historyRedo: redo, historyGoto: goto,
   };
 }

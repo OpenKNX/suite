@@ -103,7 +103,6 @@ export function createProgramming(ctx) {
     let hasAp2 = null;
     let hw = null;
     try { if (product && d.appId) { hw = hardwareOf(product); hasAp2 = hardwareHasAp2(product, d.appId, hw); } } catch { hasAp2 = null; }
-    const rfEntries = new Map();
     let ap2 = null;
     if (hasAp2 === true) {
       try { ap2 = ap2Of(prj, product, d, hw, st?.lang); } catch { ap2 = { appId: null, unavailable: true }; }
@@ -127,7 +126,7 @@ export function createProgramming(ctx) {
       values, visible, charset: model ? effectiveCharset(model, { project: p }).charset : null,
       projectDevices: p.devices.map((x) => ({ id: x.id, serial: x.serialNumber ?? null })),
       filterProject: { devices: p.devices, groupAddresses: p.groupAddresses, topology: p.topology, etsSchema: p.etsSchema },
-      rfCatalog: (x) => { if (!x?.pid) return null; if (!rfEntries.has(x.pid)) rfEntries.set(x.pid, getCatalogEntry(prj, x.pid)); const e = rfEntries.get(x.pid); return e ? catalogItemOf([e], x) : null; },
+      rfCatalog: rfCatalogOf(prj),
       rfSendKeys: (x) => {
         try {
           if (!(x?.appId && x.pid)) return null;
@@ -140,6 +139,29 @@ export function createProgramming(ctx) {
       secure: { certificate: Boolean(d.serialNumber) && (withCertificates(prj, p).deviceCertificates ?? []).some((c) => c.serialNumber === d.serialNumber), toolKeyLoaded: secureCommissioningLocked(d),
         ip: ipSecureFacts?.(prj, p, d) ?? undefined, proxy: { entries: proxy.entries.map(({ ga, settings }) => ({ ga, settings })) } },
     };
+  }
+
+  function rfCatalogOf(prj) {
+    const entries = new Map();
+    return (x) => { if (!x?.pid) return null; if (!entries.has(x.pid)) entries.set(x.pid, getCatalogEntry(prj, x.pid)); const e = entries.get(x.pid); return e ? catalogItemOf([e], x) : null; };
+  }
+
+  function rfInputs(prj, dev) {
+    const p = readProjectShared(prj);
+    const d = findDevice(p, dev);
+    let segmentCoupler = null;
+    try { const caps = d.pid && d.appId ? couplerCapsOf(prj, d, new Map()) : null; segmentCoupler = caps ? caps.includes('SegmentCoupler') : null; } catch { segmentCoupler = null; }
+    return {
+      device: { id: d.id, appId: d.appId ?? null, address: d.address ?? null, segment: d.segment ?? null, segmentCoupler },
+      filterProject: { devices: p.devices, topology: p.topology }, rfCatalog: rfCatalogOf(prj),
+    };
+  }
+
+  function catalogMaskOf(prj, dev) {
+    const d = findDevice(readProjectShared(prj), dev);
+    const apps = (d.pid ? getCatalogEntry(prj, d.pid)?.apps : null) ?? [];
+    if (d.appId) return apps.find((a) => a.id === d.appId)?.mask || null;
+    return apps.length && apps.every((a) => a.mask === apps[0].mask) ? apps[0].mask || null : null;
   }
 
   function ap2Of(prj, product, d, hw, lang) {
@@ -451,5 +473,5 @@ export function createProgramming(ctx) {
     return result;
   }
 
-  return { applyAssignedIp, backboneAddresses, backboneConnection, backboneMulticast, getImage, infoTarget, memoryTarget, programInputs, reconstructDevice, reconstructDeviceCalc, rememberDeviceApdu, rememberDeviceApdus, rememberRouterApdu, routerApduOf, hasDeviceAt, segmentCouplers, segmentCouplerIdsOf, setLoaded };
+  return { applyAssignedIp, backboneAddresses, backboneConnection, backboneMulticast, getImage, infoTarget, memoryTarget, programInputs, rfInputs, catalogMaskOf, reconstructDevice, reconstructDeviceCalc, rememberDeviceApdu, rememberDeviceApdus, rememberRouterApdu, routerApduOf, hasDeviceAt, segmentCouplers, segmentCouplerIdsOf, setLoaded };
 }

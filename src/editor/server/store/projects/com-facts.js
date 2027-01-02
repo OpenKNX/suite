@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { comFunctionText } from '../../../../shared/core/com-settings.js';
-import { koEntriesOf, packKoEntries } from '../../../../shared/core/ko-tree.js';
+import { comFunctionText, comRef, effectiveCom, hasComSettings } from '../../../../shared/core/com-settings.js';
+import { koEntriesOf, packKoEntries, unpackKoEntries } from '../../../../shared/core/ko-tree.js';
 import { deviceAppLang } from '../../../../shared/core/knxprod.js';
 import { visibleComs } from '../../../../shared/core/upgrade.js';
 import { initialValues, restoreOverlay, restoreValues } from '../../../../shared/core/logic.js';
@@ -74,7 +74,7 @@ export const activeKeyOf = (pid, stamp, appId, values) => `${pid}|${stamp}|${app
 const keyOf = (pid, stamp, appId, lang, values) => `${pid}|${stamp}|${appId}|${lang}|${hashOf(values)}`;
 
 export function createComFacts(ctx) {
-  const { readIndexShared, boxOf, localizedTemplate, appStamp, readState, residentTemplate } = late(ctx, 'readIndexShared', 'boxOf', 'localizedTemplate', 'appStamp', 'readState', 'residentTemplate');
+  const { readIndexShared, boxOf, localizedTemplate, appStamp, readState, residentTemplate, readProjectShared, findDevice } = late(ctx, 'readIndexShared', 'boxOf', 'localizedTemplate', 'appStamp', 'readState', 'residentTemplate', 'readProjectShared', 'findDevice');
   const stores = new Map();
   const stats = { computed: 0, staleServed: 0, marked: 0, renewed: 0, activeComputed: 0, shared: 0 };
   const ref = new WeakRef(stores);
@@ -506,6 +506,33 @@ export function createComFacts(ctx) {
     timer.unref?.();
   }
 
+  function deviceComList(prj, dev, { lang } = {}) {
+    const d = findDevice(readProjectShared(prj), dev);
+    if (!d?.appId || !d.pid) return null;
+    const tree = koTreeOf(prj, d, { lang });
+    if (!tree) return null;
+    const items = unpackKoEntries(tree);
+    const links = d.links ?? {};
+    const keys = [...new Set([...items.map((i) => i.com), ...Object.keys(links)])];
+    const f = comFactsOf(prj, d, keys, { exact: false });
+    if (!f) return null;
+    const pathOf = new Map(items.map((i) => [i.com, i.path]));
+    const coms = keys.map((k) => {
+      const found = f.com.get(k);
+      const gas = Array.isArray(links[k]) ? [...links[k]] : [];
+      if (!found) return { com: k, number: null, name: '', fn: '', description: '', channel: '', dpt: '', size: '', priority: '', flags: null, visible: false, gas };
+      const own = d.coms?.[comRef(d.appId, found.id)];
+      const c = effectiveCom(found, own);
+      const channel = (pathOf.get(k) ?? []).map((x) => x?.title ?? '').filter(Boolean).join(' / ');
+      return {
+        com: k, number: Number.isInteger(c.number) ? c.number : null, name: f.text.get(k) ?? c.text ?? '', fn: f.fn.get(k) ?? c.fn ?? '', description: typeof c.desc === 'string' ? c.desc : '',
+        channel, dpt: c.dpt ?? '', size: c.size ?? '', priority: c.prio ?? '', flags: c.flags ? { ...c.flags } : null, visible: f.visible.get(k) === true, gas, ...(own && hasComSettings(own) && { own: structuredClone(own) }),
+      };
+    });
+    coms.sort((a, b) => (a.number ?? Infinity) - (b.number ?? Infinity) || a.com.localeCompare(b.com));
+    return { coms };
+  }
+
   function releaseFacts({ keep = new Set(), idleMs = 0 } = {}) {
     const t = Date.now();
     let n = 0;
@@ -519,5 +546,5 @@ export function createComFacts(ctx) {
     return n;
   }
 
-  return { releaseFacts, comFactsOf, koTreeOf, resolveLang, factsRefOf, factsKeysByRef, factsTextsOf, renewFacts, markFacts, dropFactsFiles, factsPendingOf, factsMissing, factsGather, factsSnapshot, factsAdopt, factsSame, cloneFacts, primeNewDeviceFacts, comFactsStats: stats, primeComFacts, activeOf, activeFor, activeMissing, activeEnsure, activeRekey, storeActive };
+  return { releaseFacts, comFactsOf, koTreeOf, deviceComList, resolveLang, factsRefOf, factsKeysByRef, factsTextsOf, renewFacts, markFacts, dropFactsFiles, factsPendingOf, factsMissing, factsGather, factsSnapshot, factsAdopt, factsSame, cloneFacts, primeNewDeviceFacts, comFactsStats: stats, primeComFacts, activeOf, activeFor, activeMissing, activeEnsure, activeRekey, storeActive };
 }

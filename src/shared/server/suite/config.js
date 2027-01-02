@@ -5,13 +5,13 @@ import { routingFromEnv, interfaceFromEnv } from '../access/virtual-start.js';
 import { parseProxies } from './trusted-proxy.js';
 import { parsePeers, isDefaultPeers } from './peer-filter.js';
 
-export const ALL_APPS = ['editor', 'devices', 'virtual'];
+export const ALL_APPS = ['editor', 'devices', 'virtual', 'mcp'];
 export const DEFAULT_HOST = '0.0.0.0';
 export const DEFAULT_DATA = '/data';
 const INTERNAL_HOST = '127.0.0.1';
-const LABELS = { editor: 'OpenKNX Editor', devices: 'OpenKNX Devices', virtual: 'OpenKNX Virtual' };
+const LABELS = { editor: 'OpenKNX Editor', devices: 'OpenKNX Devices', virtual: 'OpenKNX Virtual', mcp: 'OpenKNX MCP' };
 
-export const isLoopbackHost = (h) => { const v = String(h ?? '').trim().toLowerCase(); return v === 'localhost' || v === '::1' || v === '[::1]' || /^127(\.\d{1,3}){3}$/.test(v); };
+export { isLoopbackHost } from '../access/host-guard.js';
 export const truthy = (v) => typeof v === 'string' && /^(1|true|yes)$/i.test(v.trim());
 export function probeHost(host) {
   const h = String(host ?? '').trim();
@@ -75,6 +75,7 @@ export function suiteConfig(env = {}, { data = DEFAULT_DATA, local = null, gener
 }
 
 export const SOURCES = {
+  mcp: { watch: ['src/mcp/server', 'src/shared/core', 'src/shared/server'] },
   editor: { watch: ['src/editor/server', 'src/editor/core', 'src/shared/core', 'src/shared/server', 'src/shared/knx-convert/src', 'src/shared/repo'] },
   devices: { watch: [...['bin', 'catalog', 'checksum', 'core', 'desktop', 'discovery', 'drives', 'filetransfer', 'flash', 'flash-web', 'projects', 'serial', 'server', 'store', 'system', 'usb', 'usb-list'].map((d) => `src/devices/${d}`), 'src/shared/core', 'src/shared/server'] },
   virtual: {

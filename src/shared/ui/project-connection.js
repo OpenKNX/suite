@@ -11,16 +11,18 @@ export function wireProjectConnection({ host, ctx, createConnectionSelect, proje
     if (prj !== shownFor) {
       shownFor = prj;
       select?.reset?.();
-      if (prj) { select?.show?.(known.get(prj) ?? { automatic: true }); select?.refresh?.(); }
+      if (prj) select?.show?.(known.get(prj) ?? { automatic: true });
+      if (!select?.follow?.() && prj) select?.refresh?.();
     }
   };
+  const live = ctx.liveTopics ? { topics: ctx.liveTopics, channel: () => { sync(); return shownFor ? { topic: `connections:${shownFor}`, key: `connection:${shownFor}` } : null; } } : null;
   select = createConnectionSelect(host, {
     separator: false,
     api: {
       state: async () => { sync(); const prj = shownProject(); if (!prj) throw new Error('no project'); const s = await projectApi.get(prj); known.set(prj, s); if (prj !== shownProject()) throw new Error('other project'); return s; },
       setActive: (key) => { const prj = shownProject(); if (!prj) throw new Error('no project'); return projectApi.set(prj, key); },
     },
-    onError, onManage, onAddress, usbContext,
+    onError, onManage, onAddress, usbContext, ...(live && { live }),
   });
   ctx.syncConnectionSelect = sync;
   addEventListener('hashchange', () => setTimeout(sync, 0));

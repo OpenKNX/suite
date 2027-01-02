@@ -1,3 +1,4 @@
+import { followTopic } from '../../shared/ui/live-topics.js';
 import { el, NO_AUTOFILL } from '../../shared/ui/dom.js';
 import { uiSelect, labelSelect } from '../../shared/ui/ui-select.js';
 import { t, tn, locale } from '../../shared/ui/i18n.js';
@@ -260,18 +261,31 @@ export function createLineScanView(ctx, deps) {
     if (running()) ctx.renderProps?.();
     schedule();
   }
-  async function refreshTarget() {
-    clearTimeout(st.targetTimer);
-    st.targetTimer = null;
+  async function loadTarget(get) {
     const before = JSON.stringify([st.target, st.targetKnown]);
-    try { const s = await deps.groupStatus(); st.target = s?.target ?? null; st.targetKnown = !!s; } catch { st.target = undefined; }
+    try { const s = await deps.groupStatus(get); st.target = s?.target ?? null; st.targetKnown = !!s; } catch { st.target = undefined; }
     if (st.destroyed) return;
     if (JSON.stringify([st.target, st.targetKnown]) !== before) {
       redrawBar();
       redrawNotes();
       redrawTable();
     }
-    if (st.host?.isConnected) st.targetTimer = setTimeout(refreshTarget, TARGET_POLL_MS);
+  }
+  let follower = null;
+  async function refreshTarget() {
+    if (deps.live) {
+      if (st.destroyed) return;
+      if (!follower) {
+        follower = followTopic(deps.live.topics, () => (!st.destroyed && st.host?.isConnected && !st.host.closest('[hidden]') ? deps.live.channel() : null), loadTarget, { fallbackMs: TARGET_POLL_MS });
+        follower.start();
+      }
+      follower.now();
+      return;
+    }
+    clearTimeout(st.targetTimer);
+    st.targetTimer = null;
+    await loadTarget();
+    if (st.host?.isConnected && !st.destroyed) st.targetTimer = setTimeout(refreshTarget, TARGET_POLL_MS);
   }
 
   async function start() {
@@ -494,5 +508,5 @@ export function createLineScanView(ctx, deps) {
   }
 
   return { tools, main, mount, props, refreshTarget, syncLines, stop, rerender: () => { resetForProject(); syncLines(); redrawBar(); redrawNotes(); redrawTable(true); },
-    destroy() { st.destroyed = true; clearTimeout(st.timer); clearTimeout(st.targetTimer); if (st.run) st.run.cancelled = true; st.selection?.destroy(); st.selection = null; st.table?.destroy(); menu.destroy(); }, state: st };
+    follow: () => follower?.sync(), destroy() { st.destroyed = true; follower?.stop(); follower = null; clearTimeout(st.timer); clearTimeout(st.targetTimer); if (st.run) st.run.cancelled = true; st.selection?.destroy(); st.selection = null; st.table?.destroy(); menu.destroy(); }, state: st };
 }

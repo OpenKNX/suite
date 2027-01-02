@@ -77,6 +77,7 @@ export function createShell(ctx) {
         if (navControl.overtaken(step)) return;
       }
       await routeView();
+      ctx.listsFollow?.shown();
       if (ctx.catalogLoaded) navControl.end(step, isStart() ? '#/start' : undefined);
     } finally {
       routing--;
@@ -270,6 +271,7 @@ export function createShell(ctx) {
 
   let scroller = null;
   let scrollerHost = null;
+  let storedTabs = null;
   let devTabMenu = null;
 
   function moveTab(from, to, before) {
@@ -320,12 +322,13 @@ export function createShell(ctx) {
     const diag = ctx.diagnostics ? tab({ key: 'diagnostics', icon: 'stethoscope', title: t('Diagnose'), active: free && ctx.view === 'diagnostics', cls: 'is-diagnostics', onClick: () => { location.hash = diagHash(); } }) : null;
     renderShellTabs(scroller, list, [...(editorHome ? [catalog] : []), ...(diag ? [diag] : []), settings], { fixedLeft });
     const saved = own.map((t) => ({ pid: t.state.pid, appId: t.state.appId }));
-    if (ctx.catalogLoaded) try { viewStorage().setItem('openknx.tabs', JSON.stringify(editorHome ? { boot: ctx.boot ?? ctx.storedBoot ?? null, tabs: saved } : saved)); } catch { }
+    const value = JSON.stringify(editorHome ? { boot: ctx.boot ?? ctx.storedBoot ?? null, tabs: saved } : saved);
+    if (ctx.catalogLoaded && value !== storedTabs) try { viewStorage().setItem('openknx.tabs', value); storedTabs = value; } catch { }
   }
 
   async function restoreTabs() {
     let raw = null;
-    try { raw = JSON.parse(viewStorage().getItem('openknx.tabs') || '[]'); } catch { raw = null; }
+    try { storedTabs = viewStorage().getItem('openknx.tabs'); raw = JSON.parse(storedTabs || '[]'); } catch { raw = null; }
     const list = Array.isArray(raw) ? raw : (editorHome && Array.isArray(raw?.tabs) ? raw.tabs : []);
     if (editorHome) { if (typeof raw?.boot === 'string') ctx.storedBoot ??= raw.boot; await serverBoot(ctx); }
     for (const item of list) {

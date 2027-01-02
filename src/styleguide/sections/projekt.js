@@ -29,6 +29,7 @@ export const SECTIONS_PROJEKT = [
       const { B, d } = buildingsDemo({ kind: 'space', space: 'kueche' });
       const roomBar = bar({ crumbs: B.crumbs(d), split: false });
       const readOnlyBar = bar({ crumbs: crumbs.slice(0, 2), split: false, readOnly: true, program: { disabled: true, title: '' }, onShare: () => {} });
+      const lentBar = bar({ crumbs: crumbs.slice(0, 2), split: false, readOnly: true, assistant: { tokenName: 'Claude' }, program: { disabled: true, title: '' } });
       const splitBar = bar({ crumbs: crumbs.slice(0, 3), split: true });
       force(splitBar.querySelector('[data-action="split"]'), 'hover');
       const splitVBar = bar({ crumbs: crumbs.slice(0, 3), split: true, splitDir: 'v' });
@@ -41,6 +42,7 @@ export const SECTIONS_PROJEKT = [
         sample('Projekt gewählt: nur das Projekt im Pfad', frame('sg-wide', '', bar({ crumbs: crumbs.slice(0, 1), split: false }))),
         sample('Gebäude-Ansicht, Raum „Küche“ gewählt: Pfad mit Orts-Symbolen', frame('sg-wide', '', roomBar)),
         sample('Lesemodus (Projekt wird in einem anderen Fenster bearbeitet): Plakette „Lesemodus“ (`.project-readonly-mark`, Symbol eye-outline) hinter dem Pfad, Knopf „Bearbeitung übernehmen“ (`.project-takeover`) links vor „Programmieren“', frame('sg-wide', '', readOnlyBar)),
+        sample('Leihe an den Assistenten: wie Lesemodus, zusätzlich Robotersymbol (`.project-readonly-assistant`, robot-outline) in der Plakette, Name im Tooltip', frame('sg-wide', '', lentBar)),
         sample('„Geteilte Ansicht“ eingeschaltet (gedrückt, horizontal) und unter der Maus', frame('sg-wide', '', splitBar)),
         sample('„Geteilte Ansicht“ vertikal eingeschaltet (gedrückt, Symbol view-agenda-outline gedreht)', frame('sg-wide', '', splitVBar)),
         sample('Klappmenü der Teilung offen (Abbild des echten Menüs unter dem Hauptknopf): Häkchen-Spalte 16 px, „Vertikal (nebeneinander)“ gewählt (Häkchen, halbfett), „Horizontal“ unter der Maus; unter der Trennlinie der Befehl „Ansichten vertauschen“ ohne Häkchen; Pfeilteil offen', splitMenuFrame),

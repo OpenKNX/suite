@@ -74,7 +74,7 @@ export function createLoaderRoutes({
     }
   }
 
-  async function change(kind, id, signal) {
+  function check(kind, id) {
     const device = discovery.list().find((d) => d.id === id);
     if (!device) throw new ManagedError(404, 'unknownDevice', N_('Dieses Gerät wird im Netzwerk gerade nicht erkannt'));
     if (kind === 'start' && (!device.otaLoader || device.loader)) throw new ManagedError(409, 'noLoader', N_('Das Gerät kann nicht in den OpenKNX-Firmware-Loader wechseln'));
@@ -86,6 +86,11 @@ export function createLoaderRoutes({
     if (updateRunning(device, host)) throw new ManagedError(409, 'busy', N_('Auf dieses Gerät wird gerade Firmware aufgespielt'));
     if (consoleOpen(id)) throw new ManagedError(409, 'consoleOpen', N_('Die Konsole dieses Geräts ist geöffnet – erst schließen'));
     if (kind === 'start' && webConsoleState(id) === 'no') throw new ManagedError(409, 'noWebConsole', N_('Die Webkonsole des Geräts steht nicht zur Verfügung'));
+    return { device, host };
+  }
+
+  async function change(kind, id, signal) {
+    const { device, host } = check(kind, id);
     const ac = new AbortController();
     const off = () => ac.abort();
     signal.addEventListener('abort', off, { once: true });
@@ -117,5 +122,5 @@ export function createLoaderRoutes({
     return true;
   }
 
-  return { route, busy: (of) => Boolean(find(of)), close: () => { for (const r of running.values()) r.ac.abort(); } };
+  return { route, check, busy: (of) => Boolean(find(of)), close: () => { for (const r of running.values()) r.ac.abort(); } };
 }

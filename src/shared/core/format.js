@@ -210,6 +210,14 @@ export const ipText = (type, val) => (type?.version === 'IPv6' ? ipv6Text(val) :
 
 export const decimalComma = (text, sep = ',') => text.replace('.', sep);
 
+export function readOnlyText(t, val, sep = ',') {
+  const text = String(val ?? '');
+  if (t.kind === 'enum') return t.enums.find((e) => e.v === String(val))?.text ?? text;
+  if (t.kind === 'float') return t.fmt ? floatDisplay(t, val, sep) : decimalComma(text, sep);
+  if (t.kind === 'time') return timeText(t, val, sep);
+  return t.kind === 'ip' ? ipText(t, val) : text;
+}
+
 export function floatText(val, sep = ',') {
   const num = Number(val);
   return val === '' || !Number.isFinite(num) ? String(val) : String(+num.toPrecision(15)).replace('.', sep);

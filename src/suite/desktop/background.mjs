@@ -1,7 +1,8 @@
 
 export const POLL_MS = 2000;
+export const TRAY_WAIT_MS = 30_000;
 
-export function createBackground({ activity = () => null, busy = () => false, network = () => null, createTray, trayShown = () => true, createGuard, keepAwake = () => null, ask, texts, open, quit, defer = setImmediate, timers = globalThis, pollMs = POLL_MS, log = () => {} }) {
+export function createBackground({ activity = () => null, busy = () => false, network = () => null, createTray, trayShown = () => true, createGuard, keepAwake = () => null, silent = () => false, ask, texts, open, quit, defer = setImmediate, timers = globalThis, pollMs = POLL_MS, log = () => {} }) {
   let on = false;
   let ended = false;
   let tray = null;
@@ -14,6 +15,7 @@ export function createBackground({ activity = () => null, busy = () => false, ne
   let release = null;
   let question = null;
   let dismissed = false;
+  let trayWait = null;
   let declined = false;
 
   const recording = () => !!activity()?.wanted;
@@ -111,7 +113,36 @@ export function createBackground({ activity = () => null, busy = () => false, ne
     question = null;
     dismissed = true;
   }
+  function awaitTray() {
+    const own = { timer: null };
+    trayWait = own;
+    let left = Math.ceil(TRAY_WAIT_MS / pollMs);
+    let missed = false;
+    const attempt = () => {
+      makeTray();
+      update(activity());
+      checkShown((yes) => {
+        if (trayWait !== own) return;
+        if (yes) {
+          trayWait = null;
+          if (missed) { removeTray(); makeTray(); update(activity()); }
+          return;
+        }
+        missed = true;
+        if (left-- > 0) { own.timer = timers.setTimeout(attempt, pollMs); return; }
+        trayWait = null;
+        log('Start im Hintergrund: der Desktop zeigt kein Symbol an, das Startfenster geht auf');
+        open('start');
+      });
+    };
+    attempt();
+  }
+  function stopTrayWait() {
+    if (trayWait) timers.clearTimeout(trayWait.timer);
+    trayWait = null;
+  }
   function endWindowless() {
+    stopTrayWait();
     dismiss();
     dismissed = false;
     followAwake();
@@ -120,7 +151,7 @@ export function createBackground({ activity = () => null, busy = () => false, ne
   return {
     start() { watch(); show(); },
     active: () => on,
-    enter() {
+    enter({ quiet = false } = {}) {
       if (on) {
         watch();
         if (dismissed) askUser({ onlyUnseen: true });
@@ -132,8 +163,8 @@ export function createBackground({ activity = () => null, busy = () => false, ne
       makeTray();
       update(activity());
       watch();
-      log(`Alle Fenster zu, das Programm läuft weiter (Netzwerkzugriff ${online() ? 'ein' : 'aus'}${recording() ? ', Aufzeichnung' : ''}${busy() ? ', Firmware wird aufgespielt' : ''})`);
-      askUser();
+      log(`${quiet ? 'Start im Hintergrund, kein Fenster' : 'Alle Fenster zu, das Programm läuft weiter'} (Netzwerkzugriff ${online() ? 'ein' : 'aus'}${recording() ? ', Aufzeichnung' : ''}${busy() ? ', Firmware wird aufgespielt' : ''})`);
+      if (quiet) awaitTray(); else askUser({ onlyUnseen: silent() });
     },
     dismiss,
     leave() {

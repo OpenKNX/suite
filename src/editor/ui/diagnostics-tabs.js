@@ -7,13 +7,14 @@ export const AREAS = [
   { id: 'groupmonitor', icon: 'format-list-text', title: N_('Gruppenmonitor'), numbered: N_('Gruppenmonitor {n}'), mode: 'group', fixed: 'group', max: 4, prefix: 'g' },
   { id: 'busmonitor', icon: 'lan-pending', title: N_('Busmonitor'), numbered: N_('Busmonitor {n}'), mode: 'busmon', fixed: 'busmon', max: 2, prefix: 'b' },
   { id: 'linescan', icon: 'radar', title: N_('Linien-Scan'), single: true },
+  { id: 'mcplog', icon: 'robot-outline', title: N_('MCP-Protokoll'), single: true },
   { id: 'progmode', icon: 'gesture-tap-button', title: N_('Programmiermodus'), single: true },
   { id: 'device', icon: 'developer-board', title: N_('Gerät'), single: true },
 ];
 export const areaOf = (id) => AREAS.find((a) => a.id === id) ?? null;
 export const isMonitorArea = (id) => !!areaOf(id)?.mode;
 const ID_RE = /^[a-z0-9-]{1,24}$/;
-const RESERVED = new Set(['linescan', 'progmode', 'device']);
+const RESERVED = new Set(['linescan', 'mcplog', 'progmode', 'device']);
 const DEFAULT_TABS = () => [{ id: 'group', area: 'groupmonitor', n: 1 }];
 export function validTabId(area, id) {
   const a = areaOf(area);

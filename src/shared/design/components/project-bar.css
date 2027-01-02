@@ -27,6 +27,8 @@
 .tool-menu-extra { flex: none; display: flex; align-items: center; justify-content: center; box-sizing: border-box; width: var(--size-tool-menu-extra); height: var(--size-tool-menu-extra); margin: 0 0 0 auto; padding: 0; border: 0; border-radius: 0; background: transparent; cursor: pointer; color: var(--color-text); font-size: var(--size-icon); }
 .tool-menu-extra:hover { background: var(--color-surface-pressed); }
 .tool-menu-icon { width: var(--size-icon); font-size: var(--size-icon); line-height: var(--size-icon); text-align: center; }
+.tool-menu-icon.is-linked { color: var(--color-openknx-green); }
+.tool-menu-icon.is-unused { color: var(--color-conn-unused); }
 .tool-menu-item.is-disabled { color: var(--color-text-muted); opacity: .6; }
 .tool-menu-item.is-active { background: var(--color-surface-hover); }
 .tool-menu-check { width: var(--size-icon); font-size: var(--size-icon); line-height: var(--size-icon); text-align: center; }

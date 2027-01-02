@@ -582,5 +582,28 @@ export function createProjectManage(sh) {
     await showHome();
   }
 
+  async function followProjects() {
+    const before = P.projects;
+    const list = await api.projects.list({ background: true });
+    if (P.projects !== before) return 'again';
+    let renamed = false;
+    for (const o of P.open) {
+      const name = P.data.has(o.id) ? null : list.find((x) => x.id === o.id)?.name;
+      if (name && name !== o.name) { o.name = name; renamed = true; }
+    }
+    if (renamed) { saveOpen(); ctx.renderTabs(); }
+    if (JSON.stringify(list) === JSON.stringify(before)) return undefined;
+    const selected = (l) => JSON.stringify(l.find((x) => x.id === P.homeSel) ?? null);
+    const shown = selected(before);
+    P.projects = list;
+    noteCoverTags(list);
+    if (ctx.view !== 'projects' || !P.home) return undefined;
+    if (P.homeSel && !list.some((x) => x.id === P.homeSel)) P.homeSel = null;
+    P.home.update({ projects: list, selected: P.homeSel, open: openIds() });
+    if (selected(list) !== shown) redrawPropsAfterSave(ctx);
+    return undefined;
+  }
+  if (!RO) ctx.listsFollow?.add('projects', { visible: () => ctx.view === 'projects' || P.open.some((o) => !P.data.has(o.id)), load: followProjects, onStale: () => tagListLoaded.clear(), fetchedOnShow: true });
+
   return { ensureTransfer, pickInput, unlockFor, schemaLine, hasTags, tagsField, refreshAfterProgram, dropData, reloadProject, ensureHome, settingCharset, charsetField, patchProject, noteCoverTags, coverTagOf, coverField };
 }

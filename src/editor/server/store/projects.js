@@ -29,6 +29,7 @@ import { createSchemaRaise } from './projects/schema-raise.js';
 import { createLiftRunner } from './knxprod-lift-runner.js';
 import { createProductStore, createStampMemo } from './projects/product-store.js';
 import { createProjectCatalog } from './projects/project-catalog.js';
+import { createApplicationTemplates } from './projects/application-templates.js';
 import { createDevices } from './projects/devices.js';
 import { createDeviceRestore } from './projects/device-restore.js';
 import { createAppChange } from './projects/app-change.js';
@@ -40,6 +41,7 @@ import { createRawData } from './projects/raw-data.js';
 import { createEtsApps } from './projects/ets-apps.js';
 import { createAddinData } from './projects/addin-data.js';
 import { createTestsuiteGa } from './projects/testsuite-ga.js';
+import { createKeyPreview } from './projects/key-preview.js';
 import { createSecurity } from './projects/security.js';
 import { createXmlRead } from './projects/xml-read.js';
 import { createXmlWrite } from './projects/xml-write.js';
@@ -65,7 +67,7 @@ export { ID_RE, StoreError, newId, isId } from './projects/base.js';
 export { rawPath, coverType } from './projects/io.js';
 export { PROJECT_SCHEMA } from './projects/checks.js';
 
-export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linkedComIds(d), backup = () => ({}), masterFetch = null, kdf = KDF, now = Date.now, closeNow = () => performance.now(), historyLimits = null, xmlWriteMode = process.env.OPENKNX_XML_WRITE_MODE || 'held', journalMs = journalIdleMs(), spliceStats = null, koStats = null, parStats = null, facts = {}, calcSpawn, modelDiskOpts = {}, liftWorker, heavyGate, liftRunner, linkHints = true, prepareRunner = null, workerFits = null, guest = null, sourceReady = null, memoryValve = null } = {}) {
+export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linkedComIds(d), backup = () => ({}), masterFetch = null, kdf = KDF, now = Date.now, editGraceMs = null, closeNow = () => performance.now(), historyLimits = null, xmlWriteMode = process.env.OPENKNX_XML_WRITE_MODE || 'held', journalMs = journalIdleMs(), spliceStats = null, koStats = null, parStats = null, facts = {}, calcSpawn, modelDiskOpts = {}, liftWorker, heavyGate, liftRunner, linkHints = true, prepareRunner = null, workerFits = null, guest = null, sourceReady = null, memoryValve = null } = {}) {
   if (!dataDir) throw new Error('createProjects: dataDir fehlt');
   const masterSource = createMasterSource({ fetch: masterFetch, ...masterSourceOptions(dataDir) });
   const ROOT = dataLayout(dataDir).editor.projects;
@@ -94,9 +96,33 @@ export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linked
   const tunnelAppCache = createStampMemo();
   const xmlFiles = new XmlDocs();
   const closedAt = new Map();
+  const listSubs = new Set();
+  const onListChanged = (fn) => { listSubs.add(fn); return () => listSubs.delete(fn); };
+  const listChanged = ({ minor = false } = {}) => {
+    for (const fn of [...listSubs]) { try { fn({ minor }); } catch (e) { console.warn(`Projektliste: Änderung nicht weitergemeldet (${e?.message ?? e}).`); } }
+  };
+  const lockEpochs = new Map();
+  const lockSubs = new Set();
+  const lockEpoch = (prj) => lockEpochs.get(prj) ?? 0;
+  const onProjectLock = (fn) => { lockSubs.add(fn); return () => lockSubs.delete(fn); };
+  const projectGone = (prj) => {
+    lockEpochs.set(prj, lockEpoch(prj) + 1);
+    for (const fn of [...lockSubs]) { try { fn(prj); } catch (e) { console.warn(`Projekt ${prj}: Sperren nicht vollständig weitergemeldet (${e?.message ?? e}).`); } }
+  };
   class KeyMap extends Map {
-    set(prj, v) { closedAt.delete(prj); return super.set(prj, v); }
-    delete(prj) { closedAt.delete(prj); return super.delete(prj); }
+    set(prj, v) {
+      closedAt.delete(prj);
+      const had = this.has(prj);
+      super.set(prj, v);
+      if (!had) listChanged();
+      return this;
+    }
+    delete(prj) {
+      closedAt.delete(prj);
+      const had = super.delete(prj);
+      if (had) { projectGone(prj); listChanged(); }
+      return had;
+    }
   }
   const keys = new KeyMap();
   const xmlEnds = new Map();
@@ -111,6 +137,7 @@ export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linked
   const copying = new Set();
   const editLocks = new Map();
   const koTable = { deps: new WeakMap(), model: new WeakMap(), warned: false };
+  const leases = new Map();
   const histories = new Map();
   const reservedNames = new Set();
   const prepareChecked = new Set();
@@ -123,12 +150,38 @@ export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linked
   const retiredAccess = new Map();
   const prepareFailed = new Set();
 
+  class NotifySet extends Set {
+    add(prj) { const had = this.has(prj); super.add(prj); if (!had) listChanged(); return this; }
+    delete(prj) { const had = super.delete(prj); if (had) listChanged(); return had; }
+  }
+
+  const writeSubs = new Set();
+  const onProjectWritten = (fn) => { writeSubs.add(fn); return () => writeSubs.delete(fn); };
+  const projectWritten = (prj, devices) => {
+    listChanged({ minor: true });
+    for (const fn of [...writeSubs]) { try { fn(prj, devices); } catch (e) { console.warn(`Projekt ${prj}: Änderung nicht weitergemeldet (${e?.message ?? e}).`); } }
+  };
+
+  const backupSubs = new Set();
+  const onBackupCreated = (fn) => { backupSubs.add(fn); return () => backupSubs.delete(fn); };
+  const backupCreated = (prj) => {
+    guest?.backupCreated?.();
+    for (const fn of [...backupSubs]) { try { fn(prj); } catch (e) { console.warn(`Projekt ${prj}: Sicherung nicht weitergemeldet (${e?.message ?? e}).`); } }
+  };
+
+  const removedSubs = new Set();
+  const onBackupRemoved = (fn) => { removedSubs.add(fn); return () => removedSubs.delete(fn); };
+  const backupRemoved = (prj) => {
+    for (const fn of [...removedSubs]) { try { fn(prj); } catch (e) { console.warn(`Projekt ${prj}: Löschen einer Sicherung nicht weitergemeldet (${e?.message ?? e}).`); } }
+  };
+
   const ctx = {
+    projectGone, projectWritten, listChanged, backupCreated, backupRemoved, raisePending: new NotifySet(),
     dataDir, catalog, linkedComs, backup, masterFetch, kdf, masterSource, ROOT,
     cache, modelDisk, parCache, dptCache, dptBits, couplerCaps, masterCache, rawCache, infoCache, openProjects, writtenProjects, writeCount,
     replacesCache, schemaCache, tunnelAppCache,
     xmlFiles, xmlEnds, keys, closedAt, closeNow, factsChecked, rekeying, restoring, upgrading, exporting, copying,
-    reservedNames, primePending, unitScope, aheadEpochs, aheadTurns, prepareChecked, prepareFailed, preparing, appTickets, appChanging, appChangeRun, upgradeRun, editLocks, editNow: now, histories, koTable, historyLimits, retiredAccess,
+    reservedNames, primePending, unitScope, aheadEpochs, aheadTurns, prepareChecked, prepareFailed, preparing, appTickets, appChanging, appChangeRun, upgradeRun, editLocks, leases, editNow: now, editGraceMs, histories, koTable, historyLimits, retiredAccess,
     journalMs,
     koStats,
     parStats,
@@ -162,6 +215,7 @@ export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linked
     createImportCopy,
     createSchemaRaise,
     createProjectCatalog,
+    createApplicationTemplates,
     createParInfluence,
     createDevices,
     createDeviceRestore,
@@ -177,6 +231,7 @@ export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linked
     createAddinData,
     createTestsuiteGa,
     createSecurity,
+    createKeyPreview,
     createXmlRead,
     createXmlWrite,
     createMemoryValve,
@@ -191,51 +246,61 @@ export function createProjects({ dataDir, catalog, linkedComs = (p, d) => linked
 
   const {
     removeStaleStages, getGroupAddresses, addGroupAddress, updateGroupAddress, copyGroupAddress, moveGroupAddress, guardedBatch, removeGroupAddress,
-    guarded, setGroupAddressStyle, groupAddressAssociations, groupAddressLengths, groupAddressOpcInfo, groupAddressReferences, importGroupAddresses, planGroupAddressImport, linkDevice, unlinkDevice, moveLink, batchLinks,
-    listDpts, getBuildings, addSpace, updateSpace, removeSpace, fx, deviceChannelList, groupObjectNumbers, getTopology, addArea,
+    guarded, setGroupAddressStyle, groupAddressAssociations, groupAddressLengths, groupAddressLinkRows, groupAddressOpcInfo, groupAddressReferences, dptMainConflict, importGroupAddresses, planGroupAddressImport, linkDevice, unlinkDevice, moveLink, batchLinks,
+    listDpts, getBuildings, addSpace, updateSpace, removeSpace, fx, deviceChannelList, deviceComList, groupObjectNumbers, getTopology, addArea,
     updateArea, removeArea, addLine, updateLine, removeLine, addSegment, updateSegment, removeSegment, exists, listProjects, createProject, ensureMaster, getProject, readProjectShared, updateProject, addTodo,
     updateTodo, removeTodo, removeProject, duplicateProject, stageImport, findByEtsId, importPlan, assertOverwriteAllowed, uniqueCopyName,
     newEtsProjectId, exportPaths, lockState, lockedError, unlockProject, lockProject, setPassword, zipPassword, getCover, setCover, coverTag, listCatalog,
-    getCatalogEntry, catalogHardware, addToCatalog, removeFromCatalog, cleanupCatalog, catalogToGlobal, getProduct, localizedTemplate, listDevices, getDevice, addDevice,
-    updateDevice, certificateList, importKeyring, addDeviceCertificate, addProjectCertificate, removeDeviceCertificate, secureImpact, secureAccess, blockingProxies, secureCouplerAccess, proxyFacts, interfaceAccessOfAsync, retiredTunnelAccess, warmInterfaceAccess, cloudDevices, deviceSerials, cloudToolKey, cloudTunnelAccess, monitorKeys, groupSendTargets, getDevicePasswords, backboneKeyOf, backboneSecureOf, backboneModeOf, duplicateDevice, getDeviceState, getDeviceKoTree, putDeviceState, updateDeviceCom, updateDeviceTunnel, updateTunnelGroups, getTunnelPassword, tunnelUserOfSlot, listEtsApps, listAttachments, attachmentFile, addAttachment, removeAttachment, setAttachmentComment, etsAppIcon, listAddinData, getAddinData, setAddinData, deleteAddinData, batchAddinData, bindTestSteps,
-    memoryTarget, infoTarget, programInputs, getImage, setLoaded, routerApduOf, hasDeviceAt, segmentCouplers, rememberRouterApdu, hasLine, backboneAddresses, backboneConnection, backboneMulticast,
+    getCatalogEntry, catalogHardware, addToCatalog, removeFromCatalog, cleanupCatalog, catalogToGlobal, getProduct, localizedTemplate, applicationHelp, projectTemplate, globalTemplate, globalHelp, listDevices, getDevice, addDevice,
+    updateDevice, certificateList, importKeyring, addDeviceCertificate, addProjectCertificate, removeDeviceCertificate, secureImpact, secureAccess, blockingProxies, secureCouplerAccess, proxyFacts, interfaceAccessOfAsync, retiredTunnelAccess, warmInterfaceAccess, cloudDevices, deviceSerials, cloudToolKey, cloudTunnelAccess, monitorKeys, groupSendTargets, getDevicePasswords, backboneKeyOf, backboneSecureOf, backboneModeOf, duplicateDevice, getDeviceState, getDeviceKoTree, putDeviceState, updateDeviceCom, updateDeviceComs, updateDeviceTunnel, updateTunnelGroups, getTunnelPassword, tunnelUserOfSlot, listEtsApps, listAttachments, attachmentFile, addAttachment, removeAttachment, setAttachmentComment, etsAppIcon, listAddinData, getAddinData, setAddinData, deleteAddinData, batchAddinData, bindTestSteps,
+    memoryTarget, infoTarget, programInputs, rfInputs, catalogMaskOf, getImage, setLoaded, routerApduOf, hasDeviceAt, segmentCouplers, rememberRouterApdu, hasLine, backboneAddresses, backboneConnection, backboneMulticast,
     rememberDeviceApdu, rememberDeviceApdus, reconstructDevice, reconstructDeviceCalc, removeDevice, changeApplication, checkApplication, changeWithTicket, changeWithTicketPaced, raiseSchema, raiseCheck, upgradeEts6, beginExport, repairProducts,
-    listSnapshots, createBackup, backupFile, removeBackup, removeCheckpoint, restoreSnapshot, runScheduled, settlePrune, checkpoint, noteClosed, closedFor, closedError, acquireEdit, heartbeatEdit, releaseEdit, guardEdit, isHolderOrFree, editHolder, touchActivity, idleSweep, activityNow,
-    historyScope, historyExit, historyList, historyUndo, historyRedo, historyGoto, historyClear, historyIdle, historyStats, historyState, historyRecordXml, getProjectView, putProjectView,
+    listSnapshots, createBackup, backupFile, backupFilesForCopy, removeBackup, removeCheckpoint, restoreSnapshot, runScheduled, settlePrune, checkpoint, isOpen, markOpen, markUnlockedOpen, noteClosed, closedFor, closedError, acquireEdit, heartbeatEdit, joinEdit, noteWindow, connectHandover, releaseEdit, guardEdit, isHolderOrFree, editHolder, leaseOf, leaseStart, leaseStop, onLeaseEnd, stateId, liveId, liveMark, touchActivity, idleSweep, activityNow,
+    historyScope, historyExit, historyAssistant, historyList, historyUndo, historyRedo, historyGoto, historyClear, historyIdle, historyStats, historyState, historyRecordXml, getProjectView, putProjectView,
     preparePlan, runPrepare, upgradeLockError, workLockError, appChangeLockError, foreignWork, acquireWork, finishRekey, ensureProducts, stopPrepare, prepareHeld, closePrepare, exportSemantic,
+    deviceParamModel, groupKeyLosses, changeLosses, sameSeriesTarget, checkGlobalDevice,
   } = ctx;
 
   if (!guest) removeStaleStages();
 
   const api = {
     getGroupAddresses, addGroupAddress, updateGroupAddress, copyGroupAddress, moveGroupAddress, removeGroupAddress: guardedBatch('removeGroupAddress', removeGroupAddress),
-    setGroupAddressStyle: guarded('groupStyle', setGroupAddressStyle), groupAddressAssociations, groupAddressLengths, groupAddressOpcInfo, groupAddressReferences,
+    setGroupAddressStyle: guarded('groupStyle', setGroupAddressStyle), groupAddressAssociations, groupAddressLengths, groupAddressLinkRows, groupAddressOpcInfo, groupAddressReferences, dptMainConflict,
     importGroupAddresses: guarded('importGroupAddresses', importGroupAddresses), planGroupAddressImport, linkDevice, unlinkDevice, moveLink, batchLinks, listDpts,
-    getBuildings, addSpace, updateSpace, removeSpace: guarded('removeSpace', removeSpace), ...fx, deviceChannelList, groupObjectNumbers,
+    getBuildings, addSpace, updateSpace, removeSpace: guarded('removeSpace', removeSpace), ...fx, deviceChannelList, deviceComList, groupObjectNumbers,
     removeFunction: guarded('removeFunction', fx.removeFunction), removeTrade: guarded('removeTrade', fx.removeTrade),
     getTopology, addArea, updateArea, removeArea: guarded('removeArea', removeArea), addLine, updateLine, removeLine: guarded('removeLine', removeLine),
     addSegment, updateSegment, removeSegment: guarded('removeSegment', removeSegment),
     masterSource, adoptKnxprodMaster: (buffer, opts) => adoptKnxprodMaster(masterSource, buffer, opts), adoptMaster: (data, opts) => adoptMasterBytes(masterSource, data, opts), exists, listProjects, createProject, ensureMaster, getProject, readProjectShared, updateProject, addTodo, updateTodo, removeTodo, removeProject, duplicateProject, stageImport, removeStaleStages, findByEtsId, importPlan, assertOverwriteAllowed, uniqueCopyName, newEtsProjectId, exportPaths,
-    lockState, lockedError, unlockProject, lockProject, setPassword, zipPassword, getCover, setCover, coverTag,
+    lockState, lockedError, unlockProject, lockProject, lockEpoch, onProjectLock, onProjectWritten, onListChanged, setPassword, zipPassword, getCover, setCover, coverTag,
     listCatalog, getCatalogEntry, catalogHardware, addToCatalog: guarded('importCatalog', addToCatalog), removeFromCatalog: guardedBatch('removeCatalogEntry', removeFromCatalog),
-    cleanupCatalog: guarded('removeCatalogEntry', cleanupCatalog), catalogToGlobal, getProduct, localizedTemplate,
-    listDevices, getDevice, addDevice, updateDevice, certificateList, importKeyring, addDeviceCertificate, addProjectCertificate, removeDeviceCertificate, secureImpact, secureAccess, blockingProxies, secureCouplerAccess, proxyFacts, interfaceAccessOfAsync, retiredTunnelAccess, warmInterfaceAccess, cloudDevices, deviceSerials, cloudToolKey, cloudTunnelAccess, monitorKeys, groupSendTargets, getDevicePasswords, backboneKeyOf, backboneSecureOf, backboneModeOf, duplicateDevice, getDeviceState, getDeviceKoTree, putDeviceState,
-    updateDeviceCom, updateDeviceTunnel, updateTunnelGroups, getTunnelPassword, tunnelUserOfSlot, listEtsApps, listAttachments, attachmentFile, addAttachment, setAttachmentComment,
+    cleanupCatalog: guarded('removeCatalogEntry', cleanupCatalog), catalogToGlobal, getProduct, localizedTemplate, applicationHelp,
+    appStamp: ctx.appStamp,
+    projectTemplate, globalTemplate, globalHelp,
+    deviceParamModel, groupKeyLosses, changeLosses, sameSeriesTarget, checkGlobalDevice, listDevices, getDevice, addDevice, updateDevice, certificateList, importKeyring, addDeviceCertificate, addProjectCertificate, removeDeviceCertificate, secureImpact, secureAccess, blockingProxies, secureCouplerAccess, proxyFacts, interfaceAccessOfAsync, retiredTunnelAccess, warmInterfaceAccess, cloudDevices, deviceSerials, cloudToolKey, cloudTunnelAccess, monitorKeys, groupSendTargets, getDevicePasswords, backboneKeyOf, backboneSecureOf, backboneModeOf, duplicateDevice, getDeviceState, getDeviceKoTree, putDeviceState,
+    updateDeviceCom, updateDeviceComs, updateDeviceTunnel, updateTunnelGroups, getTunnelPassword, tunnelUserOfSlot, listEtsApps, listAttachments, attachmentFile, addAttachment, setAttachmentComment,
     listAddinData, getAddinData, setAddinData, deleteAddinData, batchAddinData, bindTestSteps,
-    removeAttachment: guarded('removeAttachment', removeAttachment), etsAppIcon, memoryTarget, infoTarget, programInputs, getImage, setLoaded, routerApduOf, hasDeviceAt, segmentCouplers, rememberRouterApdu, hasLine, backboneAddresses, backboneConnection, backboneMulticast, rememberDeviceApdu, rememberDeviceApdus, reconstructDevice, reconstructDeviceCalc,
+    removeAttachment: guarded('removeAttachment', removeAttachment), etsAppIcon, memoryTarget, infoTarget, programInputs, rfInputs, catalogMaskOf, getImage, setLoaded, routerApduOf, hasDeviceAt, segmentCouplers, rememberRouterApdu, hasLine, backboneAddresses, backboneConnection, backboneMulticast, rememberDeviceApdu, rememberDeviceApdus, reconstructDevice, reconstructDeviceCalc,
     removeDevice: guardedBatch('removeDevice', removeDevice), changeApplication: guarded('changeApplication', changeApplication),
     checkApplication, changeWithTicket, changeWithTicketPaced,
-    upgradeSchema: raiseSchema, upgradeCheck: raiseCheck, upgradeEts6, beginExport, repairProducts, listSnapshots, createBackup, backupFile, removeBackup, removeCheckpoint, restoreSnapshot,
-    runScheduled, settlePrune, checkpoint, noteClosed, closedFor, closedError, acquireEdit, heartbeatEdit, releaseEdit, guardEdit, isHolderOrFree, editHolder, touchActivity, idleSweep, activityNow,
-    historyScope, historyExit, historyList, historyUndo, historyRedo, historyGoto, historyClear, historyIdle, historyStats, historyState, historyRecordXml, getProjectView, putProjectView,
+    upgradeSchema: raiseSchema, upgradeCheck: raiseCheck, upgradeEts6, beginExport, repairProducts, listSnapshots, createBackup, backupFile, backupFilesForCopy, onBackupCreated, onBackupRemoved, removeBackup, removeCheckpoint, restoreSnapshot,
+    runScheduled, settlePrune, checkpoint, isOpen, markOpen, markUnlockedOpen, noteClosed, closedFor, closedError, acquireEdit, heartbeatEdit, joinEdit, noteWindow, connectHandover, releaseEdit, guardEdit, isHolderOrFree, editHolder, leaseOf, leaseStart, leaseStop, onLeaseEnd, stateId, liveId, liveMark, touchActivity, idleSweep, activityNow,
+    historyScope, historyExit, historyAssistant, historyList, historyUndo, historyRedo, historyGoto, historyClear, historyIdle, historyStats, historyState, historyRecordXml, getProjectView, putProjectView,
     preparePlan, runPrepare, upgradeLockError, workLockError, appChangeLockError, foreignWork, acquireWork, finishRekey, ensureProducts, stopPrepare, prepareHeld, closePrepare,
     exportSemantic,
     runLiftJob: (job) => ctx.liftRunner.run(job),
   };
-  for (const name of ['getProject', 'readProjectShared', 'listDevices', 'getDevice', 'listCatalog', 'getCatalogEntry', 'listDpts', 'deviceChannelList', 'getDeviceKoTree', 'getBuildings', 'getGroupAddresses', 'getTopology']) {
+  for (const name of ['getProject', 'readProjectShared', 'listDevices', 'getDevice', 'listCatalog', 'getCatalogEntry', 'listDpts', 'deviceChannelList', 'deviceComList', 'getDeviceKoTree', 'deviceParamModel', 'getBuildings', 'getGroupAddresses', 'getTopology']) {
     const read = api[name];
     api[name] = (prj, ...args) => (unitOf(ctx, prj) ? read(prj, ...args) : runInUnit(ctx, prj, () => read(prj, ...args)));
   }
+  api.allOrNothing = (prj, fn) => {
+    const snapshot = ctx.snapshotRawFiles(prj);
+    try { return fn(); } catch (e) {
+      try { ctx.rollbackRawFiles(prj, snapshot); } catch (x) { console.warn(`Sammeländerung: Rückbau nach einem Fehler gescheitert (${x?.message ?? x}).`); }
+      throw e;
+    }
+  };
   api.keepTemplate = ctx.keepTemplate;
   Object.assign(api, { devicesAhead: ctx.devicesAhead, appAhead: ctx.appAhead, templatesAhead: ctx.templatesAhead, aheadSlot: ctx.aheadSlot, aheadTurn: ctx.aheadTurn, aheadTail: ctx.aheadTail, aheadEpoch: (prj) => aheadEpochs.get(prj) ?? 0, getDeviceStateResident: ctx.getDeviceStateResident });
   api.modelDisk = modelDisk;

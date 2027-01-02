@@ -416,6 +416,8 @@ function findSameVersion(index, fields, excludeId) {
 const withoutHash = (id) => String(id).replace(/_(?:A|HP)-[^_]*/g, (part) => part.replace(/(-[0-9A-F]{4}-[0-9A-F]{2})-[0-9A-F]{4}(?=-|$)/gi, '$1'));
 const sameAppId = (a, b) => (a && b ? withoutHash(a) === withoutHash(b) : !a && !b);
 
+const sameAppSeries = (entry, app, otherEntry, otherApp) => !!entry && !!app && !!otherEntry && !!otherApp && otherEntry.manufacturerId === entry.manufacturerId && otherApp.number === app.number;
+
 const sameMaker = (a, b) => { const [x, y] = [a, b].map((id) => /^M-[0-9A-F]{4}_/i.exec(id)?.[0]); return !x || !y || x === y; };
 
 function chosenProduct(e, { appId, item, order }) {
@@ -750,7 +752,7 @@ function localizeProjectDevices(project, entries, want = 'de-DE') {
 }
 
 export {
-  META_VERSION, readMeta, metaFields, realCounts, findSameVersion, sameAppId, chosenProduct, holdsProduct, hardwareItemFor, shownItem, deviceProduct, globalEntryOf, planVersionCleanup, applyVersionCleanup, latestStateIndex, movedAt, stateAt, fassungenOf, pickFassung, fassungAllowed, mapAppId, fassungSummary, entryName, entrySummary, conflictSummary, supersededBy, supersedesFor, remapState,
+  META_VERSION, readMeta, metaFields, realCounts, findSameVersion, sameAppId, sameAppSeries, chosenProduct, holdsProduct, hardwareItemFor, shownItem, deviceProduct, globalEntryOf, planVersionCleanup, applyVersionCleanup, latestStateIndex, movedAt, stateAt, fassungenOf, pickFassung, fassungAllowed, mapAppId, fassungSummary, entryName, entrySummary, conflictSummary, supersededBy, supersedesFor, remapState,
   metaStale, ownAppsOnly, rebuiltEntry, pickText, localizeCatalog, localizeProjectDevices, itemName, replacesInZip, hardwareOf, appNameTr, appName, schemaInZip, hasSchema, manufacturerName, openKnxMaker, displayManufacturer, displayManufacturerOf, makerSymbol, makerIconId, compareMakers, MAKER_OPENKNX, MAKER_PRIVATE, catalogItemRefs, hardwareProducts, hardwareHasAp2, hardware2Programs, pickHardware2Program, hardware2ProgramOf, isPeiProgramXml, primaryAppId, peiInZip, hardwareCouplerCapabilities, hardwareNoDownloadWithoutPlugin, hardwareNoPluginAppIds, hardwareFlagsOfProduct, hardware2ProgramMedia,
   dict, readTranslations, textI18n,
 };

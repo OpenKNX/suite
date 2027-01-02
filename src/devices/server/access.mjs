@@ -1,16 +1,13 @@
 import { createAccess as createCoreAccess, trustProxyFromEnv } from '../../shared/server/access/access.js';
 import { behindGatewayFromEnv, publicPortFromEnv, gatewayConfigError, gatewaySecretFromEnv, GATEWAY_TRUST_PROXY } from '../../shared/server/access/gateway.js';
 import { insecureFromEnv, passwordGivenFromEnv, randomFromEnv, randomPassword } from '../../shared/server/access/password-source.js';
-import { hostAllowed, parseAllowedHosts } from '../../shared/server/access/host-guard.js';
+import { hostAllowed, isLoopbackHost, parseAllowedHosts } from '../../shared/server/access/host-guard.js';
 import { MAX_DELAY_MS, MAX_ENTRIES } from '../../shared/server/access/password-gate.js';
 
 export { MAX_DELAY_MS, MAX_ENTRIES, parseAllowedHosts, randomPassword };
 export const networkHostAllowed = hostAllowed;
 
-export function isLoopbackHost(host) {
-  const h = String(host ?? '').trim().toLowerCase();
-  return h === 'localhost' || h === '::1' || h === '[::1]' || /^127(\.\d{1,3}){3}$/.test(h);
-}
+export { isLoopbackHost };
 
 export function serverModeFromEnv(env = {}) {
   const host = typeof env.OPENKNX_DEVICES_HOST === 'string' && env.OPENKNX_DEVICES_HOST.trim() !== '' ? env.OPENKNX_DEVICES_HOST.trim() : '127.0.0.1';

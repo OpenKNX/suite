@@ -39,7 +39,7 @@ export function cliArgs(argv, cwd = process.cwd()) {
 export function resourcePaths(resourcesPath, exists = fs.existsSync) {
   const manifest = path.join(resourcesPath, 'products', 'manifest.json');
   const worker = path.join(resourcesPath, 'knxprod-worker.mjs');
-  return { webRoot: path.join(resourcesPath, 'web'), manifest: exists(manifest) ? manifest : null, worker: exists(worker) ? worker : null };
+  return { webRoot: path.join(resourcesPath, 'web'), manifest: exists(manifest) ? manifest : null, worker: exists(worker) ? worker : null, backupWorker: path.join(resourcesPath, 'settings-backup-worker.mjs') };
 }
 
 export function dialogLang(languageFile, systemLocale = Intl.DateTimeFormat().resolvedOptions().locale) {
@@ -54,6 +54,8 @@ export function dialogLang(languageFile, systemLocale = Intl.DateTimeFormat().re
 
 const EN = { ...DICTS.en, ...en };
 const tr = (lang, text, params) => format(lang === 'en' ? EN[text] ?? text : text, params);
+
+export const folderDialogTitle = (lang) => tr(lang, N_('Ordner auswählen'));
 
 export function startupErrorText(lang, detail, logFile, error = null) {
   const newer = dataNewerText((text, params) => tr(lang, text, params), error);

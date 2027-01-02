@@ -28,6 +28,7 @@ export async function runBundle() {
       password: pwd.password, passwordSource: pwd.source, throttle: pwd.throttle,
       ui: { kind: 'build', dir: publicDir },
       usb: systemUsb(),
+      settingsBackupProcess: { workerFile: path.join(here, 'settings-backup-worker.mjs') },
       version,
       shutdown: true,
     });

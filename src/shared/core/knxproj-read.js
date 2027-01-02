@@ -190,7 +190,8 @@ function splitInstances(parts) {
 }
 
 export function splitComObjectRef(refId) {
-  const { keep, instances, mi } = splitInstances(String(refId ?? '').split('_'));
+  const id = String(refId ?? '');
+  const { keep, instances, mi } = splitInstances((APP_RE.exec(id)?.[2] ?? id).split('_'));
   const ref = keep.join('_');
   return { ref, comKey: ref.replace(/_R-\d+$/, ''), instances, mi };
 }

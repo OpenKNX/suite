@@ -50,3 +50,6 @@
 .project-adv-attach-device { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: var(--color-accent); font: inherit; cursor: pointer; text-align: left; }
 .project-adv-attach-device:hover { text-decoration: underline; }
 .project-adv-attach-device .mdi { font-size: var(--size-icon); line-height: var(--size-icon); }
+
+.mcp-props-result { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.mcp-props .details-list dd, .mcp-details .details-list dd { overflow-wrap: anywhere; }

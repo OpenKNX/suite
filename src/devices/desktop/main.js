@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { main as startDevices } from '../bin/openknx-devices.mjs';
 import { createLog, loadWindowState, saveWindowState, initialWindow, isAppUrl, isExternalUrl, claimSingleInstance, redirectElectronPaths, MIN_SIZE, needsNoSandbox, APPARMOR_USERNS_FILE } from '../../shared/desktop-kit/runtime.mjs';
+import { takeOverToolLogs } from '../../shared/desktop-kit/data-takeover.mjs';
 import { adoptOldView } from '../../shared/desktop-kit/view-store.mjs';
 import { attachZoom, loadZoom } from '../../shared/desktop-kit/zoom.mjs';
 import { attachVersionTitle } from '../../shared/desktop-kit/window-title.mjs';
@@ -12,10 +13,11 @@ import { attachTheme } from '../../shared/desktop-kit/theme.mjs';
 import { windowIconOption } from '../../shared/desktop-kit/window-icon.mjs';
 import { ensureLinuxDesktopEntry } from '../../shared/desktop-kit/linux-desktop-entry.mjs';
 import { attachPermissionPolicy } from '../../shared/desktop-kit/permissions.mjs';
+import { attachFolderPicker } from '../../shared/desktop-kit/folder-dialog.mjs';
 import { createUtilityReaderSpawn } from './reader-spawn.mjs';
 import { createFlashPortGate, FLASH_PORT_CHANNEL, FLASH_PORT_CANCEL_CHANNEL } from './flash-port.mjs';
 import { createOpenLocalNetworkHandler, OPEN_LOCAL_NETWORK_CHANNEL } from './system-settings.mjs';
-import { APP_NAME, appTitle, devicesPaths, resourcePaths, kpsPathFor, dialogLang, chosenLanguage, startupErrorText, crashText, startOnFreePort, flashSerialAllowed, macMenuTemplate, quitWhileFlashingPrompt, quitConfirmed, pageUnloadDecision } from './launch.mjs';
+import { APP_NAME, appTitle, devicesPaths, resourcePaths, kpsPathFor, dialogLang, chosenLanguage, startupErrorText, crashText, startOnFreePort, flashSerialAllowed, macMenuTemplate, quitWhileFlashingPrompt, quitConfirmed, pageUnloadDecision, folderDialogTitle } from './launch.mjs';
 import { randomPassword } from '../server/access.mjs';
 import { attachPassword } from '../../shared/desktop-kit/attach-password.mjs';
 
@@ -25,6 +27,8 @@ const paths = devicesPaths();
 const noSandbox = needsNoSandbox();
 if (noSandbox) app.commandLine.appendSwitch('no-sandbox');
 app.setName(APP_NAME);
+const takeoverLines = [];
+takeOverToolLogs({ root: paths.root, programs: ['devices'], log: (line) => takeoverLines.push(line) });
 redirectElectronPaths(app, paths);
 
 let win = null;
@@ -34,6 +38,7 @@ if (claimSingleInstance(app, () => win)) run();
 function run() {
   const log = createLog(paths.log);
   for (const level of ['log', 'info', 'warn', 'error']) console[level] = (...a) => log(...a);
+  for (const line of takeoverLines) log(line);
   const lang = () => dialogLang(undefined, chosenLanguage(paths.language, paths.languageBak));
   log(`${APP_NAME} ${version}${buildTime ? ` (Build ${buildTime})` : ''} startet (Electron ${process.versions.electron}, Datenordner ${paths.root})`);
   if (noSandbox) log(`Chromium-Sandbox aus: AppImage unter Linux, ${APPARMOR_USERNS_FILE} = 1 (AppArmor sperrt Benutzer-Namensräume)`);
@@ -105,6 +110,7 @@ function run() {
         staticRoot: res.webRoot, about: { version, buildTime }, password,
         kpsPath: kpsPathFor({ packaged: app.isPackaged, res }),
         serialSpawn: createUtilityReaderSpawn({ utilityProcess, scriptPath: res.serialReader }),
+        settingsBackupProcess: { workerFile: res.backupWorker, utilityProcess },
       });
       if (r.code !== 0) throw r.error ?? new Error(errors.length ? errors.join(' ').replace(/^Error: /, '') : `Code ${r.code}`);
       handle = r;
@@ -130,6 +136,7 @@ function run() {
     ipcMain.handle(FLASH_PORT_CANCEL_CHANNEL, (e) => { if (trusted(e)) flashGate.cancel(); return true; });
     const openLocalNetwork = createOpenLocalNetworkHandler({ openExternal: (url) => shell.openExternal(url) });
     ipcMain.handle(OPEN_LOCAL_NETWORK_CHANNEL, (e) => openLocalNetwork({ trusted: trusted(e) }));
+    attachFolderPicker({ ipcMain, dialog, log, contents: () => (win ? [win.webContents] : []), windowOf: () => win, isOwnUrl: (u) => isAppUrl(u, origin), title: () => folderDialogTitle(lang()) });
     adoptOldView({ store: handle.view, file: paths.view, log });
     createWindow();
     app.on('activate', () => { if (!win && !quitting) createWindow(); });
@@ -151,6 +158,7 @@ function run() {
 
   function shutdown() {
     if (!handle) return Promise.resolve();
+    handle.settingsBackup?.stop();
     stopped ??= (async () => {
       quitting = true;
       for (const w of BrowserWindow.getAllWindows()) w.hide();

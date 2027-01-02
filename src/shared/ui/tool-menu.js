@@ -1,6 +1,7 @@
 import { el } from './dom.js';
 import { isDeleteKey, isRenameKey, typing } from './keys.js';
 import { withoutStraySeparators } from './context-menu.js';
+import { refreshTip } from './tooltip.js';
 
 export function createToolMenu() {
   let cur = null;
@@ -8,11 +9,11 @@ export function createToolMenu() {
 
   function close() { cur?.close(); }
 
-  function open({ items = [], anchor, owner = anchor, onPick, selected = null, check = false, multi = false, minWidth = 0, cls = '', focus = false, onRemove }) {
+  function open({ items = [], anchor, owner = anchor, onPick, selected = null, check = false, multi = false, minWidth = 0, cls = '', focus = false, onRemove, tips = false }) {
     close();
     if (!alive || !items.length || !anchor) return;
     const ac = new AbortController();
-    const m = el('div', `tool-menu ${cls}`.trim(), { role: 'menu' });
+    const m = el('div', `tool-menu ${cls}`.trim(), { role: 'menu', ...(tips && { 'data-tooltips': '' }) });
     let picks = [];
     let rows = [];
     let active = -1;
@@ -23,6 +24,7 @@ export function createToolMenu() {
       const on = (it) => (multi ? Boolean(it.checked) : it.kind === sel);
       const activeKind = active >= 0 ? picks[active]?.kind : undefined;
       picks = list.filter((it) => !it.separator);
+      const old = tips ? rows : [];
       rows = picks.map((it) => {
         const row = el('div', 'tool-menu-item' + (on(it) ? ' is-selected' : '') + (it.disabled ? ' is-disabled' : ''),
           { ...(it.disabled && { 'aria-disabled': 'true' }), ...(it.title && { title: it.title }), role: multi ? 'menuitemcheckbox' : radio && !it.command ? 'menuitemradio' : 'menuitem', 'data-kind': it.kind, ...(it.action && { 'data-action': it.action }), ...(((radio && !it.command) || multi) && { 'aria-checked': String(on(it)) }) },
@@ -30,22 +32,42 @@ export function createToolMenu() {
           el('span', `tool-menu-icon mdi mdi-${it.icon} ${it.iconCls ?? ''}`.trim()), el('span', '', { text: it.label }),
           it.extra && !it.disabled ? el('button', 'tool-menu-extra', { type: 'button', tabindex: '-1', title: it.extra.title, 'aria-label': it.extra.title, 'data-action': 'extra' }, el('span', `mdi mdi-${it.extra.icon}`)) : null,
           it.remove ? el('button', 'tool-menu-remove', { type: 'button', tabindex: '-1', title: it.remove.title, 'aria-label': it.remove.title, 'data-action': 'remove' }, el('span', 'mdi mdi-close')) : null);
-        row.querySelector('.tool-menu-remove')?.addEventListener('mousedown', (e) => e.preventDefault());
-        row.querySelector('.tool-menu-extra')?.addEventListener('mousedown', (e) => e.preventDefault());
+        const keep = old.find((r) => r.dataset.kind === String(it.kind));
+        if (keep) { refreshRow(keep, row); keep.toolItem = it; return keep; }
+        row.toolItem = it;
+        row.addEventListener('mousedown', (e) => { if (e.target.closest?.('.tool-menu-remove, .tool-menu-extra')) e.preventDefault(); });
         row.addEventListener('click', (e) => {
-          if (it.extra && !it.disabled && e.target.closest?.('.tool-menu-extra')) { e.stopPropagation(); extra(it); return; }
-          if (it.remove && e.target.closest?.('.tool-menu-remove')) { e.stopPropagation(); remove(it.kind); return; }
-          if (!it.disabled) pick(it.kind);
+          const item = row.toolItem;
+          if (item.extra && !item.disabled && e.target.closest?.('.tool-menu-extra')) { e.stopPropagation(); extra(item); return; }
+          if (item.remove && e.target.closest?.('.tool-menu-remove')) { e.stopPropagation(); remove(item.kind); return; }
+          if (!item.disabled) pick(item.kind);
         });
         row.addEventListener('pointermove', () => { setActive(rows.indexOf(row)); byKey = false; });
         return row;
       });
       let next = 0;
-      m.replaceChildren(...list.map((it) => (it.separator ? el('div', 'tool-menu-sep', { role: 'separator' }) : rows[next++])));
+      const seps = tips ? [...m.querySelectorAll('.tool-menu-sep')] : [];
+      const nodes = list.map((it) => (it.separator ? seps.shift() ?? el('div', 'tool-menu-sep', { role: 'separator' }) : rows[next++]));
+      if (!tips) m.replaceChildren(...nodes);
+      else {
+        nodes.forEach((n, i) => { if (m.children[i] !== n) m.insertBefore(n, m.children[i] ?? null); });
+        while (m.children.length > nodes.length) m.lastElementChild.remove();
+      }
       active = -1;
       if (activeKind !== undefined) { const i = picks.findIndex((it) => it.kind === activeKind); if (i >= 0) setActive(i); }
     }
     build(items, selected);
+    function refreshRow(row, fresh) {
+      for (const name of ['class', 'role', 'data-action', 'aria-disabled', 'aria-checked']) {
+        const v = fresh.getAttribute(name);
+        if (v === null) row.removeAttribute(name); else if (row.getAttribute(name) !== v) row.setAttribute(name, v);
+      }
+      const title = fresh.getAttribute('title');
+      if (title === null) { row.removeAttribute('title'); if (row.dataset.tooltipTitle !== undefined) { delete row.dataset.tooltipTitle; refreshTip(row); } }
+      else if (title !== (row.getAttribute('title') ?? row.dataset.tooltipTitle)) row.setAttribute('title', title);
+      const same = row.childNodes.length === fresh.childNodes.length && [...row.childNodes].every((n, i) => n.isEqualNode(fresh.childNodes[i]));
+      if (!same) row.replaceChildren(...fresh.childNodes);
+    }
     function setActive(i) {
       active = Math.max(0, Math.min(rows.length - 1, i));
       rows.forEach((r, j) => r.classList.toggle('is-active', j === active));

@@ -1,4 +1,4 @@
-import { fetchState, sourceOf, valuesOpen, takeStored } from '../device/state.js';
+import { fetchState, sourceOf, valuesOpen, valuesDirty, takeStored } from '../device/state.js';
 import { atStandard, assignHistory, assignsUnstable } from '../core/logic.js';
 import { deviceLabel, deviceName, deviceAddressText } from '../core/device-label.js';
 import { COM_DRAG_TYPE, gaDragIds, gaSourceIds, multiDragInfo } from './topology-tree.js';
@@ -299,10 +299,22 @@ export function createProjectLinks(sh) {
   api.onHistory?.((prj, info) => { if (prj && Array.isArray(info?.loadedReset) && info.loadedReset.length) syncLoadedSoon(prj, info.loadedReset); });
 
   const inputPending = (st) => valuesOpen(st) || !!ctx.hasPending?.(st, true);
+  const valuesPending = (st) => (valuesOpen(st) && (valuesDirty(st) || !!st.pendingUnlink?.length)) || !!ctx.hasPending?.(st, true);
 
-  async function adoptServerValues(prj, dev) {
+  async function adoptServerValues(prj, dev, { alive } = {}) {
     const st = ctx.tabs.find((x) => x.key === tabKey(prj, dev))?.state;
     if (!st?.model) return;
+    if (alive) {
+      if (valuesPending(st)) throw new Error('input pending');
+      const stored = await sourceOf(api, st).state.get(st.pid, st.appId);
+      if (!alive()) return;
+      if (!stored) throw new Error('device state unreadable');
+      if (valuesPending(st)) throw new Error('input pending');
+      takeStored(st, stored);
+      const d = P.data.get(prj);
+      if (d) { sh.markGaLengthsStale?.(d); const back = holdFocus(); redrawDeviceOf(d, st); back(); }
+      return;
+    }
     const pendingValues = () => valuesOpen(st);
     if (pendingValues()) { setStatus(t(UNDO_VALUES_PENDING), 'hint'); return; }
     const stored = await fetchState(sourceOf(api, st), st.pid, st.appId);
@@ -314,16 +326,35 @@ export function createProjectLinks(sh) {
     ctx.renderProps();
   }
 
-  async function afterLinks(x, onFresh = null, { saved = false } = {}) {
+  async function afterLinks(x, onFresh = null, { saved = false, alive } = {}) {
     const d = rootOf(x);
     resetGaLengths(d);
-    try { await refresh(d); onFresh?.(); } catch (e) { setStatus(e.message, e); }
-    loadAssocs(d);
-    if (d.lowerOpen) loadAssocs(d.lower);
+    if (alive) {
+      await refresh(d, { alive });
+      if (!alive()) return;
+      onFresh?.();
+    } else {
+      try { await refresh(d); onFresh?.(); } catch (e) { setStatus(e.message, e); }
+    }
+    const quiet = alive ? [{ quiet: true }] : [];
+    loadAssocs(d, ...quiet);
+    if (d.lowerOpen) loadAssocs(d.lower, ...quiet);
     if (!isActive(d.id)) return;
+    const back = alive ? holdFocus() : null;
     renderWindow(d);
     redrawDevice(d);
-    if (saved) redrawPropsAfterSave(ctx); else ctx.renderProps();
+    if (saved || alive) redrawPropsAfterSave(ctx); else ctx.renderProps();
+    back?.();
+  }
+  function holdFocus() {
+    const a = document.activeElement;
+    if (!a?.matches?.('input, textarea')) return () => {};
+    const sel = typeof a.selectionStart === 'number' ? [a.selectionStart, a.selectionEnd] : null;
+    return () => {
+      if (!a.isConnected || document.activeElement === a) return;
+      a.focus({ preventScroll: true });
+      if (sel) { try { a.setSelectionRange(...sel); } catch { } }
+    };
   }
   function adoptLinkResult(d, devId, res, gas, keyed = {}) {
     const dv = d.project?.devices.find((x) => x.id === devId);

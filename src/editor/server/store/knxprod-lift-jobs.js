@@ -8,6 +8,7 @@ import { emptyCounts, isEmptyBaggagesFile, translateInstallation } from '../../c
 import { deflateRawEts } from '../knxproj/loaded-image.js';
 import { applicationFactsOf, assembleKnxprod, baggageIndexOfKnxprod, convertKnxprodBuffer, earlyApplicationFile, liftApplicationFile, planKnxprod } from './knxprod-schema.js';
 import { prepareCatalogFile, metaOfFiles, errorToPlain } from './catalog-prepare.js';
+import { templateJob } from './projects/template-job.js';
 import { createZipWriter } from './zip-writer.js';
 
 function writeChunks(file, chunks) {
@@ -122,6 +123,7 @@ export function runLiftJob(given, { onProgress = null } = {}) {
   if (job.kind === 'outer') return liftOuter(job);
   if (job.kind === 'project') return liftProject(job);
   if (job.kind === 'catalogMeta') return metaOfFiles(job.items);
+  if (job.kind === 'template') return templateJob(job);
   const buffer = fs.readFileSync(job.file);
   if (job.kind === 'catalogCheck') {
     try { return prepareCatalogFile(buffer); } catch (e) { return { error: errorToPlain(e) }; }

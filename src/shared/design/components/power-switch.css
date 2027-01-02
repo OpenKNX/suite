@@ -1,0 +1,10 @@
+.power-switch { flex: none; align-self: center; padding: 0; border: 0; background: transparent; color: var(--color-error-border); cursor: pointer; font: inherit; line-height: 0; }
+.power-switch[hidden] { display: none; }
+.power-switch-track { position: relative; display: block; box-sizing: border-box; width: 40px; height: 20px; border-radius: 10px; background: var(--color-error-border); transition: background .12s; }
+.power-switch-knob { position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--color-surface); color: var(--color-error-border); display: grid; place-items: center; transition: left .12s; }
+.power-switch-knob .mdi { font-size: 12px; line-height: 1; }
+.power-switch[aria-checked=true] { color: var(--color-openknx-green); }
+.power-switch[aria-checked=true] .power-switch-track { background: var(--color-openknx-green); }
+.power-switch[aria-checked=true] .power-switch-knob { left: 22px; color: var(--color-openknx-green); }
+.power-switch:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+.power-switch:disabled { cursor: default; opacity: .5; }

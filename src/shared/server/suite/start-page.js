@@ -1,15 +1,17 @@
 import { createI18n, uiLangForLang, N_ } from '../../core/i18n.js';
 import { productTitle, versionLabel } from '../../core/version-label.js';
 
-export const TITLES = { editor: { name: 'Editor' }, devices: { text: N_('Gerätemanager') }, virtual: { name: 'Virtual' } };
+export const TITLES = { editor: { name: 'Editor' }, devices: { text: N_('Gerätemanager') }, virtual: { name: 'Virtual' }, mcp: { name: 'MCP' } };
 
 export const START_PATH = '/_start/';
 export const START_FILES = Object.freeze({
   'start.css': 'text/css; charset=utf-8',
   'logo-mono.svg': 'image/svg+xml',
+  'favicon.svg': 'image/svg+xml',
   'editor.svg': 'image/svg+xml',
   'devices.svg': 'image/svg+xml',
   'virtual.svg': 'image/svg+xml',
+  'mcp.svg': 'image/svg+xml',
   'openknx-logo-on-light.svg': 'image/svg+xml',
   'openknx-logo-on-dark.svg': 'image/svg+xml',
   'image-1.svg': 'image/svg+xml',
@@ -29,7 +31,8 @@ const SPLASH_RULES = ['#ld-splash', '#ld-splash .ld-logo', '#ld-splash .ld-logo 
   '[data-theme="dark"] #ld-splash', '[data-theme="dark"] #ld-splash .ld-logo', '[data-theme="dark"] #ld-splash .ld-logo img'];
 export const START_ICON = 48;
 const START_RULES = `body { margin: 0; }
-#ld-splash .start-tools { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; max-width: 90vw; }
+#ld-splash .start-tools { margin: min(40px, 6vh) 0; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; justify-content: center; gap: 12px; max-width: 90vw; }
+@media (max-width: 700px) { #ld-splash .start-tools { grid-auto-flow: row; grid-template-columns: repeat(2, 1fr); } }
 #ld-splash .start-tool { display: flex; flex-direction: column; align-items: center; min-width: 140px; padding: 14px 12px 12px; border-radius: 6px; color: inherit; text-decoration: none; }
 #ld-splash .start-tool .start-icon { width: ${START_ICON}px; height: ${START_ICON}px; display: block; box-sizing: content-box; padding: 12px; background: #5fae59; border-radius: 5px; box-shadow: 2px 3px 4px rgba(0,0,0,.22); transition: transform .08s, box-shadow .08s; }
 #ld-splash .start-tool:hover .start-icon { transform: translate(2px, 3px); box-shadow: none; }
@@ -90,6 +93,7 @@ export function startPage({ apps = [], lang = 'de', about = null, update = null 
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OpenKNX Suite</title>
+<link rel="icon" type="image/svg+xml" href="_start/favicon.svg">
 <script src="_start/theme.js"></script>
 <link rel="stylesheet" href="_start/start.css">
 </head>

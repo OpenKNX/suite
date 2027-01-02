@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { N_, iaText, format } from '../bridge/editor-core.mjs';
+import { N_, iaText, format, buildGroupCemi, CEMI } from '../bridge/editor-core.mjs';
 import { ControlError } from './control-error.mjs';
 import { productsArchive } from '../plant/products-zip.mjs';
 import { createEtsPackager, masterOfKnxprod } from './products-ets.mjs';
@@ -17,10 +17,14 @@ import { productMedia, deviceFitsBus } from '../plant/medium.mjs';
 import { isRfDevice } from '../plant/rf-device.mjs';
 import { derivedSerial, parseIaText, lineOfAddress, hasSerial, keyOfEntry, serialText, wasWithoutSerial } from '../plant/serial.mjs';
 import { createRings, RING_SIZE } from './ring.mjs';
+import { redactWriteEntry } from './mcp/redact.mjs';
+import { enEntry } from '../plant/console-text.mjs';
+import { scrubPaths } from '../bridge/server-access.mjs';
 
 const hex4 = (n) => n.toString(16).toUpperCase().padStart(4, '0');
 
 export { ControlError };
+const GROUP_SOURCE = 0xfffe;
 
 export function createControl(plant, { ringSize = RING_SIZE, pollMs = 200, settings = createSettings(null), network = createNetwork({ plant, settings }), masterSource = null, onStartReleased = null, saveEnabled = false } = {}) {
   const ets = createEtsPackager({ masterSource });
@@ -126,6 +130,13 @@ export function createControl(plant, { ringSize = RING_SIZE, pollMs = 200, setti
       ...(stats ? { telegrams: rings.stats([b.id]) } : {}),
     }));
   };
+
+  function writeLog(key) {
+    const sn = needDevice(key);
+    return { key: sn, entries: (plant.writeLog(sn) ?? []).map(redactWriteEntry) };
+  }
+
+  const logEntries = () => plant.logs.map((e) => ({ time: e.time, level: e.level, message: scrubPaths(enEntry(e)) }));
 
   function tunnels() {
     const sim = plant.sim;
@@ -305,6 +316,22 @@ export function createControl(plant, { ringSize = RING_SIZE, pollMs = 200, setti
     if (!Number.isInteger(since) || since < 0) throw new ControlError('badRequest', N_('„since“ muss eine ganze Zahl ab 0 sein'));
     if (limit !== undefined && limit !== null && (!Number.isInteger(limit) || limit < 1)) throw new ControlError('badRequest', N_('„limit“ muss eine ganze Zahl ab 1 sein'));
     return rings.read({ lines: list, since, ...(limit !== undefined ? { limit } : {}), group: kind === 'group' });
+  }
+
+  async function groupWrite(line, { dst, data, small = false }, { before = null } = {}) {
+    const bus = plant.buses().find((b) => b.id === line);
+    if (!bus) throw new ControlError('notFound', N_('Unbekannte Linie {line}'), { line: String(line) }, 404);
+    const since = rings.last;
+    await plant.lines[bus.name].tool(GROUP_SOURCE).send(buildGroupCemi({ code: CEMI.L_DATA_REQ, src: GROUP_SOURCE, dst, service: 'write', data, small }), { before });
+    return { since, source: iaText(GROUP_SOURCE) };
+  }
+
+  const deviceInstances = new WeakMap();
+  function contentStamp(key) {
+    const dummy = plant.dummyOf(key);
+    if (!dummy) return null;
+    if (!deviceInstances.has(dummy)) deviceInstances.set(dummy, crypto.randomBytes(8).toString('hex'));
+    return `${deviceInstances.get(dummy)}:${plant.revision(key)}`;
   }
 
   function backboneInfo() {
@@ -564,8 +591,8 @@ export function createControl(plant, { ringSize = RING_SIZE, pollMs = 200, setti
   }
 
   return {
-    snapshot, devices, tables, params, productModel, deviceModel, tunnels, knxipLog, lines, mediaOf, products, productFile, productsZip, importProduct, removeImported, masterList: masterAdmin.list, masterPut: masterAdmin.put, masterLoad: masterAdmin.load, masterRemove: masterAdmin.remove, masterRead: masterAdmin.read, suggestSerial, suggestion, telegrams, telegramSeq: () => rings.last, lineIds,
-    progButton, restart, power, factoryReset, unload, unloadAll, changeIa, changeSerial, changeFdsk, changeMaxApdu, changeFaults, move, addDevice, addCoupler, removeDevice, removeLine, externPorts, setExternPort, removeExternPort,
+    snapshot, devices, contentStamp, tables, writeLog, logEntries, params, productModel, deviceModel, tunnels, knxipLog, lines, mediaOf, products, productFile, productsZip, importProduct, removeImported, masterList: masterAdmin.list, masterPut: masterAdmin.put, masterLoad: masterAdmin.load, masterRemove: masterAdmin.remove, masterRead: masterAdmin.read, suggestSerial, suggestion, telegrams, telegramSeq: () => rings.last, lineIds,
+    progButton, restart, power, factoryReset, unload, unloadAll, changeIa, changeSerial, changeFdsk, changeMaxApdu, changeFaults, move, addDevice, addCoupler, removeDevice, removeLine, groupWrite, externPorts, setExternPort, removeExternPort,
     coupling, sendLimit, setSendLimit, backboneKey: backboneInfo, unlockKeyring, lockKeyring,
     enabled: enabledInfo, setEnabled, settings: settingsInfo, updateSettings, network: () => network.state(),
     onEvent: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },

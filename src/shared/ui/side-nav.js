@@ -2,6 +2,7 @@ import { el } from './dom.js';
 import { createSplitter } from './splitter.js';
 import { tabDirection } from './keys.js';
 import { createToolbarFit } from './toolbar-fit.js';
+import { viewIcon } from './view-icon.js';
 
 export function tabStops(root) {
   const laidOut = root.getClientRects().length > 0;
@@ -14,8 +15,8 @@ export function createNavList({ title, items, selected = null, onSelect }) {
   let picked = false;
   const entries = [...items];
   const rowOf = (x) => {
-    const row = el('div', 'cat-tree-item view-nav-item', { role: 'tab', 'data-area': x.id },
-      el('span', `cat-tree-icon mdi mdi-${x.icon}`, { 'aria-hidden': 'true' }), el('span', 'cat-tree-label', { text: x.title }));
+    const row = el('div', `cat-tree-item view-nav-item${x.divided ? ' is-divided' : ''}`, { role: 'tab', 'data-area': x.id },
+      viewIcon(x.icon, 'cat-tree-icon', { 'aria-hidden': 'true' }), el('span', 'cat-tree-label', { text: x.title }));
     row.addEventListener('click', () => { list.focus({ preventScroll: true }); pick(x.id); });
     return row;
   };
@@ -42,7 +43,7 @@ export function createNavList({ title, items, selected = null, onSelect }) {
     if (i >= 0) {
       if (entries[i].icon === item.icon) return false;
       entries[i] = item;
-      rows[i].firstChild.className = `cat-tree-icon mdi mdi-${item.icon}`;
+      rows[i].firstChild.replaceWith(viewIcon(item.icon, 'cat-tree-icon', { 'aria-hidden': 'true' }));
       return true;
     }
     const prev = entries.findIndex((x) => x.id === after);
@@ -62,7 +63,7 @@ export function createViewFrame({ icon, title, items, selected = null, onSelect,
   function select(id) {
     navList.select(id);
     const cur = navList.entry(id);
-    if (tabs && cur && !ownTabs) tabs.replaceChildren(el('button', 'active', { role: 'tab', type: 'button', tabindex: '-1', 'aria-selected': 'true', title: cur.title }, el('span', `mdi mdi-${cur.icon}`), el('span', '', { text: cur.title }), el('span', 'tab-badge')));
+    if (tabs && cur && !ownTabs) tabs.replaceChildren(el('button', 'active', { role: 'tab', type: 'button', tabindex: '-1', 'aria-selected': 'true', title: cur.title }, viewIcon(cur.icon), el('span', '', { text: cur.title }), el('span', 'tab-badge')));
   }
   const navList = createNavList({ title, items, selected, onSelect: (id) => { select(id); onSelect?.(id); } });
   const list = navList.element;

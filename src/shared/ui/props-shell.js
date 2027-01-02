@@ -1,7 +1,7 @@
-import { el } from '../../shared/ui/dom.js';
-import { t } from '../../shared/ui/i18n.js';
-import { hasModifier } from '../../shared/ui/keys.js';
-import { viewStorage } from '../../shared/platform/view-storage.js';
+import { el } from './dom.js';
+import { t } from './i18n.js';
+import { hasModifier } from './keys.js';
+import { viewStorage } from '../platform/view-storage.js';
 
 export function createPropsShell({ openKey, tabs: initialTabs, cls = '', onTab = () => {} }) {
   let tabs = initialTabs;
@@ -30,7 +30,7 @@ export function createPropsShell({ openKey, tabs: initialTabs, cls = '', onTab =
     saveState(!element.hidden, tab);
     onTab(tab);
   });
-  const element = el('aside', `props devices-props${cls ? ` ${cls}` : ''}`, { 'aria-label': t('Eigenschaften') },
+  const element = el('aside', `props${cls ? ` ${cls}` : ''}`, { 'aria-label': t('Eigenschaften') },
     el('header', 'props-head', {}, el('span', 'mdi mdi-file-document-outline', { 'aria-hidden': 'true' }), el('span', 'props-title', { text: t('Eigenschaften') }),
       el('button', 'props-collapse', { type: 'button', 'data-action': 'props-close', title: t('Ausblenden'), 'aria-label': t('Ausblenden') }, el('span', 'mdi mdi-chevron-right'))),
     tabsBar,
@@ -66,7 +66,7 @@ export function createPropsShell({ openKey, tabs: initialTabs, cls = '', onTab =
   return { element, rail, body, setTabs, selectTab, tabCount: () => tabs.length, tab: () => tab, isOpen: () => !element.hidden, destroy() { element.remove(); rail.remove(); } };
 }
 
-export function propsList(rows, { onOpen = null } = {}) {
+export function propsList(rows, { onOpen = null, noneClass = 'muted' } = {}) {
   const dl = el('dl', 'details-list');
   for (const [k, v] of rows) {
     if (v?.nodeType) dl.append(el('dt', '', { text: k }), el('dd', '', {}, v));
@@ -75,7 +75,7 @@ export function propsList(rows, { onOpen = null } = {}) {
       a.addEventListener?.('click', (e) => { if (e.button !== 0 || hasModifier(e) || e.shiftKey) return; e.preventDefault(); onOpen(v.open); });
       dl.append(el('dt', '', { text: k }), el('dd', '', {}, a));
     } else if (v && typeof v === 'object') dl.append(el('dt', '', { text: k }), el('dd', '', {}, v.href ? el('a', `catalog-link${v.plain ? ' is-plain' : ''}`, { href: v.href, target: '_blank', rel: 'noopener noreferrer', text: v.text }) : document.createTextNode(v.text)));
-    else dl.append(el('dt', '', { text: k }), el('dd', v === null || v === undefined || v === '' ? 'devices-none' : '', { text: v === null || v === undefined || v === '' ? t('unbekannt') : v }));
+    else dl.append(el('dt', '', { text: k }), el('dd', v === null || v === undefined || v === '' ? noneClass : '', { text: v === null || v === undefined || v === '' ? t('unbekannt') : v }));
   }
   return dl;
 }

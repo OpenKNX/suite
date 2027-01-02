@@ -38,24 +38,37 @@ async function withWait(promise) {
   try { return await promise; } finally { clearTimeout(timer); document.documentElement.classList.remove('is-waiting'); }
 }
 
-export async function changeInterfaceAddress({ api, key, name = '', app = 'editor', project = null, projectOwner = null, report = () => {} } = {}) {
+export async function changeInterfaceAddress({ api, key, name = '', app = 'editor', project = null, projectOwner = null, report = () => {}, accessError = null } = {}) {
   let notice = '';
   for (;;) {
     let st;
-    try { st = await withWait(api.read(key, app === 'editor' ? project : null)); } catch (e) { report(errText(e)); return { changed: false }; }
-    const out = await edit({ api, key, name, app, project, projectOwner, report, st, notice });
+    try { st = await withWait(api.read(key, app === 'editor' ? project : null)); } catch (e) {
+      const token = await askAccess(accessError, e);
+      if (token === 'retry') continue;
+      if (token === null) report(notice ? `${notice}\n\n${errText(e)}` : errText(e));
+      else if (notice) report(notice);
+      return { changed: false };
+    }
+    const out = await edit({ api, key, name, app, project, projectOwner, report, st, notice, accessError });
     if (!out.again) return { changed: out.changed };
     notice = out.again;
   }
 }
 
-async function edit({ api, key, name, app, project, projectOwner, report, st, notice }) {
+async function askAccess(accessError, e) {
+  if (!accessError || !String(e?.data?.code ?? '').startsWith('cloudToken')) return null;
+  let again = false;
+  const handled = await accessError(e.data, () => { again = true; });
+  return again ? 'retry' : handled ? 'handled' : null;
+}
+
+async function edit({ api, key, name, app, project, projectOwner, report, st, notice, accessError }) {
   const editor = app === 'editor';
   const kind = st.kind ?? (key.startsWith('usb:') ? 'usb' : key.startsWith('routing:') ? 'routing' : 'tunnel');
   const shown = st.name || name || '';
   const writable = st.writable !== false;
   const slots = Array.isArray(st.slots) ? st.slots : [];
-  const withSlots = kind === 'tunnel' && slots.length > 0;
+  const withSlots = (kind === 'tunnel' || kind === 'cloud') && slots.length > 0;
   const ownLabel = `${shown || t('Schnittstelle')} – ${t('Physikalische Adresse')}`;
   const fields = [];
   if (kind === 'routing') {
@@ -80,6 +93,7 @@ async function edit({ api, key, name, app, project, projectOwner, report, st, no
     if (kind === 'routing') parts.push(editor ? t('Die Adresse gilt nur im Editor, in ein Gerät wird nichts geschrieben.') : t('Die Adresse gilt nur im Gerätemanager, in ein Gerät wird nichts geschrieben.'));
     else if (editor && st.projectDevice) parts.push(t('Die Änderung wird dauerhaft in die Schnittstelle geschrieben. Ohne „Auch im Projekt ändern“ bleibt im Projekt die alte Adresse stehen, und das nächste Programmieren der Schnittstelle überschreibt die neue wieder.'));
     else parts.push(t('Die Änderung wird dauerhaft in die Schnittstelle geschrieben. Gehört die Schnittstelle zu einem Projekt, weicht sie danach davon ab: Das Projekt übernimmt die neue Adresse nicht, und das nächste Programmieren der Schnittstelle überschreibt sie wieder.'));
+    if (st.reason === 'addressConflict') parts.push(t('Unter der Adresse des Geräts antwortet noch ein anderes Gerät. Die Tunneladressen sind deshalb nicht lesbar; ändern lässt sich nur die eigene Adresse.'));
     if (st.dataSecureHint) parts.push(t('Gesicherte Geräte können Telegramme über die geänderte Adresse ablehnen, bis sie neu programmiert sind.'));
   }
   const addressFields = fields.filter((f) => f.key !== 'project');
@@ -119,6 +133,7 @@ async function edit({ api, key, name, app, project, projectOwner, report, st, no
       else put.own = now === '' ? '' : normal(now);
     }
     if (!any) return null;
+    if (kind === 'cloud') put.project = project;
     if (projectBox && v.project === true) { put.toProject = true; put.project = project; }
     return put;
   };
@@ -145,8 +160,10 @@ async function edit({ api, key, name, app, project, projectOwner, report, st, no
           put.force = true;
           continue;
         }
+        const token = await askAccess(accessError, e);
+        if (token === 'retry') continue;
         if (d.code === 'changed') { out.again = t('Die Adressen der Schnittstelle haben sich seit dem Lesen geändert und wurden neu gelesen. Bitte prüfen und erneut ändern.'); return ''; }
-        if (d.state || d.code === 'verify' || (Array.isArray(d.changed) && d.changed.length)) { out.again = errText(e); return ''; }
+        if (d.state || d.code === 'verify' || d.code === 'unconfirmed' || (Array.isArray(d.changed) && d.changed.length)) { out.again = errText(e); return ''; }
         return errText(e);
       }
     }

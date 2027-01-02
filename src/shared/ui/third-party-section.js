@@ -80,10 +80,13 @@ export function renderThirdPartySection(ctx, { sectionHead, saveSettings, loadSe
   sync();
   runCheck();
 
-  return el('section', 'settings-section settings-third-party', { 'data-section': 'third-party-product-search' },
+  const section = el('section', 'settings-section settings-third-party', { 'data-section': 'third-party-product-search' },
     sectionHead('database-search-outline', t('KNX Product Search Database')),
     el('div', 'project-setting', {},
       el('label', 'project-setting-label', { for: 'settings-product-search-token', text: t('Token') }),
       el('p', 'settings-hint', { text: t('Persönlicher Schlüssel (nur lesend, beginnt mit „rk_“) für KNX Product Search Database, {url}. Er wird nur in den Einstellungen dieses Editors auf dem Server gespeichert und nie angezeigt. Mit Token bietet der Dialog „Online-Katalog“ die Quelle „KNX Product Search Database“ an. Es gelten die Nutzungsbedingungen des Betreibers: eigener Schlüssel, Kontingent des Kontos, kein Massen-Download.', { url: PRODUCT_SEARCH_URL }) }),
       el('div', 'settings-token-row', {}, input, saveBtn, removeBtn, state)));
+  let had = isSet();
+  section.syncSettings = () => { const now = isSet(); if (now === had) return; had = now; shown = null; unknown = false; sync(); runCheck(); };
+  return section;
 }

@@ -6,9 +6,10 @@ import { suggestFilter, SUGGEST_TEXT_FIELDS } from './dialog-search.js';
 import { ETS5_SCHEMA, etsClassOf } from '../core/schema-caps.js';
 import { etsVersionText } from '../core/schema-ets-version.js';
 import { setTip } from './tooltip.js';
+import { TAG_DEFAULT_COLOR } from '../core/project-tags.js';
 
 export const TAG_TEXT_MAX = 20;
-export const TAG_DEFAULT_COLOR = '#00A3B1';
+export { TAG_DEFAULT_COLOR };
 const EDGE_LUMINANCE = 0.8;
 
 const sameTag = (a, b) => a.text === b.text && a.color.toUpperCase() === b.color.toUpperCase();

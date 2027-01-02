@@ -7,7 +7,8 @@ import { peerAllowed, isLoopbackPeer, addressText } from './peer-filter.js';
 import { givenOf, createPasswordGate, passwordMatches, refusal } from '../access/password-gate.js';
 import { createI18n, uiLangForLang, N_ } from '../../core/i18n.js';
 import { loginPage, LOGIN_CSP } from './login-page.js';
-import { GATEWAY_HEADER, NETWORK_HEADER, forwardedProto } from '../access/gateway.js';
+import { GATEWAY_HEADER, MCP_HEADER, MCP_TOKEN_ID_HEADER, NETWORK_HEADER, forwardedProto } from '../access/gateway.js';
+import { SETTINGS_BACKUP_BODY_LIMIT, settingsBackupSub, flatFailure, bodyError } from '../settings-backup/http.js';
 import { startPage, langOfAcceptLanguage, START_PATH, START_FILES } from './start-page.js';
 import { errorPage, ERROR_CSP, homeHref } from './error-page.js';
 import { applySecurityHeaders } from '../security-headers.js';
@@ -15,6 +16,8 @@ import { ALL_APPS } from './config.js';
 import { checkHostAndOrigin, splitHost } from '../access/host-guard.js';
 import { acceptWebSocket, refuseUpgrade } from './websocket-server.js';
 import { createClientRegistry, CLIENT_PING_MS } from './client-registry.js';
+import { discardBody } from './discard-body.js';
+import { MCP_PATH, createMcpAccess, createMcpRoute, mcpBearer, toolEnabled, createMcpTransfer, MCP_TRANSFER_PREFIX } from './mcp-route.js';
 
 export const SESSION_COOKIE_PREFIX = 'openknx_suite_session';
 export const sessionCookieName = (port) => `${SESSION_COOKIE_PREFIX}_${port}`;
@@ -30,13 +33,15 @@ export const HEALTH_CACHE_MS = 1500;
 export const AUTH_PATH = '/api/auth';
 export const UPDATE_PATH = '/_update';
 export const LANGUAGE_PATH = '/_language';
+export const SETTINGS_BACKUP_GATEWAY_PATH = '/_settings-backup';
+const isBackupPath = (p) => p === SETTINGS_BACKUP_GATEWAY_PATH || p.startsWith(`${SETTINGS_BACKUP_GATEWAY_PATH}/`);
 export const CLIENTS_PATH = '/_clients';
 const UPDATE_ACTIONS = ['download', 'cancel', 'install'];
 const NO_INSTALL = { possible: false, state: 'idle', percent: 0, error: null, installing: false, refused: null };
 export const START_CSP = "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const START_CACHE = 'no-cache';
 const NEVER_HOP = new Set(['authorization', 'x-authorization', 'cookie']);
-const FROM_BROWSER_DROPPED = new Set([GATEWAY_HEADER, NETWORK_HEADER, 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-forwarded-prefix', 'x-forwarded-port', 'x-forwarded-server', 'x-real-ip', 'forwarded']);
+const FROM_BROWSER_DROPPED = new Set([GATEWAY_HEADER, MCP_HEADER, MCP_TOKEN_ID_HEADER, NETWORK_HEADER, 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-forwarded-prefix', 'x-forwarded-port', 'x-forwarded-server', 'x-real-ip', 'forwarded']);
 const PLAIN = { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' };
 
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
@@ -58,7 +63,7 @@ function reply(res, status, body = '', extra = {}) {
 const API_PATH = /^\/(?:[a-z]+\/)?api(?:\/|$)/;
 export function wantsHtml(req) {
   const p = String(req?.url ?? '').split(/[?#]/)[0].replace(/\/{2,}/g, '/');
-  if (API_PATH.test(p) || p === HEALTH_PATH || p === LANGUAGE_PATH || p === UPDATE_PATH || p.startsWith(`${UPDATE_PATH}/`)) return false;
+  if (API_PATH.test(p) || p === HEALTH_PATH || p === LANGUAGE_PATH || isBackupPath(p) || p === UPDATE_PATH || p.startsWith(`${UPDATE_PATH}/`)) return false;
   const raw = req?.headers?.accept;
   const accept = String(Array.isArray(raw) ? raw.join(',') : raw ?? '').toLowerCase();
   if (accept.trim() === '') return true;
@@ -69,7 +74,7 @@ export function wantsHtml(req) {
 }
 function renewsCookie(req) {
   const p = String(req.url ?? '').split(/[?#]/)[0].replace(/\/{2,}/g, '/');
-  return API_PATH.test(p) || p === LANGUAGE_PATH || p === UPDATE_PATH || p.startsWith(`${UPDATE_PATH}/`) || /text\/html/i.test(String(req.headers.accept ?? ''));
+  return API_PATH.test(p) || p === LANGUAGE_PATH || isBackupPath(p) || p === UPDATE_PATH || p.startsWith(`${UPDATE_PATH}/`) || /text\/html/i.test(String(req.headers.accept ?? ''));
 }
 function addSetCookie(res, headers, cookie) {
   const isCookie = (k) => String(k).toLowerCase() === 'set-cookie';
@@ -131,7 +136,7 @@ export function rewriteLocation(loc, { prefix }) {
   return loc === prefix || loc.startsWith(`${prefix}/`) || loc.startsWith(`${prefix}?`) ? loc : `${prefix}${loc}`;
 }
 
-export function createGateway({ apps = [], password = '', loginFirst = false, throttle = true, allowedProxies = [], allowedPeers = null, publicPort = '', startDir = null, versionInfo = null, updateCheck = null, updateInstall = null, language = null, allowedHosts = [], now = () => Date.now(), sessionTtlMs = SESSION_TTL_MS, sessionMaxAgeMs = SESSION_MAX_AGE_MS, sessionKeepTtlMs = SESSION_KEEP_TTL_MS, maxSessions = MAX_SESSIONS, sessionsPerAddress = SESSIONS_PER_ADDRESS, sessionWindowMs = SESSION_WINDOW_MS, healthCacheMs = HEALTH_CACHE_MS, sessionStore = null, networkAccess = false, clientPingMs = CLIENT_PING_MS, log = () => {} } = {}) {
+export function createGateway({ apps = [], password = '', loginFirst = false, throttle = true, allowedProxies = [], allowedPeers = null, publicPort = '', startDir = null, versionInfo = null, updateCheck = null, updateInstall = null, language = null, settingsBackup = null, allowedHosts = [], now = () => Date.now(), sessionTtlMs = SESSION_TTL_MS, sessionMaxAgeMs = SESSION_MAX_AGE_MS, sessionKeepTtlMs = SESSION_KEEP_TTL_MS, maxSessions = MAX_SESSIONS, sessionsPerAddress = SESSIONS_PER_ADDRESS, sessionWindowMs = SESSION_WINDOW_MS, healthCacheMs = HEALTH_CACHE_MS, sessionStore = null, networkAccess = false, mcpTokens = null, mcpTempfiles = null, mcpInstructions = null, mcpLog = null, clientPingMs = CLIENT_PING_MS, log = () => {} } = {}) {
   const pw = typeof password === 'string' ? password : '';
   const cookieName = publicPort === '' || publicPort === null || publicPort === undefined ? SESSION_COOKIE_PREFIX : sessionCookieName(publicPort);
   apps = apps.map((a) => (typeof a.handler === 'function' && !a.secret ? { ...a, secret: newGatewaySecret() } : a));
@@ -211,7 +216,7 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
     return app && p.startsWith(`${app.prefix}/`) ? { app, url: `/${p.slice(app.prefix.length).replace(/^\/+/, '')}${query}` } : null;
   }
 
-  function invoke(req, res, { app, url }, client) {
+  function invoke(req, res, { app, url }, client, viaMcp = false) {
     const proto = (client.trusted ? forwardedProto(req.headers) : '') || (req.socket?.encrypted ? 'https' : 'http');
     const browser = client.address;
     const h = req.headers;
@@ -219,7 +224,11 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
     for (const k of FROM_BROWSER_DROPPED) delete h[k];
     const { token, rest: cookies } = splitSessionCookie(h.cookie, cookieName);
     if (cookies) h.cookie = cookies; else delete h.cookie;
-    if (pw && givenOf(h).length === 0 && sessionValid(token)) h.authorization = `Bearer ${encodeURIComponent(pw)}`;
+    if (viaMcp) {
+      delete h.authorization; delete h['x-authorization'];
+      h[MCP_HEADER] = '1';
+      if (req.mcpToken) h[MCP_TOKEN_ID_HEADER] = `${req.mcpToken.id} ${encodeURIComponent(req.mcpToken.name ?? '')}`;
+    } else if (pw && givenOf(h).length === 0 && sessionValid(token)) h.authorization = `Bearer ${encodeURIComponent(pw)}`;
     Object.assign(h, { [GATEWAY_HEADER]: app.secret, 'x-forwarded-for': browser, 'x-forwarded-proto': proto, 'x-forwarded-prefix': app.prefix });
     if (!browser) delete h['x-forwarded-for'];
     if (fromNetwork(req)) h[NETWORK_HEADER] = '1';
@@ -290,7 +299,7 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
     return reply(res, f.status, body, { 'Content-Type': 'application/json; charset=utf-8', ...(f.status === 401 ? { 'WWW-Authenticate': 'Bearer' } : { 'Retry-After': String(f.retryAfter) }) });
   };
   const sendLogin = (req, res, status, { next = '', error = '', params = {}, extra = {}, keep = false } = {}) => {
-    const body = loginPage({ lang: langOfAcceptLanguage(req.headers['accept-language']), next, error, params, remember: store ? keep : null });
+    const body = loginPage({ lang: langOfAcceptLanguage(req.headers['accept-language']), next, error, params, remember: store ? keep : null, home: homeHref(req.url) });
     return reply(res, status, body, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': LOGIN_CSP, Vary: 'Accept-Language', 'Content-Length': String(Buffer.byteLength(body)), ...extra });
   };
   const safeNext = (n) => {
@@ -300,17 +309,22 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
   };
   const passwordHeaders = (given) => (given ? { authorization: `Bearer ${encodeURIComponent(given)}` } : {});
   const isForm = (req) => /^application\/x-www-form-urlencoded\b/i.test(String(req.headers['content-type'] ?? ''));
-  function smallBody(req, res, done) {
+  function smallBody(req, res, done, max = SMALL_BODY_MAX) {
     const chunks = [];
     let size = 0;
     let over = false;
-    req.on('data', (c) => { if (over) return; size += c.length; if (size > SMALL_BODY_MAX) { over = true; chunks.length = 0; } else chunks.push(c); });
-    req.on('error', () => res.destroy());
-    req.on('end', () => done(over ? null : Buffer.concat(chunks).toString('utf8')));
+    req.on('data', (c) => {
+      if (over) return;
+      size += c.length;
+      if (size > max) { over = true; chunks.length = 0; discardBody(req, () => { if (!res.destroyed) done(null); }); } else chunks.push(c);
+    });
+    req.on('error', () => { if (!over) res.destroy(); });
+    req.on('end', () => { if (!over) done(Buffer.concat(chunks).toString('utf8')); });
   }
   function loginPost(req, res, client, asked = null) {
     if (req.method !== 'POST') return reply(res, 303, '', { Location: './' });
-    if (!isForm(req)) return replyError(res, 400, 'Bad Request');
+    const tooMuch = () => discardBody(req, () => { if (!res.destroyed) replyError(res, 400, 'Bad Request', { Connection: 'close' }); });
+    if (!isForm(req)) return tooMuch();
     smallBody(req, res, (body) => {
       try {
         if (body === null) return replyError(res, 400, 'Bad Request', { Connection: 'close' });
@@ -339,7 +353,23 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
     const t = targetOf(p, query);
     try { return t?.app.ownAuth?.({ method: req.method, originalUrl: t.url, headers: req.headers }) === true; } catch { return false; }
   }
+  const mcpAccess = mcpTokens ? createMcpAccess({ tokens: mcpTokens, now }) : null;
+  const mcpRoute = mcpAccess ? createMcpRoute({ apps, access: mcpAccess, isActive: mcpTokens.access ? () => mcpTokens.access.active() : null, functions: mcpTokens.access ? () => mcpTokens.access.view() : null, tempfiles: mcpTempfiles, instructions: mcpInstructions && mcpTokens.access ? { store: mcpInstructions, allowed: () => mcpTokens.access.current('instructions').actions } : null, versionInfo, updateCheck, callLog: mcpLog, allowedHosts, publicPort, log }) : null;
+  const mcpTransfer = mcpAccess && mcpTempfiles ? createMcpTransfer({ tempfiles: mcpTempfiles, allowedHosts, publicPort, now }) : null;
+  const VIA_MCP = 'mcp';
+  const mcpJson = (res, status, body, extra = {}) => reply(res, status, JSON.stringify(body), { 'Content-Type': 'application/json; charset=utf-8', ...extra });
+  const mcpRefuse = (req, res, ...answer) => discardBody(req, () => { if (!res.destroyed) mcpJson(res, ...answer); });
+  function mcpRest(req, res, p, query, client) {
+    const r = mcpAccess.check(client.address, req.headers);
+    if (r.state !== 'ok') { const f = mcpAccess.refusal(r); mcpRefuse(req, res, f.status, f.body, f.headers); return false; }
+    const t = targetOf(p, query);
+    if (!t || !toolEnabled(t.app)) { mcpRefuse(req, res, 403, { error: 'Forbidden: route not available with an MCP token.', code: 'mcpForbidden' }); return false; }
+    req.mcpToken = r.token;
+    return VIA_MCP;
+  }
+
   function admitted(req, res, p, query, client) {
+    if (mcpAccess && mcpBearer(req.headers)) return mcpRest(req, res, p, query, client);
     if (!loginFirst || (pw === '' && !fromNetwork(req))) return true;
     if (p === HEALTH_PATH || p.startsWith(START_PATH)) return true;
     if (p === LOGIN_PATH) { loginPost(req, res, client); return false; }
@@ -405,6 +435,23 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
         return replyError(res, 500, 'Internal Server Error');
       }
     });
+  }
+
+  async function backupRoute(req, res, sub) {
+    try {
+      if (checkHostAndOrigin(req.method, req.headers, allowedHosts, publicPort)) return replyError(res, 403, 'Forbidden');
+      const body = () => new Promise((resolve, reject) => {
+        if (!/^application\/json\s*(;|$)/i.test(String(req.headers['content-type'] ?? ''))) { discardBody(req, () => reject(bodyError('contentType'))); return; }
+        smallBody(req, res, (text) => { try { if (text === null) reject(bodyError('tooLarge')); else resolve(JSON.parse(text)); } catch { reject(bodyError('badJson')); } }, SETTINGS_BACKUP_BODY_LIMIT);
+      });
+      const r = await settingsBackup.http.handle({ method: req.method, sub, headers: req.headers, network: fromNetwork(req), body });
+      const asked = req.headers['x-openknx-lang'];
+      const out = r.error ? flatFailure(r.error, createI18n(asked ? langOfAcceptLanguage(asked) : pageLang(req)).t) : r.body;
+      return reply(res, r.status, JSON.stringify(out), { 'Content-Type': 'application/json; charset=utf-8', ...r.headers });
+    } catch (e) {
+      log(`Error: gateway: ${e?.message ?? e}`);
+      return replyError(res, 500, 'Internal Server Error');
+    }
   }
 
   function startFile(name) {
@@ -523,14 +570,17 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
       const { path: p, query } = target;
       const refused = foreignHost(req);
       if (refused && !(p === HEALTH_PATH && (req.method === 'GET' || req.method === 'HEAD') && ownMachine(req.socket))) { logHost(req, NO_PASSWORD_HINT); return refuseHost(req, res, refused); }
-      if (!admitted(req, res, p, query, client)) return undefined;
+      if (mcpRoute && p === MCP_PATH) return mcpRoute.handle(req, res, client, { https: isHttps(req, client) });
+      if (mcpTransfer && p.startsWith(MCP_TRANSFER_PREFIX)) return mcpTransfer.handle(req, res, client, p);
+      const admission = admitted(req, res, p, query, client);
+      if (!admission) return undefined;
       const read = req.method === 'GET' || req.method === 'HEAD';
       const seg = /^\/([a-z]+)(\/.*)?$/.exec(p);
       const app = seg ? byName.get(seg[1]) : undefined;
       const tool = targetOf(p, query);
       if (tool) {
         if (allowedHosts.length && (tool.app.name !== 'editor' || API_PATH.test(p)) && checkHostAndOrigin('GET', req.headers, allowedHosts, publicPort)) logHost(req, 'OPENKNX_ALLOWED_HOSTS');
-        return invoke(req, res, tool, client);
+        return invoke(req, res, tool, client, admission === VIA_MCP);
       }
       if (app && p === app.prefix) return reply(res, 301, '', { Location: `${app.name}/${query}` });
       if (seg && !app && TOOL_NAMES.includes(seg[1])) return replyError(res, 404, 'Not Found', {}, { kind: 'tool-off', tool: seg[1] });
@@ -550,6 +600,8 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
         return reply(res, 200, body, { 'Content-Type': START_FILES[name], 'Cache-Control': START_CACHE, ETag: etag, 'Content-Length': String(body.length) });
       }
       if (p === LANGUAGE_PATH && language) return languageRoute(req, res);
+      const backupSub = settingsBackup ? settingsBackupSub(p, SETTINGS_BACKUP_GATEWAY_PATH) : null;
+      if (backupSub !== null) return backupRoute(req, res, backupSub);
       if (p === UPDATE_PATH || p === `${UPDATE_PATH}/check` || UPDATE_ACTIONS.some((x) => p === `${UPDATE_PATH}/${x}`)) {
         const sub = p === UPDATE_PATH ? '' : p.slice(UPDATE_PATH.length + 1);
         if (sub ? req.method !== 'POST' : !read) return replyError(res, 405, 'Method Not Allowed', { Allow: sub ? 'POST' : 'GET, HEAD' });
@@ -580,6 +632,7 @@ export function createGateway({ apps = [], password = '', loginFirst = false, th
 
   function clientAccess(req, client) {
     const always = { session: null, ownWindow: false, authorized: () => true };
+    if (mcpAccess && mcpBearer(req.headers)) return { refused: { state: 'wrong' } };
     if (!loginFirst || (pw === '' && !fromNetwork(req))) return always;
     if (givenOf(req.headers).length) {
       const r = credentials(req, client);

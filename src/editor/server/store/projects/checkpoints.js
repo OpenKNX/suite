@@ -15,7 +15,7 @@ import { isProjectXml } from './project-names.js';
 
 export function createCheckpoints(ctx) {
   const { appChanging, backup, ROOT, cache, factsChecked, infoCache, openProjects, rawCache, rekeying, restoring, snapshots, upgrading, xmlFiles } = ctx;
-  const { acquireWork, foreignWork, boxOf, busyCheck, busyHeavy, dirOf, exists, exportBusy, finishRekey, finishRestore, finishUpgrade, isStateRel, lockedError, lockState, openBox, resume, productsGuard, productsProblem, productsRescue, refreshSummary, tick, xmlFilesEntry, xmlTree } = late(ctx, 'acquireWork', 'foreignWork', 'boxOf', 'busyCheck', 'busyHeavy', 'dirOf', 'exists', 'exportBusy', 'finishRekey', 'finishRestore', 'finishUpgrade', 'isStateRel', 'lockedError', 'lockState', 'openBox', 'resume', 'productsGuard', 'productsProblem', 'productsRescue', 'refreshSummary', 'tick', 'xmlFilesEntry', 'xmlTree');
+  const { acquireWork, foreignWork, boxOf, busyCheck, busyHeavy, dirOf, exists, exportBusy, finishRekey, finishRestore, finishUpgrade, isSealedDir, isStateRel, lockedError, lockState, openBox, resume, productsGuard, productsProblem, productsRescue, refreshSummary, tick, xmlFilesEntry, xmlTree } = late(ctx, 'acquireWork', 'foreignWork', 'boxOf', 'busyCheck', 'busyHeavy', 'dirOf', 'exists', 'exportBusy', 'finishRekey', 'finishRestore', 'finishUpgrade', 'isSealedDir', 'isStateRel', 'lockedError', 'lockState', 'openBox', 'resume', 'productsGuard', 'productsProblem', 'productsRescue', 'refreshSummary', 'tick', 'xmlFilesEntry', 'xmlTree');
 
   let firstRun = true;
   let lastFullPrune = 0;
@@ -195,7 +195,7 @@ export function createCheckpoints(ctx) {
         }
       } catch (e) { ok = false; fail(e, 'backup'); }
       if (!later && !damagedXml.has(prj)) {
-        try { snapshots.prune(prj, now, { kind: 'backup' }); if (!cpFailed) snapshots.prune(prj, now, { kind: 'checkpoint' }); } catch (e) { ok = false; fail(e); }
+        try { if (snapshots.prune(prj, now, { kind: 'backup' })) ctx.backupRemoved?.(prj); if (!cpFailed) snapshots.prune(prj, now, { kind: 'checkpoint' }); } catch (e) { ok = false; fail(e); }
         if (ok) snapshots.clearWarned(`timer/${prj}`);
       }
       await tick();
@@ -265,8 +265,32 @@ export function createCheckpoints(ctx) {
     if (!opts.auto && exists(prj)) ctx.relieve?.('backup', prj);
     const end = ctx.api.beginExport(prj);
     const valid = () => { try { if (boxOf(prj).cipher !== box.cipher) return false; } catch { return false; } return !rekeying.has(prj) && !restoring.has(prj) && !upgrading.has(prj) && !backupRestoring.has(prj) && !foreignWork(prj); };
-    try { return await snapshots.create(prj, box, { ...opts, valid }); } finally { end(); }
+    let info;
+    try { info = await snapshots.create(prj, box, { ...opts, valid }); } finally { end(); }
+    if (info) ctx.backupCreated?.(prj);
+    return info;
   }
+  async function backupFilesForCopy() {
+    const out = [];
+    for (const prj of fs.readdirSync(ROOT)) {
+      if (!isId(prj) || !exists(prj)) continue;
+      try {
+        const files = snapshots.backupsForCopy(prj);
+        if (files.length) {
+          const dir = dirOf(prj);
+          const about = { prj, ...summaryOf(dir), encrypted: isSealedDir(dir), vault: path.join(dir, 'vault.json') };
+          out.push(...files.map((f) => ({ ...about, ...f })));
+        }
+      } catch { if (exists(prj)) out.push({ prj, code: 'contentBusy' }); }
+      await tick();
+    }
+    return out;
+  }
+  const summaryOf = (dir) => {
+    let s = null;
+    try { s = JSON.parse(fs.readFileSync(path.join(dir, 'summary.json'), 'utf8')); } catch { }
+    return { name: typeof s?.name === 'string' ? s.name : null, etsId: /^P-[0-9A-F]{4}$/i.test(s?.etsProjectId) ? s.etsProjectId.toUpperCase() : null };
+  };
   async function createBackup(prj, { text } = {}) {
     const box = boxOf(prj);
     const tx = checkBackupText(text);
@@ -288,6 +312,7 @@ export function createCheckpoints(ctx) {
     dirOf(prj);
     busyCheck(prj);
     snapshots.remove(prj, 'backup', id);
+    ctx.backupRemoved?.(prj);
     return {};
   }
   function removeCheckpoint(prj, id) {
@@ -318,6 +343,7 @@ export function createCheckpoints(ctx) {
     ctx.refreshFacts?.(prj, null);
     factsChecked.delete(prj);
     refreshSummary(prj);
+    ctx.projectWritten?.(prj, null);
     return r;
   }
   async function restoreBackup(prj, id, { progress, signal }) {
@@ -415,5 +441,5 @@ export function createCheckpoints(ctx) {
     }
   }
 
-  return { checkpoint, createBackup, createBackupHeld, backupFile, exportBackup, guarded, guardedSteps, guardedBatch, listSnapshots, makeCheckpoint, pruneEmptyDirs, removeBackup, removeCheckpoint, restoreSnapshot, runScheduled, settlePrune, closeCheckpoint };
+  return { checkpoint, createBackup, createBackupHeld, backupFile, backupFilesForCopy, exportBackup, guarded, guardedSteps, guardedBatch, listSnapshots, makeCheckpoint, pruneEmptyDirs, removeBackup, removeCheckpoint, restoreSnapshot, runScheduled, settlePrune, closeCheckpoint };
 }

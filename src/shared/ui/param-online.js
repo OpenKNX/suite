@@ -3,7 +3,7 @@ import { copyValues } from '../platform/sandbox.js';
 import { adoptUpdates, sameValues } from '../core/calc/script-write.js';
 import { effectiveCharset } from '../core/charset.js';
 import { activeParamRefs } from '../core/memory.js';
-import { createLinkAnswer } from './param-apply.js';
+import { createLinkAnswer, recordScriptRun } from './param-apply.js';
 import * as i18n from './i18n.js';
 
 export const fractionOf = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.min(1, v / 100) : null);
@@ -54,6 +54,8 @@ export function createParamOnline(ctx, { redrawOf }) {
     const fail = (text) => say(t('Funktion „{name}“: {error}', { name: n.handler, error: text }), true);
     const repaint = (verwerfen = false) => { redrawOf(st, verwerfen); if (st !== ctx.S) ctx.onDeviceValuesChanged?.(st); };
     const release = (verwerfen = false) => { if (st.onlineRun === mine) st.onlineRun = null; repaint(verwerfen); };
+    let showRemoved = null;
+    st.lastScriptResult = null;
     try {
       let bridge;
       try { bridge = await ctx.config.modules.onlineBridge(); } catch (e) { fail(String(e?.message ?? e)); return; }
@@ -118,7 +120,7 @@ export function createParamOnline(ctx, { redrawOf }) {
         else done('done', t('Abgeschlossen'));
       };
       if (res.declined && !res.canceled && !res.lost) { release(); row?.finish({ state: 'cancelled', text: t('Abgebrochen. Bereits gesendete Befehle sind ausgeführt.') }); return; }
-      if (!updates.length) { release(); report(false); return; }
+      if (!updates.length) { if (ok) recordScriptRun(g, st, n, start.values, updates); release(); report(false); return; }
 
       const busy = () => !gone() && !!(st.busy || ctx.programOps?.busy?.(st.prj, st.dev));
       const whenFree = async () => {
@@ -150,7 +152,7 @@ export function createParamOnline(ctx, { redrawOf }) {
         const hidden = hiddenNow();
         if (!hidden.length) break;
         if (!answer.covers(hidden)) {
-          if (!(await answer.confirm(hidden))) {
+          if (!(await answer.confirm(hidden, { list: true }))) {
             release(true);
             report(false);
             if (ok) say(t(NOT_APPLIED), 'note');
@@ -160,7 +162,8 @@ export function createParamOnline(ctx, { redrawOf }) {
         }
         if (busy()) continue;
         try {
-          const done = await g.commit(st, hidden, { label, hold: unhold, joinOp: runOp?.op, jump: { kind: 'params', ref: changed[0], area: jump.area, ...(jump.paramPage && { paramPage: jump.paramPage }) } }, () => { if (busy()) throw BUSY; adopt(); repaint(); });
+          const done = await g.commit(st, hidden, { label, hold: unhold, joinOp: runOp?.op, jump: { kind: 'params', ref: changed[0], area: jump.area, ...(jump.paramPage && { paramPage: jump.paramPage }) } }, () => { if (busy()) throw BUSY; adopt(); repaint(); },
+            (removed) => { showRemoved = recordScriptRun(g, st, n, start.values, updates, removed, { complete: ok }); });
           release();
           report(done !== false);
         } catch (e) { if (e === BUSY) continue; failed(e); }
@@ -168,6 +171,7 @@ export function createParamOnline(ctx, { redrawOf }) {
       }
       const h = ctx.deviceUndo?.begin(st, { label, jump, ...(runOp && { mergeKey: runKey, keep: true }) });
       try { h?.touch(changed); adopt(); } catch (e) { failed(e); return; } finally { h?.end(); ctx.scheduleSave?.(st); }
+      recordScriptRun(g, st, n, start.values, updates, [], { complete: ok });
       release();
       report(true);
     } catch (e) {
@@ -181,6 +185,7 @@ export function createParamOnline(ctx, { redrawOf }) {
       runOp?.end();
       unhold?.();
       if (b) b.disabled = false;
+      showRemoved?.();
     }
   }
 

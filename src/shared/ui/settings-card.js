@@ -2,6 +2,7 @@ import { el } from './dom.js';
 import { t, pt, N_ } from './i18n.js';
 import { uiSelect, labelSelect } from './ui-select.js';
 import { languageOptions } from '../core/ui-language.js';
+import { uiLangForLang } from '../core/i18n.js';
 
 const SCOPE_TIPS = {
   suite: N_('Globale Einstellung: gilt für alle Werkzeuge der OpenKNX Suite'),
@@ -53,6 +54,35 @@ export function renderLanguageSection({ sectionHead: head = sectionHead, id = 's
   section.reset = reset;
   section.setReloadPending = (on) => { reloadBox.hidden = !on; };
   return section;
+}
+
+export function renderStoredLanguageSection({ api, sectionHead: head = sectionHead, id, setStatus, errorText }) {
+  const slot = el('div', '', { hidden: true });
+  const browser = () => (navigator.languages?.length ? navigator.languages : [navigator.language].filter(Boolean));
+  api.get().then(({ lang }) => {
+    let stored = lang ?? '';
+    const card = renderLanguageSection({ sectionHead: head, id, value: () => stored, onReload: () => location.reload(),
+      onChange: async (v, sel) => {
+        const before = stored;
+        try {
+          const r = await api.set(v);
+          stored = r.lang ?? '';
+          const pending = uiLangForLang(stored, browser()) !== document.documentElement.lang;
+          if (pending) setStatus(t('Gespeichert. Die Sprache gilt nach dem Neuladen der Seite.'));
+          card.setReloadPending(pending);
+        } catch (e) {
+          stored = before;
+          sel.value = stored;
+          setStatus(errorText(e), true);
+        }
+        card.reset.update();
+      } });
+    slot.replaceWith(card);
+  }).catch((e) => {
+    slot.replaceWith(el('section', 'settings-section', { 'data-section': 'lang' }, head('translate', t('Bevorzugte Sprache'))));
+    setStatus(errorText(e), true);
+  });
+  return slot;
 }
 
 const NO_THEME = { get: () => 'auto', set: () => {} };

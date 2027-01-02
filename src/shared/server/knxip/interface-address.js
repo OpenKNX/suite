@@ -191,7 +191,7 @@ export async function changeAddresses({ read, write, check = null, request, forc
   try { await write(changes, current); } catch (e) {
     if (e?.name === 'AbortError' || !(e instanceof InterfaceAddressError) || !(e.extra?.written?.length)) throw e;
     let seen = null;
-    try { seen = await read(); } catch { seen = null; }
+    if (e.code !== 'unconfirmed') { try { seen = await read(); } catch { seen = null; } }
     const isNow = (c) => (seen ? (c.field === 'own' ? seen.own : seen.slots.find((x) => x.index === c.index)?.address) === c.to : e.extra.written.some((w) => w.field === c.field && w.index === c.index));
     const done = changes.filter(isNow).map(asText);
     e.extra = { ...e.extra, changed: done, ...(seen && { state: viewOf(seen) }), writtenText: done.map((c) => `${c.from ?? '–'} → ${c.to}`).join(', ') };

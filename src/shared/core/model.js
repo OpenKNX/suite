@@ -97,22 +97,38 @@ export function menuPaths(model) {
   return out;
 }
 
+export function cellPlacer(n) {
+  const nCols = Math.max(1, n.cols?.length ?? 0);
+  let auto = 0;
+  return (it) => {
+    if (!it.cell) { const at = { r: Math.floor(auto / nCols) + 1, c: (auto % nCols) + 1 }; auto++; return at; }
+    const [rv, cv] = String(it.cell).split(',').map((v) => Math.trunc(Number(v)));
+    let r = Number.isNaN(rv) || rv < 0 ? 1 : rv;
+    let c = Math.max(1, cv || 1);
+    if (n.rows?.length) r = Math.min(r, n.rows.length);
+    if (n.cols?.length) c = Math.min(c, n.cols.length);
+    return { r, c };
+  };
+}
+
+export function gridCells(n, entries, itemOf, isPicture) {
+  const place = cellPlacer(n);
+  const byCell = new Map();
+  for (const entry of entries) {
+    const it = itemOf(entry);
+    const { r, c } = place(it);
+    const k = `${r},${c}`;
+    const g = byCell.get(k) ?? byCell.set(k, { r, c }).get(k);
+    g[isPicture(it) ? 'bg' : 'node'] = entry;
+  }
+  return byCell;
+}
+
 export function cellLabels(n) {
   const items = [];
   (function flat(list) { for (const it of list ?? []) { if (it.t === 'choose') { for (const w of it.whens) flat(w.children); continue; } items.push(it); } })(n.children);
-  const nCols = Math.max(1, n.cols?.length ?? 0);
-  let auto = 0;
-  const cells = items.map((it) => {
-    let r, c;
-    if (it.cell) {
-      const [rv, cv] = String(it.cell).split(',').map((v) => Math.trunc(Number(v)));
-      r = Number.isNaN(rv) || rv < 0 ? 1 : rv;
-      c = Math.max(1, cv || 1);
-      if (n.rows?.length) r = Math.min(r, n.rows.length);
-      if (n.cols?.length) c = Math.min(c, n.cols.length);
-    } else { r = Math.floor(auto / nCols) + 1; c = (auto % nCols) + 1; auto++; }
-    return { it, r, c };
-  });
+  const placeOf = cellPlacer(n);
+  const cells = items.map((it) => ({ it, ...placeOf(it) }));
   const seg = (x) => (x?.text?.trim() ? { text: x.text, ...(x.tpr ? { tpr: x.tpr } : {}) } : null);
   const sepAt = (pred) => cells.filter((x) => x.it.t === 'sep' && x.it.text?.trim() && pred(x)).sort((a, b) => b.r - a.r)[0]?.it;
   const out = new Map();
@@ -125,6 +141,8 @@ export function cellLabels(n) {
   }
   return out;
 }
+
+export const contentPage = (page, hasContent) => (page?.kind === 'ch' && page.children.length ? page.children.find(hasContent) ?? page.children[0] : page);
 
 export function buildPages(model, values, nodes = model.dynamic) {
   requireDeviceModel(model);

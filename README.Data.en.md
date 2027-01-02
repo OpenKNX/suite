@@ -27,6 +27,7 @@ No folder and no file in the data folder starts with a dot. Extensions such as `
 ```
 <S>/
 ├── version.json                data format and version of the Suite that set it
+├── logs/                       logs of all programs (each rotated to .1): server.log (desktop suite), editor.log, telegram.log, devices.log, flash.log, virtual.log
 ├── shared/                     shared by all tools
 │   ├── catalog/                global catalog
 │   │   ├── catalog.json        index (+ catalog.bak.json)
@@ -38,6 +39,15 @@ No folder and no file in the data folder starts with a dot. Extensions such as `
 │   ├── connections.json        manual connection list for Editor and Devices (+ connections.bak.json, briefly connections.lock)
 │   ├── language.json           the one language setting "Preferred language" for Editor, Virtual and Devices (BED-29; + language.bak.json)
 │   ├── access.json             network access of the desktop program (ARB-66)
+│   ├── settings-backup.json    setting of the restore points including the password (SICH-42; + settings-backup.bak.json)
+│   ├── settings-backup-state.json  notes of the restore point run
+│   ├── settings-backup.lock    only while a restore point is created: only one of the programs writes
+│   ├── settings-backup-work/   only while a restore point is created: copies of the projects
+│   ├── theme.json              light/dark appearance of the desktop suite (+ theme.json.bak)
+│   ├── sessions.json           sign-in sessions, only with a fixed password (ARB-63)
+│   ├── update-check.json       cache of the update notice (UPD-1; can be reloaded)
+│   ├── update-install.json     marker of a running update installation (UPD-10; short-lived)
+│   ├── desktop/                desktop suite only: browser/ (profile), window-starter.json, window-<tool>.json, update/ (downloads on Linux)
 │   └── keyring.knxkeys         shared keyring (tunnel accesses of third-party interfaces, backbone key; optionally with password; + keyring.bak.knxkeys, briefly keyring.lock; damaged: keyring.damaged-<timestamp>.knxkeys)
 ├── editor/
 │   ├── projects/<id>/          one folder per project (see "Project folder")
@@ -50,7 +60,6 @@ No folder and no file in the data folder starts with a dot. Extensions such as `
 │   ├── work/exports/           finished exports until pickup (also encrypted, deleted afterwards)
 │   ├── work/sources/           backup states opened to bring back a device (encrypted like the project), deleted afterwards
 │   ├── cache/models/           cache of the derived application models (can be recreated, can be emptied in the settings)
-│   ├── logs/                   editor.log (desktop), telegram.log
 │   └── desktop/                desktop program only
 │       ├── browser/            profile of the built-in browser
 │       └── window.json, view.json   window; view.json = old state of the view (adopted once into editor/view.json, never changed)
@@ -61,18 +70,13 @@ No folder and no file in the data folder starts with a dot. Extensions such as `
 │   ├── files/                  shared folder of the file manager in network mode (local files)
 │   ├── settings.json           settings including the chosen Editor project (field editorProject; + settings.bak.json)
 │   ├── view.json               view of the user interface (ARB-41; + view.json.bak)
-│   ├── logs/                   devices.log (desktop)
 │   └── desktop/                desktop program only: browser/, window.json; view.json = old state of the view (adopted once, never changed)
-├── suite/                      OpenKNX Suite (the program itself)
-│   ├── update-check.json       cache of the update notice (time of the last check, ETag of the release feed, tags found, last error code; UPD-1; can be reloaded)
-│   └── sessions.json           sign-in sessions, only with a fixed password (ARB-63)
 └── virtual/
     ├── states/                 installations including state, one XML file per installation
     │   ├── default.xml         default installation
     │   ├── <name>.xml          further installations, chosen with --state <name>
     │   └── <name>.products/    imported knxprods of the installation (VIR-57): <sha8>-<name>.knxprod byte-identical + index.json (cache)
     ├── settings.json           Virtual settings (language, network card)
-    ├── logs/                   virtual.log (desktop)
     └── desktop/                desktop program only: browser/, window.json, view.json
 ```
 
@@ -87,17 +91,20 @@ Viewer examples (`build/viewer-examples/`).
 | `shared/catalog/` | `catalog.json`, `products/`, `state/` | global catalog: index, uploaded knxprod unchanged, saved settings per device definition | Editor |
 | `shared/catalog/online/` | `markets.json`, `state.json`, `index-<market>.json` | online catalog, can be reloaded at any time | Editor |
 | `shared/master/` | `project-<v>.xml` (+ `.json`) | official master data per schema, loaded on demand, never changed; can be placed by hand (see "Without internet") | Editor, Virtual |
-| `suite/` | `update-check.json` | cache of the update notice (UPD-1): time of the last successful check and of the last attempt, ETag of the release feed, the feed tags, confirmed releases (`found`), unfinished tags (`absent`), last error code; only in the delivered program, can be deleted at any time (a new check follows) | Suite |
-| `suite/` | `sessions.json` | sign-in sessions so that they survive a restart (ARB-63), only with a fixed password: identifier (HMAC of the session token with the password), time of sign-in and of last use, `keep: true` for "Stay signed in"; neither password nor token; mode 0600; can be deleted at any time (sign in again) | Suite |
+| `shared/` | `update-check.json` | cache of the update notice (UPD-1): time of the last successful check and of the last attempt, ETag of the release feed, the feed tags, confirmed releases (`found`), unfinished tags (`absent`), last error code; only in the delivered program, can be deleted at any time (a new check follows) | Suite |
+| `shared/` | `update-install.json` | marker of a running update installation (UPD-10, Windows installer only): target version, path of the installer file, time; written just before "Restart now", deleted at the next start | Suite |
+| `shared/` | `sessions.json` | sign-in sessions so that they survive a restart (ARB-63), only with a fixed password: identifier (HMAC of the session token with the password), time of sign-in and of last use, `keep: true` for "Stay signed in"; neither password nor token; mode 0600; can be deleted at any time (sign in again) | Suite |
 | `shared/icons/vendor/` | `M<nnnn>.png` | manufacturer icons of ETS6 | Editor |
 | `shared/` | `access.json` | settings of the “Access” section, read and written by the desktop program only: `{ "format": 1, "network": { "enabled", "selected", "password" } }` (ARB-66: `selected` = names of the network cards or `*` = all, `password` hash only, `null` = none); mode 0600; if missing, access is off; a damaged file is kept as `access.json.damaged` | Suite |
+| `shared/` | `settings-backup.json` | shared setting of the restore points (SICH-42): folder, scope, schedule, retention, the checkboxes for project restore points and `password` **unencrypted**; mode 0600, + `settings-backup.bak.json`; a damaged file is kept as `settings-backup.json.damaged` before it is replaced | all programs except the Viewer |
+| `shared/` | `settings-backup-state.json`, `settings-backup.lock`, `settings-backup-work/` | restore point run (SICH-42): notes, a lock so that only one of the programs writes, and the working folder the projects are copied to before packing (as on disk, so encrypted for encrypted projects; deleted afterwards); none of them is part of a restore point | all programs except the Viewer |
 | `shared/` | `connections.json` | manual KNXnet/IP connections, active choice, own choice per monitor, maximum APDU length `apduMax` (GEB-16: 0 = unlimited, 15–254, default 239; if missing, `apduLimit239` from `editor/settings.json` applies) | Editor, Devices |
 | `shared/` | `keyring.knxkeys` | shared keyring in the ETS6 format: tunnel accesses of third-party secure interfaces, backbone key; optionally with password; empty password = no password (+ `keyring.bak.knxkeys` with the same password, briefly `keyring.lock`, a damaged file is set aside as `keyring.damaged-<YYYYMMDD-HHMMSS>.knxkeys`; writing as with `connections.json`, reading anew after a change) | Editor, Devices |
 | `editor/` | `settings.json` | settings (language, character set, backups, diagnostics, telegram log, `searchFolders` …) | Editor |
 | `editor/` | `secure-access.json` | legacy credentials of secured interfaces (read only). An old `routing-secure.json` (former project choice for secure routing) is no longer read and left in place | Editor |
 | `editor/` | `interface-apdu.json` | last measured maximum APDU length per KNXnet/IP interface (PRG-1.38): `{ format: 1, entries: { "sn:<serial number>" and "ep:tunnel:<ip>:<port>": { apdu, via: "feature"\|"mgmt", at, serial? } } }` (two entries per interface, `serial` only in the `ep:` entry); only used when the interface does not answer the query; at most 128 entries; a missing or damaged file is silently ignored | Editor |
 | `editor/cache/models/` | `<hash>.<stamp>.mdl` (briefly `….mdl.<process>-<random>.tmp`) | derived application models (v8 serialization, gzip) of the product files from projects **without a password** (from projects with a password nothing is read or stored); `<hash>` = SHA-1 of the product file, `<stamp>` = format, V8 version, checksum of the parser sources and `READER_VERSION` – files of a different stamp do not count and disappear after one day without use. Upper limit 512 MiB for all files together (`OPENKNX_MODEL_DISK_MB`; other stamps first, then oldest first), can be recreated at any time; Settings → General → "Cache" empties them (ARB-40) | Editor |
-| `editor/logs/` | `telegram.log` (+ `.1`), `editor.log` | telegram log; program log of the desktop program | Editor |
+| `logs/` | `server.log`, `editor.log`, `telegram.log`, `devices.log`, `flash.log`, `virtual.log` (each `+ .1`) | program logs of the desktop programs, telegram log of the editor, log per firmware upload | all programs |
 | `devices/` | `devices.json` | managed devices; if the file is damaged, it is set aside and the backup is loaded | Devices |
 | `devices/` | `hardware.json` | last reported hardware ID (`deviceId`) per OpenKNX serial number, for the tile drawings; damaged → set aside and backup loaded | Devices |
 | `editor/`, `devices/` | `view.json` | view of the user interface on the server (ARB-41): `{ format: 1, entries: { "openknx.…": text }, adopted? }`, `adopted` = the one-time adoption from the browser or from `desktop/view.json` has taken place; backup `view.json.bak`, unreadable file → `view.json.defekt` | Editor, Devices |
@@ -130,6 +137,20 @@ Every project id exists only once, so backups and archive belong in the project 
 `checkpoints/`, `backups/`, `work/` and `cache/` belong to no backup state: backup states do not copy them, restoring and
 overwriting leave `backups/` in place, duplicating does not take them over. A running import builds its intermediate folder `editor/projects/import.<random>/`
 and renames it at the end; leftover intermediate folders (and remnants in `work/uploads/` and `work/sources/`) are cleaned up at the next start. Details on every file: [docs/editor/betrieb/datenordner.md](docs/editor/betrieb/datenordner.md) (in German).
+
+## Restore points of the suite: restoring and limits
+
+The card writes `settings/openknx-suite-settings-<time>.zip` into the chosen folder (AES-256 with the password of the restore points); the paths inside match the data folder. To restore by hand:
+
+1. Quit all programs that use the data folder.
+2. Unpack the ZIP with the password; this needs a program that handles AES, e.g. 7-Zip.
+3. Scope “Complete”: rename the current data folder, do not delete it (it holds checkpoints and project restore points), and put the files into a new, empty data folder. Placed over the old files, a project can stay at the newer state or stay encrypted. To restore a single project, rename only its folder under `editor/projects/`.
+   Other scopes contain no projects: put the files over the existing ones, the projects stay as they are.
+4. Start the program.
+
+Copied project restore points (`editor/projects/Pxxxx/…zip`) contain a regular `.knxproj`: unpack it and import it in the Editor.
+
+Limits: a single file of 2 GiB or more cannot be saved, the run then fails (`writeFailed`). If your own proxy on the same computer sits in front of a program that only listens there, set `OPENKNX_ALLOWED_HOSTS` to the proxy's name, otherwise choosing a folder is rejected (403). Docker: the folder has to be mounted as a writable volume ([details, German](docs/shared/aufbau/docker-suite.md#ordner-der-sicherung)).
 
 ## Without internet (`shared/master/`)
 

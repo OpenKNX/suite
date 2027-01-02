@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { mergeDpts, readDpts } from '../../../../shared/core/dpt.js';
 import { format, N_ } from '../../../../shared/core/i18n.js';
-import { appLang, assetRefs, checkProductFileName, importErrorMessage, localize, readKnxprod, withAssets, withoutAssets } from '../../../../shared/core/knxprod.js';
+import { appLang, assetRefs, checkProductFileName, helpOfRefs, importErrorMessage, localize, readKnxprod, withAssets, withoutAssets } from '../../../../shared/core/knxprod.js';
 import { checkProductSchemaOld } from '../product-schema-old.js';
 import { checkProductBlocked } from '../product-blocked.js';
 import { liftFailureMessage, liftNoteWarnings, productRaisedWarning } from '../../../../shared/core/knxproj-products-lift.js';
@@ -22,6 +22,7 @@ import { narrowKnxprod, partOf } from './product-narrow.js';
 import { createStampMemo, zipView } from './product-store.js';
 import { DeriveVerifyError, getDeriveMode, onCachesRenewed, onDropMemory, READER_VERSION, readDerivedFile, writeDerivedFile } from './derive.js';
 import { productBytes, templateBytes } from './model-cache.js';
+import { appHeadOf, projectTemplateHash } from './template-job.js';
 import { hardwareOfItem, productKey } from './product-index.js';
 
 export function createProjectCatalog(ctx) {
@@ -154,7 +155,7 @@ export function createProjectCatalog(ctx) {
 
   const cloudConnectOf = (prj, pid, appId) => readIndexShared(prj).find((x) => x.id === pid)?.apps.find((x) => x.id === appId)?.cloudConnect ?? null;
 
-  function addToCatalog(prj, { pid, appId = null, item = null, buffer, fileName, replace = false, t } = {}) {
+  function addToCatalog(prj, { pid, appId = null, item = null, buffer, fileName, replace = false, undoable = false, t } = {}) {
     const p = readProject(prj);
     let global = null;
     if (pid !== undefined) {
@@ -257,11 +258,12 @@ export function createProjectCatalog(ctx) {
         const raised = productRaisedWarning(liftedFrom, p.etsSchema);
         report = { ...report, productData: [...(report.productData ?? []), { code: raised.code, message: format((t ?? KEEP)(raised.text, raised.params), raised.params) }], warnings: [...report.warnings, ...lift, { code: 'productSignature', message: (t ?? KEEP)(N_('Die Herstellersignatur (M-XXXX.signature) entfällt, weil die Herstellerdateien umgeschrieben wurden; die Datei muss extern signiert werden.')) }] };
       }
-      return { entry, isNew: true, replaced: drop.map((e) => e.id), ...(report && { report }) };
+      return { entry, isNew: true, replaced: drop.map((e) => e.id), ...(report && { report }), ...(undo && { undo }) };
     };
     const appInUse = (app) => p.devices.some((d) => d.appId === app) || usedBy(p, { id: '', apps: [{ id: app }] }).length > 0;
     const staged = stageProducts(prj, { index, leaving: drop, added: { buffer, apps: parsed.apps, schema: fields.schema }, appInUse });
-    staged.save(() => saveProject(p));
+    const back = staged.save(() => saveProject(p), { undoable });
+    const undo = undoable ? back : null;
     for (const e of drop) cache.delete(`${prj}/${e.id}`);
     noteDerivedFrom(prj, new Map([...ids].filter((id) => derivedFrom || index.some((e) => e.id === id && e.derivedFrom)).map((id) => [id, derivedFrom])));
     try { for (const a of parsed.apps) rememberParts(prj, productKey(a.id), parsed); } catch { }
@@ -291,7 +293,7 @@ export function createProjectCatalog(ctx) {
     return dropEntries(p, index, unused);
   }
 
-  function catalogToGlobal(prj, pid) {
+  function catalogToGlobal(prj, pid, { details = false } = {}) {
     checkPid(pid);
     if (!catalog) throw new Error('catalogToGlobal: globaler Katalog fehlt');
     readProject(prj);
@@ -316,9 +318,10 @@ export function createProjectCatalog(ctx) {
       const m = importErrorMessage(err);
       throw new StoreError(400, m.text, {}, m.params);
     }
-    if (r.isNew) return { status: 'added', entry: r.entry };
+    const more = details ? { ...(r.conflict && { conflict: r.conflict }), ...(r.superseded && { superseded: true }), ...(r.replaced?.length && { replaced: r.replaced }), ...(r.check && { check: r.check }) } : {};
+    if (r.isNew) return { status: 'added', entry: r.entry, ...more };
     const present = r.entry ?? (r.conflict?.entries?.[0] ? catalog.getEntry(r.conflict.entries[0].id) : null);
-    return { status: 'present', ...(present && { entry: present }) };
+    return { status: 'present', ...(present && { entry: present }), ...more };
   }
 
   function dropEntries(p, index, entries) {
@@ -485,8 +488,16 @@ export function createProjectCatalog(ctx) {
     if (base + l !== reqKey) cache.set(reqKey, { alias: base + l, stamp }, 0);
     return template;
   }
-  const headOf = (apps) => ({ apps: apps.map((a) => ({ id: a.id, defaultLanguage: a.defaultLanguage, languages: a.languages ? [...a.languages] : undefined, refs: assetRefs(a) })) });
-  const templateHash = (prj, pid, file, refs) => crypto.createHash('sha1').update(`${appHash(prj, pid, file)}|${assetsOf(prj, pid, refs).hash()}`).digest('hex');
+  function applicationHelp(prj, pid, appId, helpLang) {
+    const stamp = appStamp(prj, pid, appId);
+    const refs = stamp && refsMemo.get(refKey(prj, pid, appId), stamp);
+    const langs = refs && langsMemo.get(refKey(prj, pid, appId), stamp);
+    const zip = langs && productSight(prj, pid);
+    if (zip) return helpOfRefs(zip, { defaultLanguage: langs.defaultLanguage, refs })[helpLang];
+    return getProduct(prj, pid, { appId })?.apps.find((a) => a.id === appId)?.help?.[helpLang];
+  }
+  const headOf = (apps) => ({ apps: apps.map(appHeadOf) });
+  const templateHash = (prj, pid, file, refs) => projectTemplateHash(appHash(prj, pid, file), assetsOf(prj, pid, refs));
   const onlyFile = (prj, pid, appId) => { const files = appFilesOf(prj, pid, appId); return files?.length === 1 ? files[0] : null; };
   function saveTemplate(prj, pid, appId, l, all, template) {
     const disk = ctx.modelDisk?.enabled ? ctx.modelDisk : null;
@@ -508,12 +519,11 @@ export function createProjectCatalog(ctx) {
     if (!template) return undefined;
     return adoptTemplate(plan, template);
   }
-  function diskPlan(prj, pid, appId, lang, base, reqKey) {
-    const disk = ctx.modelDisk?.enabled ? ctx.modelDisk : null;
-    if (!disk) return undefined;
+  function diskPlan(prj, pid, appId, lang, base, reqKey, { disk = ctx.modelDisk, evenIfHeld = false } = {}) {
+    if (!disk?.enabled) return undefined;
     const state = productState(prj, pid);
     const held = cache.peek(`${prj}/${pid}`);
-    if (!state || (held?.stamp === state && !held.partial)) return undefined;
+    if (!state || (!evenIfHeld && held?.stamp === state && !held.partial)) return undefined;
     let app;
     let file;
     let hash;
@@ -521,7 +531,7 @@ export function createProjectCatalog(ctx) {
     try {
       if (!exists(prj) || !publicIndex(prj).some((e) => e.id === pid)) return undefined;
       file = onlyFile(prj, pid, appId);
-      if (!file || (held?.stamp === state && held.parts.has(file.name))) return undefined;
+      if (!file || (!evenIfHeld && held?.stamp === state && held.parts.has(file.name))) return undefined;
       const head = disk.readHead(appHash(prj, pid, file), { size: file.size });
       if (!Array.isArray(head?.apps)) return undefined;
       if (verify && !isDeepStrictEqual(head, headOf(getProduct(prj, pid, { appId }).parts.get(file.name).apps))) throw new DeriveVerifyError(`Kopf aus dem Platten-Zwischenspeicher weicht vom frisch gelesenen ab: Produkt ${pid}`);
@@ -553,7 +563,7 @@ export function createProjectCatalog(ctx) {
     if (base + l !== reqKey) cache.set(reqKey, { alias: base + l, stamp }, 0);
     return template;
   }
-  function templateAhead(prj, pid, appId, lang, { onlyIfFile = false, onlyIfIdle = false, room = null } = {}) {
+  function templateAhead(prj, pid, appId, lang, { onlyIfFile = false, onlyIfIdle = false, room = null, disk, evenIfHeld = false } = {}) {
     if (typeof pid !== 'string' || !PID_RE.test(pid) || typeof appId !== 'string' || !appId) return null;
     const base = `${prj}/${pid}#T${appId}/`;
     const reqKey = base + (lang ?? '');
@@ -563,7 +573,7 @@ export function createProjectCatalog(ctx) {
       const alias = cache.peek(reqKey)?.alias;
       const hit = known && cache.peek(alias ?? reqKey);
       if (hit?.stamp === known && hit.model) return hit.model;
-      plan = diskPlan(prj, pid, appId, lang, base, reqKey);
+      plan = diskPlan(prj, pid, appId, lang, base, reqKey, { disk, evenIfHeld });
     } catch { return null; }
     if (!plan) return null;
     if (plan.model) return plan.model;
@@ -574,22 +584,24 @@ export function createProjectCatalog(ctx) {
   }
   let aheadChain = Promise.resolve();
   let aheadActive = 0;
-  async function loadAhead(plan, reqKey) {
-    const { prj, appId } = plan;
-    const epoch = ctx.aheadEpochs.get(prj) ?? 0;
+  async function inAheadChain(fn) {
     aheadActive++;
     const before = aheadChain;
     let done;
     aheadChain = new Promise((r) => { done = r; });
-    try {
-      await before;
+    try { await before; return await fn(); } finally { aheadActive--; done(); }
+  }
+  async function loadAhead(plan, reqKey) {
+    const { prj, appId } = plan;
+    const epoch = ctx.aheadEpochs.get(prj) ?? 0;
+    return inAheadChain(async () => {
       const ready = cache.getAt(plan.base + plan.l, plan.stamp);
       if (ready) return finishAhead(plan, reqKey, epoch, null, ready);
       cache.reserve(plan.bytes);
       const template = await plan.disk.readTemplateAsync(plan.hash, appId, plan.l, { size: plan.file.size });
       if (!template) return null;
       return finishAhead(plan, reqKey, epoch, template, null);
-    } catch { return null; } finally { aheadActive--; done(); }
+    }).catch(() => null);
   }
   function finishAhead(plan, reqKey, epoch, template, ready) {
     const { prj, pid, appId } = plan;
@@ -679,5 +691,5 @@ export function createProjectCatalog(ctx) {
     return list.some((x) => { const stamp = listStamp(prj, x.pid); const e = store[x.pid]; return !!stamp && !(e?.stamp === stamp && Object.hasOwn(e.apps, x.appId)); });
   }
 
-  return { ap2Uses, templateAhead, addToCatalog, catalogToGlobal, checkProductCapabilities, couplerCapabilitiesOf, cloudConnectOf, checkProductSchema, productZip, productSight, requireSchemaFeature, chooseFassung, cleanupCatalog, entrySchema, getCatalogEntry, getProduct, localizedTemplate, appLanguages, requireApp, residentTemplate, listCatalog, listDpts, dptBitsOf, dptBitsMissing, couplerCapsMissing, publicIndex, readIndex, readIndexShared, removeFromCatalog };
+  return { ap2Uses, applicationHelp, inAheadChain, templateAhead, addToCatalog, catalogToGlobal, checkProductCapabilities, couplerCapabilitiesOf, cloudConnectOf, checkProductSchema, productZip, productSight, requireSchemaFeature, chooseFassung, cleanupCatalog, entrySchema, getCatalogEntry, getProduct, localizedTemplate, appLanguages, requireApp, residentTemplate, listCatalog, listDpts, dptBitsOf, dptBitsMissing, couplerCapsMissing, publicIndex, readIndex, readIndexShared, removeFromCatalog };
 }

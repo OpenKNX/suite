@@ -5,6 +5,7 @@ import { isLoopbackHost } from '../../shared/server/suite/config.js';
 export function bundlePaths(dir) {
   return {
     root: dir,
+    settingsBackupWorker: path.join(dir, 'settings-backup-worker.mjs'),
     editorUi: path.join(dir, 'editor', 'public'),
     editorProbeWorker: path.join(dir, 'editor', 'knxprod-probe-worker.mjs'),
     devicesUi: path.join(dir, 'devices', 'public'),
@@ -12,8 +13,11 @@ export function bundlePaths(dir) {
     virtualUi: path.join(dir, 'virtual', 'public'),
     virtualWorker: path.join(dir, 'virtual', 'knxprod-worker.mjs'),
     virtualManifest: path.join(dir, 'virtual', 'products', 'manifest.json'),
+    mcpUi: path.join(dir, 'mcp', 'public'),
   };
 }
+
+export const localOnlyOf = (cfg, allowedHosts) => Boolean(cfg.localMode) && isLoopbackHost(cfg.host) && allowedHosts.length === 0 && cfg.allowedProxies.length === 0 && !cfg.peersCustom;
 
 const insecureOf = (cfg) => cfg.passwordSource === 'insecure' || cfg.passwordSource === 'dev';
 
@@ -38,7 +42,7 @@ export function toolOptions(cfg, { name, data, secret, paths = null, sources = n
     return {
       ...common, dataRoot: data, insecure: insecureOf(cfg),
       remote: !cfg.localMode,
-      localOnly: Boolean(cfg.localMode) && isLoopbackHost(cfg.host) && allowedHosts.length === 0 && cfg.allowedProxies.length === 0 && !cfg.peersCustom,
+      localOnly: localOnlyOf(cfg, allowedHosts),
       ...(paths ? { uiDir: paths.devicesUi, readerScript: paths.devicesReader } : {}),
       about,
     };
@@ -52,6 +56,9 @@ export function toolOptions(cfg, { name, data, secret, paths = null, sources = n
       about, env,
       extra: paths ? { defaultManifest: paths.virtualManifest } : {},
     };
+  }
+  if (name === 'mcp') {
+    return { ...common, dataRoot: data, about, ...(paths ? { uiDir: paths.mcpUi } : { root: sources.root }) };
   }
   throw new Error(`toolOptions: unbekanntes Werkzeug ${name}`);
 }

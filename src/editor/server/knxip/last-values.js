@@ -1,7 +1,9 @@
 const WATCH_TTL_MS = 30000;
 const READ_TTL_MS = 5000;
 const isSecure = (t) => t?.apci === 0x3f1;
-export function createLastValues({ now = () => Date.now() } = {}) {
+export function createLastValues({ now = () => Date.now(), onChange = null } = {}) {
+  let held = new Set();
+  const changed = (id) => { if (!onChange) return; try { onChange(id); } catch { } };
   let selected = null;
   let counter = 0;
   const epoch = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -20,6 +22,7 @@ export function createLastValues({ now = () => Date.now() } = {}) {
     if (!p) byProject.set(target, p = { rev: 0, floor: 0, values: new Map() });
     p.values.set(t.dst, { data: [...t.data], small: !!t.small, service: t.service, src: t.src, time: new Date().toISOString(), dir: dir === 'out' ? 'out' : 'in', rev: ++counter });
     p.rev = counter;
+    changed(target);
   }
 
   return {
@@ -31,6 +34,7 @@ export function createLastValues({ now = () => Date.now() } = {}) {
       if (!sec && t.service !== 'write' && t.service !== 'response') return;
       const base = new Set(selected ? [selected] : []);
       for (const id of bound) if (typeof id === 'string' && id) base.add(id);
+      for (const id of held) base.add(id);
       for (const [id, until] of watched) { if (now() > until) watched.delete(id); else base.add(id); }
       const waiting = pruneReads(t.dst);
       if (!sec) {
@@ -63,6 +67,11 @@ export function createLastValues({ now = () => Date.now() } = {}) {
       if (plain && (plain.service === 'write' || plain.service === 'response')) put(id, plain, dir);
     },
     watch(id) { if (typeof id === 'string' && id) watched.set(id, now() + WATCH_TTL_MS); },
+    hold(ids) {
+      const next = new Set(ids.filter((x) => typeof x === 'string' && x));
+      for (const id of held) if (!next.has(id)) this.watch(id);
+      held = next;
+    },
     get(id, since = null, clientEpoch = null) {
       const p = byProject.get(id);
       const rev = p?.rev ?? 0;
@@ -84,12 +93,14 @@ export function createLastValues({ now = () => Date.now() } = {}) {
       if (!p?.values.size) return false;
       p.values = new Map();
       p.rev = p.floor = ++counter;
+      changed(id);
       return true;
     },
     drop(id) {
       for (const [ga, w] of reads) { w.delete(id); if (!w.size) reads.delete(ga); }
-      byProject.delete(id);
+      if (byProject.delete(id)) changed(id);
       watched.delete(id);
+      held.delete(id);
       if (selected === id) selected = null;
     },
   };

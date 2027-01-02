@@ -1,11 +1,11 @@
 
-import { INLINE_RUNNER_SOURCE, INLINE_LOG_NAMES } from '../core/calc/inline.js';
-import { JSCRIPT_RELAX_SOURCE } from '../core/calc/jscript.js';
+import { INLINE_RUNNER_SOURCE, INLINE_LOG_NAMES } from './inline.js';
+import { JSCRIPT_RELAX_SOURCE } from './jscript.js';
+import { MESSAGE_LOOKUP_SOURCE, VALIDATION_OK_SOURCE } from './validations.js';
 
-import { MAX_TEXT_LENGTH } from '../core/calc/script-write.js';
+import { MAX_TEXT_LENGTH, MAX_PROTOCOL_TEXT, MAX_WRITES } from './script-write.js';
 
-export const MAX_PROTOCOL_TEXT = 8 * 1024 * 1024;
-export const MAX_WRITES = 20000;
+export { MAX_PROTOCOL_TEXT, MAX_WRITES };
 
 export const SANDBOX_ALLOWED_GLOBALS = [
   'Object', 'Function', 'Array', 'Number', 'Boolean', 'String', 'Symbol', 'BigInt', 'Math', 'JSON', 'Reflect', 'Proxy', 'Promise', 'Map', 'Set', 'WeakMap', 'WeakSet',
@@ -72,10 +72,9 @@ ${ext.pre ?? ''}
   // Meldungen der Applikation (Static/Messages) in der Sprache des Geräts – je Aufruf gesetzt (msgs: [[Name, Nummer, Text], …]);
   // ApplicationProgram.getMessage (Prüfungen) und device.getMessage (EventHandler) liefern denselben Text nach Name oder Nummer
   var msgs = [];
-  function getMessage(k) {
-    for (var i = 0; i < msgs.length; i++) if (msgs[i][0] === Str(k) || msgs[i][1] === Str(k)) return msgs[i][2];
-    return '';
-  }
+  var lookupMessage = ${MESSAGE_LOOKUP_SOURCE};
+  var isValid = ${VALIDATION_OK_SOURCE};
+  function getMessage(k) { return lookupMessage(msgs, k); }
   G.ApplicationProgram = { getMessage: getMessage };
   // Eigene Fehler (Online-Zugriff, nicht unterstützte Methode): fester Code statt Text – der Hauptthread übersetzt. Erkannt wird der Fehler an seiner
   // Identität (ownErr), nie an Eigenschaften, die ein Skript setzen könnte; fängt das Skript ihn und wirft etwas anderes, geht nur dessen Text zurück.
@@ -242,7 +241,7 @@ ${ext.effect ? '' : `      var protocol = function () { return { refs: wref, val
       msgs = m.msgs || [];
       try {
         var r = vf(m.input, m.changed, m.prev, m.context);
-        var ok = r === null || r === undefined || r === true || (typeof r === 'number' && r !== 0);
+        var ok = isValid(r);
         send({ type: 'result', id: m.id, output: { ok: ok, message: ok ? '' : (typeof r === 'string' ? r : '') } });
       } catch (e) { send(textReply('result', m.id, e, false)); }
       return;

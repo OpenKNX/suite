@@ -4,9 +4,10 @@ import { fmtSize } from './import-dialog.js';
 import { openTelegramLogDialog } from './telegram-log-dialog.js';
 import { renderConnectionsSection } from './connections-section.js';
 import { renderKeyringSection } from './keyring-section.js';
-import { numberSpinner, parseNumber } from './number-spinner.js';
+import { numberSpinner, parseNumber, fieldEdits } from './number-spinner.js';
 import { renderApduMaxSection } from './apdu-max-section.js';
 import { renderAboutSection as renderAbout } from './about-section.js';
+import { createSettingsBackupModel, renderSettingsBackupSection } from './settings-backup-section.js';
 
 import { renderModelCacheSection } from './model-cache-section.js';
 import { createMasterSection } from './master-section.js';
@@ -60,9 +61,43 @@ export function deviceCharset(ctx, st = ctx.S) {
   return effectiveCharset(st?.model, { project, setting });
 }
 
+export async function followSettings(ctx) {
+  const src = settingsSource();
+  const api = ctx.config?.api;
+  if (src.kind !== 'server' || !api?.settings?.get) return undefined;
+  await src.settled?.();
+  const sent = src.saves?.();
+  const next = await api.settings.get({ background: true });
+  if (src.saves?.() !== sent) return 'again';
+  const before = src.get();
+  const stable = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort()) : x));
+  if (stable(next) !== stable(before)) {
+    src.replace(next);
+    ctx.onDescriptionInNameChanged?.();
+    if (stable(next?.extensionsDisabled) !== stable(before.extensionsDisabled)) ctx.memo?.extensions?.host?.applyDisabled();
+  }
+  await ctx.followSearchFolders?.();
+  await Promise.allSettled([...document.querySelectorAll('#settings .settings-section')].map((section) => section.syncSettings?.()));
+  return undefined;
+}
+
+function followNumber(spin, value, state) {
+  const input = spin.input;
+  if (document.activeElement === input || input.spinner?.pending?.()) {
+    if (!input.dataset.follow) {
+      input.dataset.follow = '1';
+      input.addEventListener('blur', () => { delete input.dataset.follow; setTimeout(() => followNumber(spin, value, state), 0); }, { once: true });
+    }
+    return;
+  }
+  state.show(value());
+}
+const followSelect = (sel, value) => { if (sel.value !== value) sel.value = value; };
+
 const frames = new WeakMap();
 
 const accesses = new WeakMap();
+const contexts = new WeakMap();
 
 export function releaseSettingsView(host) {
   accesses.get(host)?.stop();
@@ -72,7 +107,11 @@ export function renderSettingsView(host, ctx) {
   const editor = !!ctx.config?.features?.projects;
   const suiteHead = editor ? globalHead('suite') : sectionHead;
   const sharedHead = editor ? globalHead('shared') : sectionHead;
-  if (!accesses.has(host)) accesses.set(host, createNetworkAccess({ fail: (text) => ctx.setStatus(text, true), sectionHead: suiteHead }));
+  contexts.set(host, ctx);
+  if (!accesses.has(host)) {
+    const now = () => contexts.get(host);
+    accesses.set(host, createNetworkAccess({ fail: (text) => now().setStatus(text, true), sectionHead: suiteHead }));
+  }
   const access = accesses.get(host);
   const s = loadSettings();
   const save = (patch, sel, stored) => saveSettings(patch, (ok, failText) => {
@@ -114,12 +153,14 @@ export function renderSettingsView(host, ctx) {
       try { ok = (await ctx.flushSaves?.()) !== false; } catch { ok = false; }
       if (ok) location.reload();
     } });
+  langSection.syncSettings = () => { followSelect(langSection.select, langSetting(loadSettings())); langSection.reset.update(); };
   const descSection = renderDeviceNameSection({ sectionHead: sharedHead, checked: descriptionInNameOn(), onChange: (box) => saveSettings({ descriptionInName: box.checked ? true : null }, (ok, failText) => {
     if (!ok) ctx.setStatus(failText, true);
     if (!ok) box.checked = descriptionInNameOn();
     else ctx.onDescriptionInNameChanged?.();
     descSection.refreshReset();
   }), onReset: true });
+  descSection.syncSettings = () => { const box = descSection.querySelector('input'); box.checked = descriptionInNameOn(); descSection.refreshReset(); };
   const charsetStored = () => (isSettingCharset(loadSettings().charset) ? loadSettings().charset : DEFAULT_CHARSET);
   const charsetReset = resetButton('charset-default', () => charsetStored() === DEFAULT_CHARSET, () => {
     charsetBox.control.value = DEFAULT_CHARSET;
@@ -141,6 +182,8 @@ export function renderSettingsView(host, ctx) {
             ? t('Gilt für Geräte aus dem Katalog. Vorrang haben der Zeichensatz eines geöffneten Projekts und eine Vorgabe der Produktdatei. Bestimmt die Bytes von Text-Parametern; Eingaben in UTF-8 werden umgesetzt.')
             : t('Bestimmt die Bytes von Text-Parametern im Speicherabbild und später bei der Übertragung. Gibt die Produktdatei einen Zeichensatz vor, gilt dieser. Eingaben erfolgen in UTF-8 und werden umgesetzt.')));
 
+  charsetSection.syncSettings = () => { followSelect(charsetBox.control, charsetStored()); charsetReset.update(); };
+
   const devBox = el('input', 'form-check', { type: 'checkbox', id: 'settings-developer-mode' });
   devBox.checked = developerModeOn(ctx);
   const devReset = resetButton('developer-default', () => !devBox.checked, () => { devBox.checked = false; devBox.dispatchEvent(new Event('change')); });
@@ -154,6 +197,8 @@ export function renderSettingsView(host, ctx) {
     el('div', 'project-setting', {},
       el('p', 'settings-hint', { text: t('Der Entwicklermodus schaltet einige Funktionen frei, die vor allem für Entwickler von Geräten wichtig sind. Dazu gehört der Reiter „Speicher“, der zeigt, was beim Programmieren ins Gerät geschrieben wird.') }),
       el('label', 'settings-check', { for: 'settings-developer-mode' }, devBox, el('span', '', { text: t('Entwicklermodus einschalten') }))));
+
+  developerSection.syncSettings = () => { devBox.checked = developerModeOn(ctx); devReset.update(); };
 
   const welcomeBox = el('input', 'form-check', { type: 'checkbox', id: 'settings-show-welcome' });
   welcomeBox.checked = welcomeOn(ctx.config);
@@ -169,6 +214,8 @@ export function renderSettingsView(host, ctx) {
       el('p', 'settings-hint', { text: t('Zeigt beim Start des Editors den Hinweis „Willkommen beim OpenKNX Editor“.') }),
       el('label', 'settings-check', { for: 'settings-show-welcome' }, welcomeBox, el('span', '', { text: t('Willkommenshinweis beim Start anzeigen') }))));
 
+  welcomeSection.syncSettings = () => { welcomeBox.checked = welcomeOn(ctx.config); welcomeReset.update(); };
+
   const areas = [
     { id: 'general', icon: 'cog-outline', title: t('Allgemein'),
       build: () => [langSection, charsetSection, ...((ctx.config?.features?.projects || ctx.config?.features?.about) && ctx.config.api?.about ? [renderAbout(ctx, { sectionHead })] : []), renderThemeSection({ sectionHead: suiteHead }), descSection, ...(ctx.config?.features?.welcome ? [welcomeSection] : []), ...(developerModeSelectable(ctx) ? [developerSection] : []), ...(ctx.config?.features?.projects ? [renderIdleLockSection(ctx)] : []), ...(ctx.config?.features?.projects && ctx.config.api?.modelCache ? [renderModelCacheSection(ctx, { sectionHead })] : []), ...(ctx.config?.features?.projects && ctx.config?.api?.master ? [masterCard()] : [])] },
@@ -183,18 +230,19 @@ export function renderSettingsView(host, ctx) {
     ctx.config?.features?.diagnostics
       ? { id: 'diagnostics', icon: 'stethoscope', title: t('Diagnose'), build: () => [renderDiagnosticsSection(ctx), ...(ctx.config.api?.diagnostics?.telegramLog ? [renderTelegramLogSection(ctx)] : [])] } : null,
     ctx.config?.features?.projects && ctx.config.api?.backups
-      ? { id: 'backup', icon: 'backup-restore', title: t('Sicherung'), build: () => renderBackupSections(ctx) } : null,
+      ? { id: 'backup', icon: 'backup-restore', title: t('Sicherung'), build: () => renderBackupSections(ctx, { suiteHead }) } : null,
     ctx.config?.features?.wipeData && ctx.config.api?.storage
       ? { id: 'storage', icon: 'database-outline', title: pt('Einstellungen', 'Speicher'), build: () => [renderStorageSection(ctx)] } : null,
   ].filter(Boolean);
   const addAccess = () => {
     if (areas.some((x) => x.id === 'access')) return;
-    const at = areas.findIndex((x) => x.id === 'connections');
-    areas.splice(at < 0 ? areas.length : at + 1, 0, { ...access.item(), build: () => [access.node()] });
+    const at = areas.findIndex((x) => ['diagnostics', 'backup', 'storage'].includes(x.id));
+    areas.splice(at < 0 ? areas.length : at, 0, { ...access.item(), build: () => access.nodes() });
   };
-  if (access.state) addAccess();
+  const beforeAccess = () => areas[areas.findIndex((x) => x.id === 'access') - 1].id;
+  if (access.available) addAccess();
   if (ctx.settingsArea === 'programming') ctx.settingsArea = 'connections';
-  const waiting = ctx.settingsArea === 'access' && access.pending;
+  const waiting = ctx.settingsArea === 'access' && !access.available && access.pending;
   if (!waiting && !areas.some((x) => x.id === ctx.settingsArea)) ctx.settingsArea = areas[0].id;
 
   const content = el('div', 'settings-sections', {});
@@ -203,12 +251,19 @@ export function renderSettingsView(host, ctx) {
     master = createMasterSection({ api: ctx.config.api.master, sectionHead: suiteHead, showError: (text) => ctx.setStatus?.(text, true) });
     return master.element;
   };
-  const show = (id) => {
+  let backup = [];
+  const endCards = () => {
     master?.destroy();
     master = null;
+    for (const c of backup.splice(0)) c.destroy?.();
+  };
+  const show = (id) => {
+    endCards();
     ctx.settingsArea = id;
     content.dataset.area = id;
-    access.keepFocus(() => content.replaceChildren(...areas.find((x) => x.id === id).build()));
+    const cards = areas.find((x) => x.id === id).build();
+    if (id === 'backup') backup = [...cards];
+    access.keepFocus(() => content.replaceChildren(...cards));
     ctx.settingsAreaTitle = () => areas.find((x) => x.id === id).title;
     ctx.renderSettingsContext?.();
   };
@@ -216,7 +271,7 @@ export function renderSettingsView(host, ctx) {
     onSelect: (id) => { show(id); ctx.navigateArea?.('settings', id); }, cls: 'settings-frame', tabbed: true });
   frame.main.append(el('div', 'settings-page', {}, content));
   frames.get(host)?.destroy();
-  frames.set(host, { destroy() { master?.destroy(); master = null; frame.destroy(); } });
+  frames.set(host, { destroy() { endCards(); frame.destroy(); } });
   access.keepFocus(() => {
     host.replaceChildren(frame.element);
     show(waiting ? areas[0].id : ctx.settingsArea);
@@ -224,23 +279,28 @@ export function renderSettingsView(host, ctx) {
   if (waiting) ctx.settingsArea = 'access';
   access.listen(() => {
     addAccess();
-    frame.setItem(access.item(), 'connections');
+    frame.setItem(access.item(), beforeAccess());
     if (ctx.settingsArea === 'access' && content.dataset.area !== 'access') { frame.select('access'); show('access'); }
+    else if (content.dataset.area === 'access') access.fill(content);
   });
   access.start();
 }
 
 function wireNumberField(ctx, spin, { min, max, stored, patchOf, onChange }) {
   const input = spin.input;
+  const state = fieldEdits(input);
   let pending = null;
   let seq = 0;
+  const show = () => state.show(pending ?? stored());
   const commit = () => {
+    if (state.untouched()) { show(); return; }
     const n = parseNumber(input.value, true);
     if (n === null || n < min || n > max) {
       ctx.setStatus(t('Ungültiger Wert: ganze Zahl von {min} bis {max} erwartet.', { min, max }), true);
-      input.value = String(pending ?? stored());
+      show();
       return;
     }
+    state.take();
     if (n === (pending ?? stored())) return;
     pending = n;
     const mine = ++seq;
@@ -248,103 +308,131 @@ function wireNumberField(ctx, spin, { min, max, stored, patchOf, onChange }) {
       if (mine !== seq) return;
       pending = null;
       if (!ok) ctx.setStatus(failText, true);
-      input.value = String(stored());
+      if (!ok || !state.edited()) state.show(stored());
       onChange?.();
     });
   };
   input.addEventListener('change', commit);
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') commit(); });
+  input.addEventListener('blur', () => { if (state.edited()) commit(); });
+  return { follow: () => followNumber(spin, () => pending ?? stored(), state), show };
 }
 
-function renderBackupSections(ctx) {
+function renderBackupSections(ctx, { suiteHead }) {
+  const model = ctx.config.api.settingsBackup ? createSettingsBackupModel(ctx.config.api.settingsBackup) : null;
+  const projects = renderProjectBackupSection(ctx, model);
+  return [...(model ? [renderSettingsBackupSection(ctx, { sectionHead: suiteHead, model })] : []), projects];
+}
+
+export const followSettingsBackup = () => document.querySelector('#settings [data-section="settings-backup"]')?.syncSettings();
+
+function renderProjectBackupSection(ctx, model) {
   const stored = () => normalizeBackup(loadSettings().backup);
   const intervalText = (n) => (n === 0 ? t('Aus') : n % 60 === 0 && n >= 60 ? tn(n / 60, '1 Stunde', '{n} Stunden') : tn(n, '1 Minute', '{n} Minuten'));
-  const save = (patch, restore) => saveSettings(patch, (ok, failText) => {
-    if (!ok) ctx.setStatus(failText, true);
-    if (!ok) restore();
-    resetCheckpoints.update(); resetBackups.update();
-  });
-  const field = (id, label, control, hint) => {
+  const field = (id, label, control) => {
     const lab = el('label', 'project-setting-label', { for: id, text: label });
-    labelSelect(lab, control.querySelector?.('.ui-sel'));
-    return el('div', 'project-setting', {}, lab, hint ? el('p', 'settings-hint', { text: hint }) : null, control);
+    labelSelect(lab, control.querySelector('.ui-sel'));
+    return el('div', 'project-setting', {}, lab, control);
   };
 
   const sel = uiSelect('project-input project-select', { id: 'settings-backup-checkpoint' },
     CHECKPOINT_MINUTES.map((n) => ({ value: String(n), label: intervalText(n), selected: stored().checkpoint === n })));
-  sel.addEventListener('change', () => save({ backup: { checkpoint: Number(sel.value) } }, () => { sel.value = String(stored().checkpoint); }));
+  sel.addEventListener('change', () => saveSettings({ backup: { checkpoint: Number(sel.value) } }, (ok, failText) => {
+    if (!ok) { ctx.setStatus(failText, true); sel.value = String(stored().checkpoint); }
+    reset.update();
+  }));
   const intervalBox = el('div', 'project-select-box settings-field', {}, sel, el('span', 'project-select-chevron mdi mdi-chevron-down'));
 
-  const numbers = {};
+  const fields = {};
   const number = (key, label, unit) => {
     const [min, max] = BACKUP_LIMITS[key];
     const spin = numberSpinner({ id: `settings-backup-${key}`, min, max, value: String(stored()[key]), boxClass: 'settings-number-input', attrs: NO_AUTOFILL });
-    numbers[key] = spin.input;
-    wireNumberField(ctx, spin, { min, max, stored: () => stored()[key], patchOf: (n) => ({ backup: { [key]: n } }), onChange: () => resetBackups.update() });
+    fields[key] = wireNumberField(ctx, spin, { min, max, stored: () => stored()[key], patchOf: (n) => ({ backup: { [key]: n } }), onChange: () => reset.update() });
     return field(`settings-backup-${key}`, label, el('div', 'settings-number', {}, spin.element, el('span', 'settings-unit', { text: unit })));
   };
 
-  const resetBtn = (action, keys, patch, apply, plural = false) => {
-    const btn = resetButton(action, () => keys.every((k) => stored()[k] === BACKUP_DEFAULTS[k]), () => saveSettings({ backup: patch }, (ok, failText) => {
-      if (!ok) ctx.setStatus(failText, true);
-      if (ok) apply();
-      btn.update();
-    }), { plural });
-    return btn;
-  };
-  const resetCheckpoints = resetBtn('backup-defaults', ['checkpoint'], { checkpoint: BACKUP_DEFAULTS.checkpoint }, () => { sel.value = String(stored().checkpoint); });
-  const resetBackups = resetBtn('backup-days-defaults', ['keepDays', 'keepWeeks'], { keepDays: BACKUP_DEFAULTS.keepDays, keepWeeks: BACKUP_DEFAULTS.keepWeeks }, () => { for (const [k, input] of Object.entries(numbers)) input.value = String(stored()[k]); }, true);
+  const reset = resetButton('backup-defaults', () => Object.keys(BACKUP_DEFAULTS).every((k) => stored()[k] === BACKUP_DEFAULTS[k]), () => saveSettings({ backup: { ...BACKUP_DEFAULTS } }, (ok, failText) => {
+    if (!ok) ctx.setStatus(failText, true);
+    if (ok) { sel.value = String(stored().checkpoint); for (const f of Object.values(fields)) f.show(); }
+    reset.update();
+  }), { plural: true });
 
-  const checkpoints = el('section', 'settings-section settings-backup', { 'data-section': 'backup-checkpoints' },
-    sectionHead('history', t('Checkpoints'), resetCheckpoints),
-    field('settings-backup-checkpoint', t('Checkpoint-Takt'), intervalBox,
-      t('Bei Änderungen entsteht höchstens in diesem Abstand ein Checkpoint, solange das Projekt geöffnet ist. Unabhängig davon entsteht immer ein Checkpoint vor kritischen Änderungen (Löschen, Applikationswechsel, Wechsel der Gruppenadressansicht, Import in den Projektkatalog, Passwort, Zurücksetzen). Checkpoints speichern nur die geänderten Dateien und bleiben 24 Stunden.')));
-  const backups = el('section', 'settings-section settings-backup', { 'data-section': 'backup' },
-    sectionHead('content-save-outline', t('Sicherungen'), resetBackups),
-    el('p', 'settings-hint', { text: t('Einmal täglich entsteht eine Sicherung des ganzen Projekts, wenn es sich seit der jüngsten Sicherung geändert hat. Ältere automatische Sicherungen werden entfernt, die jüngste bleibt immer. 0 schaltet die jeweilige Regel ab. Manuelle Sicherungen werden nie automatisch gelöscht.') }),
-    el('div', 'settings-field-row', {},
-      number('keepDays', t('Tägliche Sicherung: je Tag eine für'), t('Tage')),
-      number('keepWeeks', t('Danach je Woche eine für'), t('Wochen'))));
-  return [checkpoints, backups];
+  const group = (title, hint, ...nodes) => el('div', 'settings-group', {}, el('h4', 'settings-group-title', { text: title }), el('p', 'settings-hint', { text: hint }), ...nodes);
+  const checks = model ? projectCopyChecks(ctx, model) : null;
+  const section = el('section', 'settings-section settings-backup', { 'data-section': 'backup' },
+    sectionHead('briefcase-outline', t('Projektsicherung'), reset),
+    el('div', 'settings-groups', {},
+      group(t('Checkpoints'), t('Entstehen bei Änderungen, solange das Projekt geöffnet ist, und bleiben 24 Stunden.'), field('settings-backup-checkpoint', t('Höchstens alle'), intervalBox)),
+      group(t('Tägliche Sicherung'), t('Entsteht einmal täglich bei Änderungen. Ältere werden entfernt, die jüngste bleibt immer.'),
+        el('div', 'settings-backup-row', {}, number('keepDays', t('Je Tag eine für'), t('Tage')), number('keepWeeks', t('Danach je Woche eine für'), t('Wochen'))))),
+    checks?.element);
+  section.syncSettings = () => { followSelect(sel, String(stored().checkpoint)); for (const f of Object.values(fields)) f.follow(); reset.update(); };
+  section.destroy = () => checks?.off();
+  return section;
+}
+
+function projectCopyChecks(ctx, model) {
+  const check = (key, label, reason) => {
+    const id = `suite-backup-${key}`;
+    const box = el('input', 'form-check', { type: 'checkbox', id });
+    box.addEventListener('change', () => { model.save({ [key]: box.checked }).catch((e) => ctx.setStatus(e.message, true)); });
+    const row = el('label', 'settings-check', { for: id }, box, el('span', '', { text: label }));
+    const sync = () => {
+      const why = model.ready() ? reason(model.saved()) : '';
+      box.checked = model.value(key) === true;
+      box.disabled = !model.ready() || why !== '';
+      for (const node of [row, box]) if (why) node.title = why; else node.removeAttribute('title');
+    };
+    return { row, sync };
+  };
+  const copy = check('copyProjects', t('Projektsicherungen zusätzlich in den Ordner der Sicherung kopieren (ohne Checkpoints)'), (s) => (s.dir ? '' : t('Zuerst in der Karte „Sicherung“ einen Ordner wählen.')));
+  const encrypt = check('encryptProjects', t('Unverschlüsselte Projekte dort mit dem Passwort der Sicherung verschlüsseln'),
+    (s) => (!s.copyProjects ? t('Zuerst das Kopieren der Projektsicherungen einschalten.') : !s.passwordSet ? t('Zuerst in der Karte „Sicherung“ ein Passwort festlegen.') : ''));
+  const sync = () => { copy.sync(); encrypt.sync(); };
+  sync();
+  return { element: el('div', 'settings-backup-copy', {}, copy.row, encrypt.row), off: model.on(sync) };
 }
 
 function renderIdleLockSection(ctx) {
   const [min, max] = IDLE_LOCK_LIMITS;
   const stored = () => idleLockMinutesOf(loadSettings());
   const spin = numberSpinner({ id: 'settings-idle-lock', min, max, value: String(stored()), boxClass: 'settings-number-input', attrs: NO_AUTOFILL });
-  wireNumberField(ctx, spin, { min, max, stored, patchOf: (n) => ({ idleLockMinutes: n === DEFAULT_IDLE_LOCK_MINUTES ? null : n }), onChange: () => reset.update() });
+  const value = wireNumberField(ctx, spin, { min, max, stored, patchOf: (n) => ({ idleLockMinutes: n === DEFAULT_IDLE_LOCK_MINUTES ? null : n }), onChange: () => reset.update() });
   const reset = resetButton('idle-lock-default', () => stored() === DEFAULT_IDLE_LOCK_MINUTES, () => saveSettings({ idleLockMinutes: null }, (ok, failText) => {
     if (!ok) ctx.setStatus(failText, true);
-    spin.input.value = String(stored());
+    value.show();
     reset.update();
   }));
-  return el('section', 'settings-section settings-idle-lock', { 'data-section': 'idle-lock' },
+  const section = el('section', 'settings-section settings-idle-lock', { 'data-section': 'idle-lock' },
     sectionHead('lock-outline', t('Verschlüsselte Projekte'), reset),
     el('div', 'project-setting', {},
       el('label', 'project-setting-label', { for: 'settings-idle-lock', text: t('Bei Inaktivität sperren nach') }),
       el('p', 'settings-hint', { text: t('Ein geöffnetes verschlüsseltes Projekt wird nach so vielen Minuten ohne Bedienung gesperrt; danach fragt der Editor wieder nach dem Passwort. 0 = nie sperren. Während eines Programmier- oder Online-Auftrags wird nicht gesperrt.') }),
       el('div', 'settings-number', {}, spin.element, el('span', 'settings-unit', { text: t('Minuten') }))));
+  section.syncSettings = () => { value.follow(); reset.update(); };
+  return section;
 }
 
 function renderDiagnosticsSection(ctx) {
   const stored = () => normalizeDiagnostics(loadSettings().diagnostics);
   const [min, max] = DIAGNOSTICS_LIMITS.maxTelegrams;
   const spin = numberSpinner({ id: 'settings-diag-maxTelegrams', min, max, value: String(stored().maxTelegrams), boxClass: 'settings-number-input', attrs: NO_AUTOFILL });
-  const input = spin.input;
-  wireNumberField(ctx, spin, { min, max, stored: () => stored().maxTelegrams, patchOf: (n) => ({ diagnostics: { maxTelegrams: n } }), onChange: () => reset.update() });
+  const value = wireNumberField(ctx, spin, { min, max, stored: () => stored().maxTelegrams, patchOf: (n) => ({ diagnostics: { maxTelegrams: n } }), onChange: () => reset.update() });
 
   const reset = resetButton('diagnostics-defaults', () => stored().maxTelegrams === normalizeDiagnostics(null).maxTelegrams, () => saveSettings({ diagnostics: null }, (ok, failText) => {
     if (!ok) ctx.setStatus(failText, true);
-    if (ok) input.value = String(stored().maxTelegrams);
+    if (ok) value.show();
     reset.update();
   }));
 
-  return el('section', 'settings-section settings-diagnostics', { 'data-section': 'diagnostics' },
+  const section = el('section', 'settings-section settings-diagnostics', { 'data-section': 'diagnostics' },
     sectionHead('stethoscope', t('Telegrammpuffer'), reset),
     el('div', 'project-setting', {},
       el('label', 'project-setting-label', { for: 'settings-diag-maxTelegrams', text: t('Höchstzahl Telegramme je Monitor') }),
       el('p', 'settings-hint', { text: t('Gruppen- und Busmonitor halten ihre Telegramme in einem Ringpuffer; ist er voll, fallen die ältesten heraus. Gilt je Monitor und sofort. 100.000 Telegramme belegen rund 5 MiB im Server und 25 MiB im Browser (Busmonitor 45 MiB).') }),
       el('div', 'settings-number', {}, spin.element, el('span', 'settings-unit', { text: t('Telegramme') }))));
+  section.syncSettings = () => { value.follow(); reset.update(); };
+  return section;
 }
 
 function renderProgrammingSection(ctx, { sectionHead }) {
@@ -358,17 +446,19 @@ function renderProgrammingSection(ctx, { sectionHead }) {
       if (!ok) box.checked = stored();
     });
   });
-  return el('section', 'settings-section settings-programming', { 'data-section': 'programming' },
+  const section = el('section', 'settings-section settings-programming', { 'data-section': 'programming' },
     sectionHead('chip', t('Programmierung')),
     el('div', 'project-setting is-check', {},
       el('p', 'settings-hint', { text: t('Die optimierte OpenKNX-Programmierung lässt beim Teilladen die Adress- und Assoziationstabelle aus oder schreibt nur die Änderungen, überbrückt kleine Lücken und schaltet je Objekt nach geschätzter Dauer auf das ganze Schreiben um – sofern die Ladeprozedur des Geräts es erlaubt. Ohne das Häkchen gilt das nur für OpenKNX-Geräte. Nicht jedes Gerät ist dafür geprüft; die Bedingungen der Ladeprozedur gelten weiter.') }),
       el('label', 'project-check-row', { for: 'settings-tables-all-devices' }, box, el('span', '', { text: t('Optimierte OpenKNX-Programmierung für alle Geräte anwenden') }))));
+  section.syncSettings = () => { box.checked = stored(); };
+  return section;
 }
 
 function renderTelegramLogSection(ctx) {
   const api = () => ctx.config.api.diagnostics.telegramLog;
   const stored = () => loadSettings().telegramLog === true;
-  return renderLogCard({ sectionHead, section: 'telegram-log', cls: 'settings-telegram-log', id: 'settings-diag-telegramLog', action: 'telegram-log-download',
+  const card = renderLogCard({ sectionHead, section: 'telegram-log', cls: 'settings-telegram-log', id: 'settings-diag-telegramLog', action: 'telegram-log-download',
     title: t('Telegramm-Protokoll'),
     hint: t('Für die Fehlersuche: schreibt jedes Telegramm, das der Editor beim Programmieren, Lesen und beim Linien-Scan sendet und empfängt, mit Beginn und Ende jeder Aktion in telegram.log. Gruppen- und Busmonitor schreiben nicht hinein. Der Schalter wirkt sofort.'),
     checkLabel: t('Telegramme in telegram.log schreiben'), checked: stored(),
@@ -382,6 +472,8 @@ function renderTelegramLogSection(ctx) {
       });
     },
     onDownload: () => { openTelegramLogDialog(document.body, { api: api(), setStatus: ctx.setStatus }); } });
+  card.syncSettings = () => { if (card.box.checked !== stored()) { card.box.checked = stored(); card.refresh(); } };
+  return card;
 }
 
 export function fmtStorage(bytes) {

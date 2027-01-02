@@ -378,6 +378,10 @@ function readHelp(zip, baggages, app, cache = null) {
   return help;
 }
 
+const helpOfRefs = (zip, { defaultLanguage, refs }) => readHelp(zip, readBaggages(zip), {
+  id: refs.appId, defaultLanguage, helpFile: refs.helpFile, tr: Object.fromEntries(Object.entries(refs.helpTr).map(([lang, ref]) => [lang, { [refs.appId]: { ContextHelpFile: ref } }])),
+});
+
 function scriptText(inner) {
   let s = inner.trim();
   const cdata = /^<!\[CDATA\[([\s\S]*)\]\]>$/.exec(s);
@@ -855,4 +859,4 @@ function localize(raw, lang) {
   };
 }
 
-export { zipDirectory, isAppEntry, readBaggages, withAssets, withoutAssets, assetRefs, assetFiles, readKnxprod, knxprodProducts, localize, appLang, deviceAppLang, iconOf, parseEntry, scriptScanner, scriptText, zipEntry, mime, importErrorText, importErrorMessage, maskLocksReadOnInit, checkProductFileName };
+export { zipDirectory, isAppEntry, readBaggages, withAssets, withoutAssets, assetRefs, assetFiles, helpOfRefs, readKnxprod, knxprodProducts, localize, appLang, deviceAppLang, iconOf, parseEntry, scriptScanner, scriptText, zipEntry, mime, importErrorText, importErrorMessage, maskLocksReadOnInit, checkProductFileName };

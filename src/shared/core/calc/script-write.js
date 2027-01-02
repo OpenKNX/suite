@@ -5,6 +5,7 @@ import { valueForRef } from '../multi-page.js';
 import { effectiveCharset, patternError, textFit, zeroTerminated } from '../charset.js';
 import { acceptParamValue, sameOutput, scriptValue, MAX_TEXT_LENGTH } from './inline.js';
 import { assignCalcTargets, calcIndex } from './plan.js';
+import { messagesOf, VALIDATION_FAILED } from './validations.js';
 
 export const WRITE_INVALID = N_('Der Wert „{value}“ ist für den Parameter „{name}“ nicht zulässig.');
 export const WRITE_CALC_FAILED = N_('Der Parameter „{name}“ kann nicht gesetzt werden, da eine Berechnung fehlgeschlagen ist.');
@@ -16,6 +17,9 @@ const problem = (key, params) => ({ key, params, text: format(key, params) });
 export const NO_VALUE = Symbol('nicht darstellbar');
 export const TOO_LONG = Symbol('zu lang');
 export { MAX_TEXT_LENGTH };
+export const MAX_PROTOCOL_TEXT = 8 * 1024 * 1024;
+export const MAX_WRITES = 20000;
+export const MAX_ERROR_LENGTH = 500;
 
 const shown = (raw) => (typeof raw === 'symbol' || raw === null || raw === undefined ? '' : String(raw).slice(0, 80));
 const whole = (n) => { const r = Math.round(n) + 0; return Number.isSafeInteger(r) ? r : null; };
@@ -233,6 +237,87 @@ export async function replayHandler(writer, run, { maxRounds = 200, maxMs = 3000
   }
 }
 
+const OFFLINE_ERROR = N_('Online-Zugriff (Geräteverbindung) ist hier nicht möglich');
+const UNSUPPORTED_ERROR = N_('{name}() wird hier nicht unterstützt');
+const LOCKED_ERROR = N_('Die Sandbox für Skripte ist nicht abgesichert; das Skript wurde nicht ausgeführt.');
+const MISSING_ERROR = N_('Funktion fehlt: {name}');
+const THROWN_ERROR = N_('Das Skript hat einen Fehler ausgelöst, der sich nicht als Text darstellen lässt.');
+const TOO_MANY_WRITES = N_('Das Skript setzt zu viele Parameter (Endlosschleife?).');
+const TOO_MUCH_TEXT = N_('Das Skript schreibt zu viel Text in die Parameter.');
+const NOT_SETTLED = N_('Die Aktion ließ sich nicht zu Ende rechnen, es wurde nichts geändert.');
+export const coded = (key, params) => Object.assign(new Error(format(key, params)), { key, params });
+export function replyError(m, codeError = null) {
+  const name = String(typeof m.name === 'string' ? m.name : '').slice(0, 80);
+  if (m.code === 'locked') return Object.assign(coded(LOCKED_ERROR), { locked: true });
+  if (m.code === 'offline') return coded(OFFLINE_ERROR);
+  if (m.code === 'missing') return coded(MISSING_ERROR, { name });
+  if (m.code === 'thrown') return coded(THROWN_ERROR);
+  if (m.code === 'writes') return coded(m.name === 'text' ? TOO_MUCH_TEXT : TOO_MANY_WRITES);
+  if (m.code === 'write') return Object.assign(coded(VALIDATION_FAILED), { write: Number(m.name) });
+  const extra = m.code && codeError ? codeError(m) : null;
+  if (extra) return extra;
+  if (m.code === 'unsupported') return coded(UNSUPPORTED_ERROR, { name });
+  return m.error ? new Error(String(m.error).slice(0, MAX_ERROR_LENGTH)) : null;
+}
+
+export const moduleInstanceOf = (id) => /^(.*_M-\d+(?:_MI-\d+)?)_B-/.exec(id ?? '')?.[1] ?? null;
+
+export function eventRequest(model, values, btn, activeRefs) {
+  let context = {};
+  try { context = btn.hparams ? JSON.parse(btn.hparams) : {}; } catch { }
+  const refs = Object.keys(model.params);
+  return {
+    type: 'event', fn: btn.handler, refs, vals: refs.map((r) => scriptValue(model, r, values)), act: refs.map((r) => (activeRefs?.has(r) ? 1 : 0)),
+    names: refs.map((r) => model.params[r].name ?? ''), inst: moduleInstanceOf(btn.id), context, msgs: messagesOf(model),
+  };
+}
+
+export function copyValues(values) {
+  const copy = { ...values };
+  setAssignHistory(copy, assignHistory(values));
+  return copy;
+}
+
+export const denied = (error, effects) => {
+  const own = effects[error?.write]?.error;
+  return own ? Object.assign(new Error(own.text), { key: own.key, params: own.params }) : error;
+};
+
+export const acceptWrite = (model, ref, v, x) => (typeof ref === 'string' && Object.hasOwn(model.params, ref) ? [ref, decodeRaw(v, x)] : null);
+function acceptProtocol(model, output) {
+  const { refs, vals, odd = [], used = [] } = output ?? {};
+  if (!Array.isArray(refs) || !Array.isArray(vals) || !Array.isArray(used) || !Array.isArray(odd) || refs.length !== vals.length || refs.length > MAX_WRITES
+    || vals.reduce((n, v) => n + (typeof v === 'string' ? Math.min(v.length, MAX_TEXT_LENGTH) : 0), 0) > MAX_PROTOCOL_TEXT) {
+    console.warn('Skript der Applikation: Ergebnis des Handlers verworfen (ungültige Form oder zu viele Einträge)');
+    return [];
+  }
+  const out = [];
+  refs.forEach((ref, i) => {
+    const write = acceptWrite(model, ref, vals[i], odd[i]);
+    if (!write) { console.warn('Skript der Applikation: Wert des Handlers verworfen (fremde Referenz)'); return; }
+    out.push([...write, Number.isInteger(used[i]) ? used[i] : -1]);
+  });
+  return out;
+}
+
+export async function runHandler(model, values, btn, { launch, writer, active, maxRounds, maxMs }) {
+  const fixed = { seed: Math.floor(Math.random() * 2 ** 32), now: Date.now() };
+  const base = copyValues(values);
+  const copy = copyValues(values);
+  const request = eventRequest(model, base, btn, active);
+  const res = await replayHandler(writer(copy), async (fx) => {
+    const r = await launch(request, fixed, fx);
+    if (r.lost || r.output === undefined) return { lost: true, error: r.error ?? coded(THROWN_ERROR) };
+    return { writes: acceptProtocol(model, r.output), over: r.output?.over === 'text' ? 'text' : !!r.output?.over, error: r.error };
+  }, { maxRounds, maxMs });
+  const none = { updates: [], history: null, rounds: res.rounds };
+  if (res.stopped) console.warn(`Skript der Applikation: ${btn.handler} nach ${res.rounds} Läufen nicht zu Ende gerechnet, nichts übernommen`);
+  if (!res.stopped && !res.over && res.effects[res.error?.write]?.declined) return { ...none, error: null, declined: true };
+  const error = res.stopped ? coded(NOT_SETTLED) : res.over ? coded(res.over === 'text' ? TOO_MUCH_TEXT : TOO_MANY_WRITES) : denied(res.error, res.effects);
+  if (error) return { ...none, error, declined: false };
+  return { updates: updatesOf(res.effects, base, copy), history: { start: assignHistory(base), end: assignHistory(copy) }, rounds: res.rounds, error: null, declined: false };
+}
+
 export function updatesOf(effects, base, values) {
   const refs = new Set(effects.flatMap((fx) => fx.set.map(([r]) => r)));
   return [...refs].filter((r) => values[r] !== base[r]).map((r) => [r, values[r]]);
@@ -252,4 +337,14 @@ export function adoptUpdates(model, values, updates, history = null) {
     setAssignHistory(values, new Set([...history.end, ...extra]));
   }
   applyAssigns(model, values);
+}
+
+export function scriptResult(base, updates, removed = []) {
+  const params = [];
+  for (const [ref, value] of new Map(updates)) {
+    const before = base[ref] ?? '';
+    const after = value ?? '';
+    if (before !== after) params.push({ ref, before, after });
+  }
+  return { params, links: removed.map(({ com, gas }) => ({ com, gas: [...gas] })) };
 }

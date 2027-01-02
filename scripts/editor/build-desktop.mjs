@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { wslPath, shQuote, nodeVersionOk, wslBuildScript, runLinuxBuilder as kitRunLinuxBuilder, macSteps as kitMacSteps, prereqProblems, assertPrereqs, buildMacViaLinux as kitBuildMacViaLinux } from '../../src/shared/desktop-kit/cross.mjs';
+import { BACKUP_WORKER_NAME, bundleBackupWorker } from '../../src/shared/desktop-kit/backup-worker-build.mjs';
 import { bundlePreload, PRELOAD_NAME } from '../../src/shared/desktop-kit/preload-build.mjs';
 import { desktopChildEntry } from '../../src/editor/server/calc-vm.js';
 import { buildDate, buildStamp, buildOutDir as kitBuildOutDir, builderArgs } from '../../src/shared/desktop-kit/stamp.mjs';
@@ -79,6 +80,7 @@ export async function stageProbeWorker({ payload = PAYLOAD } = {}) {
   const { bundleProbeWorker, PROBE_WORKER_NAME } = await import('../shared/build.js');
   fs.mkdirSync(payload, { recursive: true });
   await bundleProbeWorker(path.join(payload, PROBE_WORKER_NAME));
+  await bundleBackupWorker(path.join(payload, BACKUP_WORKER_NAME));
   return { payload };
 }
 
@@ -87,10 +89,10 @@ export async function buildDesktopApp({ stage = STAGE, payload = PAYLOAD, icon =
   const editor = await buildEditor({ out: stage, date: stamp ? new Date(stamp.iso) : undefined });
   const version = stamp ? stamp.version : editor.version;
   fs.rmSync(path.join(stage, 'server.mjs'), { force: true });
-  fs.rmSync(path.join(stage, PROBE_WORKER_NAME), { force: true });
+  for (const name of [PROBE_WORKER_NAME, BACKUP_WORKER_NAME]) fs.rmSync(path.join(stage, name), { force: true });
   const main = await bundleMain(version, buildTime);
   fs.writeFileSync(path.join(stage, 'main.mjs'), main.js);
-  fs.writeFileSync(path.join(stage, PRELOAD_NAME), await bundlePreload({ entry: path.join(root, 'src/shared/desktop-kit/theme-preload.mjs') }));
+  fs.writeFileSync(path.join(stage, PRELOAD_NAME), await bundlePreload({ entry: path.join(root, 'src/editor/desktop/preload.mjs') }));
   fs.writeFileSync(path.join(stage, 'THIRD-PARTY-LICENSES.txt'), Buffer.concat([Buffer.from(main.legal), Buffer.from(`\n${nodeHidLicenses()}\n`)]));
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   fs.writeFileSync(path.join(stage, 'package.json'), `${JSON.stringify(appPackage(pkg, stamp ? stamp.semver : pkg.version), null, 2)}\n`);

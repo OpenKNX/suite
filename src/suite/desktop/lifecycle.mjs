@@ -56,9 +56,12 @@ export function createLifecycle({
     consent = false;
   }
 
+  const stopBackup = () => attempt('Sicherung beenden', () => getSuite()?.settingsBackup?.stop());
+
   function shutdown({ fromCall = true } = {}) {
     const suite = getSuite();
     if (!suite) return stopped ?? Promise.resolve();
+    stopBackup();
     stopped ??= (async () => {
       quitting = true;
       background.dispose();
@@ -79,6 +82,7 @@ export function createLifecycle({
 
   function endSession(analyzerMs = SESSION_ANALYZER_MS, { pages = false } = {}) {
     noRestart = true;
+    stopBackup();
     if (getSuite()) {
       timers.setTimeout(() => hurry(false), SESSION_IDLE_MS);
       if (!pages) getRequests()?.idle({ quietMs: 0 }).then(hurry);
@@ -155,6 +159,7 @@ export function createLifecycle({
     systemShutdown(event) {
       if (!getSuite()) return Promise.resolve();
       event?.preventDefault?.();
+      stopBackup();
       ending ??= (async () => {
         quitting = true;
         noRestart = true;
@@ -175,6 +180,7 @@ export function createLifecycle({
     async crash(showDialog) {
       noRestart = true;
       quitting = true;
+      stopBackup();
       let timer = null;
       const limit = new Promise((resolve) => { timer = timers.setTimeout(resolve, CRASH_WAIT_MS); });
       await Promise.race([Promise.resolve().then(() => shutdown({ fromCall: false })).catch((e) => log('Beenden nach Fehler:', e)), limit]);

@@ -1,27 +1,18 @@
 import { N_, format, uiLangOf } from '../core/i18n.js';
-import { SANDBOX_WORKER_SOURCE, MAX_PROTOCOL_TEXT, MAX_WRITES } from './sandbox-worker.js';
+import { SANDBOX_WORKER_SOURCE } from '../core/calc/sandbox-worker.js';
 import { acceptValue, acceptParamValue, scriptValue, inlineJob, jobKey, parseOutputs, outputError, sameOutput, compileInline, outputRangeProblem } from '../core/calc/inline.js';
-import { planCalcs, calcSnapshot, changedSince, hasRunnableCalcs } from '../core/calc/plan.js';
+import { runCascade, changedSince, hasRunnableCalcs } from '../core/calc/plan.js';
 import { prepareRecalc, planRecalc } from '../core/upgrade.js';
-import { createScriptWriter, replayHandler, updatesOf, decodeRaw, MAX_TEXT_LENGTH } from '../core/calc/script-write.js';
-import { initialValues, assignHistory, setAssignHistory } from '../core/logic.js';
+import { validationsOf, validationArgs, messagesOf, VALIDATION_FAILED } from '../core/calc/validations.js';
+import { createScriptWriter, runHandler, replyError, MAX_TEXT_LENGTH, MAX_ERROR_LENGTH, MAX_WRITES } from '../core/calc/script-write.js';
+import { initialValues } from '../core/logic.js';
 import * as VBS from '../core/calc/vbs.js';
 
-export { acceptValue, acceptParamValue, MAX_WRITES };
+export { acceptValue, acceptParamValue, MAX_WRITES, validationsOf, VALIDATION_FAILED };
+export { coded, moduleInstanceOf, eventRequest, copyValues, denied, acceptWrite } from '../core/calc/script-write.js';
 
 export const sandboxOptions = { timeout: 3000, startTimeout: 30000, rounds: 200, total: 30000 };
-const MAX_ERROR_LENGTH = 500;
 const WORKER_URL = 'data:text/javascript;charset=utf-8,' + encodeURIComponent(SANDBOX_WORKER_SOURCE);
-
-const OFFLINE_ERROR = N_('Online-Zugriff (Geräteverbindung) ist hier nicht möglich');
-const UNSUPPORTED_ERROR = N_('{name}() wird hier nicht unterstützt');
-const LOCKED_ERROR = N_('Die Sandbox für Skripte ist nicht abgesichert; das Skript wurde nicht ausgeführt.');
-const MISSING_ERROR = N_('Funktion fehlt: {name}');
-const THROWN_ERROR = N_('Das Skript hat einen Fehler ausgelöst, der sich nicht als Text darstellen lässt.');
-const TOO_MANY_WRITES = N_('Das Skript setzt zu viele Parameter (Endlosschleife?).');
-const TOO_MUCH_TEXT = N_('Das Skript schreibt zu viel Text in die Parameter.');
-const NOT_SETTLED = N_('Die Aktion ließ sich nicht zu Ende rechnen, es wurde nichts geändert.');
-export const coded = (key, params) => Object.assign(new Error(format(key, params)), { key, params });
 
 const runners = new Map();
 const TIMED_OUT = N_('Zeitüberschreitung');
@@ -58,20 +49,9 @@ export function createRunner(script, opts = {}) {
     }
     pending.delete(m.id);
     const reject = (err) => { if (m.output !== undefined) err.partialOutput = m.output; p.reject(err); };
-    if (m.code === 'locked') {
-      console.warn('Skript der Applikation: Sandbox nicht abgesichert, Skript nicht ausgeführt –', String(m.detail ?? '').slice(0, MAX_ERROR_LENGTH));
-      reject(Object.assign(coded(LOCKED_ERROR), { locked: true }));
-      return;
-    }
-    if (m.code === 'offline') { reject(coded(OFFLINE_ERROR)); return; }
-    if (m.code === 'missing') { reject(coded(MISSING_ERROR, { name: String(typeof m.name === 'string' ? m.name : '').slice(0, 80) })); return; }
-    if (m.code === 'thrown') { reject(coded(THROWN_ERROR)); return; }
-    if (m.code === 'writes') { reject(coded(m.name === 'text' ? TOO_MUCH_TEXT : TOO_MANY_WRITES)); return; }
-    if (m.code === 'write') { reject(Object.assign(coded(VALIDATION_FAILED), { write: Number(m.name) })); return; }
-    const extra = m.code && opts.codeError ? opts.codeError(m) : null;
-    if (extra) { reject(extra); return; }
-    if (m.code === 'unsupported') { reject(coded(UNSUPPORTED_ERROR, { name: String(typeof m.name === 'string' ? m.name : '').slice(0, 80) })); return; }
-    m.error ? reject(new Error(String(m.error).slice(0, MAX_ERROR_LENGTH))) : p.resolve(m);
+    if (m.code === 'locked') console.warn('Skript der Applikation: Sandbox nicht abgesichert, Skript nicht ausgeführt –', String(m.detail ?? '').slice(0, MAX_ERROR_LENGTH));
+    const err = replyError(m, opts.codeError);
+    err ? reject(err) : p.resolve(m);
   };
   const fail = (err) => {
     if (runner.disposed) return;
@@ -106,8 +86,6 @@ function runnerFor(script) {
 }
 
 export const VALIDATION_TIMEOUT = N_('Die Prüfung der Applikation hat zu lange gedauert und wurde abgebrochen.');
-
-const messagesOf = (model) => (model.messages ?? []).map((m) => [m.name, String(m.id ?? '').split('-').pop(), m.text]);
 
 export const errorKeyOf = (e) => (e?.key ? { errorKey: e.key, errorParams: e.params } : {});
 
@@ -214,27 +192,9 @@ async function runOne(model, values, calc, dir, setRef, lang, strict = false) {
 export async function runCalculations(model, values, changedRefs, setRef, opts = {}) {
   if (!model.calcs?.length) return [];
   const lang = calcLang(opts.lang);
-  const changed = [];
-  const done = new Set();
-  let triggers = new Set(changedRefs);
+  const triggers = new Set(changedRefs);
   if (opts.before) for (const r of changedSince(opts.before, values)) triggers.add(r);
-  for (let wave = 0; wave < 32 && triggers.size; wave++) {
-    const { order, cyclic } = planCalcs(model, triggers, done);
-    if (cyclic.length) console.warn('Berechnungen im Zyklus nicht ausgeführt:', cyclic.map((c) => c.name).join(', '));
-    const next = new Set();
-    const touched = new Set(triggers);
-    for (const { calc, dir } of order) {
-      const from = dir === 'lr' ? calc.L : calc.R;
-      if (!from.some((p) => touched.has(p.ref))) continue;
-      done.add(calc);
-      const snap = calcSnapshot(model, values);
-      const outs = await runOne(model, values, calc, dir, setRef, lang, !!opts.strict);
-      for (const r of outs) { changed.push(r); touched.add(r); }
-      for (const r of changedSince(snap, values)) if (!outs.includes(r)) { touched.add(r); next.add(r); changed.push(r); }
-    }
-    triggers = next;
-  }
-  return [...new Set(changed)];
+  return runCascade(model, values, triggers, (calc, dir) => runOne(model, values, calc, dir, setRef, lang, !!opts.strict));
 }
 
 const RECALC_ROUNDS = 8;
@@ -297,18 +257,6 @@ export async function runCalcJobs(list, { script = '', lang: wantLang, state = {
   return out;
 }
 
-export const moduleInstanceOf = (id) => /^(.*_M-\d+(?:_MI-\d+)?)_B-/.exec(id ?? '')?.[1] ?? null;
-
-export function eventRequest(model, values, btn, activeRefs) {
-  let context = {};
-  try { context = btn.hparams ? JSON.parse(btn.hparams) : {}; } catch { }
-  const refs = Object.keys(model.params);
-  return {
-    type: 'event', fn: btn.handler, refs, vals: refs.map((r) => toScript(model, r, values)), act: refs.map((r) => (activeRefs?.has(r) ? 1 : 0)),
-    names: refs.map((r) => model.params[r].name ?? ''), inst: moduleInstanceOf(btn.id), context, msgs: messagesOf(model),
-  };
-}
-
 export const scriptWriter = (model, values, { active = null, lang, charset, links = null } = {}) => createScriptWriter(model, values, {
   active, charset, links,
   validate: async (ref, text) => {
@@ -317,100 +265,38 @@ export const scriptWriter = (model, values, { active = null, lang, charset, link
   },
   calculate: (triggers, set) => runCalculations(model, values, triggers, set, { strict: true, lang }),
 });
-export function copyValues(values) {
-  const copy = { ...values };
-  setAssignHistory(copy, assignHistory(values));
-  return copy;
-}
-
-export const denied = (error, effects) => {
-  const own = effects[error?.write]?.error;
-  return own ? Object.assign(new Error(own.text), { key: own.key, params: own.params }) : error;
-};
-
-export const acceptWrite = (model, ref, v, x) => (typeof ref === 'string' && Object.hasOwn(model.params, ref) ? [ref, decodeRaw(v, x)] : null);
-function acceptProtocol(model, output) {
-  const { refs, vals, odd = [], used = [] } = output ?? {};
-  if (!Array.isArray(refs) || !Array.isArray(vals) || !Array.isArray(used) || !Array.isArray(odd) || refs.length !== vals.length || refs.length > MAX_WRITES
-    || vals.reduce((n, v) => n + (typeof v === 'string' ? Math.min(v.length, MAX_TEXT_LENGTH) : 0), 0) > MAX_PROTOCOL_TEXT) {
-    console.warn('Skript der Applikation: Ergebnis des Handlers verworfen (ungültige Form oder zu viele Einträge)');
-    return [];
-  }
-  const out = [];
-  refs.forEach((ref, i) => {
-    const write = acceptWrite(model, ref, vals[i], odd[i]);
-    if (!write) { console.warn('Skript der Applikation: Wert des Handlers verworfen (fremde Referenz)'); return; }
-    out.push([...write, Number.isInteger(used[i]) ? used[i] : -1]);
-  });
-  return out;
-}
-
 export async function runEventHandler(model, values, btn, setRef, activeRefs, { charset, links = null } = {}) {
   if (!model.script || !btn.handler) return { changed: [], error: null };
-  const base = copyValues(values);
-  const copy = copyValues(values);
-  const request = eventRequest(model, base, btn, activeRefs);
-  const fixed = { seed: Math.floor(Math.random() * 2 ** 32), now: Date.now() };
-  const overOf = (output) => (output?.over === 'text' ? 'text' : !!output?.over);
-  const run = async (fx) => {
+  const launch = async (request, fixed, fx) => {
     const runner = createRunner(model.script, { init: false });
     try {
       try { await runner.call({ type: 'init', script: model.script, ...fixed }); }
       catch (e) { return { lost: true, error: e.locked ? e : new Error(String(e)) }; }
-      const res = await runner.call({ ...request, fx });
-      return { writes: acceptProtocol(model, res.output), over: overOf(res.output), error: null };
+      return { output: (await runner.call({ ...request, fx })).output, error: null };
     } catch (e) {
-      if (e?.partialOutput === undefined) return { lost: true, error: e };
-      return { writes: acceptProtocol(model, e.partialOutput), over: overOf(e.partialOutput), error: e };
+      return { output: e?.partialOutput, error: e };
     } finally { runner.dispose(); }
   };
-  const res = await replayHandler(scriptWriter(model, copy, { active: activeRefs, charset, links }), run, { maxRounds: sandboxOptions.rounds, maxMs: sandboxOptions.total });
-  if (res.stopped) console.warn(`Skript der Applikation: ${btn.handler} nach ${res.rounds} Läufen nicht zu Ende gerechnet, nichts übernommen`);
-  if (!res.stopped && !res.over && res.effects[res.error?.write]?.declined) return { changed: [], error: null, declined: true };
-  const error = res.stopped ? coded(NOT_SETTLED) : res.over ? coded(res.over === 'text' ? TOO_MUCH_TEXT : TOO_MANY_WRITES) : denied(res.error, res.effects);
-  if (error) return { changed: [], error: error.message, ...errorKeyOf(error) };
-  const updates = updatesOf(res.effects, base, copy);
+  const res = await runHandler(model, values, btn, {
+    launch, active: activeRefs, writer: (copy) => scriptWriter(model, copy, { active: activeRefs, charset, links }), maxRounds: sandboxOptions.rounds, maxMs: sandboxOptions.total,
+  });
+  if (res.declined) return { changed: [], error: null, declined: true };
+  if (res.error) return { changed: [], error: res.error.message, ...errorKeyOf(res.error) };
+  const { updates, history } = res;
   for (const [ref, nv] of updates) setRef(ref, nv);
-  return { changed: updates.map(([r]) => r), error: null, history: { start: assignHistory(base), end: assignHistory(copy) } };
+  return { changed: updates.map(([r]) => r), error: null, history };
 }
-
-export const VALIDATION_FAILED = N_('Der Parameterwert kann nicht gesetzt werden, da die Validierung fehlgeschlagen ist.');
-
-const BY_REF = Symbol('validationsByRef');
-export function validationsOf(model, ref) {
-  if (!model?.validations?.length) return [];
-  let idx = model[BY_REF];
-  if (!idx) {
-    idx = new Map();
-    for (const v of model.validations) {
-      for (const r of v.refs) {
-        if (!model.params[r.ref]) continue;
-        const list = idx.get(r.ref) ?? [];
-        if (!list.includes(v)) list.push(v);
-        idx.set(r.ref, list);
-      }
-    }
-    Object.defineProperty(model, BY_REF, { value: idx });
-  }
-  return idx.get(ref) ?? [];
-}
-
-const aliasOf = (model, r) => r.alias || model.params[r.ref]?.name || r.ref;
 
 async function runValidation(model, values, v, changedRef, next) {
   if (!model.script) return { ok: true, message: '', error: null };
-  const hit = v.refs.find((r) => r.ref === changedRef) ?? v.refs[0];
-  const input = {};
-  for (const r of v.refs) {
-    input[aliasOf(model, r)] = r.ref === changedRef ? toScript(model, r.ref, { [r.ref]: String(next) }) : toScript(model, r.ref, values);
-  }
+  const { input, changed, prev, context } = validationArgs(model, values, v, changedRef, next);
   const runner = runnerFor(model.script);
   await runner.ready;
   if (runner.error?.timeout) return { ok: false, message: VALIDATION_TIMEOUT, error: runner.error.message };
   if (runner.error) return { ok: true, message: '', error: String(runner.error) };
   const msgs = messagesOf(model);
   try {
-    const res = await runner.call({ type: 'validate', fn: v.fn, input, changed: aliasOf(model, hit), prev: toScript(model, hit.ref, values), context: v.params ?? {}, msgs });
+    const res = await runner.call({ type: 'validate', fn: v.fn, input, changed, prev, context, msgs });
     const ok = res.output?.ok === true;
     const msg = typeof res.output?.message === 'string' ? res.output.message.slice(0, MAX_ERROR_LENGTH) : '';
     return { ok, message: ok ? '' : (msg || VALIDATION_FAILED), error: null };

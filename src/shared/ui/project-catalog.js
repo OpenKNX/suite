@@ -1,3 +1,4 @@
+import { redrawPropsAfterSave } from './deferred-redraw.js';
 import { etsVersion } from '../core/format.js';
 import { deviceLabel } from '../core/device-label.js';
 import { ApiError, isUnreachable } from '../platform/api-client.js';
@@ -34,7 +35,7 @@ export function createProjectCatalog(sh) {
   const { B, F } = sh;
   const { hashOf, selKey, writeHash } = sh;
   const { refresh } = sh;
-  const { nav, savePanes } = sh;
+  const { nav, savePanes, watchPlace } = sh;
   const { REFUSE_TEXT, renderPanes, renderWindow, setTabHash, syncTakeButton } = sh;
   const appLabel = (...a) => sh.appLabel(...a);
   const askCertificates = (...a) => sh.askCertificates(...a);
@@ -86,9 +87,20 @@ export function createProjectCatalog(sh) {
   const pcatCrumbs = (titles) => titles.map((label, i) => ({ label, ...(i === 0 ? { icon: makerSymbol(label)?.icon ?? 'domain' } : { icon: 'folder-outline' }) }));
 
   async function loadGlobal(d) {
+    P.globalSeen = true;
     try { P.global = await api.catalog.list(); } catch { P.global = []; }
     if (P.data.get(P.active) === rootOf(d)) renderPanes(rootOf(d), (p) => p.panel === 'catalog');
   }
+
+  async function followGlobal() {
+    const g = await api.catalog.list({ background: true });
+    if (JSON.stringify(g) === JSON.stringify(P.global)) return;
+    P.global = g;
+    const d = P.data.get(P.active);
+    if (d) renderPanes(d, (p) => p.panel === 'catalog');
+    redrawPropsAfterSave(ctx);
+  }
+  if (!RO) ctx.listsFollow?.add('catalog', { visible: () => !!(P.globalSeen || P.globalLoaded) && (ctx.view === 'project' || ctx.view === 'device'), load: followGlobal });
 
   async function ensureEntry(d, { pid, file, label, item, appId }, { forDevice = true, report = {}, op = null } = {}) {
     if (pid) { const ex = d.catalog.find((e) => e.id === pid); if (ex) { report.existing = true; return ex; } }
@@ -202,8 +214,13 @@ export function createProjectCatalog(sh) {
     return added;
   }
 
-  async function addDevices(d, { items = [], files = [], line = null, space = null, trade = null, segment = null, unassigned = null, stay = false, panel = null }) {
+  async function addDevices(d, opts) {
     if (sh.frozen(d)) return [];
+    const watch = watchPlace(d);
+    try { return await placeDevices(d, opts, watch); } finally { watch.done(); }
+  }
+
+  async function placeDevices(d, { items = [], files = [], line = null, space = null, trade = null, segment = null, unassigned = null, stay = false, panel = null }, watch) {
     const todo = [...items.map((it) => ({ pid: it.pid, appId: it.appId, item: it.item, order: it.order, label: it.name })), ...files.map((f) => ({ file: f, label: f.name }))];
     const added = [];
     const errors = [];
@@ -248,7 +265,9 @@ export function createProjectCatalog(sh) {
     try { await prog.finish(); } finally { prog.destroy(); }
     try { await refresh(d); } catch { }
     for (const e of refused) await mediumRefusal(e);
-    if (added.length && !stay) { d.tableSel = added[added.length - 1].id; rootOf(d).focus = d.isLower ? 'lower' : 'upper'; savePanes(d); }
+    const moved = added.length > 0 && watch.moved();
+    const jumped = added.length && !stay && !moved ? watch.jumping() : null;
+    if (added.length && !stay && !moved) { d.tableSel = added[added.length - 1].id; rootOf(d).focus = d.isLower ? 'lower' : 'upper'; savePanes(d); }
     const addrs = added.map((x) => x.address).filter(Boolean);
     const msg = [!added.length ? '' : added.length === 1 ? t('Gerät „{name}“ hinzugefügt', { name: deviceLabel(added[0]) })
       : addrs.length ? t('{n} Geräte hinzugefügt ({list})', { n: added.length, list: addrs.join(', ') }) : t('{n} Geräte hinzugefügt', { n: added.length }),
@@ -259,13 +278,19 @@ export function createProjectCatalog(sh) {
     else if (skipped.length) setStatus([msg, skippedText(skipped)].filter(Boolean).join(' · '), 'hint');
     const sel = line ? (segment ? { kind: 'segment', line, segment } : { kind: 'line', line }) : space ? { kind: 'space', space } : trade ? { kind: 'trade', trade } : inRooms ? { kind: 'noroom' } : { kind: 'none' };
     if (!added.length) return added;
-    if (panel && d.panel !== panel) sh.setPanel(d, panel);
+    if (!moved && panel && d.panel !== panel) sh.setPanel(d, panel);
     if (line) { d.expanded.add(`line:${line}`); if (segment) d.expanded.add(`segment:${line}:${segment}`); }
     else if (space) { B.reveal(d, space); d.expanded.add(`space:${space}`); } else if (trade) { F.reveal(d, sel); d.expanded.add(`trade:${trade}`); } else d.expanded.add(inRooms ? 'noroom' : 'none');
-    if (stay) { renderWindow(d); ctx.renderProps(); await askCertificates(d, added); return added; }
+    if (stay || moved) {
+      renderWindow(d);
+      if (moved) redrawPropsAfterSave(ctx); else ctx.renderProps();
+      await askCertificates(d, added);
+      return added;
+    }
     if (added.length) d.center = 'devices';
     const same = selKey(d.sel) === selKey(sel) && (d.isLower || ctx.view === 'project');
     if (same) { savePanes(d); renderWindow(d); if (!d.isLower) setTabHash(d); else writeHash(rootOf(d)); } else if (d.isLower || location.hash !== hashOf(d.id, sel)) { d.pendingTableSel = d.tableSel; nav(d, sel); }
+    jumped?.();
     ctx.renderProps();
     await askCertificates(d, added);
     return added;

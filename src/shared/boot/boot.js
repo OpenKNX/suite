@@ -1,5 +1,7 @@
 import { wireProjectConnection } from '../ui/project-connection.js';
 import { changeInterfaceAddress } from '../ui/interface-address-dialog.js';
+import { handleSecureError } from '../ui/secure-access-prompt.js';
+import { cloudSerialOf } from '../core/cloud-connect.js';
 import { projectAddressOwner } from '../ui/project-address-owner.js';
 import { projectDeviceAt } from '../ui/usb-context.js';
 import { newState, createDeviceState } from '../device/state.js';
@@ -32,12 +34,14 @@ import { createFindKey } from '../ui/find-key.js';
 import { createMemoryTransfer } from '../ui/memory-transfer.js';
 import { createShell } from '../ui/shell.js';
 import { createServerWatch } from '../ui/server-watch.js';
+import { createLiveTopics } from '../ui/live-topics.js';
+import { createListsFollow } from '../ui/lists-follow.js';
 import { createOperationsResume } from '../ui/operations-resume.js';
 import { createServerOffline } from '../ui/server-offline.js';
 import { createSearchBox, SEARCH_DELAY_MS } from '../ui/search-box.js';
 import { deviceHistoryFields } from '../ui/device-search-fields.js';
 import { createDeviceSearchText } from '../ui/device-search-state.js';
-import { deviceCharset } from '../ui/settings-view.js';
+import { deviceCharset, followSettings, followSettingsBackup } from '../ui/settings-view.js';
 import { createSplitter } from '../ui/splitter.js';
 import { installRegionMark } from '../ui/region-mark.js';
 import { installOverlayScrollbars } from '../ui/overlay-scrollbar.js';
@@ -240,11 +244,15 @@ async function start(spec, settings, preloaded = null) {
   );
   ctx.charsetOf = (st = ctx.S) => deviceCharset(ctx, st);
   ctx.operationsResume = createOperationsResume({ api: config.api, onError: (e) => ctx.setStatus(t('Ein laufender Vorgang lässt sich nicht wieder anzeigen: {error}', { error: e?.message ?? String(e) }), true) });
+  if (config.features.serverEvents) ctx.liveTopics = createLiveTopics({ put: (body) => config.api.eventTopics(body) });
+  if (config.features.serverEvents) ctx.listsFollow = createListsFollow();
   if (config.features.projects || config.features.singleProject) Object.assign(ctx, createProjectShell(ctx));
   ctx.interfaceAddressFor = (projectId) => (config.api.diagnostics?.interfaceAddress ? (entry) => {
     const project = projectId() || null;
-    return changeInterfaceAddress({ api: config.api.diagnostics.interfaceAddress, ...entry, app: 'editor', project, projectOwner: (address, exceptId) => projectAddressOwner(ctx.projectModel?.(project) ?? null, address, exceptId), report: (msg) => ctx.setStatus(msg, true) });
+    return changeInterfaceAddress({ api: config.api.diagnostics.interfaceAddress, ...entry, app: 'editor', project, projectOwner: (address, exceptId) => projectAddressOwner(ctx.projectModel?.(project) ?? null, address, exceptId), report: (msg) => ctx.setStatus(msg, true),
+      accessError: (data, retry) => handleSecureError({ api: config.api, code: data.code, project, serial: cloudSerialOf(entry.key), retry }) });
   } : null);
+  if (diagnosticsModule && config.api.mcpLog) ctx.mcpLogAvailable = (await serverBoot(ctx)).about?.mcpLog === true;
   if (diagnosticsModule) ctx.diagnostics = diagnosticsModule.createDiagnosticsView(ctx);
   const extraPanels = [diagnosticsModule, testsuiteModule].flatMap((m) => (m?.projectPanels ? m.projectPanels(ctx) : []));
   if (extraPanels.length) ctx.extraPanels = extraPanels;
@@ -253,7 +261,7 @@ async function start(spec, settings, preloaded = null) {
       usbContext: () => ({ deviceAt: (ia) => projectDeviceAt(ctx.projectModel?.(ctx.shownProjectId?.()), ia) }),
       onAddress: ctx.interfaceAddressFor(() => ctx.shownProjectId?.()),
       onError: (msg) => ctx.setStatus(msg, true),
-      onManage: () => { ctx.settingsArea = 'connections'; if (location.hash === '#/settings/connections') ctx.route(); else location.hash = '#/settings/connections'; } }).select;
+      onManage: (key = null) => { ctx.connectionFocus = key; ctx.settingsArea = 'connections'; if (location.hash === '#/settings/connections') ctx.route(); else location.hash = '#/settings/connections'; } }).select;
   }
   const { loadApp, render, renderHelpPane, renderProps, route, setStatus } = ctx;
   viewStorage().setReporter?.((text) => setStatus(t(text), true));
@@ -453,6 +461,13 @@ async function start(spec, settings, preloaded = null) {
     onReplaced: (list) => { for (const x of list) if (x?.from) ctx.deviceUndo?.forgetCatalog(x.from); ctx.replaceTabs(list); },
     onRemoved: (pids) => { for (const pid of pids) ctx.deviceUndo?.forgetCatalog(pid); ctx.removeTabs(pids); },
   });
+
+  ctx.listsFollow?.add('catalog', {
+    visible: () => { const c = $('#catalog'); return !!c && !c.hidden && !c.closest('[hidden]'); },
+    load: () => ctx.catalog.refresh(),
+  });
+  ctx.listsFollow?.add('settings', { load: () => followSettings(ctx) });
+  ctx.listsFollow?.add('settingsBackup', { load: followSettingsBackup });
 
   const loadCatalog = ctx.catalog.load;
   ctx.catalog.load = (...args) => { splashStep('catalog', 92); return loadCatalog.apply(ctx.catalog, args); };

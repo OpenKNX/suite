@@ -1,6 +1,6 @@
-import { el } from '../../shared/ui/dom.js';
-import { t } from '../../shared/ui/i18n.js';
-import { createCrumbPath } from '../../shared/ui/crumb-path.js';
+import { el } from './dom.js';
+import { t } from './i18n.js';
+import { createCrumbPath } from './crumb-path.js';
 
 export function createCrumbBar(toolbar, { onNavigate = () => {} } = {}) {
   const crumbs = el('span', 'project-crumbs', { role: 'navigation', 'aria-label': t('Pfad') });

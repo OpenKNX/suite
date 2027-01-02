@@ -1,7 +1,11 @@
 .view-frame { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--color-surface-panel); color: var(--color-text-strong); }
 .view-nav-list { padding-top: 0; outline: none; }
 .view-nav-item { padding-left: 12px; }
+.view-nav-item.is-divided { position: relative; margin-top: 9px; }
+.view-nav-item.is-divided::before { content: ''; position: absolute; left: 0; right: 0; top: -5px; height: 1px; background: var(--color-line); pointer-events: none; }
 .view-nav-list:focus-visible .view-nav-item.selected { outline: 1px dotted var(--color-text); outline-offset: -1px; }
-.view-main { min-height: 0; }
+.view-main { position: relative; min-height: 0; }
 .cat-top > .split-tabs { flex: 1; background: linear-gradient(to right, var(--color-splitter-mid) 2px, var(--color-splitter-edge) 2px 3px, var(--color-tabbar) 3px); }
 .view-frame.is-tabbed .split-tabs button[role=tab].active, .view-frame.is-tabbed .split-tabs .split-tab[role=tab].active { background: var(--color-surface-chrome); }
+.tool-glyph { display: inline-block; width: var(--size-icon); height: var(--size-icon); flex: none; }
+.tool-glyph > svg { display: block; width: var(--size-icon); height: var(--size-icon); }

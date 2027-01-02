@@ -27,10 +27,12 @@ const sleep = (ms, signal) => new Promise((resolve, reject) => {
 });
 
 export function routingKeysWithoutKey(result, keyOf, openOf = null) {
+  const secured = routingInterfaces(result).filter((i) => routingSecuredBySearch(result, i));
+  if (!secured.length) return [];
   try { if (openOf?.()) return []; } catch { }
   let key = null;
   try { key = keyOf?.() ?? null; } catch { key = null; }
-  return key ? [] : routingInterfaces(result).filter((i) => routingSecuredBySearch(result, i)).map((i) => `routing:${i.name}`);
+  return key ? [] : secured.map((i) => `routing:${i.name}`);
 }
 
 export async function openRoutingLink({ target, createSocket = (o) => dgram.createSocket(o), timing = {}, routingSeen = sharedSeen, routingKey = null, routingOpen = null, reserved = null, signal = null } = {}) {

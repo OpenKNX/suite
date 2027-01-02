@@ -13,6 +13,7 @@ const ENCRYPTED = 0x1;
 const MAX32 = 0xffffffff;
 const AES_EXTRA = 0x9901;
 const MAX_ENTRIES = 0xffff;
+const ZIP64_EXTRA = 0x0001;
 
 const tooLargeEntry = (name) => new KnxprojFileError('exportTooLarge', N_('Der Export ist zu groß für das ZIP-Format (höchstens 4 GiB; ZIP64 wird nicht unterstützt) – Eintrag „{name}“.'), { name });
 const tooLargeArchive = () => new KnxprojFileError('exportTooLarge', N_('Der Export hat zu viele Dateien oder ist zu groß für das ZIP-Format (höchstens 65 535 Einträge und 4 GiB; ZIP64 wird nicht unterstützt).'));
@@ -59,14 +60,54 @@ function aesExtra(method) {
   return x;
 }
 
-export function* writeZipSteps(entries, { password = null, salt = null, codec = null, date = null, zipCrypto = false, comment = null, onPart = null } = {}) {
+function zip64Extra(offset) {
+  const x = new Uint8Array(12);
+  const v = new DataView(x.buffer);
+  v.setUint16(0, ZIP64_EXTRA, true);
+  v.setUint16(2, 8, true);
+  v.setBigUint64(4, BigInt(offset), true);
+  return x;
+}
+
+export function zipEndRecords({ count, cdSize, cdOffset, noteLength = 0, zip64 = false }) {
+  const bigCount = zip64 && count >= MAX_ENTRIES;
+  const bigSize = zip64 && cdSize >= MAX32;
+  const bigOffset = zip64 && cdOffset >= MAX32;
+  const end = new Uint8Array(22);
+  const ev = new DataView(end.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, bigCount ? MAX_ENTRIES : count, true);
+  ev.setUint16(10, bigCount ? MAX_ENTRIES : count, true);
+  ev.setUint32(12, bigSize ? MAX32 : cdSize, true);
+  ev.setUint32(16, bigOffset ? MAX32 : cdOffset, true);
+  ev.setUint16(20, noteLength, true);
+  if (!bigCount && !bigSize && !bigOffset) return [end];
+  const rec = new Uint8Array(56);
+  const rv = new DataView(rec.buffer);
+  rv.setUint32(0, 0x06064b50, true);
+  rv.setBigUint64(4, 44n, true);
+  rv.setUint16(12, 45, true);
+  rv.setUint16(14, 45, true);
+  rv.setBigUint64(24, BigInt(count), true);
+  rv.setBigUint64(32, BigInt(count), true);
+  rv.setBigUint64(40, BigInt(cdSize), true);
+  rv.setBigUint64(48, BigInt(cdOffset), true);
+  const loc = new Uint8Array(20);
+  const lv = new DataView(loc.buffer);
+  lv.setUint32(0, 0x07064b50, true);
+  lv.setBigUint64(8, BigInt(cdOffset + cdSize), true);
+  lv.setUint32(16, 1, true);
+  return [rec, loc, end];
+}
+
+export function* writeZipSteps(entries, { password = null, salt = null, codec = null, date = null, zipCrypto = false, comment = null, onPart = null, zip64 = false, startOffset = 0 } = {}) {
   const [dosDate, dosTime] = dosStamp(date);
-  if (entries.length > MAX_ENTRIES) throw tooLargeArchive();
+  if (!zip64 && entries.length > MAX_ENTRIES) throw tooLargeArchive();
   if (password !== null && !(password instanceof Uint8Array)) throw new Error('writeZip: Passwort muss als Bytes übergeben werden');
   const parts = [];
   const central = [];
   const seen = new Set();
-  let offset = 0;
+  let offset = startOffset;
   for (const e of entries) {
     if (!e?.name || seen.has(e.name)) throw new Error(`ZIP-Eintrag fehlt oder doppelt: ${e?.name}`);
     seen.add(e.name);
@@ -96,8 +137,10 @@ export function* writeZipSteps(entries, { password = null, salt = null, codec = 
       method = 99;
       flags |= ENCRYPTED;
     }
-    const version = method === 99 ? 51 : 20;
-    if (size > MAX32 || data.length > MAX32 || offset > MAX32) throw tooLargeEntry(e.name);
+    if (zip64 ? size >= MAX32 || data.length >= MAX32 : size > MAX32 || data.length > MAX32 || offset > MAX32) throw tooLargeEntry(e.name);
+    const farAway = zip64 && offset >= MAX32;
+    const version = method === 99 ? 51 : farAway ? 45 : 20;
+    const cenExtra = farAway ? concat([zip64Extra(offset), extra]) : extra;
     const name = legacy ?? new TextEncoder().encode(e.name);
     const local = new Uint8Array(30);
     const lv = new DataView(local.buffer);
@@ -127,27 +170,20 @@ export function* writeZipSteps(entries, { password = null, salt = null, codec = 
     cv.setUint32(20, data.length, true);
     cv.setUint32(24, size, true);
     cv.setUint16(28, name.length, true);
-    cv.setUint16(30, extra.length, true);
+    cv.setUint16(30, cenExtra.length, true);
     cv.setUint32(38, isDir ? 0x10 : 0, true);
-    cv.setUint32(42, offset, true);
-    central.push(cen, name, extra);
+    cv.setUint32(42, farAway ? MAX32 : offset, true);
+    central.push(cen, name, cenExtra);
     offset += 30 + name.length + extra.length + data.length;
     yield;
   }
   const cdSize = central.reduce((n, b) => n + b.length, 0);
-  if (offset > MAX32 || entries.length > MAX_ENTRIES) throw tooLargeArchive();
+  if (!zip64 && (offset > MAX32 || entries.length > MAX_ENTRIES)) throw tooLargeArchive();
   const note = comment === null || comment === undefined || comment === '' ? new Uint8Array(0) : toU8(typeof comment === 'string' ? new TextEncoder().encode(comment) : comment);
   if (note.length > 0xffff) throw new Error('ZIP-Kommentar zu lang');
-  const end = new Uint8Array(22);
-  const ev = new DataView(end.buffer);
-  ev.setUint32(0, 0x06054b50, true);
-  ev.setUint16(8, entries.length, true);
-  ev.setUint16(10, entries.length, true);
-  ev.setUint32(12, cdSize, true);
-  ev.setUint32(16, offset, true);
-  ev.setUint16(20, note.length, true);
-  if (onPart) { for (const c of central) onPart(c); onPart(end); onPart(note); return null; }
-  return concat([...parts, ...central, end, note]);
+  const end = zipEndRecords({ count: entries.length, cdSize, cdOffset: offset, noteLength: note.length, zip64 });
+  if (onPart) { for (const c of central) onPart(c); for (const c of end) onPart(c); onPart(note); return null; }
+  return concat([...parts, ...central, ...end, note]);
 }
 
 export function writeZip(entries, opts = {}) {

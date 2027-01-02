@@ -61,6 +61,12 @@ export function createProjectAdvanced(sh) {
     if (soft) redrawPropsAfterSave(ctx); else ctx.renderProps();
   }
 
+  function advancedFollow(d) {
+    if (!attachments.has(d)) return;
+    if ([...pages].some((h) => h.isConnected && built.get(h)?.project === d.id)) reloadAttachments(d, true);
+    else attachments.delete(d);
+  }
+
   const items = (d = null, onLoad = null) => [
     { id: 'settings', icon: 'cog-outline', title: t('Projektdetails') },
     ...(RO ? [] : [{ id: 'security', icon: 'shield-lock-outline', title: t('Sicherheit') }]),
@@ -278,5 +284,5 @@ export function createProjectAdvanced(sh) {
   }
   const advancedInvalidate = () => { rev += 1; };
 
-  return { advancedProps, advancedCrumbs, advancedChanged, advancedInvalidate, advancedAttachment, advancedAttachmentTabs, advancedAttachmentProps };
+  return { advancedProps, advancedCrumbs, advancedChanged, advancedInvalidate, advancedFollow, advancedAttachment, advancedAttachmentTabs, advancedAttachmentProps };
 }

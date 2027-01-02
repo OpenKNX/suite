@@ -1,6 +1,8 @@
 import { el, NO_AUTOFILL } from '../../shared/ui/dom.js';
 import { diagKeyOf, viewHash } from '../../shared/ui/routes.js';
 import { AREAS, areaOf, isMonitorArea } from './diagnostics-tabs.js';
+import { followTopic } from '../../shared/ui/live-topics.js';
+import { createMcpLogArea } from './mcp-log-view.js';
 import { acquireDiag } from './diagnostics-shared.js';
 import { secureHidden } from './diagnostics-core.js';
 import { createDiagTabBar } from './diagnostics-tab-bar.js';
@@ -34,7 +36,7 @@ import { isLocked } from '../../shared/ui/project-transfer.js';
 import { iaText } from '../../shared/core/knxip.js';
 import { parseGroupAddress } from '../../shared/core/cemi.js';
 import { encodeDpt } from '../core/dpt-codec.js';
-import { normalizeDpt, specDpts, dptInfo, koSizeOf, dptFitsBits, gaSizeBits } from '../../shared/core/dpt-spec.js';
+import { normalizeDpt, specDpts, dptInfo, koSizeOf, dptFitsBits, gaSizeBits, fitsApci } from '../../shared/core/dpt-spec.js';
 import { addressName } from '../../shared/core/line-scan.js';
 import { monitorNames, gaAddressText, telegramValue, telegramInfo, dptLabel, rawText, dateTimeFlags } from '../core/group-monitor.js';
 import { recentGas, rememberGa, suggestItems } from './recent-gas.js';
@@ -67,6 +69,9 @@ const rowSeq = { n: 0 };
 const SEARCH_BUDGET_MS = 1500;
 const SEARCH_CHECK_EVERY = 64;
 const SEARCH_ABORT = { abort: 'search' };
+const PENDING_CHECK_MS = 1000;
+const LOAD_RETRY_MS = [2000, 5000, 10000, 30000, 60000];
+const LOAD_TIMEOUT_MS = 60000;
 const VIRTUAL_MIN = 300;
 const OVERSCAN = 20;
 const WINDOW_MARGIN = 6;
@@ -272,17 +277,17 @@ export function dptChoices(projectDpts = null) {
 
 export function writeData(dpt, input) {
   if (!input || input.error) return { error: input?.error ?? t('Bitte einen Wert eingeben.') };
-  const bits = dptInfo(dpt)?.bits ?? null;
   if (input.hex) {
     const bytes = input.hex;
-    const small = bits !== null ? bits <= 6 : bytes.length === 1 && bytes[0] <= 0x3f;
+    const info = dptInfo(dpt);
+    const small = info ? fitsApci(info.bits) : bytes.length === 1 && bytes[0] <= 0x3f;
     if (small && (bytes.length !== 1 || bytes[0] > 0x3f)) return { error: t(ENCODE_ERROR.range) };
     return { data: bytes, small };
   }
   const r = encodeDpt(dpt, input.value);
   if (!r) return { error: t('Für diesen Datentyp gibt es noch keine Umwandlung – bitte „Hexadecimal“ nutzen.') };
   if (r.error) return { error: t(ENCODE_ERROR[r.error] ?? ENCODE_ERROR.invalid) };
-  return { data: [...r.bytes], small: r.bits <= 6 };
+  return { data: [...r.bytes], small: fitsApci(r.bits) };
 }
 
 export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, storage = null, pane = null, inProject = null, shellTools = !pane && !inProject } = {}) {
@@ -302,7 +307,10 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
     try { const all = readTabProjects(); all[key] = st.tabProject; tpStore().setItem(TAB_PROJECTS_KEY, JSON.stringify(all)); } catch { }
   }
   const idOf = (id) => (key === 'main' ? id : key === `main${SECOND_SUFFIX}` ? id + SECOND_SUFFIX : `${id}-${key}`);
-  const allowed = (area) => !inProject || isMonitorArea(area);
+  const allowed = (area) => (area === 'mcplog' ? !!ctx.mcpLogAvailable : !inProject || isMonitorArea(area));
+  const isLog = () => st.area === 'mcplog';
+  let mcpLog = null;
+  const logArea = () => (mcpLog ??= createMcpLogArea(ctx, { key }));
   const visibleTabs = () => tabs.list().filter((x) => allowed(x.area));
   const windowTabs = () => (st.tab ? tabs.ofArea(st.area) : []);
   const noTab = () => !!inProject && !st.tab;
@@ -318,12 +326,7 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
   const offPoll = core.subscribe((id, r) => polled(id, r));
   const offTabs = tabs.onChange((info) => tabsChanged(info));
   const offClosed = shared.onProjectClosed(projectClosed);
-  const offReady = shared.onProjectReady((id) => {
-    const w = st.waitReady;
-    if (destroyed || !w || (id && id !== w) || st.project !== w || ctx.projectPending?.(w)) return;
-    st.waitReady = null;
-    useProject(w, { keep: true });
-  });
+  const offReady = shared.onProjectReady((id) => { if (!id || id === st.project) catchUp(); });
   const reports = shared.reports;
   const watching = (id) => shown() && st.tab === id;
   const offWatch = reports.watch(watching);
@@ -373,8 +376,27 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
   if (!pane && blink) window.addEventListener('pagehide', () => { blink.leave(); }, { signal: pageLife.signal });
   const diagState = () => (st.project ? ctx.config.api.diagnostics.state(st.project) : ctx.config.api.diagnostics.state());
   const usbUse = () => ({ deviceAt: (ia) => { const d = st.names.deviceModels?.get(ia); return d ? projectDevice(d) : null; } });
-  async function toolStatus(id) {
-    const s = ctx.config.api.diagnostics.state ? await diagState().catch(() => null) : null;
+  const diagChannel = () => ({ topic: st.project ? `connections:${st.project}` : 'connections', key: `state:${st.project ?? ''}` });
+  const diagLive = ctx.liveTopics ? { topics: ctx.liveTopics, channel: diagChannel } : null;
+  const askState = (get) => (get ? get(diagState) : diagState());
+  let frontSeen = null;
+  function noteState(s) {
+    for (const x of tabs.list()) {
+      const m = isMonitorArea(x.area) ? s?.monitors?.[x.id] : null;
+      if (m) core.noteRunning(x.id, areaOf(x.area).mode, !!m.running, viewProject());
+    }
+    if (!isMonitorArea(st.area) || noTab()) return;
+    const m = s?.monitors?.[st.tab];
+    const key = JSON.stringify([viewProject(), st.tab]);
+    const text = JSON.stringify([m?.chosen, m?.active, m?.unreachable, s?.chosen, s?.active, s?.cloud, s?.tools?.target, s?.link]);
+    const changed = frontSeen?.key === key && frontSeen.text !== text;
+    frontSeen = { key, text };
+    if (changed && !m?.running && !core.running(st.tab)) core.poll(st.tab, viewProject());
+  }
+  const stateFollow = ctx.liveTopics && ctx.config.api.diagnostics?.state
+    ? followTopic(ctx.liveTopics, () => (shown() ? diagChannel() : null), async (get) => { noteState(await askState(get)); }, { fallbackMs: 3000 }) : null;
+  async function toolStatus(id, get = null) {
+    const s = ctx.config.api.diagnostics.state ? await askState(get).catch(() => null) : null;
     const m = s?.monitors?.[id];
     if (m) {
       const key = m.bound ?? m.active ?? null;
@@ -394,7 +416,8 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
   const scanDeps = {
     usbNotes: toolUsbNotes,
     names: () => st.names, project: () => st.project ?? '',
-    groupStatus: () => toolStatus('linescan'),
+    groupStatus: (get) => toolStatus('linescan', get),
+    live: diagLive,
     errorText: (code, detail, params = null) => errorMsg(code, detail, params),
     openDevice: (address) => openDevice(address),
     onState: () => syncTabBadges(),
@@ -408,8 +431,8 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
   };
   const projectChanged = async () => { const prj = st.project; if (prj) { await useProject(prj, { keep: true }); await ctx.reloadProject?.(prj); } };
   const scan = pane?.share.scan ?? (inProject ? null : createLineScanView(ctx, { ...scanDeps, catalogs, projectChanged }));
-  const page = pane?.share.page ?? (inProject ? null : createDevicePage(ctx, { names: () => st.names, project: () => st.project ?? '', blink, errorText: scanDeps.errorText, usbNotes: toolUsbNotes, groupStatus: () => toolStatus('device'), catalogs, projectChanged }));
-  const progmode = pane?.share.progmode ?? (inProject ? null : createProgModeView(ctx, { names: () => st.names, project: () => st.project ?? '', groupStatus: () => toolStatus('progmode'), errorText: scanDeps.errorText, usbNotes: toolUsbNotes,
+  const page = pane?.share.page ?? (inProject ? null : createDevicePage(ctx, { names: () => st.names, project: () => st.project ?? '', blink, errorText: scanDeps.errorText, usbNotes: toolUsbNotes, live: diagLive, groupStatus: (get) => toolStatus('device', get), catalogs, projectChanged }));
+  const progmode = pane?.share.progmode ?? (inProject ? null : createProgModeView(ctx, { names: () => st.names, project: () => st.project ?? '', live: diagLive, groupStatus: (get) => toolStatus('progmode', get), errorText: scanDeps.errorText, usbNotes: toolUsbNotes,
     openDevice: (address) => openDevice(address), shown: () => shown(), onState: () => syncTabBadges() }));
   const scanView = () => (st.area === 'device' ? page : st.area === 'progmode' ? progmode : scan);
   const offBlink = blink?.on(() => syncTabBadges());
@@ -431,6 +454,7 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
     if (inProject && stampStale(id, st.savedGen[id])) { st.sel = null; st.marks = null; st.anchor = null; }
     const bound = isMonitorArea(tab.area) ? core.bound(id) : null;
     if (bound) { st.locked = true; if ((st.project ?? '') !== bound.project) useProject(bound.project, { bound: true }); }
+    else if (tab.area === 'mcplog') st.locked = false;
     else {
       st.locked = false;
       let want = st.tabProject[id] ?? (inProject ? inProject.project ?? '' : undefined);
@@ -544,7 +568,7 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
     if (st.host) ctx.renderProps?.();
   }
   function showRoute(area, param) {
-    if (!areaOf(area)) return false;
+    if (!areaOf(area) || (area === 'mcplog' && !allowed(area))) return false;
     const was = st.tab;
     const a = areaOf(area);
     const id = a.mode ? param || a.fixed : a.id;
@@ -564,7 +588,7 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
     return t('Dieser Monitor konnte beim Server nicht angelegt werden. {reason} „Start“ versucht es erneut.', { reason });
   }
   function switchArea(area, param) {
-    if (!areaOf(area)) return;
+    if (!areaOf(area) || (area === 'mcplog' && !allowed(area))) return;
     const byId = param && tabs.get(param)?.area === area ? tabs.get(param) : null;
     if (byId) { switchTab(byId.id); return; }
     if (area === st.area && !param) return;
@@ -581,10 +605,11 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
   const q = (sel) => (st.root ?? st.host)?.querySelector(sel);
 
   function tellLoadFailed() { const f = st.loadFailed; if (f && !f.told && f.prj === st.project && shown()) { f.told = true; ctx.setStatus?.(f.text, true); } }
-  async function useProject(id, { keep = false, bound = false, auto = false } = {}) {
+  async function useProject(id, { keep = false, bound = false, auto = false, quiet = false } = {}) {
     const prj = id || '';
     if (!inProject && isActive()) lastValues.report(prj);
     const req = (st.projectReq = (st.projectReq ?? 0) + 1);
+    st.loadingReq = prj ? req : 0;
     const changedProject = (st.project ?? '') !== prj;
     st.project = prj;
     if (!bound) {
@@ -593,9 +618,13 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
     }
     if (changedProject) st.connSel?.refresh();
     if (changedProject && !keep && shown()) { poll(); split?.view?.poll(); }
+    if (!keep || changedProject) st.epoch = (st.epoch ?? 0) + 1;
     if (!keep) {
       st.names = monitorNames(null);
       st.gasReady = false;
+      st.dptsError = null;
+      st.loadedProject = null;
+      st.retry = null;
       st.modelRef = null;
       st.projectDpts = null;
       st.gaLen = null;
@@ -607,34 +636,82 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
       refreshView(true);
       if (!st.building) ctx.renderProps?.();
     }
+    if (st.retry && st.retry.prj !== prj) st.retry = null;
     if (prj) {
-      const load = async () => {
-        const model0 = ctx.projectModel?.(prj) ?? null;
-        const project = await ctx.config.api.projects.get(prj);
-        let dpts = null;
-        try { dpts = await ctx.config.api.projects.dpts(prj); } catch { dpts = null; }
-        if (st.projectReq !== req) return;
+      const retryLater = (locked = false) => {
+        const n = (st.retry?.prj === prj ? st.retry.n : 0) + 1;
+        st.retry = { prj, n, locked, model: ctx.projectModel?.(prj) ?? null, at: Date.now() + LOAD_RETRY_MS[Math.min(n, LOAD_RETRY_MS.length) - 1] };
+      };
+      const epoch = st.epoch;
+      const opts = quiet ? [{ background: true }] : [];
+      const same = () => !destroyed && st.epoch === epoch && st.project === prj;
+      const applyNames = (project, model0, late) => {
+        if (!same() || ((late || st.projectReq !== req) && (st.gasReady || req <= (st.appliedReq ?? 0)))) return false;
+        st.appliedReq = req;
         st.names = monitorNames(project, t);
         st.gasReady = true;
         st.modelRef = model0;
         st.projectName = project?.name ?? '';
-        st.projectDpts = dpts;
         st.loadFailed = null;
         st.namesVer++;
         searchStyle();
-        loadGaLengths(prj, req);
+        return true;
       };
-      st.waitReady = ctx.projectPending?.(prj) ? prj : null;
-      try { if (!st.waitReady) await load(); } catch (e) {
+      const applyDpts = (dpts) => {
+        if (!same() || st.appliedReq !== req) return false;
+        st.projectDpts = dpts;
+        st.dptsError = null;
+        st.retry = null;
+        st.loadedProject = prj;
+        st.namesVer++;
+        return true;
+      };
+      const showNames = () => { try { updateGaColors(); refreshView(false); if (!st.building) ctx.renderProps?.(); } catch { } };
+      const showAll = () => { try { for (const r of st.sendRows ?? []) { r.gaPick?.close(); followGa(r); } renderDptSelect(); } catch { } showNames(); };
+      const fetchDpts = async () => {
+        try {
+          applyDpts(await limited(ctx.config.api.projects.dpts(prj, ...opts), (late) => { if (st.projectDpts === null && applyDpts(late)) showAll(); }));
+        } catch (e) {
+          if (!same() || st.appliedReq !== req) return;
+          st.dptsError = t('Datentypen nicht lesbar: {detail}', { detail: e?.message ?? String(e) });
+          retryLater();
+          redrawProjects();
+        }
+      };
+      const load = async () => {
+        const model0 = ctx.projectModel?.(prj) ?? null;
+        const project = await limited(ctx.config.api.projects.get(prj, ...opts), async (late) => {
+          if (!applyNames(late, model0, true)) return;
+          const hold = st.loadingReq ? 0 : st.projectReq;
+          if (hold) st.loadingReq = hold;
+          showNames();
+          await fetchDpts();
+          if (hold && st.loadingReq === hold) st.loadingReq = 0;
+          if (!same()) return;
+          loadGaLengths(prj, st.projectReq, quiet);
+          showAll();
+          catchUp();
+        });
+        if (!applyNames(project, model0, false)) return;
+        showNames();
+        await fetchDpts();
+        if (!same()) return;
+        loadGaLengths(prj, st.projectReq, quiet);
+        if (st.projectReq !== req) showAll();
+      };
+      try { if (!ctx.projectPending?.(prj)) await load(); } catch (e) {
         let err = e;
-        if (isLocked(e) && !bound && await ctx.unlockProjectFor?.(prj, e.data)) {
-          try { if (await (ctx.ensurePrepared?.(prj) ?? true)) await load(); else st.waitReady = prj; err = null; } catch (e2) { err = e2; }
+        if (isLocked(e) && !bound && !quiet && await ctx.unlockProjectFor?.(prj, e.data)) {
+          try { if (await (ctx.ensurePrepared?.(prj) ?? true)) await load(); else retryLater(true); err = null; } catch (e2) { err = e2; }
         }
         if (err?.status === 404 && st.projectReq === req) {
           projectClosed(prj);
           return;
         }
-        if (err && st.projectReq === req) {
+        if (err && st.projectReq === req && quiet && st.gasReady) retryLater(isLocked(err));
+        else if (err && st.projectReq === req) {
+          retryLater(isLocked(err));
+          st.loadedProject = null;
           st.names = monitorNames(null);
           st.gasReady = false;
           st.projectDpts = null;
@@ -644,10 +721,12 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
           searchStyle();
           const text = isLocked(err) ? t('Projekt nicht geöffnet – ohne Projektpasswort zeigt der Gruppenmonitor nur Rohdaten.')
             : t('Projekt nicht lesbar – Rohdaten: {detail}', { detail: err?.message ?? String(err) });
-          if (!(st.loadFailed?.prj === prj && st.loadFailed.text === text)) st.loadFailed = { prj, text, told: false };
+          const before = st.loadFailed?.prj === prj ? st.loadFailed : null;
+          if (before && (quiet || before.text === text)) st.loadFailed = { ...before, text };
+          else st.loadFailed = { prj, text, told: !!ctx.projectPrepareTold?.(prj) };
           if (shown() && !st.loadFailed.told) { st.loadFailed.told = true; ctx.setStatus?.(text, true); }
         }
-      }
+      } finally { if (st.loadingReq === req) st.loadingReq = 0; }
     }
     if (st.projectReq !== req) return;
     for (const r of st.sendRows ?? []) { r.gaPick?.close(); followGa(r); }
@@ -655,6 +734,34 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
     renderDptSelect();
     refreshView(!keep);
     if (!st.building) ctx.renderProps?.();
+    catchUp();
+  }
+  const limits = new Set();
+  function limited(request, onLate) {
+    return new Promise((resolve, reject) => {
+      let expired = false;
+      const timer = setTimeout(() => { expired = true; limits.delete(timer); reject(new Error(t('Der Server antwortet nicht.'))); }, LOAD_TIMEOUT_MS);
+      limits.add(timer);
+      const end = () => { clearTimeout(timer); limits.delete(timer); };
+      Promise.resolve(request).then((v) => {
+        end();
+        if (!expired) resolve(v);
+        else if (!destroyed) Promise.resolve(onLate?.(v)).catch(() => { });
+      }, (e) => { end(); if (!expired) reject(e); });
+    });
+  }
+  function catchUp() {
+    clearTimeout(st.catchTimer);
+    st.catchTimer = 0;
+    const prj = st.project;
+    if (destroyed || !prj || st.loadedProject === prj || (st.loadingReq && st.loadingReq === st.projectReq)) return;
+    const later = (ms) => { st.catchTimer = setTimeout(() => { st.catchTimer = 0; redrawProjects(); catchUp(); }, ms); };
+    if (ctx.projectPending?.(prj)) { later(PENDING_CHECK_MS); return; }
+    const retry = st.retry?.prj === prj ? st.retry : null;
+    if (retry?.locked && (ctx.projectModel?.(prj) ?? null) === retry.model) return;
+    const wait = retry && !retry.locked ? retry.at - Date.now() : 0;
+    if (wait > 0) { if (retry.n <= LOAD_RETRY_MS.length) later(wait); return; }
+    useProject(prj, { keep: true, quiet: true, bound: st.locked }).catch((e) => console.warn(e));
   }
   function syncBound() {
     if (destroyed) return;
@@ -705,9 +812,9 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
     syncBound();
   }
   function reportProject() { if (!inProject && st.project !== undefined) lastValues.report(st.project); }
-  function loadGaLengths(prj, req) {
+  function loadGaLengths(prj, req, quiet = false) {
     st.gaLenWait = true;
-    Promise.resolve().then(() => ctx.config.api.projects.groupAddresses?.lengths?.(prj)).then((res) => res ?? null, () => null).then((lengths) => {
+    Promise.resolve().then(() => ctx.config.api.projects.groupAddresses?.lengths?.(prj, ...(quiet ? [undefined, { background: true }] : []))).then((res) => res ?? null, () => null).then((lengths) => {
       if (st.projectReq !== req) return;
       st.gaLen = lengths;
       st.gaLenWait = false;
@@ -716,6 +823,7 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
     });
   }
   function refreshView(rebuild) {
+    if (isLog()) return;
     if (pane && isScan()) return;
     if (isScan() && rebuild && st.host?.isConnected) render(st.host, { refresh: false });
     else if (isScan()) { scanView().syncLines?.(); redraw(); }
@@ -732,6 +840,7 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
   const poll = () => (mon() ? core.poll(st.tab, viewProject()) : Promise.resolve());
   function polled(id, { changed, error, blocked, removed, connection, reset, bound, project = '' }) {
     if (removed) return;
+    catchUp();
     if (bound) { if (id === st.tab) syncBound(); return; }
     if (project !== viewProject() || id !== st.tab || !mon()) { syncTabBadges(); return; }
     if (connection) { st.connSel?.refresh?.(); return; }
@@ -1625,14 +1734,26 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
     }
     if (listKnown()) st.openIds = list.map((p) => p.id);
     const cur = projectChoices().find((c) => c.id === (st.project ?? '')) ?? projectChoices()[0];
-    btn.querySelector('.diag-project-icon').className = `mdi mdi-${cur.icon} diag-project-icon`;
+    const state = projectState();
+    const icon = btn.querySelector('.diag-project-icon');
+    const cls = `mdi mdi-${state?.icon ?? cur.icon} diag-project-icon`;
+    if (icon.className !== cls) icon.replaceWith(el('span', cls, { 'aria-hidden': 'true' }));
     btn.querySelector('.diag-project-label').textContent = cur.name;
     btn.disabled = !list.length && !foreignBound();
-    btn.title = list.length ? t('Projekt für Namen und Datentypen der Diagnose') : t('Kein Projekt geöffnet');
+    btn.title = state?.tip ?? (list.length ? t('Projekt für Namen und Datentypen der Diagnose') : t('Kein Projekt geöffnet'));
+  }
+  function projectState() {
+    const prj = st.project;
+    if (!prj) return null;
+    if (st.gasReady) return st.dptsError && st.retry?.prj === prj ? { icon: 'alert-outline', tip: st.dptsError } : null;
+    if (ctx.projectPrepareLocked?.(prj)) return { icon: 'alert-outline', tip: t('Projekt nicht geöffnet – ohne Projektpasswort zeigt der Gruppenmonitor nur Rohdaten.') };
+    if (st.retry?.prj === prj && st.loadFailed?.prj === prj) return { icon: 'alert-outline', tip: st.loadFailed.text };
+    return { icon: 'loading mdi-spin', tip: t('Projekt wird vorbereitet – Namen und Datentypen folgen') };
   }
   function syncProjects() {
     split?.view?.syncProjects();
     dropGone();
+    catchUp();
     if (!st.host?.isConnected) { const want = defaultProject(); const id = want !== null ? want : st.project; if (id !== undefined) lastValues.report(id); }
     redrawProjects();
   }
@@ -1688,9 +1809,12 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
   }
 
   function redraw(mode = 'rebuild') {
+    catchUp();
     if (noTab()) return;
+    if (isLog()) { redrawProjects(); return; }
     if (isScan()) { redrawProjects(); scanView().rerender(); return; }
     redrawProjects();
+    if (!st.toggle || (st.host?.isConnected && !st.toggle.element.isConnected)) return;
     redrawBar();
     redrawUsbNotes();
     redrawTable(mode);
@@ -1734,6 +1858,9 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
     return split.tools;
   }
   function showTools(on) {
+    st.connSel?.follow();
+    scan?.follow?.(); page?.follow?.(); progmode?.follow?.();
+    stateFollow?.sync();
     if (!shellTools || (!on && !split.tools)) return;
     splitTools().hidden = !on;
   }
@@ -1766,14 +1893,14 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
     st.connSel?.destroy();
     const connHost = el('span', 'diag-conn-host', { 'data-fit-conn': '' });
     st.connSel = createMonitorConnectionSelect(connHost, {
-      mode: isBus() ? 'busmon' : 'group', id: st.tab, getState: async () => {
-        const s = await diagState();
+      mode: isBus() ? 'busmon' : 'group', id: st.tab, live: diagLive, getState: async (get) => {
+        const s = await askState(get);
         if (!pane && !inProject) offerBackboneKey(s);
         return s;
       },
       setConnection: (key) => core.setConnection(st.tab, key, st.project ?? ''),
       onError: (msg) => failNow(msg), shown: () => shown(), usbContext: usbUse, onAddress: ctx.interfaceAddressFor?.(() => st.project) ?? null,
-      onManage: () => { ctx.settingsArea = 'connections'; if (location.hash === '#/settings/connections') ctx.route(); else location.hash = '#/settings/connections'; },
+      onManage: (key = null) => { ctx.connectionFocus = key; ctx.settingsArea = 'connections'; if (location.hash === '#/settings/connections') ctx.route(); else location.hash = '#/settings/connections'; },
     });
     st.connSel.setLocked(!!st.status?.running);
     return [projectButton(), st.toggle.element, clr, exp,
@@ -1786,8 +1913,8 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
     const view = scanView();
     const connHost = el('span', 'diag-conn-host', { 'data-fit-conn': '' });
     st.connSel = createMonitorConnectionSelect(connHost, {
-      mode: id, getState: async () => {
-        const s = await diagState();
+      mode: id, live: diagLive, getState: async (get) => {
+        const s = await askState(get);
         offerBackboneKey(s);
         return s;
       },
@@ -1798,7 +1925,7 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
         return r;
       },
       onError: (msg) => failNow(msg), shown: () => shown(), usbContext: usbUse, onAddress: ctx.interfaceAddressFor?.(() => st.project) ?? null,
-      onManage: () => { ctx.settingsArea = 'connections'; if (location.hash === '#/settings/connections') ctx.route(); else location.hash = '#/settings/connections'; },
+      onManage: (key = null) => { ctx.connectionFocus = key; ctx.settingsArea = 'connections'; if (location.hash === '#/settings/connections') ctx.route(); else location.hash = '#/settings/connections'; },
     });
     return [connHost];
   }
@@ -1969,9 +2096,9 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
     const hint = !!pane && isScan();
     if (hint) { st.connSel?.destroy(); st.connSel = null; }
     const frame = createViewFrame({ icon: 'stethoscope', title: t('Diagnose'), tabbed: true, ownTabs: true, nav: !inProject, navSplit: navSplitOptions(),
-      cls: `diag-frame${isBus() ? ' is-busmon' : ''}${isScan() ? ' is-scan' : ''}${st.area === 'groupmonitor' || isBus() ? ' is-monitor' : ''}${st.area === 'device' ? ' is-device' : ''}${hint ? ' is-hint' : ''}`,
-      selected: st.area, tools: hint || noTab() ? [] : isScan() ? [projectButton(), ...scanView().tools(), ...scanConnectionTools()] : buildTools(),
-      items: inProject ? [] : AREAS.map((a) => ({ id: a.id, icon: a.icon, title: t(a.title) })), onSelect: (id) => {
+      cls: `diag-frame${isBus() ? ' is-busmon' : ''}${isScan() ? ' is-scan' : ''}${st.area === 'groupmonitor' || isBus() ? ' is-monitor' : ''}${st.area === 'device' ? ' is-device' : ''}${isLog() ? ' is-mcplog' : ''}${hint ? ' is-hint' : ''}`,
+      selected: st.area, toolWrap: !isLog(), tools: hint || noTab() ? [] : isLog() ? logArea().tools() : isScan() ? [projectButton(), ...scanView().tools(), ...scanConnectionTools()] : buildTools(),
+      items: inProject ? [] : AREAS.filter((a) => allowed(a.id)).map((a) => ({ id: a.id, icon: a.icon, title: t(a.title) })), onSelect: (id) => {
         if (id === st.area) { frame.select(st.area); return; }
         used();
         const was = st.tab;
@@ -1985,6 +2112,7 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
     mountTabBar();
     if (hint) frame.main.append(paneHint());
     else if (noTab()) frame.main.append(el('div', 'diag-pane-hint', {}, el('p', '', { text: t('Kein Gruppen- oder Busmonitor offen.') })));
+    else if (isLog()) frame.main.append(...logArea().main());
     else if (isScan()) frame.main.append(...scanView().main());
     else frame.main.append(...(isBus() ? [] : [buildSendBox()]), el('div', 'diag-telegrams diag-scroll'), el('div', 'cat-bottom diag-bottom', {}, el('span', 'diag-count')));
     st.root = place(host, frame.element);
@@ -2000,9 +2128,11 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
       createSelection(telegrams);
     }
     showTools(true);
+    stateFollow?.start();
     restoreOnce();
     tellLoadFailed();
     if (hint || noTab()) { core.watch(key, []); return; }
+    if (isLog()) { core.watch(key, []); logArea().mount(frame.element); redrawProjects(); return; }
     if (isScan()) { core.watch(key, []); scanView().mount(frame.element); redrawProjects(); if (refresh && st.project) useProject(st.project, { keep: true }); return; }
     redraw();
     if (refresh && st.project && st.gasReady && !st.reloading) {
@@ -2106,6 +2236,7 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
     if (active) ctx.renderDiagnosticsContext?.();
     if (st.host) render(st.host);
     pane?.changed?.();
+    if (inProject && isLog()) ctx.renderProps?.();
     if (active) {
       ctx.renderProps?.();
       const addr = pane && isScan() ? pane.primary : null;
@@ -2358,6 +2489,7 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
         ['NAK', count((x) => x.ack === 'nak')], ['BUSY', count((x) => x.ack === 'busy')], [t('Fehlerhaft'), count(bad)]]));
   }
   function props(tab) {
+    if (isLog()) return logArea().props(tab);
     if (isScan()) return scanView().props(tab);
     if (tab === 'stats') return isBus() ? busStats() : stats();
     const tg = st.sel === null ? null : st.telegrams.at(indexOfId(st.sel));
@@ -2379,9 +2511,11 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
   }
   function resume() {
     tellLoadFailed();
+    catchUp();
     if (!st.host?.isConnected || !st.frame || st.dirty) { st.dirty = false; if (st.host) render(st.host); return; }
     syncModel();
     syncTabBadges();
+    if (isLog()) { logArea().mount(st.frame.element); return; }
     if (isScan() || noTab()) return;
     core.watch(key, [st.tab]);
     poll();
@@ -2390,11 +2524,12 @@ export function createDiagnosticsView(ctx, { viewId = 'main', key = viewId, stor
   function destroy() {
     if (destroyed) return;
     destroyed = true;
+    mcpLog?.destroy();
     st.frame?.destroy();
     st.navList = null;
     st.search?.destroy();
     if (split) { dropSecond(); split.button?.destroy(); split.tools?.remove(); }
-    offTabs(); offClosed(); offReady(); offWatch(); offPoll(); detach(); offBlink?.(); shared.release(); st.tabBar?.destroy(); st.tabBar = null; clearTimeout(st.navTimer); st.selection?.destroy(); st.selection = null; st.rowMenu?.destroy(); st.rowMenu = null; exportMenu.destroy(); directMenu.destroy(); st.connSel?.destroy(); pageLife.abort(); for (const r of allSendRows()) destroySendRow(r);
+    offTabs(); offClosed(); offReady(); offWatch(); offPoll(); detach(); offBlink?.(); shared.release(); st.tabBar?.destroy(); st.tabBar = null; clearTimeout(st.navTimer); clearTimeout(st.catchTimer); for (const x of limits) clearTimeout(x); limits.clear(); st.selection?.destroy(); st.selection = null; st.rowMenu?.destroy(); st.rowMenu = null; exportMenu.destroy(); directMenu.destroy(); st.connSel?.destroy(); stateFollow?.stop(); pageLife.abort(); for (const r of allSendRows()) destroySendRow(r);
     if (!pane && !inProject) { blink.leave(); blink.destroy(); page.destroy(); scan.destroy(); progmode.destroy(); closeBackboneKeyPrompt(); clearBackboneStatus(); }
     if (inProject) clearBackboneStatus();
   }

@@ -17,12 +17,12 @@ export function desktopPlace({ program, logName }, { env = process.env, platform
   const override = parseDataArg(argv);
   const root = suiteRoot({ mode: 'desktop', platform, env: { HOME: home, ...env }, override: override ? path.resolve(override) : null });
   const layout = dataLayout(root);
-  const area = layout[program];
+  const area = program === 'suite' ? { dir: layout.shared.dir, desktop: layout.shared.desktop } : layout[program];
   const P = pathFor(root);
   return {
-    root, layout, dir: area.dir, data: area.dir,
+    root, customRoot: !!override, layout, dir: area.dir, data: area.dir,
     profile: area.desktop.browser, window: area.desktop.window, view: area.desktop.view ?? P.join(area.desktop.dir, VIEW_FILE),
-    logsDir: area.logs, log: P.join(area.logs, logName),
+    logsDir: layout.logs.dir, log: P.join(layout.logs.dir, logName),
   };
 }
 

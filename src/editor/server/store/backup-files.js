@@ -106,6 +106,7 @@ export function createBackupFiles(c, { exportBackup } = {}) {
     const e = check(prj, id);
     return { path: fileOf(store, e.file), file: e.file, entry: e };
   }
+  const filesForCopy = (prj) => { const store = bkStore(prj); return entriesOf(store).reverse().map(({ file, created, indexed }) => ({ file, path: fileOf(store, file), created, indexed })); };
   const newest = (prj) => entriesOf(bkStore(prj))[0] ?? null;
   const newestAuto = (prj) => entriesOf(bkStore(prj)).find((e) => e.auto) ?? null;
   function pendingDigest(prj, box) {
@@ -237,5 +238,5 @@ export function createBackupFiles(c, { exportBackup } = {}) {
     return [...moves, ...[INDEX, INDEX_BAK].map((n) => ({ from: `${store.sub}/${n}`, to: `${store.sub}/${n}`, stage: put(buf) }))];
   }
 
-  return { list, newest, newestAuto, pendingDigest, check, fileInfo, create, remove, prune, sweepUnfinished, rekeyWork, planRekey };
+  return { list, newest, newestAuto, pendingDigest, check, fileInfo, filesForCopy, create, remove, prune, sweepUnfinished, rekeyWork, planRekey };
 }

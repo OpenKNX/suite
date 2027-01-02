@@ -4,9 +4,11 @@ export const keyIdOf = (key) => createHash('sha256').update(Buffer.from(key)).di
 
 const USE_FRESH_MS = 9000;
 
-export function createRoutingSecure({ projects, keyring = null, projectOf = () => null, secured = null, log = null, ttlMs = 2000, confirmMs = 10000, now = Date.now }) {
+export function createRoutingSecure({ projects, keyring = null, projectOf = () => null, secured = null, log = null, ttlMs = 2000, confirmMs = 10000, now = Date.now, reads = null, markOf = () => '' }) {
   let session = null;
   const cache = new Map();
+  const quietCache = new Map();
+  const read = (kind, id, fn) => (reads ? reads.read(kind, id, fn) : fn());
   let failed = false;
   const fromProject = (id) => {
     if (!id) return null;
@@ -18,21 +20,23 @@ export function createRoutingSecure({ projects, keyring = null, projectOf = () =
     } catch { return null; }
   };
   const isLocked = (id) => { try { return projects.exists(id) && projects.lockState(id)?.locked === true; } catch { return false; } };
-  const nameOf = (id) => { try { return projects.listProjects().find((x) => x.id === id)?.name ?? id; } catch { return id; } };
+  const nameOf = (id) => { try { return read('routingName', id, () => projects.listProjects().find((x) => x.id === id)?.name ?? id) ?? id; } catch { return id; } };
   const fromKeyring = () => { try { return keyring?.backboneKey?.() ?? null; } catch { return null; } };
   const resolve = (forId = null) => {
     const id = forId ?? projectOf() ?? null;
-    const lockedNow = !!id && isLocked(id);
-    const hit = cache.get(id);
-    if (hit && hit.lockedNow === lockedNow && now() - hit.t < ttlMs) return hit;
-    const p = fromProject(id);
+    const lockedNow = !!id && !!read('routingLocked', id, () => isLocked(id));
+    const store = reads?.quiet ? quietCache : cache;
+    const mark = id ? markOf(id) : '';
+    const hit = store.get(id);
+    if (hit && hit.lockedNow === lockedNow && hit.mark === mark && now() - hit.t < ttlMs) return hit;
+    const p = id ? read('routingKey', id, () => fromProject(id)) : null;
     const off = p?.off === true;
     const pk = p?.key ?? null;
     const kk = off || pk ? null : fromKeyring();
     const key = off ? null : (pk ?? kk ?? session?.key ?? null);
-    const entry = { t: now(), id, lockedNow, key, off, locked: !p && lockedNow, source: !key ? null : pk ? 'project' : kk ? 'keyring' : 'session' };
-    cache.set(id, entry);
-    while (cache.size > 16) cache.delete(cache.keys().next().value);
+    const entry = { t: now(), id, mark, lockedNow, key, off, locked: !p && lockedNow, source: !key ? null : pk ? 'project' : kk ? 'keyring' : 'session' };
+    store.set(id, entry);
+    while (store.size > 16) store.delete(store.keys().next().value);
     return entry;
   };
   const cardOf = (tg) => String(tg?.key ?? '').replace(/^routing:/, '');
@@ -66,8 +70,10 @@ export function createRoutingSecure({ projects, keyring = null, projectOf = () =
       session = key ? { key: Uint8Array.from(key), remember: typeof remember === 'function' ? remember : null, confirmed: false, use: null } : null;
       failed = false;
       cache.clear();
+      quietCache.clear();
     },
     hasSessionKey: () => !!session,
+    forget(prj) { cache.delete(prj); quietCache.delete(prj); },
     confirmed(keyId) {
       if (!session || keyIdOf(session.key) !== keyId) return;
       session.confirmed = true;
@@ -79,6 +85,7 @@ export function createRoutingSecure({ projects, keyring = null, projectOf = () =
         try { log?.(`Backbone Key nicht im Schlüsselbund gemerkt: ${e?.code ?? e?.name ?? 'Fehler'} ${String(e?.message ?? '').slice(0, 200)}`); } catch { }
       }
       cache.clear();
+      quietCache.clear();
     },
   };
 }

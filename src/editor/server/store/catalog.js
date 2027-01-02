@@ -93,12 +93,16 @@ export function createCatalog({ dataDir, stateStore, metaRunner = null, rebuildB
     const snapshot = structuredClone(index);
     try { return fn(); } catch (e) { index = snapshot; cache.clear(); throw e; }
   }
+  const changeSubs = new Set();
+  const onChange = (fn) => { changeSubs.add(fn); return () => changeSubs.delete(fn); };
+  const changed = () => { for (const fn of [...changeSubs]) { try { fn(); } catch (e) { console.warn('Katalog: Änderung nicht weitergemeldet', e?.message ?? e); } } };
   function saveIndex(list = index) {
     const before = readIndexFile(INDEX_FILE);
     if (before.state === 'io') throw ioUnreadable();
     writeFileDurable(INDEX_FILE + '.tmp', JSON.stringify(list, null, 2));
     if (before.state === 'ok') fs.copyFileSync(INDEX_FILE, INDEX_BAK);
     renameSync(INDEX_FILE + '.tmp', INDEX_FILE);
+    changed();
   }
 
   function settleStates(targetPid, toApp, from) {
@@ -120,10 +124,11 @@ export function createCatalog({ dataDir, stateStore, metaRunner = null, rebuildB
     sweepOrphans();
     return r;
   }
-  async function addProductAsync(buffer, fileName, { probe, prepare, onProbe, ...opts } = {}) {
+  async function addProductAsync(buffer, fileName, { probe, prepare, onProbe, beforeWrite, ...opts } = {}) {
     let prepared = null;
     let probed = null;
     for (;;) {
+      beforeWrite?.();
       try {
         return addProduct(buffer, fileName, { ...opts, probeAsync: true, ...(prepare && { prepareAsync: true, prepared }), probe: probed });
       } catch (e) {
@@ -254,6 +259,14 @@ export function createCatalog({ dataDir, stateStore, metaRunner = null, rebuildB
     if (!tpl) p.localizedTemplates.set(key, tpl = localize(raw, l));
     return tpl;
   }
+
+  function hasTemplate(id, appId, lang) {
+    const p = cache.get(id);
+    const raw = p?.localizedTemplates && p.apps.find((a) => a.id === appId);
+    return !!raw && p.localizedTemplates.has(`${appId}/${appLang(raw, lang)}`);
+  }
+
+  const fileOf = (id) => (index.some((p) => p.id === id) ? path.join(PROD_DIR, `${id}.knxprod`) : null);
 
   function getFile(id) {
     refresh();
@@ -389,5 +402,5 @@ export function createCatalog({ dataDir, stateStore, metaRunner = null, rebuildB
 
   sweepOrphans();
 
-  return { addProduct, addProductAsync, getProduct, getTemplate, getFile, getEntry, listProducts, removeProduct, rebuildStale, rebuildStatus, stopRebuild };
+  return { addProduct, addProductAsync, getProduct, getTemplate, hasTemplate, fileOf, getFile, getEntry, listProducts, removeProduct, rebuildStale, rebuildStatus, stopRebuild, onChange };
 }

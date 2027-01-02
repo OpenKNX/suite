@@ -214,6 +214,8 @@ function restoreRow(table, mem, host) {
 
 export const hostScope = (host) => (host.id ? `#${host.id}` : host.classList.contains('split-body') ? '.split-body' : '');
 
+const TABLE_SEQ = Symbol.for('columnTable.tableSeq');
+
 function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = false, value = null, defaultSort = null, grouping = null, menuItems = null, onChange, scope = '', fitCells = false, presorted = false, emptyKeys = null, emptyText = '', virtual = false, host = null, orderRuns = null, sessionSort = false, fit = false, fitMemo = null, search = null, simple = false, store = null, rowKey = null, rowSig = null, live = false }) {
   const st = columnState(simple ? SIMPLE_KEY : storeKey, columns, defaultSort, null, simple ? false : sessionSort, simple ? store : null);
   if (simple) { delete st.reset; st.storeKey = storeKey; }
@@ -225,10 +227,11 @@ function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = fals
   const pinW = Object.fromEntries(columns.filter((c) => c.pinned || c.fixedWidth).map((c) => [c.key, (c.width ?? PIN_W) - ICON_PAD]));
 
   const searching = !!search && !!search.query && !search.query.empty;
-  const table = el('table', `${cls} col-table${searching ? ' is-filtered' : ''}`.trim(), { 'data-cols': storeKey });
+  const nr = String((globalThis[TABLE_SEQ] = (globalThis[TABLE_SEQ] ?? 0) + 1));
+  const table = el('table', `${cls} col-table${searching ? ' is-filtered' : ''}`.trim(), { 'data-cols': storeKey, 'data-cols-nr': nr });
   const rules = createWidthRules();
   table.widthRules = rules;
-  const sel = `${scope ? `${scope} ` : ''}table[data-cols="${storeKey}"]`;
+  const sel = `${scope ? `${scope} ` : ''}table[data-cols="${storeKey}"]:where([data-cols-nr="${nr}"])`;
   const base = {};
   let extra = {};
   let measured = false;
@@ -380,9 +383,9 @@ function buildColumnTable({ storeKey, columns, items, row, cls = '', lead = fals
     resW = scrollReserve(table);
     const build = (rk) => all.map((c) => {
       const p = (pad[c.key] ?? 0) + (c.key === rk ? resW : 0);
-      if (isShrink(c)) return { key: c.key, natural: Math.max(base[c.key] ?? 0, fullMax[c.key] ?? 0) + p, min: (c.minWidth ?? 0) + p, grow: c.grow ?? 1, optional: c.optional ?? null, shrink: c.shrink, fixed: !!c.fixedWidth };
+      if (isShrink(c)) return { key: c.key, natural: Math.max(base[c.key] ?? 0, fullMax[c.key] ?? 0) + p, min: (c.minWidth ?? 0) + p, grow: c.grow ?? 1, optional: c.optional ?? null, shrink: c.shrink, fixed: !!c.fixedWidth, spare: c.spare };
       const w = (c.key in pinW ? pinW[c.key] : base[c.key] ?? 0) + p;
-      return { key: c.key, natural: w, min: w, grow: 0, optional: c.optional ?? null, shrink: null, fixed: !!c.fixedWidth };
+      return { key: c.key, natural: w, min: w, grow: 0, optional: c.optional ?? null, shrink: null, fixed: !!c.fixedWidth, spare: c.spare };
     });
     resKey = all.at(-1)?.key ?? null;
     let res = fitColumns({ avail: avail - outside, cols: build(resKey) });
@@ -1075,6 +1078,7 @@ function contentWidths(thead, keys, { cell = (th) => th, prepare = null } = {}) 
   const undo = prepare?.() ?? null;
   const copy = table.cloneNode(false);
   copy.removeAttribute('data-cols');
+  copy.removeAttribute('data-cols-nr');
   copy.append(thead.cloneNode(true));
   let left = 300;
   for (const body of table.tBodies) {

@@ -15,7 +15,7 @@ export function windowOfUrl(url, origin) {
   let u;
   try { u = new URL(url); } catch { return null; }
   if (u.origin !== origin) return null;
-  if (u.pathname === '/') return 'start';
+  if (u.pathname === '/' || u.pathname === '/mcp' || u.pathname.startsWith('/mcp/')) return 'start';
   for (const [name, prefix] of Object.entries(TOOL_PREFIX)) if (u.pathname === prefix || u.pathname.startsWith(`${prefix}/`)) return name;
   return null;
 }

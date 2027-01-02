@@ -1,50 +1,21 @@
 import { el } from '../../shared/ui/dom.js';
 import { t } from '../../shared/ui/i18n.js';
-import { uiLangForLang } from '../../shared/ui/ui-language.js';
 import { descriptionMode } from './description-mode.js';
 import { renderDeviceNameSection } from '../../shared/ui/device-name-section.js';
-import { sectionHead, globalHead, resetButton, renderLanguageSection, renderThemeSection } from '../../shared/ui/settings-card.js';
+import { sectionHead, globalHead, resetButton, renderStoredLanguageSection, renderThemeSection } from '../../shared/ui/settings-card.js';
 import { errorText } from './labels.js';
 import { createViewFrame } from '../../shared/ui/side-nav.js';
 import { renderKeyringSection } from '../../shared/ui/keyring-section.js';
 import { renderConnectionsSection } from '../../shared/ui/connections-section.js';
 import { renderApduMaxSection } from '../../shared/ui/apdu-max-section.js';
 import { renderAboutSection } from '../../shared/ui/about-section.js';
+import { renderSettingsBackupSection } from '../../shared/ui/settings-backup-section.js';
 import { createNetworkAccess } from '../../shared/ui/network-access-section.js';
 import { renderFlashLogSection } from './flash-log-section.js';
 import { signHintShown, setSignHintShown } from './sign-hint.js';
 
 const suiteHead = globalHead('suite');
 const sharedHead = globalHead('shared');
-
-function languageCard(api, { setStatus }) {
-  const slot = el('div', '', { hidden: true });
-  const browser = () => (navigator.languages?.length ? navigator.languages : [navigator.language].filter(Boolean));
-  api.language.get().then(({ lang }) => {
-    let stored = lang ?? '';
-    const card = renderLanguageSection({ sectionHead: suiteHead, id: 'devices-settings-lang', value: () => stored, onReload: () => location.reload(),
-      onChange: async (v, sel) => {
-        const before = stored;
-        try {
-          const r = await api.language.set(v);
-          stored = r.lang ?? '';
-          const pending = uiLangForLang(stored, browser()) !== document.documentElement.lang;
-          if (pending) setStatus(t('Gespeichert. Die Sprache gilt nach dem Neuladen der Seite.'));
-          card.setReloadPending(pending);
-        } catch (e) {
-          stored = before;
-          sel.value = stored;
-          setStatus(errorText(e), true);
-        }
-        card.reset.update();
-      } });
-    slot.replaceWith(card);
-  }).catch((e) => {
-    slot.replaceWith(el('section', 'settings-section', { 'data-section': 'lang' }, suiteHead('translate', t('Bevorzugte Sprache'))));
-    setStatus(errorText(e), true);
-  });
-  return slot;
-}
 
 function deviceNameCard(api, { sectionHead, setStatus }) {
   const section = renderDeviceNameSection({ sectionHead, id: 'devices-settings-description', checked: descriptionMode.on(), onChange: async (box) => {
@@ -75,40 +46,62 @@ function exportCard({ setStatus }) {
       el('label', 'settings-check', { for: 'devices-settings-sign-hint' }, box, el('span', '', { text: t('Hinweis beim Export ohne Signatur anzeigen') }))));
 }
 
-export function createSettingsPage({ host, api, setStatus = () => {} }) {
-  const ctx = { config: { api: { keyring: api.keyring, apduMax: api.apduMax, diagnostics: api.diagnostics, about: api.about, update: api.update } }, setStatus };
-  let current = 'general';
+export function createSettingsPage({ host, api, setStatus = () => {}, area: wanted = 'general', onArea = () => {}, liveTopics = null }) {
+  const ctx = { config: { api: { keyring: api.keyring, apduMax: api.apduMax, diagnostics: api.diagnostics, about: api.about, update: api.update, settingsBackup: api.settingsBackup } }, setStatus, ...(liveTopics && { liveTopics }) };
+  let current = wanted || 'general';
   const content = el('div', 'settings-sections');
+  let backup = null;
+  const endBackup = () => { backup?.destroy(); backup = null; };
   const access = createNetworkAccess({ fail: (text) => setStatus(text, true), sectionHead: suiteHead });
 
   const areas = () => [
-    { id: 'general', icon: 'cog-outline', title: t('Allgemein'), build: () => [languageCard(api, { setStatus }), ...(api.about ? [renderAboutSection(ctx, { sectionHead })] : []), renderThemeSection({ sectionHead: suiteHead, id: 'devices-settings-theme' }), deviceNameCard(api, { sectionHead: sharedHead, setStatus }), exportCard({ setStatus })] },
+    { id: 'general', icon: 'cog-outline', title: t('Allgemein'), build: () => [renderStoredLanguageSection({ api: api.language, sectionHead: suiteHead, id: 'devices-settings-lang', setStatus, errorText }), ...(api.about ? [renderAboutSection(ctx, { sectionHead })] : []), renderThemeSection({ sectionHead: suiteHead, id: 'devices-settings-theme' }), deviceNameCard(api, { sectionHead: sharedHead, setStatus }), exportCard({ setStatus })] },
     { id: 'connections', icon: 'ethernet-cable', title: t('Verbindungen'), build: () => [renderConnectionsSection(ctx, { sectionHead: sharedHead }), renderKeyringSection(ctx, { sectionHead: suiteHead }), renderApduMaxSection(ctx, { sectionHead: sharedHead })] },
-    ...(access.state ? [{ ...access.item(), build: () => [access.node()] }] : []),
+    ...(access.available ? [{ ...access.item(), build: () => access.nodes() }] : []),
     ...(api.flashLog ? [{ id: 'diagnostics', icon: 'stethoscope', title: t('Diagnose'), build: () => [renderFlashLogSection({ api, setStatus }, { sectionHead })] }] : []),
+    ...(api.settingsBackup ? [{ id: 'backup', icon: 'backup-restore', title: t('Sicherung'), build: () => [backup = renderSettingsBackupSection(ctx, { sectionHead: suiteHead })] }] : []),
   ];
 
+  const shownArea = () => areas().find((a) => a.id === current) ?? areas()[0];
+  function settle() {
+    if (access.pending || areas().some((a) => a.id === current)) return;
+    current = 'general';
+    frame.select(current);
+    onArea(current, { replace: true });
+  }
   function draw() {
-    const area = areas().find((a) => a.id === current) ?? areas()[0];
+    const area = shownArea();
+    endBackup();
     content.dataset.area = area.id;
     access.keepFocus(() => content.replaceChildren(...area.build()));
   }
+  const clear = () => { endBackup(); content.replaceChildren(); };
 
+  const page = el('div', 'settings-page', {}, content);
   const frame = createViewFrame({
-    icon: 'cog-outline', title: t('Einstellungen'), items: areas(), selected: current, cls: 'settings-frame devices-settings', tabbed: true,
-    onSelect: (id) => { current = id; frame.select(id); draw(); },
+    icon: 'cog-outline', title: t('Einstellungen'), items: areas(), selected: shownArea().id, cls: 'settings-frame devices-settings', tabbed: true,
+    onSelect: (id) => { current = id; frame.select(id); draw(); onArea(id); },
   });
-  frame.main.append(el('div', 'settings-page', {}, content));
+  frame.main.append(page);
   host.append(frame.element);
-  access.listen(() => frame.setItem(access.item(), 'connections'));
+  access.listen(() => {
+    frame.setItem(access.item(), 'connections');
+    if (content.dataset.area === 'access') access.fill(content);
+    else if (current === 'access' && !frame.element.hidden) { frame.select(current); draw(); }
+    settle();
+  });
+  queueMicrotask(settle);
   const enter = () => { access.start(); draw(); };
-  const leave = () => { access.stop(); content.replaceChildren(); };
-
+  const leave = () => { access.stop(); clear(); };
   return {
-    element: frame.element,
+    get element() { return frame.element; },
+    area: () => current,
+    setArea(id) { current = id || 'general'; settle(); frame.select(shownArea().id); },
+    showConnection(key) { ctx.connectionFocus = key; current = 'connections'; frame.select(current); draw(); onArea(current); },
     show() { enter(); },
     hide() { leave(); },
     setVisible(on) { frame.element.hidden = !on; if (on) enter(); else leave(); },
-    destroy() { access.stop(); frame.destroy(); frame.element.remove(); },
+    followBackup() { backup?.syncSettings().catch(() => {}); },
+    destroy() { access.stop(); endBackup(); frame.destroy(); frame.element.remove(); },
   };
 }

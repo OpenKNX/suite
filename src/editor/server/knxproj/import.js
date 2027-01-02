@@ -21,7 +21,7 @@ import { ETS5_SCHEMA, ETS6_SCHEMA, upgradeTarget } from '../../../shared/core/sc
 import { UNSUPPORTED_MEDIUM, unsupportedMedia, unsupportedMediaList } from '../../../shared/core/topology-media.js';
 import { effectiveCharset, charsetLabel } from '../../../shared/core/charset.js';
 import { projectEtsApps } from '../../../shared/core/etsapp.js';
-import { nodeCodec } from './codec.js';
+import { nodeCodec } from '../../../shared/server/zip-codec.js';
 import { retitleXmlBytes } from './retitle.js';
 import { rewriteProjectId } from '../../../shared/core/knxproj-write.js';
 import { colorBytesMatch, colorCandidatesByDevice, repairColorBytesByDevice } from './color-repair.js';

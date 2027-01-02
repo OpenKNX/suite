@@ -1,3 +1,4 @@
+import { followTopic } from '../../shared/ui/live-topics.js';
 import { el } from '../../shared/ui/dom.js';
 import { t, locale } from '../../shared/ui/i18n.js';
 import { N_ } from '../../shared/core/i18n.js';
@@ -158,9 +159,20 @@ export function createProgModeView(ctx, deps) {
   function schedule() {
     clearTimeout(st.timer);
     st.timer = null;
+    idle?.sync();
     if (st.destroyed || st.paused) return;
     if (running()) st.timer = setTimeout(poll, st.stopping ? STOP_POLL_MS : POLL_MS);
-    else if (st.host?.isConnected) st.timer = setTimeout(poll, IDLE_POLL_MS);
+    else if (!deps.live && st.host?.isConnected) st.timer = setTimeout(poll, IDLE_POLL_MS);
+  }
+  let idle = null;
+  const onScreen = () => !st.destroyed && !!st.host?.isConnected && !st.host.closest('[hidden]');
+  function adoptLatest(v) {
+    if (v && v.state !== 'idle' && v.id !== undefined && (v.id !== st.job?.id || v.state !== st.job?.state)) adopt(v);
+  }
+  async function loadLatest(get) {
+    const mine = st.epoch;
+    const v = await (get ? get(() => api().latest()) : api().latest());
+    if (!st.destroyed && mine === st.epoch) adoptLatest(v);
   }
   async function poll(force = false) {
     clearTimeout(st.timer);
@@ -180,7 +192,9 @@ export function createProgModeView(ctx, deps) {
       const v = await api().latest();
       if (st.destroyed) return;
       if (mine !== st.epoch) { schedule(); return; }
-      if (v && v.state !== 'idle' && v.id !== undefined && (v.id !== st.job?.id || v.state !== st.job?.state)) { adopt(v); return; }
+      const before = st.job;
+      adoptLatest(v);
+      if (st.job !== before) return;
     } catch (e) {
       if (st.destroyed) return;
       if (mine !== st.epoch) { schedule(); return; }
@@ -188,15 +202,31 @@ export function createProgModeView(ctx, deps) {
     }
     schedule();
   }
-  function resume() { poll(true); }
-  async function refreshTarget() {
-    clearTimeout(st.targetTimer);
-    st.targetTimer = null;
+  function resume() {
+    if (idle && !running() && onScreen()) { st.paused = false; idle.now(); return; }
+    poll(true);
+  }
+  async function loadTarget(get) {
     const before = JSON.stringify([st.target, st.targetKnown]);
-    try { const s = await deps.groupStatus(); st.target = s?.target ?? null; st.targetKnown = !!s; } catch { st.target = undefined; }
+    try { const s = await deps.groupStatus(get); st.target = s?.target ?? null; st.targetKnown = !!s; } catch { st.target = undefined; }
     if (st.destroyed) return;
     if (JSON.stringify([st.target, st.targetKnown]) !== before) { redrawBar(); redrawNotes(); }
-    if (st.host?.isConnected) st.targetTimer = setTimeout(refreshTarget, TARGET_POLL_MS);
+  }
+  let follower = null;
+  async function refreshTarget() {
+    if (deps.live) {
+      if (st.destroyed) return;
+      if (!follower) {
+        follower = followTopic(deps.live.topics, () => (!st.destroyed && st.host?.isConnected && !st.host.closest('[hidden]') ? deps.live.channel() : null), loadTarget, { fallbackMs: TARGET_POLL_MS });
+        follower.start();
+      }
+      follower.now();
+      return;
+    }
+    clearTimeout(st.targetTimer);
+    st.targetTimer = null;
+    await loadTarget();
+    if (st.host?.isConnected && !st.destroyed) st.targetTimer = setTimeout(refreshTarget, TARGET_POLL_MS);
   }
 
   async function start() {
@@ -292,6 +322,10 @@ export function createProgModeView(ctx, deps) {
     redraw();
     refreshTarget();
     st.paused = false;
+    if (deps.live && !idle) {
+      idle = followTopic(deps.live.topics, () => (onScreen() && !running() ? { topic: 'progmode', key: 'latest' } : null), loadLatest, { fallbackMs: IDLE_POLL_MS });
+      idle.start();
+    }
     resume();
   }
   function props(tab) {
@@ -320,5 +354,5 @@ export function createProgModeView(ctx, deps) {
   }
 
   return { tools, main, mount, props, refreshTarget, stop, resume, rerender: () => { redrawBar(); redrawNotes(); redrawTable(true); },
-    destroy() { st.destroyed = true; clearTimeout(st.timer); clearTimeout(st.targetTimer); clearTimeout(st.noteTimer); st.selection?.destroy(); st.selection = null; st.table?.destroy(); menu.destroy(); }, state: st };
+    follow: () => { follower?.sync(); idle?.sync(); }, destroy() { st.destroyed = true; follower?.stop(); follower = null; idle?.stop(); idle = null; clearTimeout(st.timer); clearTimeout(st.targetTimer); clearTimeout(st.noteTimer); st.selection?.destroy(); st.selection = null; st.table?.destroy(); menu.destroy(); }, state: st };
 }

@@ -7,13 +7,13 @@ import { secureLock } from './schema-lock.js';
 import { dsec, emptyNote, dptRows } from './props-panel.js';
 import { gaSecure } from '../core/group-security.js';
 import { secureBadgeProps } from './secure-shield.js';
-import { gaText, gaOf, dptById, dptText as dptTextOf, gaNumber, walkGa, gaStyleOf, gaSubMax, inheritedUnfiltered, gaSecurity, canSetSecurity, GA_LEVELS as CORE_LEVELS } from '../core/group-addresses.js';
+import { gaText, gaOf, dptById, dptText as dptTextOf, gaNumber, gaStyleOf, gaSubMax, inheritedUnfiltered, gaSecurity, canSetSecurity, GA_LEVELS as CORE_LEVELS } from '../core/group-addresses.js';
 import { normalizeDpt, dptFitsBits } from '../core/dpt-spec.js';
 import { writeDirectList, writeMenuItems } from './ga-write-menu.js';
 import { dptChangeAsking, dptChangeAskingMany } from './link-dialog.js';
 import { FREE_LEVELS, FREE_NAMES, FREE_MAX, freeRangeText, suggestRange, freeWalk, freeAddresses } from '../core/group-free.js';
-import { functionsOfGa, functionsByGa, functionTypeLabel } from '../core/functions.js';
-import { spaceLabel } from '../core/buildings.js';
+import { functionsOfGa, functionsByGa } from '../core/functions.js';
+import { dptLength, assocSortKey, eachGa as coreEachGa, linkCounts as coreLinkCounts, gaRow as coreGaRow, gaEntryNumber } from '../core/project-rows.js';
 import { openGaRenameDialog } from './ga-rename-dialog.js';
 import { projectOp, stepLabel as L, stepSel, created } from './project-step.js';
 import { randomId } from '../core/random-id.js';
@@ -50,16 +50,7 @@ const STEP_DELETED = N_('{level} „{name}“ gelöscht');
 const STEP_DELETED_MANY = N_('{n} Gruppenadressen gelöscht');
 const STEP_STYLE = N_('Gruppenadressansicht geändert');
 
-export function dptLength(bits) {
-  if (!bits) return '';
-  if (bits < 8) return `${bits} bit`;
-  const b = Math.ceil(bits / 8);
-  return b === 1 ? '1 byte' : `${b} bytes`;
-}
-
-export function assocSortKey(address, number) {
-  return `${address || '\uFFFF'}|${String(number ?? '').padStart(6, '0')}`;
-}
+export { dptLength, assocSortKey };
 
 export function createProjectGroups(deps) {
   const { api, setStatus, ask, askForm, hashOf, refresh, render, YES_NO_SAFE, readonly = false } = deps;
@@ -73,13 +64,7 @@ export function createProjectGroups(deps) {
   const REIMPORT = N_('Projekt neu importieren, um die freie Gruppenadressansicht zu bearbeiten.');
   const childOf = (d, lv) => (twoLevel(d) ? CHILD_TWO : CHILD)[lv];
   const find = (d, id) => (id ? gaOf(tree(d), id) : null);
-  function eachGa(d, fn) {
-    if (isFree(d)) { walkGa(tree(d), (node, level, _m, _mi, chain) => fn({ level, node, main: null, middle: null, chain, text: level === 'range' ? freeRangeText(node) : String(node.address) })); return; }
-    walkGa(tree(d), (node, level, main, middle) => fn({
-      level, node, main, middle: level === 'main' ? null : middle,
-      text: level === 'main' ? gaText(main.address) : level === 'middle' ? gaText(main.address, middle.address) : gaText(main.address, middle?.address, node.address),
-    }));
-  }
+  const eachGa = (d, fn) => coreEachGa(tree(d), fn);
   const selected = (d) => (d.sel.kind === 'ga' ? find(d, d.sel.ga) : null);
   const levelOf = (d) => (d.sel.kind === 'root' ? 'root' : selected(d)?.level ?? null);
   function allRows(d) {
@@ -89,11 +74,7 @@ export function createProjectGroups(deps) {
     eachGa(d, (g) => { if (g.level === 'ga') rows.push(rowOfGa(d, g, counts, uses)); });
     return rows;
   }
-  function linkCounts(d) {
-    const out = new Map();
-    for (const dv of d.project.devices) for (const list of Object.values(dv.links ?? {})) for (const g of list) out.set(g, (out.get(g) ?? 0) + 1);
-    return out;
-  }
+  const linkCounts = (d) => coreLinkCounts(d.project.devices);
   const dptOf = (d, id) => dptById(d.dpts, id);
   const dptText = (d, id) => dptTextOf(d.dpts, id, { withNumber: true });
 
@@ -195,11 +176,8 @@ export function createProjectGroups(deps) {
     const secure = gaSecure({ security: gaSecurity(g.node, ancestors(g)), keyed: !!g.node.keyed });
     return {
       secure,
-      id: g.node.id, address: g.text, name: g.node.name ?? '', description: g.node.description ?? '', central: g.node.central ? t('Ja') : t('Nein'), centralOn: !!g.node.central,
-      dpt: g.node.dpt ? dptTextOf(d.dpts, g.node.dpt) : '', dptId: g.node.dpt ?? '', length: dptLength(x?.bits ?? (g.node.dpt ? undefined : d.gaLen?.get(g.node.id))), count: String(counts.get(g.node.id) ?? 0),
-      last: deps.lastValue ? deps.lastValue(d, g.main ? gaNumber(g.main, g.middle, g.node) : g.node.address, g.node.dpt ?? null) : '',
-      func: use.map((u) => u.func.name || functionTypeLabel(u.func.type, t)).join(', '),
-      part: [...new Set(use.map((u) => spaceLabel(u.space, t)))].join(', '),
+      ...coreGaRow(g, { t, bits: x?.bits ?? (g.node.dpt ? undefined : d.gaLen?.get(g.node.id)), dptText: (id) => dptTextOf(d.dpts, id), counts, use,
+        last: deps.lastValue ? deps.lastValue(d, gaEntryNumber(g), g.node.dpt ?? null) : '' }),
       ...gaIcon('ga'),
     };
   }

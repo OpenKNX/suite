@@ -1,13 +1,13 @@
-import { TONES, rng, cap, T, shape, gift, star } from './season-draw.js';
+import { rng, T, shape, gift, star, fit, side } from './season-draw.js';
 
-function boot(c, x, y, h, kind) {
+export function boot(c, x, y, h, kind) {
   const P = (u, v) => [x + u * h, y - v * h]; c.lineCap = 'round';
   c.strokeStyle = '#ffffff'; c.lineWidth = h * .1; c.beginPath(); c.moveTo(...P(-.2, .8)); c.lineTo(...P(-.2, 1.25)); c.quadraticCurveTo(...P(-.2, 1.42), ...P(-.36, 1.36)); c.stroke(); c.strokeStyle = '#e6343b'; c.setLineDash([h * .07, h * .12]); c.lineCap = 'butt'; c.stroke(); c.setLineDash([]);
   c.fillStyle = ['#ff9a2e', '#d8292f', '#c08a4d'][kind]; c.beginPath(); c.arc(...P(.06, 1.04), h * .15, 0, T); c.fill(); c.fillStyle = '#2b8a58'; c.beginPath(); c.moveTo(...P(-.1, .95)); c.lineTo(...P(-.02, 1.38)); c.lineTo(...P(.08, .95)); c.fill();
   shape(c, ['#c8222a', '#1f7a4a', '#c8222a'][kind], () => { c.moveTo(...P(-.32, .9)); c.lineTo(...P(-.3, 0)); c.lineTo(...P(.42, 0)); c.bezierCurveTo(...P(.56, .02), ...P(.54, .34), ...P(.34, .36)); c.quadraticCurveTo(...P(.18, .38), ...P(.16, .55)); c.lineTo(...P(.18, .9)); }, 'rgba(70,0,10,.55)');
   c.fillStyle = '#4a2418'; c.beginPath(); c.roundRect(x - .32 * h, y - .08 * h, .84 * h, .09 * h, .03 * h); c.fill(); shape(c, '#ffffff', () => c.roundRect(x - .39 * h, y - .98 * h, .64 * h, .2 * h, .1 * h), 'rgba(60,80,120,.4)');
 }
-function sack(c, x, y, h) {
+export function sack(c, x, y, h) {
   gift(c, x - h * .14, y - h * .68, h * .3, '#2f7fd0', '#ffffff'); gift(c, x + h * .16, y - h * .7, h * .24, '#d8292f', '#ffd23f');
   shape(c, '#a87544', () => { c.moveTo(x - h * .26, y - h * .74); c.bezierCurveTo(x - h * .6, y - h * .4, x - h * .5, y, x - h * .3, y); c.lineTo(x + h * .3, y); c.bezierCurveTo(x + h * .5, y, x + h * .6, y - h * .4, x + h * .26, y - h * .74); }, 'rgba(70,40,10,.6)');
   c.strokeStyle = '#ffd23f'; c.lineWidth = Math.max(.8, h * .06); c.beginPath(); c.moveTo(x - h * .27, y - h * .66); c.quadraticCurveTo(x, y - h * .58, x + h * .27, y - h * .66); c.stroke();
@@ -36,8 +36,8 @@ export const nicholas = {
       c.strokeStyle = '#ffffff'; c.lineWidth = Math.max(1.1, q * .075); c.lineCap = c.lineJoin = 'round'; c.beginPath(); c.moveTo(x - q * .04, g - h); c.lineTo(x + q / 2, g - h - p); c.lineTo(x + q * 1.04, g - h); c.stroke();
       c.fillStyle = '#ffd261'; for (const u of [.2, .62]) c.fillRect(x + q * u, g - h + (k ? 2 : 9), q * .17, k ? 2.4 : 12); }
     const H = k ? 5 : 22; c.fillStyle = '#f4f8fc'; c.beginPath(); c.moveTo(0, y); for (let x = 0; x <= w + 6; x += 6) c.lineTo(x, y - H * (.75 + .25 * Math.sin(x / (k ? 40 : 130)))); c.lineTo(w, y); c.fill();
-    nikolaus(c, k ? w - 235 : w * .84, y - (k ? 1 : 5), k ? 34 : 190);
-    const gap = k ? left + 8 : 330; for (let x = k ? 300 : gap * .55, n = 0; x < w; x += gap * (.8 + r() * .4), n++) if (Math.abs(x - (k ? w - 235 : w * .84)) > (k ? 22 : 85)) boot(c, x, y - (k ? 1 : 4), (k ? 13 : 40) * (.9 + r() * .2), n % 3);
+    nikolaus(c, k ? w - 235 : side(w, y, .84, 190 * fit(w, y) * .33), y - (k ? 1 : 5), k ? 34 : 190 * fit(w, y));
+    const gap = k ? left + 8 : 330; for (let x = k ? 300 : gap * .55, n = 0; x < w; x += gap * (.8 + r() * .4), n++) if (Math.abs(x - (k ? w - 235 : side(w, y, .84, 190 * fit(w, y) * .33))) > (k ? 22 : 85)) boot(c, x, y - (k ? 1 : 4), (k ? 13 : 40) * (.9 + r() * .2), n % 3);
   },
   logo(c, b) {
     const s = Math.max(b.w / 84, .3), x = b.x + b.w / 2, y = b.y, P = (u, v) => [x + u * s, y + v * s], g = c.createLinearGradient(...P(-30, -50), ...P(30, 0)); g.addColorStop(0, '#f0444a'); g.addColorStop(1, '#b3151d');
@@ -45,12 +45,5 @@ export const nicholas = {
     c.strokeStyle = 'rgba(90,0,0,.4)'; c.lineWidth = Math.max(.6, 1.6 * s); c.beginPath(); c.moveTo(...P(30, -30)); c.quadraticCurveTo(...P(20, -40), ...P(6, -40)); c.stroke();
     const fur = (u, v, q) => { c.moveTo(x + (u + q) * s, y + v * s); c.arc(x + u * s, y + v * s, q * s, 0, T); }, puff = () => { c.beginPath(); for (let u = -39; u <= 39; u += 9.75) fur(u, u % 2 ? -3 : -1.5, 7.6); for (const [u, v, q] of [[53, -5, 8], [48, -2, 5], [58, -2, 5], [53, 1, 5.5]]) fur(u, v, q); };
     c.save(); c.shadowColor = 'rgba(20,40,80,.5)'; c.shadowBlur = 2.5; c.shadowOffsetY = 1; c.fillStyle = '#ffffff'; puff(); c.fill(); c.restore();
-  },
-  icon(c, b, dark, i) {
-    cap(c, b.x, b.y, b.w, dark ? TONES.dark : TONES.light, { up: 6, down: 7, step: 10, seed: 21 + i * 13 }); const y = b.y - 3;
-    if (i % 3 === 0) { boot(c, b.x + b.w * .32, y, 27, 0); return; }
-    if (i % 3 === 1) { const x = b.x + b.w * .5; shape(c, '#ff9a2e', () => c.arc(x - 13, y - 7, 7.5, 0, T)); c.fillStyle = '#2b8a58'; c.beginPath(); c.ellipse(x - 10, y - 15, 4, 1.8, -.5, 0, T); c.fill(); shape(c, '#d8292f', () => { c.moveTo(x + 3, y - 13); c.bezierCurveTo(x + 14, y - 18, x + 15, y, x + 3, y); c.bezierCurveTo(x - 9, y, x - 8, y - 18, x + 3, y - 13); }); c.strokeStyle = '#5b3a24'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(x + 3, y - 13); c.lineTo(x + 5, y - 18); c.stroke();
-      shape(c, '#c08a4d', () => c.ellipse(x + 18, y - 5.5, 6, 5.5, 0, 0, T)); c.strokeStyle = 'rgba(80,45,10,.7)'; c.lineWidth = 1; c.beginPath(); c.moveTo(x + 18, y - 11); c.quadraticCurveTo(x + 15.5, y - 5, x + 18, y); c.stroke(); return; }
-    sack(c, b.x + b.w * .68, y, 30);
   },
 };

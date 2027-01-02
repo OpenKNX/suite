@@ -1,7 +1,7 @@
 import { rng, T, shape } from './season-draw.js';
 
 const HEARTS = ['#ff4d6d', '#ff8fab', '#ffc2d1', '#e63956'];
-function heart(c, x, y, s, color, tilt = 0, edge = null) {
+export function heart(c, x, y, s, color, tilt = 0, edge = null) {
   c.save(); c.translate(x, y); c.rotate(tilt);
   shape(c, color, () => { c.moveTo(0, s * .9); c.bezierCurveTo(-s * 1.5, -s * .1, -s * .8, -s * 1.2, 0, -s * .4); c.bezierCurveTo(s * .8, -s * 1.2, s * 1.5, -s * .1, 0, s * .9); }, edge); c.restore();
 }
@@ -27,5 +27,4 @@ export const valentine = {
     c.restore();
     heart(c, b.x + b.w * .22, b.y - 5 * s, 11 * s, '#ff4d6d', -.2, 'rgba(120,10,40,.5)'); heart(c, b.x + b.w * .42, b.y - 9 * s, 6.5 * s, '#ffc2d1', .25, 'rgba(120,10,40,.4)');
   },
-  icon(c, b, dark, i) { const x = b.x + b.w * [.3, .5, .7][i % 3], y = b.y - 7; heart(c, x + 11, y + 2, 6, '#ffc2d1', .3, 'rgba(120,10,40,.35)'); heart(c, x - 3, y - 2, 11, HEARTS[(i * 3) % 4], -.15, 'rgba(120,10,40,.45)'); },
 };

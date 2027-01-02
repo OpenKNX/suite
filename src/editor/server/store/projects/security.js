@@ -243,16 +243,16 @@ export function createSecurity(ctx) {
     const m = /\.(\d+)$/.exec(x?.address ?? '');
     return !!m && !!x.pid && !!x.appId && (m[1] === '0' || deviceSegment(x) !== null);
   }
-  function securityFacts(prj, p) {
+  function securityFacts(prj, p, assume = null) {
     const proxyOf = (x) => {
       if (!proxyCandidate(x)) return false;
       const m = /\.(\d+)$/.exec(x.address ?? '');
       try {
-        const caps = couplerCapabilitiesOf(prj, x.pid, x.appId) ?? [];
+        const caps = (assume?.device === x.id ? assume.caps : couplerCapabilitiesOf(prj, x.pid, x.appId)) ?? [];
         return caps.includes('SecurityProxy') && (m[1] === '0' || caps.includes('SegmentCoupler'));
       } catch { return false; }
     };
-    const devices = p.devices.map((x) => ({ id: x.id, address: x.address ?? null, segment: deviceSegment(x), secure: x.secureCommissioning === true && appSecure(prj, x), proxy: proxyOf(x) }));
+    const devices = p.devices.map((x) => ({ id: x.id, address: x.address ?? null, segment: deviceSegment(x), secure: x.secureCommissioning === true && (assume?.device === x.id ? assume.secure : appSecure(prj, x)), proxy: proxyOf(x) }));
     const gas = [];
     walkGa(p.groupAddresses, (n, level, main, middle) => {
       if (level !== 'ga') return;
@@ -263,11 +263,11 @@ export function createSecurity(ctx) {
     const isIp = (line) => line === '0.0' || findLine(p.topology, line)?.medium === 'IP';
     return { devices, gas, byId, isIp };
   }
-  function autoGroupKeys(prj, p, ids) {
+  function autoGroupKeys(prj, p, ids, assume = null) {
     const keys = { add: [], drop: [] };
     const want = ids instanceof Set ? ids : new Set(ids);
     if (!want.size) return keys;
-    const f = securityFacts(prj, p);
+    const f = securityFacts(prj, p, assume);
     const domains = createDomains(f.devices, f.isIp);
     for (const g of f.gas) {
       if (!want.has(g.id)) continue;

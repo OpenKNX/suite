@@ -1,3 +1,4 @@
+import { redrawPropsAfterSave } from './deferred-redraw.js';
 import { PANELS } from './project-window.js';
 import { tunnelsOf } from '../core/tunnels.js';
 import { isFolderSel } from './project-search-folders.js';
@@ -47,6 +48,18 @@ export function createProjectPanes(sh) {
   const viewState = new Map();
   const viewRetry = new Set();
   const viewLast = new Map();
+  const viewBase = new Map();
+  const viewHolds = new Map();
+  let inputs = 0, pressed = false, choices = 0;
+  if (!RO && typeof document !== 'undefined') {
+    const listen = (types, fn) => { for (const type of types) document.addEventListener(type, fn, { capture: true, passive: true }); };
+    listen(['pointerdown', 'pointerup', 'keydown', 'wheel', 'touchstart', 'click', 'drop'], () => { inputs++; });
+    listen(['pointerdown', 'keydown', 'click', 'drop', 'touchstart'], () => { choices++; });
+    listen(['pointerdown'], () => { pressed = true; });
+    listen(['pointerup', 'pointercancel', 'contextmenu', 'drop', 'dragend'], () => { pressed = false; });
+    window.addEventListener('blur', () => { pressed = false; });
+    window.addEventListener('hashchange', () => { inputs++; });
+  }
   function readPanes() {
     if (RO) return {};
     try {
@@ -75,20 +88,29 @@ export function createProjectPanes(sh) {
     all[id] = { height: cur.height || 0, width: cur.width || 0 };
     writePanes(all);
   }
+  function viewEntry(d) {
+    let views;
+    try { views = sh.views?.dump?.(d); } catch { views = null; }
+    if (!views) return null;
+    const entry = { views: fitViews(viewsWithoutMarks(views), VIEW_BUDGET) };
+    return { entry, json: JSON.stringify(entry) };
+  }
   function flushView(id, { keepalive = false, pool = null } = {}) {
     if (viewState.get(id) !== 'ok') return Promise.resolve();
+    const hold = viewHolds.get(id);
+    if (hold && !hold.touched()) return Promise.resolve();
     clearTimeout(viewTimers.get(id));
     viewTimers.delete(id);
     const d = viewPending.get(id) ?? P.data?.get(id);
     viewPending.delete(id);
     if (!d?.lower) return Promise.resolve();
-    let views;
-    try { views = sh.views?.dump?.(d); } catch { views = null; }
-    if (!views) return Promise.resolve();
-    const entry = { views: fitViews(viewsWithoutMarks(views), VIEW_BUDGET) };
-    const json = JSON.stringify(entry);
-    const sent = viewSent.get(id);
-    if (sent && (sent === json || withoutParents(JSON.parse(sent)) === withoutParents(entry))) return Promise.resolve();
+    const built = viewEntry(d);
+    if (!built) return Promise.resolve();
+    const { entry, json } = built;
+    const same = (known) => !!known && (known === json || withoutParents(JSON.parse(known)) === withoutParents(entry));
+    if (same(viewBase.get(id))) return Promise.resolve();
+    viewBase.delete(id);
+    if (same(viewSent.get(id))) return Promise.resolve();
     let ka = false;
     if (keepalive) {
       const budget = pool ?? { left: KEEPALIVE_BUDGET, first: id };
@@ -97,7 +119,13 @@ export function createProjectPanes(sh) {
       else if (budget.first !== id) { viewPending.set(id, d); return Promise.resolve(); }
     }
     viewSent.set(id, json);
-    const failed = () => { if (viewSent.get(id) === json) viewSent.delete(id); if (!viewPending.has(id)) viewPending.set(id, d); };
+    const failed = () => {
+      if (viewSent.get(id) === json) viewSent.delete(id);
+      if (!viewPending.has(id)) viewPending.set(id, d);
+      viewBase.delete(id);
+      const running = viewHolds.get(id);
+      if (running) running.failed = true;
+    };
     try { return Promise.resolve(sh.api.projects.view.put(id, entry, { keepalive: ka })).then(() => trimLocal(id), failed); } catch { failed(); return Promise.resolve(); }
   }
   const flushAllViews = (o) => {
@@ -128,18 +156,72 @@ export function createProjectPanes(sh) {
       if (viewPending.has(id)) { clearTimeout(viewTimers.get(id)); viewTimers.set(id, setTimeout(() => flushView(id), VIEW_MS)); }
     }, () => { viewRetry.delete(id); });
   }
+  const watches = new Set();
+  function watchPlace(x) {
+    const d = rootOf(x);
+    const read = () => [P.active, location.hash, !!d.lowerOpen, JSON.stringify(ctx.catalog?.selection?.() ?? []),
+      ...[d, d.lower].flatMap((p) => [p.panel, sh.centerOf(p), p.tableSel, p.lineSel, p.spaceSel, p.funcSel, p.tradeSel, p.gaSel, p.entrySel, p.assocSel, p.pcatSel,
+        JSON.stringify(sh.placeOf(p).co ?? null), koOf(p), p.treeMulti, p.tunnelMulti, p.gaTreeMulti].map((v) => v ?? null))];
+    let seq, was, latched = false;
+    const watch = {
+      born: choices,
+      rebase() { if (!latched) { seq = inputs; was = read(); } },
+      moved() { latched ||= inputs !== seq && read().some((v, i) => v !== was[i]); return latched; },
+      jumping() {
+        const others = [...watches].filter((w) => w !== watch && !w.moved());
+        const before = location.hash;
+        return () => {
+          for (const w of others) w.rebase();
+          if (location.hash === before) return;
+          const at = choices;
+          sh.whenRouted(location.hash).then(() => { for (const w of watches) if (choices === Math.max(at, w.born)) w.rebase(); });
+        };
+      },
+      done() { watches.delete(watch); },
+    };
+    watch.rebase();
+    watches.add(watch);
+    return watch;
+  }
+
   function savePanes(x) {
     const d = rootOf(x);
     if (!d?.lower) return;
     if (RO) return;
     if (sh.views?.applying?.(d.id)) return;
-    saveSizes(d);
     viewLast.set(d.id, JSON.parse(JSON.stringify(paneEntry(d))));
+    saveSizes(d);
     if (viewState.has(d.id) && viewState.get(d.id) !== 'ok') retryView(d.id);
     viewPending.set(d.id, d);
     clearTimeout(viewTimers.get(d.id));
     viewTimers.set(d.id, setTimeout(() => flushView(d.id), VIEW_MS));
   }
+  function holdView(d) {
+    if (RO || !d?.lower) return () => {};
+    const { id } = d;
+    viewHolds.delete(id);
+    const loading = pressed || P.routing > 0;
+    flushView(id);
+    const seq = inputs;
+    const unsent = viewPending.has(id);
+    const hold = {
+      failed: false,
+      touched: () => loading || pressed || inputs !== seq || P.routing > 0 || hold.failed,
+      end() {
+        if (viewHolds.get(id) !== hold) return;
+        const own = hold.touched() || unsent;
+        viewHolds.delete(id);
+        if (P.data.get(id) !== d) return;
+        if (own) { savePanes(d); return; }
+        const built = viewEntry(d);
+        if (built) viewBase.set(id, built.json);
+        if (viewPending.has(id)) flushView(id);
+      },
+    };
+    viewHolds.set(id, hold);
+    return hold.end;
+  }
+  const releaseView = (id) => viewHolds.get(id)?.end();
   const sizeOf = (v) => (Number.isFinite(v) && v > 0 ? Math.round(v) : 0);
   const isSize = (v) => Number.isFinite(v) && v >= 0;
   function paneEntry(d) {
@@ -164,7 +246,7 @@ export function createProjectPanes(sh) {
   }
   function forgetPanes(id) {
     clearTimeout(viewTimers.get(id));
-    for (const m of [viewTimers, viewPending, viewSent, viewLast, viewState]) m.delete(id);
+    for (const m of [viewTimers, viewPending, viewSent, viewLast, viewState, viewBase, viewHolds]) m.delete(id);
     viewRetry.delete(id);
     sh.views?.forget?.(id);
     const all = readPanes();
@@ -193,6 +275,8 @@ export function createProjectPanes(sh) {
     clearTimeout(viewTimers.get(d.id));
     viewTimers.delete(d.id);
     viewPending.delete(d.id);
+    viewBase.delete(d.id);
+    viewHolds.delete(d.id);
     const local = readPanes()[d.id];
     const failed = view === null;
     const known = !failed && !!view && typeof view === 'object' && !Array.isArray(view) && Object.keys(view).length > 0;
@@ -370,7 +454,7 @@ export function createProjectPanes(sh) {
     if (x.isLower) return P.lowerState?.prj === d.id && P.lowerState.dev === sel.dev && !!P.lowerArea?.alive;
     return ctx.view === 'device' && P.upperState?.prj === d.id && P.upperState.dev === sel.dev;
   }
-  function foldersChanged(d) {
+  function foldersChanged(d, { soft = false } = {}) {
     const gone = (sel) => isFolderSel(sel) && !SF.valid(sel);
     let hashed = false;
     for (const x of P.data.values()) {
@@ -381,7 +465,7 @@ export function createProjectPanes(sh) {
       else applySel(x, { kind: 'root' });
     }
     const cur = d?.project ? rootOf(d) : null;
-    if (!hashed && cur && isActive(cur.id)) { renderWindow(cur); ctx.renderProps(); }
+    if (!hashed && cur && isActive(cur.id)) { renderWindow(cur); if (soft) redrawPropsAfterSave(ctx); else ctx.renderProps(); }
   }
   function retarget(d, pred, to, { keep = false } = {}) {
     let hash = false;
@@ -519,5 +603,5 @@ export function createProjectPanes(sh) {
     return other;
   }
 
-  return { act, panesOf, savePanes, paneEntry, applyPaneEntry, flushView, flushViewsNow, forgetPanes, selValid, restorePanes, hasNodeKey, hasDeviceTree, deviceViewOf, revealDeviceLine, showDevice, koOf, applySel, settleTreePick, revealSel, nav, devShown, foldersChanged, moveLineSteps, dropGoneSteps, stepTarget, nearest, nodeGone, retarget, moveLineMarks, followHistory, toggleSplit, setSplitMode, setLower, setPanel };
+  return { act, panesOf, watchPlace, savePanes, holdView, releaseView, paneEntry, applyPaneEntry, flushView, flushViewsNow, forgetPanes, selValid, restorePanes, hasNodeKey, hasDeviceTree, deviceViewOf, revealDeviceLine, showDevice, koOf, applySel, settleTreePick, revealSel, nav, devShown, foldersChanged, moveLineSteps, dropGoneSteps, stepTarget, nearest, nodeGone, retarget, moveLineMarks, followHistory, fixHash, toggleSplit, setSplitMode, setLower, setPanel };
 }

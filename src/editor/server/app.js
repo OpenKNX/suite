@@ -32,6 +32,7 @@ import { diagnosticsRoutes } from './knxip/routes.js';
 import { createConnectionStore, ConnectionError } from '../../shared/server/knxip/connections.js';
 import { dataLayout } from '../../shared/repo/data-layout.mjs';
 import { ensureDataFormat } from '../../shared/server/data-version.js';
+import { takeOverToolLogs } from '../../shared/server/data-takeover.js';
 import { createRoutingSecure } from './knxip/routing-secure.js';
 import { openSecureTelegram } from './knxip/secure-monitor.js';
 import { renameSync } from './fs-retry.js';
@@ -40,16 +41,19 @@ import { createToolsBusPool } from './knxip/group-buses.js';
 import { createMonitorRegistry, TOOL_CHOICE_IDS } from './knxip/monitor-registry.js';
 import { createBus, createRoutingSeen } from './knxip/bus.js';
 import { createBusHub } from './knxip/bus-hub.js';
+import { createBusShare } from './knxip/bus-share.js';
 import { createUsbLearn } from './knxip/usb-learn.js';
 import { createLocalMakerNames } from './knxip/local-maker-names.js';
 import { createCloudConnect } from './knxip/cloud-socket.js';
 import { createCloudTokens } from './knxip/cloud-tokens.js';
 import { projectTargetKey, choiceTargetKey, monitorKeys, projectAutoKeys, choiceAutoKeys, openToolLink } from './knxip/tool-link.js';
-import { scanLine } from '../../shared/core/line-scan.js';
-import { parseLData } from '../../shared/core/scan-frames.js';
 import { createInterfaceAddress } from './knxip/interface-address.js';
+import { CLOUD_ERROR_TEXT } from '../../shared/core/cloud-connect.js';
+import { InterfaceAddressError } from '../../shared/server/knxip/interface-address.js';
+import { createInterfaceCloud, checkAddressesOnLink } from './knxip/interface-address-cloud.js';
 import { interfaceAddressRoutes } from './knxip/interface-address-routes.js';
 import { createProjectConnections } from './knxip/project-connections.js';
+import { createProjectReads } from './knxip/connections-live.js';
 import { createSecureAccess } from './knxip/secure-access.js';
 import { createLastValues } from './knxip/last-values.js';
 import { createLineScan } from './knxip/line-scan.js';
@@ -74,6 +78,16 @@ import { readInterfaceApdu } from '../../shared/server/knxip/interface-apdu.js';
 import { createKeyringStore } from '../../shared/server/knx-secure/keyring-store.js';
 import { createKeyringApi } from '../../shared/server/knx-secure/keyring-api.js';
 import { keyringRoutes } from './keyring-routes.js';
+import { connectProjectCopy } from './store/backup-copy.js';
+import { settingsBackupRoutes } from './settings-backup-routes.js';
+import { createMcpRestGuard } from './mcp/rest-guard.js';
+import { createMcpBusJobs } from './mcp/bus-jobs.js';
+import { createMcpPolicy } from './mcp/policy.js';
+import { mcpTokenRoutes } from './mcp/token-routes.js';
+import { createEditorMcp } from './mcp/index.js';
+import { createMcpBasics } from './mcp/basics-tools.js';
+import { createEditLease } from './mcp/lease.js';
+import { mcpTokenRefusal } from '../../shared/server/mcp/token-http.js';
 import { createInterfaceSecure } from '../../shared/server/knx-secure/interface-secure.js';
 import { hardwareProducts } from '../../shared/core/meta.js';
 import { normalizeDiagnostics } from '../../shared/core/diagnostics-settings.js';
@@ -83,6 +97,9 @@ import { createNullOriginGuard } from './null-origin-guard.js';
 import { createRequestTargetGuard } from './request-target.js';
 import { createUploadStore } from './upload-store.js';
 import { createEvents } from './events.js';
+import { createProjectLive } from './project-live.js';
+import { createEventTopics, validTopics } from './event-topics.js';
+import { createListsLive } from './lists-live.js';
 import { createApiGuard, parseAllowedHosts } from './api-guard.js';
 import { createAuthGuard } from './auth-guard.js';
 import { createServerOnlineCatalog } from './store/online-catalog.js';
@@ -94,11 +111,12 @@ import { createProductSearch } from './store/product-search.js';
 import { createProductSearchRoutes } from './routes/product-search.js';
 import { LAYOUT } from '../../shared/repo/layout.mjs';
 import { createStaticFiles, LICENSES_FILE, LICENSES_TYPES } from '../../shared/server/static-files.js';
-import { NO_CACHE, sendError, handle, windowOf } from './routes/kit.js';
+import { NO_CACHE, sendError, handle, windowOf, pageOf } from './routes/kit.js';
 import { productRoutes } from './routes/products.js';
 import { masterRoutes } from './routes/master.js';
 import { projectRoutes } from './routes/projects.js';
 import { viewRoutes } from './routes/view.js';
+import { mcpLogRoutes } from './routes/mcp-log.js';
 import { createSupersede, deviceKey, sendSuperseded } from './routes/state-supersede.js';
 import { createViewStore, VIEW_PREFIX } from '../../shared/server/view-store.js';
 import { aboutVersion } from '../../shared/server/dev-version.js';
@@ -176,15 +194,16 @@ function limitedUpload(m, total = UPLOAD_TOTAL_MAX) {
   return { single: (name) => wrap(m.single(name)), array: (name, max) => wrap(m.array(name, max)) };
 }
 
-export function createServer({ dataDir, ui = { kind: 'none' }, discovery = createDiscovery(), localOnly = false, throttle = true, allowedHosts = parseAllowedHosts(), about = {}, dev = false, onlineFetch = globalThis.fetch, openknxFetch = onlineFetch, productSearchFetch = onlineFetch, productSearchBaseUrl, productSearchSleep, onlineSearchTimeoutMs, password = '', authNow, trustProxy = false, behindGateway = false, publicPort = '', gatewaySecret = '', passwordByGateway = false, masterFetch = process.env.OPENKNX_MASTER_FETCH === 'off' ? null : globalThis.fetch, kdf, timing, makerIconsFetch = onlineFetch, makerIconsUrl, closeNow, editLockNow, calcSpawn, usb = null, probeWorker, probePoolSize, probeTimeoutMs, log = null, keyring: sharedKeyring = null }) {
+export function createServer({ dataDir, ui = { kind: 'none' }, discovery = createDiscovery(), localOnly = false, throttle = true, allowedHosts = parseAllowedHosts(), about = {}, dev = false, onlineFetch = globalThis.fetch, openknxFetch = onlineFetch, productSearchFetch = onlineFetch, productSearchBaseUrl, productSearchSleep, onlineSearchTimeoutMs, password = '', authNow, trustProxy = false, behindGateway = false, publicPort = '', gatewaySecret = '', passwordByGateway = false, masterFetch = process.env.OPENKNX_MASTER_FETCH === 'off' ? null : globalThis.fetch, kdf, timing, makerIconsFetch = onlineFetch, makerIconsUrl, closeNow, editLockNow, calcSpawn, usb = null, probeWorker, probePoolSize, probeTimeoutMs, log = null, keyring: sharedKeyring = null, mcpToken = null, mcpLog = null, tempfiles = null, settingsBackup = null }) {
   ensureDataFormat({ dataDir, version: about.version, log: (m) => (log ?? console.warn)(m) });
+  takeOverToolLogs({ root: dataDir, programs: ['editor'], log: (m) => (log ?? console.warn)(m) });
   const stateStore = createStateStore({ dataDir });
   const catalog = createCatalog({ dataDir, stateStore, metaRunner: (items, o) => probePool.meta(items, o) });
   const settings = createSettingsStore({ dataDir });
   let telegramLogOn = settings.getSettings().telegramLog === true;
   const maxWay = () => connections.wayCap();
   const telegramLog = createTelegramLog({
-    file: dataLayout(dataDir).editor.telegramLog,
+    file: dataLayout(dataDir).logs.telegram,
     enabled: () => telegramLogOn,
     info: () => ({ version: about.version || 'Entwicklerversion', buildTime: about.buildTime ?? null, platform: `${process.platform} ${os.release()} ${process.arch}`, node: process.version }),
     warn: (m) => console.warn(m),
@@ -193,7 +212,7 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
   const searchFolders = createSearchFolderStore({ dataDir });
   const heavyGate = createHeavyGate();
   const prepareRunner = createPrepareRunner({ gate: heavyGate, ...(probeWorker && { workerFile: probeWorker }) });
-  const projects = createProjects({ dataDir, heavyGate, prepareRunner, catalog, backup: () => settings.getSettingsStrict().backup, masterFetch, kdf, calcSpawn, ...(probeWorker && { liftWorker: probeWorker }), ...(editLockNow && { now: editLockNow }), ...(closeNow && { closeNow }), memoryValve: process.env.VITEST || process.env.OPENKNX_MEMORY_VALVE === '0' ? null : {} });
+  const projects = createProjects({ dataDir, heavyGate, prepareRunner, catalog, backup: () => settings.getSettingsStrict().backup, masterFetch, kdf, calcSpawn, ...(probeWorker && { liftWorker: probeWorker }), ...(editLockNow && { now: editLockNow }), ...(timing?.editGraceMs != null && { editGraceMs: timing.editGraceMs }), ...(closeNow && { closeNow }), memoryValve: process.env.VITEST || process.env.OPENKNX_MEMORY_VALVE === '0' ? null : {} });
   const importJobs = createImportJobs({ newId: () => crypto.randomBytes(12).toString('base64url') });
   projects.registerMemoryReleaser(() => importJobs.release());
   const serverId = crypto.randomBytes(9).toString('base64url');
@@ -231,6 +250,8 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
   if (behindGateway) app.use(gatewayGuard(gatewaySecret));
   app.use(createRequestTargetGuard());
   app.use(createNullOriginGuard());
+  const mcpBusJobs = createMcpBusJobs({ tokens: mcpToken });
+  app.use(createMcpRestGuard({ projects, policy: createMcpPolicy({ settings, projects, access: mcpToken?.access ?? null }), trusted: Boolean(behindGateway), lease: () => app.locals.mcpLease, busJobs: mcpBusJobs, services: () => app.locals.mcpServices }));
   if (localOnly) app.use(createLocalOnlyGuard());
   const upload = limitedUpload(multer({ storage: multer.memoryStorage(), limits: { fileSize: UPLOAD_FILE_MAX, files: UPLOAD_FILES_MAX } }));
   const uploadStore = createUploadStore({ dir: dataLayout(dataDir).editor.uploads, log: (m) => console.warn(m) });
@@ -262,6 +283,7 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
   const auth = createAuthGuard({ password, now: authNow, throttle, ...(behindGateway && { gatewaySecret, passwordByGateway }) });
   app.locals.auth = auth;
   app.use('/api', auth.middleware);
+  app.use('/api', (req, res, next) => { projects.noteWindow(windowOf(req), pageOf(req)); next(); });
 
   app.get('/api/catalog', (req, res) => res.json(catalog.listProducts()));
 
@@ -373,17 +395,34 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
   app.locals.boot = boot;
   app.get('/api/about', (req, res) => {
     const rebuild = catalog.rebuildStatus();
-    res.json({ ...aboutVersion(about.version, about.devHash, about.shownVersion), buildTime: about.buildTime ?? null, boot, dev: !!dev, suite: behindGateway === true, ...(rebuild.total && { catalogRebuild: rebuild }) });
+    res.json({ ...aboutVersion(about.version, about.devHash, about.shownVersion), buildTime: about.buildTime ?? null, boot, dev: !!dev, suite: behindGateway === true, ...(mcpLog && { mcpLog: true }), ...(rebuild.total && { catalogRebuild: rebuild }) });
   });
   const events = createEvents({ boot, dev });
   app.locals.events = events;
   app.get('/api/events', (req, res) => events.route(req, res));
+  const eventTopics = createEventTopics({ events });
+  app.locals.eventTopics = eventTopics;
+  app.put('/api/events/topics', express.json({ limit: '16kb', type: 'application/json' }), (req, res) => {
+    const { client, topics } = req.body ?? {};
+    if (typeof client !== 'string' || !validTopics(topics)) return res.status(400).json({ error: req.t('Ungültige Anfrage.') });
+    if (!eventTopics.set(client, topics)) return res.status(404).json({ error: req.t('Nicht gefunden.') });
+    res.status(204).end();
+  });
+  app.locals.projectLive = createProjectLive({ send: (type, data) => events.send(type, data), stateOf: (prj) => projects.liveId(prj), isOpen: (prj) => projects.isOpen(prj), wanted: () => events.size > 0 });
+  projects.onProjectWritten(app.locals.projectLive.note);
+  const listsLive = createListsLive({ send: (type, data) => events.send(type, data), wanted: () => events.size > 0 });
+  app.locals.listsLive = listsLive;
+  projects.onListChanged((o) => listsLive.note('projects', o));
+  catalog.onChange(() => listsLive.note('catalog'));
+  settings.onChange(() => listsLive.note('settings'));
+  searchFolders.onChange(() => listsLive.note('settings'));
   app.locals.operations = operations;
   operationRoutes(app, { operations, serverId });
 
   const settingsJson = express.json({ limit: '64kb', type: 'application/json' });
-  app.get('/api/settings', handle((req, res) => res.json(settings.getSettings())));
-  app.patch('/api/settings', settingsJson, handle((req, res) => {
+  const noMcp = (req, res, next) => { const no = mcpTokenRefusal(req.headers); return no ? res.status(no.status).json(no.body) : next(); };
+  app.get('/api/settings', noMcp, handle((req, res) => res.json(settings.getSettings())));
+  app.patch('/api/settings', noMcp, settingsJson, handle((req, res) => {
     const next = settings.updateSettings(req.body);
     applyDiagnostics();
     res.json(next);
@@ -391,7 +430,12 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
 
   app.get('/api/apdu-max', handle((req, res) => res.json({ apduMax: connections.apduMax() })));
   app.put('/api/apdu-max', settingsJson, (req, res) => {
-    try { res.json({ apduMax: connections.setApduMax(req.body?.apduMax) }); } catch (e) {
+    try {
+      const before = connections.apduMax();
+      const apduMax = connections.setApduMax(req.body?.apduMax);
+      if (apduMax !== before) listsLive.note('settings');
+      res.json({ apduMax });
+    } catch (e) {
       if (e instanceof ConnectionError) return res.status(e.status).json({ error: e.translate(req.t) });
       return sendError(req, res, e);
     }
@@ -414,7 +458,7 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
 
   const connections = createConnectionStore({ file: dataLayout(dataDir).shared.connections, bak: dataLayout(dataDir).shared.connectionsBak, legacyFile: dataLayout(dataDir).editor.settings, legacyBak: dataLayout(dataDir).editor.settingsBak, rename: renameSync });
   app.locals.maxWay = maxWay;
-  const projectConnections = createProjectConnections({ onForget: (prj) => { monitor.forgetProject?.(prj); monitorKeyCache.delete(prj); if (lastValues.selected() === prj) lastValues.select(null); for (const b of monitors?.all?.() ?? []) b.dropProject?.(prj); app.locals.testRuns?.stopProject(prj); } });
+  const projectConnections = createProjectConnections({ onForget: (prj) => { monitor.forgetProject?.(prj); projectReads.forget(prj); monitorKeyCache.delete(prj); if (lastValues.selected() === prj) lastValues.select(null); for (const b of monitors?.all?.() ?? []) b.dropProject?.(prj); app.locals.mcpDiagnose?.dropProject(prj); app.locals.testRuns?.stopProject(prj); routingSecure.forget(prj); } });
   const monitor = createMonitor({ discovery, connections, ignoreSavedChoice: true, ...(Number.isFinite(timing?.monitor?.deadMs) && { deadMs: timing.monitor.deadMs }) });
   app.locals.monitor = monitor;
   app.locals.projectConnections = projectConnections;
@@ -424,19 +468,26 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
   const keyring = sharedKeyring ?? createKeyringStore({ file: dataLayout(dataDir).shared.keyring, bak: dataLayout(dataDir).shared.keyringBak, lock: dataLayout(dataDir).shared.keyringLock, damaged: dataLayout(dataDir).shared.keyringDamaged, rename: renameSync });
   app.locals.keyring = keyring;
   keyringRoutes(app, createKeyringApi(keyring));
+  if (settingsBackup) {
+    settingsBackupRoutes(app, settingsBackup);
+    const offs = [settingsBackup.onChange(() => listsLive.note('settingsBackup')), connectProjectCopy({ projects, settingsBackup })];
+    app.locals.offSettingsBackup = () => { for (const off of offs) off(); };
+  }
+  if (mcpLog) mcpLogRoutes(app, { events, mcpLog, noMcp });
+  if (mcpToken) mcpTokenRoutes(app, mcpToken);
   const secureAccess = createSecureAccess({ dataDir, keyring, projectAccess: (serial, opts) => projects.interfaceAccessOfAsync(serial, opts), retiredAccess: (serial) => projects.retiredTunnelAccess(serial) });
   setTimeout(() => { projects.warmInterfaceAccess().catch(() => {}); }, 2000).unref?.();
   const maxTelegrams = () => normalizeDiagnostics(settings.getSettings().diagnostics).maxTelegrams;
   const routingSeen = createRoutingSeen({ fixed: (key) => connections.routingOwn('editor', key) });
-  const lastValues = createLastValues();
+  const lastValues = createLastValues({ onChange: (prj) => eventTopics.note(`values:${prj}`) });
+  eventTopics.onChange(() => lastValues.hold(eventTopics.topics('values:').map((x) => x.slice('values:'.length))));
   let diagProject = null;
+  const projectReads = createProjectReads({ markOf: (prj) => projects.liveMark(prj) });
   const fixedOf = (prj) => (typeof prj === 'string' && prj ? projects.backboneConnection(prj) : null);
-  const multicastOf = (prj) => (typeof prj === 'string' && prj ? projects.backboneMulticast(prj) ?? KNXIP_MULTICAST : null);
-  const multicastMemo = { prj: null, group: null, at: 0 };
+  const multicastOf = (prj) => (typeof prj === 'string' && prj ? projectReads.read('multicast', prj, () => projects.backboneMulticast(prj) ?? KNXIP_MULTICAST) ?? null : null);
   const diagMulticast = () => {
     const prj = lastValues.selected() ?? diagProject;
-    if (multicastMemo.prj !== prj || Date.now() - multicastMemo.at > 2000) { multicastMemo.prj = prj; multicastMemo.group = multicastOf(prj); multicastMemo.at = Date.now(); }
-    return multicastMemo.group;
+    return prj ? projectReads.read('diagMulticast', prj, () => multicastOf(prj), 2000) ?? null : null;
   };
   const reservedOf = (prj) => { if (typeof prj === 'string' && prj) diagProject = prj; return diagProject ? projects.backboneAddresses(diagProject) : null; };
   const securedCard = (tg) => {
@@ -444,7 +495,7 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
     const iface = (res?.interfaces ?? []).find((i) => `routing:${i.name}` === tg?.key);
     return !!iface && routingSecuredBySearch(res, iface, tg?.group ?? null);
   };
-  const routingSecure = createRoutingSecure({ projects, keyring, projectOf: () => lastValues.selected() ?? diagProject, secured: securedCard, log: (m) => console.warn(m) });
+  const routingSecure = createRoutingSecure({ projects, keyring, projectOf: () => lastValues.selected() ?? diagProject, secured: securedCard, log: (m) => console.warn(m), reads: projectReads, markOf: (prj) => projects.liveMark(prj) });
   const monitorKeyCache = new Map();
   const monitorKeysOfProject = (project = null, { exact = false } = {}) => {
     const id = (typeof project === 'string' && project ? project : null) ?? (exact ? null : lastValues.selected());
@@ -458,6 +509,7 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
   };
   const cloudTokens = createCloudTokens();
   const hub = createBusHub({ timing: timing?.bus, cloudConnect: createCloudConnect({ toolKey: projects.cloudToolKey, tokens: cloudTokens }), openUsb: usb?.open ?? null, usbMakerName: createLocalMakerNames(projects.masterSource), routingSeen, routingKey: (tg) => routingSecure.key(tg), routingConfirmed: (id) => routingSecure.confirmed(id), telegramLog, log, secureAccess: (tg) => (tg.cloud ? projects.cloudTunnelAccess(tg.project, tg.serial) : secureAccess.resolve(tg)) });
+  app.locals.busShare = createBusShare({ hub, monitor });
   const tunnelProbe = (tg) => hub.probe(tg);
   let monitors = null;
   const openForProject = (id, t) => {
@@ -476,8 +528,9 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
     const prj = inst.cloudProject();
     if (!prj) lastValues.record(t, dir, openForProject, monitors?.boundProjects(inst) ?? [inst.boundProjectId?.()].filter(Boolean)); else lastValues.receive(prj, t, dir, openForProject);
   };
-  const bus = createBus({ monitor, onGroupValue: (t, dir) => groupValueOf(bus)(t, dir), capacity: maxTelegrams(), ...monitorKeys('group'), routingSeen, routingKey: (tg) => routingSecure.key(tg), routingGroup: diagMulticast, routingConfirmed: (id) => routingSecure.confirmed(id), routingMissing: (tg) => routingSecure.missingFor(tg), reserved: (prj) => reservedOf(prj), telegramLog, log, timing: timing?.bus, secureAccess: secureAccess.resolve, hub, secureKeys: monitorKeysOfProject, probe: tunnelProbe });
-  const busmonitor = createBus({ monitor, mode: 'busmon', capacity: maxTelegrams(), ...monitorKeys('busmon'), routingSeen, routingKey: (tg) => routingSecure.key(tg), routingGroup: diagMulticast, routingConfirmed: (id) => routingSecure.confirmed(id), routingMissing: (tg) => routingSecure.missingFor(tg), log, timing: timing?.bus, secureAccess: secureAccess.resolve, hub, secureKeys: monitorKeysOfProject, probe: tunnelProbe });
+  const noteMonitor = (id) => { const topic = `monitor:${id}`; return () => eventTopics.note(topic); };
+  const bus = createBus({ onChange: noteMonitor('group'), monitor, onGroupValue: (t, dir) => groupValueOf(bus)(t, dir), capacity: maxTelegrams(), ...monitorKeys('group'), routingSeen, routingKey: (tg) => routingSecure.key(tg), routingGroup: diagMulticast, routingConfirmed: (id) => routingSecure.confirmed(id), routingMissing: (tg) => routingSecure.missingFor(tg), reserved: (prj) => reservedOf(prj), telegramLog, log, timing: timing?.bus, secureAccess: secureAccess.resolve, hub, secureKeys: monitorKeysOfProject, probe: tunnelProbe });
+  const busmonitor = createBus({ onChange: noteMonitor('busmon'), monitor, mode: 'busmon', capacity: maxTelegrams(), ...monitorKeys('busmon'), routingSeen, routingKey: (tg) => routingSecure.key(tg), routingGroup: diagMulticast, routingConfirmed: (id) => routingSecure.confirmed(id), routingMissing: (tg) => routingSecure.missingFor(tg), log, timing: timing?.bus, secureAccess: secureAccess.resolve, hub, secureKeys: monitorKeysOfProject, probe: tunnelProbe });
   const toolOptions = { monitor, capacity: 1000, holder: 'tools', routingSeen, routingKey: (tg) => routingSecure.key(tg), routingConfirmed: (id) => routingSecure.confirmed(id), routingMissing: (tg) => routingSecure.missingFor(tg), reserved: (prj) => reservedOf(prj), telegramLog, log, timing: timing?.bus, secureAccess: secureAccess.resolve, hub, probe: tunnelProbe };
   const makeToolBus = (targetKey, name, group = null, autoKeys = null) => createBus({ ...toolOptions, lane: name, targetKey, autoKeys, routingGroup: group ? () => group : diagMulticast });
   const createLane = (targetKey, name, autoKeys = null) => {
@@ -517,7 +570,7 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
     },
   };
   const createMonitorInstance = (id, mode) => {
-    const inst = createBus({ monitor, mode, capacity: maxTelegrams(), ...monitorKeys(id), holder: mode, ...(mode === 'group' && { onGroupValue: (t, dir) => groupValueOf(inst)(t, dir), reserved: (prj) => reservedOf(prj), telegramLog }),
+    const inst = createBus({ onChange: noteMonitor(id), monitor, mode, capacity: maxTelegrams(), ...monitorKeys(id), holder: mode, ...(mode === 'group' && { onGroupValue: (t, dir) => groupValueOf(inst)(t, dir), reserved: (prj) => reservedOf(prj), telegramLog }),
       routingSeen, routingKey: (tg) => routingSecure.key(tg), routingGroup: diagMulticast, routingConfirmed: (id2) => routingSecure.confirmed(id2), routingMissing: (tg) => routingSecure.missingFor(tg), log, timing: timing?.bus, secureAccess: secureAccess.resolve, hub, secureKeys: monitorKeysOfProject, probe: tunnelProbe });
     return inst;
   };
@@ -525,47 +578,29 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
     targetKey: (st, { forIa = null } = {}) => projectTargetKey(st, { forIa: { ...(forIa !== null && typeof forIa === 'object' ? forIa : { ia: forIa }), project } }),
     choiceKey: (st) => st?.projects?.[project]?.chosen ?? null,
     routingSeen, routingKey: (tg) => routingSecure.key(tg), routingGroup: () => multicastOf(project), routingConfirmed: (id2) => routingSecure.confirmed(id2), routingMissing: (tg) => routingSecure.missingFor(tg), log, timing: timing?.bus, secureAccess: secureAccess.resolve, hub, secureKeys: monitorKeysOfProject, probe: tunnelProbe });
-  monitors = createMonitorRegistry({ group: bus, busmon: busmonitor, create: createMonitorInstance, connections, ...(timing?.monitors ?? {}) });
+  monitors = createMonitorRegistry({ group: bus, busmon: busmonitor, create: createMonitorInstance, connections, held: (id) => eventTopics.has(`monitor:${id}`), ...(timing?.monitors ?? {}) });
   monitor.setMonitors(() => [...monitors.list().map((x) => ({ ...x, project: monitors.get(x.id)?.linkProject?.() })), ...TOOL_CHOICE_IDS.map((id) => ({ id, mode: 'group', tool: true }))]);
   function applyDiagnostics() { for (const b of monitors.all()) b.setCapacity(maxTelegrams()); telegramLogOn = settings.getSettings().telegramLog === true; }
-  monitor.setBound(() => [...monitors.all(), ...toolLanes.all()].map((b) => b.bound()).filter(Boolean));
+  const mcpBuses = () => app.locals.mcpDiagnose?.buses() ?? [];
+  monitor.setBound(() => [...monitors.all(), ...toolLanes.all(), ...mcpBuses()].map((b) => b.bound()).filter(Boolean));
   monitor.setMulticast?.(diagMulticast);
-  const memoByProject = (read) => {
-    const map = new Map();
-    return (prj) => {
-      const m = map.get(prj);
-      if (m && m.value !== null && Date.now() - m.at <= 2000) return m.value;
-      let value = null;
-      try { value = projects.exists(prj) ? read(prj) : []; } catch { value = m?.value ?? null; }
-      map.set(prj, { at: Date.now(), value });
-      return value;
-    };
-  };
-  const cloudListOf = memoByProject((prj) => projects.cloudDevices(prj));
-  monitor.setCloud((prj) => cloudListOf(prj)?.map((c) => (cloudTokens.has(c.serial) ? { ...c, token: true } : c)) ?? null, memoByProject((prj) => projects.deviceSerials(prj)),
+  const memoByProject = (kind, read) => (prj) => projectReads.read(kind, prj, () => (projects.exists(prj) ? read(prj) : []), 2000, { retryNull: true }) ?? null;
+  const cloudListOf = memoByProject('cloud', (prj) => projects.cloudDevices(prj));
+  monitor.setCloud((prj) => cloudListOf(prj)?.map((c) => (cloudTokens.has(c.serial) ? { ...c, token: true } : c)) ?? null, memoByProject('serials', (prj) => projects.deviceSerials(prj)),
     (prj) => toolLanes.global().filter((b) => b.jobProject() === prj).map((b) => b.bound()).filter(Boolean));
-  const fixedMemo = { prj: null, key: null, at: 0 };
-  const fixedByProject = new Map();
   monitor.setFixed((_result, forProject = null) => {
-    if (forProject) {
-      const m = fixedByProject.get(forProject);
-      if (m && Date.now() - m.at <= 2000) return m.key;
-      const key = fixedOf(forProject);
-      fixedByProject.set(forProject, { key, at: Date.now() });
-      return key;
-    }
-    const prj = lastValues.selected() ?? diagProject;
-    if (fixedMemo.prj !== prj || Date.now() - fixedMemo.at > 2000) { fixedMemo.prj = prj; fixedMemo.key = fixedOf(prj); fixedMemo.at = Date.now(); }
-    return fixedMemo.key;
+    const prj = forProject ?? lastValues.selected() ?? diagProject;
+    return prj ? projectReads.read('fixed', prj, () => fixedOf(prj), 2000) ?? null : null;
   });
   avoidFor = (result, id) => {
     const keys = [];
     const held = (b) => { const k = b.bound() ?? b.holds(); return typeof k === 'string' && k.startsWith('tunnel:') ? k : null; };
     if (id) {
       const own = TOOL_CHOICE_IDS.includes(id) ? toolLanes.of(id) : [monitors.get(id)];
-      for (const b of [...monitors.all(), ...toolLanes.all()]) { if (own.includes(b)) continue; const k = held(b); if (k) keys.push(k); }
+      for (const b of [...monitors.all(), ...toolLanes.all(), ...mcpBuses()]) { if (own.includes(b)) continue; const k = held(b); if (k) keys.push(k); }
     } else {
       for (const b of monitors.byMode('busmon')) { const bm = b.bound(); if (typeof bm === 'string' && bm.startsWith('tunnel:')) keys.push(bm); }
+      for (const k of app.locals.mcpDiagnose?.busmonKeys() ?? []) if (k.startsWith('tunnel:')) keys.push(k);
     }
     if (!routingSecure.key() && !routingSecure.offByProject?.()) for (const i of routingInterfaces(result)) if (routingSecuredBySearch(result, i)) keys.push(`routing:${i.name}`);
     return keys;
@@ -594,7 +629,7 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
   const device = createDeviceService({ chosenKey: (prj, from) => (TOOL_CHOICE_IDS.includes(from) ? monitor.state().monitors?.[from]?.chosen : projectConnections.get(prj)) ?? null, bus: lanes.project.pick, buses: { device: lanes.device.pick, linescan: lanes.linescanDevice.pick, progmode: lanes.progmodeDevice.pick }, ignoreProgMode: blinkingIas, fixedOf, multicastOf, timing: timing?.device, interfaceProbe: (endpoint, o) => interfaceProbe(endpoint, { ...o, onEvent: sharedEventLog(log, 'Schnittstellenabfrage', 'Device Management') }), interfaceSecure: createInterfaceSecure({ access: secureAccess.resolve, timing: timing?.bus?.secure }), interfaceLast: createInterfaceLast({ file: dataLayout(dataDir).editor.interfaceApdu, rename: (from, to) => renameSync(from, to, { maxMs: 300, log: () => {} }) }),
      reserved: reservedOf, telegramLog, secureOf, maxWay, lineKnown: (prj, line) => projects.hasLine(prj, line), deviceAt: (prj, address) => projects.hasDeviceAt(prj, address), segmentCouplers: (prj) => projects.segmentCouplers(prj), routerEts, rfOf: (prj, address, local) => rfOnlineContextOf({ projects, project: prj, address, local }), proxiesOf: (prj) => projects.blockingProxies(prj) });
   app.locals.device = device;
-  const progModeSearch = createProgModeSearch({ bus: lanes.progmode.pick, timing: timing?.progmode, ignoreProgMode: blinkingIas, fixedOf, multicastOf, reserved: reservedOf, telegramLog });
+  const progModeSearch = createProgModeSearch({ bus: lanes.progmode.pick, timing: timing?.progmode, ignoreProgMode: blinkingIas, fixedOf, multicastOf, reserved: reservedOf, telegramLog, onChange: () => eventTopics.note('progmode') });
   app.locals.progModeSearch = progModeSearch;
   const program = createProgramService({ bus: toolsBus, fixedOf, multicastOf, timing: timing?.program, reserved: reservedOf, telegramLog, interfaceLink: (link, signal, opts) => device.linkWithInterface(link, signal, opts), lineKnown: (prj, line) => projects.hasLine(prj, line), deviceAt: (prj, address) => projects.hasDeviceAt(prj, address), segmentCouplers: (prj) => projects.segmentCouplers(prj), maxWay,
     chosenKey: (prj) => projectConnections.get(prj),
@@ -656,24 +691,57 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
     try {
       lease = await b.acquire({ forIa: null });
       const { link } = await openToolLink(b, {});
-      const out = {};
-      const heard = new Set();
-      const stop = link.listen((raw) => { const f = parseLData(raw); if (f?.kind === 'ind') heard.add(f.src); });
-      try { for (const ia of addresses) {
-        const r = await scanLine({ line: '0.0', targets: [ia], link, status: false, application: false, details: false, progModeSearch: false, timing: { repeats: 1 } });
-        const d = r.found?.[0];
-        out[ia] = heard.has(ia) || d?.state === 'read' ? true : d?.state === 'inUse' ? null : false;
-      } } finally { stop?.(); }
-      return out;
+      return await checkAddressesOnLink(link, addresses);
     } catch { return null; } finally {
       try { lease?.release(); } catch { }
       try { b.dispose('job'); await b.settled?.(); } catch { }
     }
   };
+  const interfaceCloud = createInterfaceCloud({
+    timing: { ...(timing?.interfaceAddress ?? {}) },
+    deviceOf: (prj, serial) => {
+      const unreadable = () => new InterfaceAddressError(409, 'cloudProject', CLOUD_ERROR_TEXT.cloudProject);
+      let entry; let device; let access;
+      try {
+        if (!projects.exists(prj)) throw unreadable();
+        const hits = projects.cloudDevices(prj).filter((c) => c.serial === serial);
+        const found = hits.length === 1 ? (projects.readProjectShared(prj).devices ?? []).filter((d) => String(d.serialNumber ?? '').toUpperCase() === serial) : [];
+        entry = hits[0]; device = found.length === 1 ? found[0] : null;
+        if (device) access = projects.secureAccess(prj, device.id);
+      } catch (e) { throw e instanceof InterfaceAddressError ? e : unreadable(); }
+      if (!device) throw new InterfaceAddressError(409, 'cloudDevice', CLOUD_ERROR_TEXT.cloudDevice);
+      return { name: entry.name, address: device.address ?? null, secure: device.secureLoaded === true, access };
+    },
+    open: async (key, project) => {
+      const b = makeToolBus(() => key, 'Adresse der Schnittstelle (Cloud)');
+      let lease = null;
+      const close = async () => {
+        try { lease?.release(); } catch { }
+        try { b.dispose('job'); await b.settled?.(); } catch { }
+      };
+      try {
+        await hub.settled?.();
+        lease = await b.acquire({ key, forIa: { ia: null, fixed: null, project } });
+        const { link } = await openToolLink(b, { project });
+        return { link: await device.linkWithInterface(link, null), close };
+      } catch (e) { await close(); throw e; }
+    },
+  });
   const interfaceSecureOf = createInterfaceSecure({ access: secureAccess.resolve, timing: timing?.bus?.secure });
-  interfaceAddressRoutes(app, { service: createInterfaceAddress({ hub, keyring: secureAccess.keyring, secureFor: (tg) => interfaceSecureOf({ key: tg.key, ip: tg.ip, port: tg.port, serial: tg.serial ?? null, hostIa: tg.hostIa ?? null, securedMgmt: tg.securedMgmt === true }), state: () => monitor.state(), usbOpen: usb?.open ?? null, connections, routingSeen, checkOverInterface, editGuard: (prj, win) => projects.guardEdit(prj, win), refresh: () => monitor.run({}, {}),
+  interfaceAddressRoutes(app, { service: createInterfaceAddress({ hub, keyring: secureAccess.keyring, secureFor: (tg) => interfaceSecureOf({ key: tg.key, ip: tg.ip, port: tg.port, serial: tg.serial ?? null, hostIa: tg.hostIa ?? null, securedMgmt: tg.securedMgmt === true }), state: () => monitor.state(), usbOpen: usb?.open ?? null, connections, routingSeen, checkOverInterface, cloud: interfaceCloud, editGuard: (prj, win) => projects.guardEdit(prj, win), refresh: () => monitor.run({}, {}),
     projects: { exists: (id) => projects.exists(id), listDevices: (id) => projects.listDevices(id), updateDevice: (id, dev, body) => projects.updateDevice(id, dev, body), updateDeviceTunnel: (id, dev, i, body) => projects.updateDeviceTunnel(id, dev, i, body) } }) });
-  diagnosticsRoutes(app, { log, usbInfo: hub.usbInfo, secureAccess, cloudTokens, lastValues, createRunBus, bindTestSteps: (prj, steps) => projects.bindTestSteps(prj, steps), openSecure: openForProject, projectConnections, multicastOf, projectExists: (id) => projects.exists(id), discovery, connections, routingSecure, monitor, bus, busmonitor, monitors, toolBus, toolsBus, toolLanes, lineScan, device, progModeSearch, deviceTarget: (prj, dev) => (projects.memoryTarget(prj, dev)),
+  const diagMark = () => { const prj = lastValues.selected() ?? diagProject; return prj ? `${prj}:${projects.liveMark(prj)}` : ''; };
+  const onlineTarget = (prj, dev) => {
+    const d = projects.readProjectShared(prj).devices?.find((x) => x.id === dev);
+    if (!d) throw new StoreError(404, N_('Gerät nicht gefunden.'));
+    if (!d.address) throw new StoreError(409, N_('Das Gerät hat keine physikalische Adresse.'));
+    let mask = null;
+    const maskNumber = (text) => { const m = /^(?:MV-)?([0-9A-F]{4})/i.exec(String(text ?? '')); return m ? Number.parseInt(m[1], 16) : null; };
+    try { mask = maskNumber(projects.catalogMaskOf(prj, dev)); } catch { mask = null; }
+    if (mask === null) { try { const x = projects.programInputs(prj, dev); mask = maskNumber(x.model?.mask ?? x.maskText); } catch { mask = null; } }
+    return { address: d.address, mask };
+  };
+  diagnosticsRoutes(app, { topics: eventTopics, projectReads, projectMark: (prj) => projects.liveMark(prj), diagMark, tunnels: app.locals.busShare, uses: () => hub.uses(), log, usbInfo: hub.usbInfo, secureAccess, cloudTokens, lastValues, createRunBus, bindTestSteps: (prj, steps) => projects.bindTestSteps(prj, steps), openSecure: openForProject, projectConnections, multicastOf, projectExists: (id) => projects.exists(id), discovery, connections, routingSecure, monitor, bus, busmonitor, monitors, toolBus, toolsBus, toolLanes, lineScan, device, progModeSearch, deviceTarget: (prj, dev) => (projects.memoryTarget(prj, dev)),
     deviceBus, deviceBusTarget: (prj, dev) => {
       const d = projects.readProjectShared(prj).devices?.find((x) => x.id === dev);
       if (!d) throw new StoreError(404, N_('Gerät nicht gefunden.'));
@@ -687,14 +755,7 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
     },
     cloudSend, groupSend, groupSendTargets: (prj, ga) => projects.groupSendTargets(prj, ga), groupObjects: (prj, dev, ga) => projects.groupObjectNumbers(prj, dev, ga),
     editGuard: (req, prj) => { if (typeof prj === 'string' && projects.exists(prj)) { projects.guardEdit(prj, windowOf(req)); projects.touchActivity(prj); } },
-    online, onlineTarget: (prj, dev) => {
-      const d = projects.readProjectShared(prj).devices?.find((x) => x.id === dev);
-      if (!d) throw new StoreError(404, N_('Gerät nicht gefunden.'));
-      if (!d.address) throw new StoreError(409, N_('Das Gerät hat keine physikalische Adresse.'));
-      let mask = null;
-      try { const x = projects.programInputs(prj, dev); const m = /^(?:MV-)?([0-9A-F]{4})/i.exec(String(x.model?.mask ?? x.maskText ?? '')); mask = m ? Number.parseInt(m[1], 16) : null; } catch { mask = null; }
-      return { address: d.address, mask };
-    },
+    online, onlineTarget,
     program, programHooks,
     programQueue, symbolsWrite, projectLocked: (prj) => projects.lockState(prj).locked, lockedError: projects.lockedError, serverId });
 
@@ -716,6 +777,21 @@ export function createServer({ dataDir, ui = { kind: 'none' }, discovery = creat
   app.locals.stateStore = stateStore;
   app.locals.projects = projects;
   app.locals.settings = settings;
+  app.locals.mcpServices = { catalog, connections, monitor, monitors, projectConnections, lastValues, telegramLog, testRuns: () => app.locals.testRuns ?? null, lineScan, device, progModeSearch, calcSpawn, probePool, onlineCatalog, openknxCatalog, productSearch, program, programQueue, tempfiles, busJobs: mcpBusJobs, deviceBus, secureOf, online, onlineTarget, historyBusy: (prj, ids) => programBusy(prj, ids) };
+  app.locals.mcpLease = createEditLease({ projects, tokens: mcpToken, send: (type, data) => app.locals.events?.send(type, data), writesRunning: (prj) => app.locals.writesRunning?.(prj) ?? 0,
+    busy: (prj) => projects.workLockError?.(prj) || projects.appChangeLockError?.(prj) || app.locals.exportLock?.active(prj) || projectBusy(prj) });
+  projects.onLeaseEnd((prj, _lease, why) => { if (why !== 'returned') programQueue.takeover(prj, { assistant: true, ...((why === 'revoked' || why === 'switchedOff') && { reason: null }) }); });
+  app.locals.mcpServices.openProject = app.locals.openForAssistant;
+  app.locals.mcpServices.lease = app.locals.mcpLease;
+  const createMcpBus = ({ mode, key, project = null, capacity = 64 }) => createBus({ monitor, mode: mode === 'busmon' ? 'busmon' : 'group', capacity, holder: mode === 'send' ? 'tools' : mode, ...(mode === 'send' && { lane: 'MCP' }), reconnect: false,
+    targetKey: () => key, choiceKey: () => key, ...(mode !== 'busmon' && { reserved: (prj) => reservedOf(prj), telegramLog }),
+    routingSeen, routingKey: (tg) => routingSecure.key(tg), routingGroup: project ? () => multicastOf(project) : diagMulticast, routingConfirmed: (id) => routingSecure.confirmed(id), routingMissing: (tg) => routingSecure.missingFor(tg), log, timing: timing?.bus, secureAccess: secureAccess.resolve, hub,
+    secureKeys: (prj) => (prj ? monitorKeysOfProject(prj, { exact: true }) : null), probe: tunnelProbe });
+  const basics = createMcpBasics({ policy: createMcpPolicy({ settings, projects, access: mcpToken?.access ?? null }), tokens: mcpToken, settings, projects, monitor, connections, hub, createBus: createMcpBus,
+    windowMonitors: () => monitors.list().map((x) => ({ id: x.id, mode: x.mode, inst: monitors.get(x.id) })), groupSend,
+    groupValueDeps: { groupSendTargets: (prj, ga) => projects.groupSendTargets(prj, ga), groupObjects: (prj, dev, ga) => projects.groupObjectNumbers(prj, dev, ga), fixedOf, multicastOf, reserved: reservedOf, telegramLog, lastValues, timing: timing?.groupValue } });
+  app.locals.mcpDiagnose = basics.monitors;
+  app.locals.mcp = { ...createEditorMcp({ projects, settings, services: app.locals.mcpServices, tokens: mcpToken }), basics };
   let lastIdleMinutes = null;
   app.locals.idleLockSweep = () => {
     try { lastIdleMinutes = idleLockMinutesOf((settings.getSettingsStrict ?? settings.getSettings)()); } catch { }

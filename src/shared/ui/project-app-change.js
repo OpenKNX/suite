@@ -7,7 +7,7 @@ import { ApiError } from '../platform/api-client.js';
 import { etsClassOf } from '../core/schema-caps.js';
 import { splitProjectHash } from './routes.js';
 import { t, tn, locale } from './i18n.js';
-import { appName, sameAppId } from '../core/meta.js';
+import { appName, sameAppId, sameAppSeries } from '../core/meta.js';
 import { N_ } from '../core/i18n.js';
 import { rootOf } from './project-kit.js';
 import { beginOp } from './project-step.js';
@@ -35,9 +35,8 @@ export function createProjectAppChange(sh) {
     if (!e || !cur) return [];
     const out = new Map();
     const add = (entry, source) => {
-      if (entry.manufacturerId !== e.manufacturerId) return;
       for (const a of entry.apps ?? []) {
-        if (out.has(a.id) || a.number !== cur.number) continue;
+        if (out.has(a.id) || !sameAppSeries(e, cur, entry, a)) continue;
         if (source === 'global' && [...out.values()].some((c) => c.source === 'global' && c.version === Number(a.version) && etsClassOf(c.schema) !== etsClassOf(entry.schema))) continue;
         out.set(a.id, { pid: entry.id, appId: a.id, id: a.id, name: appLabel(a), number: a.number, version: Number(a.version), replaces: a.replaces, source, schema: entry.schema,
           origin: source === 'global' ? 'catalog' : entry.source?.kind === 'knxproj' ? 'file' : 'project', label: `${appLabel(a)} V${etsVersion(a.version)}` });

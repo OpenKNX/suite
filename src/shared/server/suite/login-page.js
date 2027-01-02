@@ -46,7 +46,7 @@ const CSS = `body { margin: 0; }
 }
 `;
 
-export const LOGIN_CSP = `default-src 'none'; img-src data:; style-src 'sha256-${crypto.createHash('sha256').update(CSS).digest('base64')}'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
+export const LOGIN_CSP = `default-src 'none'; img-src 'self' data:; style-src 'sha256-${crypto.createHash('sha256').update(CSS).digest('base64')}'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
 
 const TITLE = N_('Anmeldung');
 const SUB = N_('Bitte Passwort eingeben, um die OpenKNX Suite zu öffnen.');
@@ -56,7 +56,7 @@ const REMEMBER = N_('Angemeldet bleiben');
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-export function loginPage({ lang = 'de', next = '', error = '', params = {}, remember = null } = {}) {
+export function loginPage({ lang = 'de', next = '', error = '', params = {}, remember = null, home = './' } = {}) {
   const { t, lang: code } = createI18n(lang);
   const err = error ? t(error, params) : '';
   return `<!doctype html>
@@ -65,6 +65,7 @@ export function loginPage({ lang = 'de', next = '', error = '', params = {}, rem
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OpenKNX Suite</title>
+<link rel="icon" type="image/svg+xml" href="${esc(home)}_start/favicon.svg">
 <style>${CSS}</style>
 </head>
 <body>

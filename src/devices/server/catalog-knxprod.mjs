@@ -40,17 +40,22 @@ export function createCatalogKnxprod({ source, assets, imports = null, masterOf 
     return { name: file.name, buffer: loaded.buffer };
   }
 
-  async function build(res, body, signal) {
+  async function assemble(body) {
     const file = await sourceOf(body);
-    const loaded = file;
     let built;
     try {
-      built = await buildKnxprodFromRelease(loaded.buffer, { master: async (schema) => (await masterOf?.(schema))?.data ?? null });
+      built = await buildKnxprodFromRelease(file.buffer, { master: async (schema) => (await masterOf?.(schema))?.data ?? null });
     } catch (e) {
       if (e instanceof ReleaseError) throw new ManagedError(422, e.code, e.text, e.params);
       if (e instanceof ZipError) throw new ManagedError(422, 'badZip', N_('Das Zip lässt sich nicht lesen ({reason})'), { reason: e.code });
       throw e;
     }
+    return { file, name: unsignedName(knxprodNameOf(file.name)), bytes: Buffer.from(built.bytes), warnings: built.warnings ?? [] };
+  }
+
+  async function build(res, body, signal) {
+    const built = await assemble(body);
+    const file = built.file;
     const out = body?.sign === true ? await signed(signer, Buffer.from(built.bytes), signal) : { bytes: Buffer.from(built.bytes), state: null };
     if (out.state === 'aborted' || signal.aborted) return;
     const name = out.state === 'signed' ? knxprodNameOf(file.name) : unsignedName(knxprodNameOf(file.name));
@@ -65,17 +70,19 @@ export function createCatalogKnxprod({ source, assets, imports = null, masterOf 
     res.end(out.bytes);
   }
 
-  async function application(res, body) {
+  async function applicationOf(body) {
     let buffer;
     if (body?.import !== undefined && body?.import !== null) ({ buffer } = await sourceOf(body));
     else buffer = assets.cachedZip(find({ key: String(body?.key ?? ''), tag: String(body?.tag ?? ''), asset: String(body?.asset ?? '') }).url);
     try {
-      return json(res, 200, readReleaseApplication(buffer));
+      return readReleaseApplication(buffer);
     } catch (e) {
       if (e instanceof ZipError) throw new ManagedError(422, 'badZip', N_('Das Zip lässt sich nicht lesen ({reason})'), { reason: e.code });
       throw e;
     }
   }
+
+  const application = async (res, body) => json(res, 200, await applicationOf(body));
 
   async function zip(res, body) {
     const file = await sourceOf(body);
@@ -103,5 +110,5 @@ export function createCatalogKnxprod({ source, assets, imports = null, masterOf 
     return true;
   }
 
-  return { route };
+  return { route, assemble, application: applicationOf };
 }

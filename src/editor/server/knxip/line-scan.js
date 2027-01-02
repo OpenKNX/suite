@@ -41,7 +41,7 @@ export function createLineScan({ bus, timing = {}, newId = () => crypto.randomBy
     const forIa = forTarget(address, fixedOf?.(prj) ?? null, multicastOf?.(prj) ?? null, prj);
     const b = busOf(null, forIa);
     const target = b.status(undefined, { forIa }).target;
-    if (!target) throw new LineScanError(409, 'none');
+    if (!target) { b.requireChoice?.({ forIa }); throw new LineScanError(409, 'none'); }
     short++;
     try {
       return await logged({ kind: 'line-recheck', device: address, project: prj }, async () => {
@@ -86,7 +86,7 @@ export function createLineScan({ bus, timing = {}, newId = () => crypto.randomBy
     const forIa = forTarget(null, fixedOf?.(prj || null) ?? null, multicastOf?.(prj || null) ?? null, prj || null);
     const b = busOf(null, forIa);
     const target = b.status(undefined, { forIa }).target;
-    if (!target) throw new LineScanError(409, 'none');
+    if (!target) { b.requireChoice?.({ forIa }); throw new LineScanError(409, 'none'); }
     const meta = { line: `${ln.b}.${ln.l}`, page: page === 'scan' || page === 'reconstruction' ? page : (application ? 'reconstruction' : 'scan'), application: !!application, status: !!status, apdu: !!apdu, startedAt: new Date().toISOString(), source: null, found: [], progModeDevices: [], failure: null };
     const job = jobs.start(({ progress, signal }) => logged({ id: job.id, kind: 'line-scan', device: meta.line, project: prj || null, page: meta.page, application: application ? 1 : 0, status: status ? 1 : 0 }, () => body(progress, signal)), wish ?? {});
     async function body(progress, signal) {

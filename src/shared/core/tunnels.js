@@ -133,6 +133,19 @@ export function carryTunnelSlots(before, slots, { secure = false } = {}) {
   });
 }
 
+export function tunnelLosses(before, after) {
+  const kept = new Map(tunnelPairs(before, after).map((j, i) => [j, after[i]]));
+  const out = { tunnels: 0, passwords: 0, texts: 0, groups: 0 };
+  (before ?? []).forEach((o, j) => {
+    const x = kept.get(j);
+    if (!x) out.tunnels++;
+    if (o.hasPassword === true && x?.hasPassword !== true) out.passwords++;
+    if (['name', 'description', 'comment'].some((k) => o[k] && x?.[k] !== o[k])) out.texts++;
+    out.groups += (o.groups ?? []).filter((g) => !x?.groups?.includes(g)).length;
+  });
+  return out;
+}
+
 export function assignTunnelAddresses(devices, dv, schema) {
   const line = lineOf(dv?.address);
   const slots = tunnelsOf(dv);

@@ -78,6 +78,7 @@ export function createCover(ctx) {
       writeAtomic(mark, Buffer.alloc(0));
     }
     if (p) saveProject(p);
+    ctx.listChanged?.();
     return ct ? { ...ct, size: data.length } : null;
   }
   return { coverRemoved, coverTag, getCover, setCover };

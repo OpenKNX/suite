@@ -1,4 +1,4 @@
-import { nextTableSelection } from '../core/multi-page.js';
+import { nextTableSelection } from '../core/row-selection.js';
 import { wireTableKeys } from './table-keys.js';
 import { mod, inField, isMac } from './keys.js';
 

@@ -3,6 +3,17 @@ import { t } from './i18n.js';
 import { wheelStep } from './wheel-step.js';
 import { holdRepeat, holdKeys, createHolder, deferredCommit } from './hold-repeat.js';
 
+export function fieldEdits(input) {
+  let shown = input.value, edited = false;
+  input.addEventListener('input', () => { edited = true; });
+  return {
+    show(v) { shown = String(v); edited = false; if (input.value !== shown) input.value = shown; },
+    take() { shown = input.value; edited = false; },
+    edited: () => edited,
+    untouched: () => !edited && input.value === shown,
+  };
+}
+
 export function parseNumber(text, integer = true) {
   const raw = String(text ?? '').trim();
   if (integer) return /^\d+$/.test(raw) ? Number(raw) : null;
@@ -93,7 +104,7 @@ export function numberSpinner({ commitDelay = 400, id, value, min = null, max = 
   sync();
   const desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
   Object.defineProperty(input, 'value', { configurable: true, get() { return desc.get.call(this); }, set(v) { desc.set.call(this, v); sync(); } });
-  input.spinner = { sync };
+  input.spinner = { sync, pending: () => !!later.pending };
   return {
     element: box, input, up, down, sync, flush,
     setRange(a, b) { lo = a; hi = b; sync(); fit?.apply(); },

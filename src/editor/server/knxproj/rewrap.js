@@ -5,19 +5,12 @@ import { writeZip } from './zip-write.js';
 import { withFolderEntries } from '../../../shared/core/zip-write.js';
 import { isCp437Name } from '../../../shared/core/knxproj-container.js';
 import { knxprojInfoText } from '../../../shared/core/knxproj-share-write.js';
+import { knxprojProtection } from '../../../shared/server/knxproj-protection.js';
+
+export { knxprojProtection };
 
 const INNER_RE = /^(P-[0-9A-Fa-f]{4})\.zip$/;
 const INFO_RE = /^(P-[0-9A-Fa-f]{4})\.info$/;
-
-export function knxprojProtection(buffer) {
-  try {
-    const names = readZipDirectory(buffer).filter((e) => !e.dir).map((e) => e.name);
-    const innerName = names.find((n) => INNER_RE.test(n));
-    if (innerName) return readZipDirectory(openZip(buffer).read(innerName)).some((e) => !e.dir && (e.method === 99 || e.encrypted)) ? 'encrypted' : null;
-    if (names.some((n) => /^P-[0-9A-Fa-f]{4}\//.test(n))) return 'plain';
-    return null;
-  } catch { return null; }
-}
 
 const parseInfo = (buf) => { try { return JSON.parse(buf.toString('utf8').replace(/^﻿/, '')); } catch { return null; } };
 

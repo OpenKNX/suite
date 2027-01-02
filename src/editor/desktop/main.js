@@ -11,8 +11,10 @@ import {
 import { createUtilityCalcSpawn } from './calc-starter.mjs';
 import { systemUsb } from '../server/usb/system-usb.mjs';
 import { claimSingleInstance, redirectElectronPaths } from '../../shared/desktop-kit/runtime.mjs';
+import { takeOverToolLogs } from '../../shared/desktop-kit/data-takeover.mjs';
 import { adoptOldView } from '../../shared/desktop-kit/view-store.mjs';
 import { attachPermissionPolicy } from '../../shared/desktop-kit/permissions.mjs';
+import { attachFolderPicker } from '../../shared/desktop-kit/folder-dialog.mjs';
 import { attachZoom, loadZoom } from '../../shared/desktop-kit/zoom.mjs';
 import { attachVersionTitle } from '../../shared/desktop-kit/window-title.mjs';
 import { showWindowSafely } from '../../shared/desktop-kit/show-window.mjs';
@@ -24,12 +26,15 @@ const version = typeof OPENKNX_VERSION === 'string' ? OPENKNX_VERSION : app.getV
 const buildTime = typeof OPENKNX_BUILD_TIME === 'string' ? OPENKNX_BUILD_TIME : null;
 const calcChild = path.join(app.isPackaged ? process.resourcesPath : path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'payload'), 'calc-child.cjs');
 const probeWorker = path.join(app.isPackaged ? process.resourcesPath : path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'payload'), 'knxprod-probe-worker.mjs');
+const settingsBackupProcess = { workerFile: path.join(path.dirname(probeWorker), 'settings-backup-worker.mjs'), utilityProcess };
 const calcSpawn = createUtilityCalcSpawn({ utilityProcess, scriptPath: calcChild });
 const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
 const paths = desktopPaths(process.env);
 const noSandbox = needsNoSandbox();
 if (noSandbox) app.commandLine.appendSwitch('no-sandbox');
 app.setName(APP_NAME);
+const takeoverLines = [];
+takeOverToolLogs({ root: paths.root, programs: ['editor'], log: (line) => takeoverLines.push(line) });
 redirectElectronPaths(app, paths);
 
 let win = null;
@@ -38,6 +43,7 @@ if (claimSingleInstance(app, () => win)) run();
 function run() {
   const log = createLog(paths.log);
   for (const level of ['log', 'info', 'warn', 'error']) console[level] = (...a) => log(...a);
+  for (const line of takeoverLines) log(line);
   let crashed = false;
   process.on('uncaughtException', (e) => {
     log('Unerwarteter Fehler:', e);
@@ -103,7 +109,7 @@ function run() {
     if (process.platform === 'darwin') Menu.setApplicationMenu(Menu.buildFromTemplate(macMenuTemplate(desktopI18n(paths.root).t, app.name, menuZoom)));
     else Menu.setApplicationMenu(null);
     try {
-      server = await startOnFreePort({ port: preferredPort(process.env), dataDir: paths.root, ui: { kind: 'build', dir: publicDir }, version, buildTime, localOnly: true, password, passwordSource: 'desktop', throttle: false, calcSpawn, probeWorker, usb: systemUsb(), log });
+      server = await startOnFreePort({ port: preferredPort(process.env), dataDir: paths.root, ui: { kind: 'build', dir: publicDir }, version, buildTime, localOnly: true, password, passwordSource: 'desktop', throttle: false, calcSpawn, probeWorker, settingsBackupProcess, usb: systemUsb(), log });
     } catch (e) {
       log('Start fehlgeschlagen:', e);
       dialog.showErrorBox(APP_NAME, startupErrorText(desktopI18n(paths.root).t, e, paths.log));
@@ -117,6 +123,7 @@ function run() {
     attachPassword(session.defaultSession, origin, password);
     requests = trackRequests(server.server);
     theme = attachTheme({ ipcMain, dir: path.dirname(paths.window), log, isTrusted: (e) => !!win && e.sender === win.webContents && isAppUrl(e.senderFrame?.url ?? '', origin) });
+    attachFolderPicker({ ipcMain, dialog, log, contents: () => (win ? [win.webContents] : []), windowOf: () => win, isOwnUrl: (u) => isAppUrl(u, origin), title: () => desktopI18n(paths.root).t('Ordner auswählen') });
     createWindow();
     app.on('activate', () => { if (!win && !quitting) createWindow(); });
   });
@@ -126,6 +133,7 @@ function run() {
   let stopped = null;
   function shutdown() {
     if (!server) return Promise.resolve();
+    server.settingsBackup?.stop();
     stopped ??= (async () => {
       quitting = true;
       for (const w of BrowserWindow.getAllWindows()) w.hide();

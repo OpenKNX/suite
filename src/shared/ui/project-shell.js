@@ -49,7 +49,7 @@ export function createProjectShell(ctx) {
   ctx.panesSwapped = (prj) => !!P.data.get(prj)?.swapped;
   const RO = !!ctx.config.features?.singleProject;
   if (!RO && api.diagnostics?.device?.program) {
-    ctx.programOps = createProgramOps(ctx, { onFinished: (prj) => refreshAfterProgram(prj), readOnly: (prj) => !!sh.editSession && !sh.editSession.isHolder(prj) });
+    ctx.programOps = createProgramOps(ctx, { onFinished: (prj) => refreshAfterProgram(prj), readOnly: (prj) => !!sh.editSession && (!sh.editSession.isHolder(prj) || !!sh.editSession.assistant(prj) || !!sh.editReadOnly(prj)) });
     ctx.programOps.subscribe(() => sh.syncDeviceBusy?.());
     ctx.deviceBusyText = (prj, dev) => deviceBusyText(sh.deviceBusy?.(prj, dev));
     ctx.onProgramQueue = () => ctx.programOps.refresh();
@@ -150,7 +150,15 @@ export function createProjectShell(ctx) {
     onProjectReady: (fn) => sh.onProjectReady?.(fn),
     ensurePrepared: (id) => sh.ensurePrepared?.(id) ?? Promise.resolve(true),
     projectPending: (id) => sh.projectPending?.(id) ?? false,
+    projectPrepareLocked: (id) => sh.projectPrepareLocked?.(id) ?? false,
+    projectPrepareTold: (id) => sh.projectPrepareTold?.(id) ?? false,
     onEditLock: (data) => sh.editSession?.handleEvent({ type: 'editLock', data }),
+    onMcpLease: (data) => sh.editSession?.handleLease(data),
+    onEventsHello: () => {
+      sh.projectFollow?.markStale();
+      return Promise.resolve(sh.editSession?.resync()).catch(() => { }).then(() => sh.projectFollow?.resync());
+    },
+    onProjectChanged: (data) => sh.projectFollow?.changed(data ?? {}),
     onProjectClosed: (data) => sh.onProjectClosed?.(data),
     onProjectUpgrade: (data) => sh.onProjectUpgrade?.(data),
     onProjectIdleLock: (data) => sh.onProjectIdleLock?.(data),

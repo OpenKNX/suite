@@ -101,7 +101,7 @@ export function createPrepareHost(ctx) {
     const had = preparing.has(prj);
     preparing.add(prj);
     const worker = runner.start(job, cipher && { ...cipher, zip: k?.zip, plain: k?.plain }, {
-      waiting: () => report({ step: 'waiting' }), started: () => report({ step: 'start' }), planned: (ids) => { run.ids = ids; }, progress: report, log, console: (level, text) => console[level](text), hold: () => grant(run), release: () => release(run),
+      waiting: () => report({ step: 'waiting' }), started: () => report({ step: 'start' }), planned: (ids) => { run.ids = ids; }, progress: report, log, console: (level, text) => console[level](text), hold: () => grant(run), release: () => release(run), backup: () => ctx.backupCreated?.(prj),
     });
     run.halt = (n) => { run.level = Math.max(run.level, n); if (n > 1) run.dropped = true; worker.halt(n); };
     run.kill = () => { run.dropped = true; worker.kill(); };

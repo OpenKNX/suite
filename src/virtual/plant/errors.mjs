@@ -19,9 +19,10 @@ export class ConfigError extends Error {
 }
 
 export class PlantError extends Error {
-  constructor(text, params = null) {
+  constructor(text, params = null, code = null) {
     super(format(text, params));
     this.name = 'PlantError';
+    if (code) this.code = code;
     this.text = text;
     this.params = params;
   }

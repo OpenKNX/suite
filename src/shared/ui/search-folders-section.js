@@ -83,6 +83,16 @@ export function renderSearchFoldersSection(ctx, { sectionHead }) {
     body.replaceChildren(el('div', 'settings-master-list', {}, bar, box));
   }
 
+  root.syncSettings = async () => {
+    if (!state.loaded) return;
+    let items;
+    try { items = await api().list({ background: true }); } catch { return; }
+    if (!state.error && JSON.stringify(items) === JSON.stringify(state.items)) return;
+    state.items = items;
+    state.error = '';
+    draw();
+  };
+
   async function load() {
     try { state.items = await api().list(); state.error = ''; } catch (e) { state.error = e?.message ?? String(e); fail(e); }
     state.loaded = true;

@@ -39,6 +39,27 @@ export const wait = (ms, signal) => new Promise((resolve) => {
   signal?.addEventListener('abort', onAbort, { once: true });
 });
 
+export async function readLocalValue(session, gos, signal, { timing = {}, timeoutMs = null } = {}) {
+  let last = null;
+  const until = timeoutMs === null ? null : Date.now() + timeoutMs;
+  for (let attempt = 0; until === null ? attempt < 3 : attempt === 0 || Date.now() < until; attempt++) {
+    const pause = attempt === 0 ? timing.readFirstMs ?? 100 : timing.readRetryMs ?? 1000;
+    await wait(until === null ? pause : Math.min(pause, Math.max(0, until - Date.now())), signal);
+    if (signal?.aborted) return last;
+    let busyState = false;
+    for (const go of gos) {
+      const r = await session.functionPropertyExt(OBJECT_GROUP_TABLE, 1, PID_GO_DIAGNOSTICS, localValueRequest(go), { state: true });
+      if (r.returnCode !== RC_GO_STATUS_VALUE || r.data.length < 5) continue;
+      const status = r.data[3] & 0x03;
+      const octets = r.data.slice(4);
+      if (status >= 2) busyState = true;
+      else if (octets.length) { last = { data: octets, small: octets.length === 1 && octets[0] <= 0x3f }; if (octets.some((o) => o !== 0)) return last; }
+    }
+    if (!busyState && last && attempt >= 1) return last;
+  }
+  return last;
+}
+
 export function createGroupSendService({ bus, timing = {}, reserved = null, telegramLog = null, interfaceLink = null, maxWay = null, fixedOf = null, multicastOf = null, proxiesOf = null, segmentCouplers = null } = {}) {
   const busOf = typeof bus === 'function' ? bus : () => bus;
   let running = 0;
@@ -48,32 +69,13 @@ export function createGroupSendService({ bus, timing = {}, reserved = null, tele
     if (busy()) throw new GroupSendError(409, 'busy');
     const b = busOf(key, forIa);
     const target = key ?? b.status(undefined, { forIa }).target;
-    if (!target) throw new GroupSendError(409, 'none');
+    if (!target) { b.requireChoice?.({ forIa }); throw new GroupSendError(409, 'none'); }
     return b;
   }
 
   const lastSync = new Map();
 
-  async function readLocalValue(session, gos, signal) {
-    let last = null;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      await wait(attempt === 0 ? timing.readFirstMs ?? 100 : timing.readRetryMs ?? 1000, signal);
-      if (signal?.aborted) return last;
-      let busyState = false;
-      for (const go of gos) {
-        const r = await session.functionPropertyExt(OBJECT_GROUP_TABLE, 1, PID_GO_DIAGNOSTICS, localValueRequest(go), { state: true });
-        if (r.returnCode !== RC_GO_STATUS_VALUE || r.data.length < 5) continue;
-        const status = r.data[3] & 0x03;
-        const octets = r.data.slice(4);
-        if (status >= 2) busyState = true;
-        else if (octets.length) { last = { data: octets, small: octets.length === 1 && octets[0] <= 0x3f }; if (octets.some((o) => o !== 0)) return last; }
-      }
-      if (!busyState && last && attempt >= 1) return last;
-    }
-    return last;
-  }
-
-  async function tryDevice(t, { link, guard, way, command, gos = null }) {
+  async function tryDevice(t, { link, guard, way, command, gos = null, timeoutMs = null }) {
     const pause = (lastSync.get(t.ia) ?? -Infinity) + (timing.syncHoldMs ?? SYNC_HOLD_MS) - Date.now();
     if (pause > 0) await wait(pause, guard.signal);
     if (guard.signal.aborted) throw Object.assign(new Error('Abgebrochen'), { name: 'AbortError' });
@@ -91,7 +93,7 @@ export function createGroupSendService({ bus, timing = {}, reserved = null, tele
       hook.setRemote(got.remote);
       const r = await session.functionPropertyExt(OBJECT_GROUP_TABLE, 1, PID_GO_DIAGNOSTICS, command);
       if (r.returnCode !== 0) return { state: 'rejected', returnCode: r.returnCode };
-      return gos ? { state: 'ok', value: gos.length ? await readLocalValue(session, gos, guard.signal) : null } : { state: 'ok' };
+      return gos ? { state: 'ok', value: gos.length ? await readLocalValue(session, gos, guard.signal, { timing, timeoutMs }) : null } : { state: 'ok' };
     } catch (e) {
       if (e instanceof ProgModeError) {
         if (e.code === 'blockTooLong') throw new GroupSendError(409, 'secureApduTooSmall', { apdu: way, minimum: SECURE_APDU_MIN });
@@ -123,10 +125,14 @@ export function createGroupSendService({ bus, timing = {}, reserved = null, tele
     try { return await run(); } finally { await white?.close(); }
   }
 
-  const send = ({ project = null, ga, text = '', data = [], small = false, targets = [], key = null, group = null } = {}) => order({ project, text, targets, key, group, command: sendWriteCommand(ga, data, small === true) });
-  const read = ({ project = null, ga, text = '', targets = [], key = null, group = null, objectsOf = () => [] } = {}) => order({ project, text, targets, key, group, command: sendReadCommand(ga), objectsOf });
+  const shortOk = (data) => data.length === 1 && Number.isInteger(data[0]) && data[0] >= 0 && data[0] <= 0x3f;
+  const send = async ({ project = null, ga, text = '', data = [], small = false, targets = [], key = null, group = null } = {}) => {
+    if (small === true && !shortOk(data)) throw new GroupSendError(400, 'invalid');
+    return order({ project, text, targets, key, group, command: sendWriteCommand(ga, data, small === true) });
+  };
+  const read = ({ project = null, ga, text = '', targets = [], key = null, group = null, objectsOf = () => [], timeoutMs = null } = {}) => order({ project, text, targets, key, group, command: sendReadCommand(ga), objectsOf, timeoutMs });
 
-  async function order({ project, text, targets, key, group = null, command, objectsOf = null }) {
+  async function order({ project, text, targets, key, group = null, command, objectsOf = null, timeoutMs = null }) {
     if (!targets.length) throw new GroupSendError(409, 'noDevice', { ga: text });
     const prj = typeof project === 'string' && project ? project : null;
     const forIa = forTarget(targets[0]?.address ?? null, fixedOf?.(prj) ?? null, group ?? multicastOf?.(prj) ?? null, prj);
@@ -152,7 +158,7 @@ export function createGroupSendService({ bus, timing = {}, reserved = null, tele
           const silent = [];
           try {
             for (const t of targets) {
-              const r = await behindProxies(t, { link, guard, proxies, segments }, () => tryDevice(t, { link, guard, way, command, gos: objectsOf ? objectsOf(t) : null }));
+              const r = await behindProxies(t, { link, guard, proxies, segments }, () => tryDevice(t, { link, guard, way, command, gos: objectsOf ? objectsOf(t) : null, timeoutMs }));
               if (r.state === 'ok') return { ok: true, device: t.address, ia: t.ia, key: used, source: opened.source, ...(objectsOf && { value: r.value ?? null }) };
               if (r.state === 'rejected') rejected = { device: t.address, returnCode: r.returnCode };
               else if (r.state === 'proxyRejected') rejected ??= { device: r.device ?? t.address, returnCode: r.returnCode };

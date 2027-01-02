@@ -4,6 +4,7 @@ import { normalizeDpt } from '../../shared/core/dpt-spec.js';
 import { dptById } from '../../shared/core/group-addresses.js';
 import { writeMenuItems, writeOptions, createHoldWriter } from '../../shared/ui/ga-write-menu.js';
 import { telegramValue } from '../core/group-monitor.js';
+import { followTopic } from '../../shared/ui/live-topics.js';
 
 export function createGroupValues({ ctx, st, pane, api, status, isDestroyed, onCleanup }) {
   const lv = () => ctx.diagnostics?.lastValues ?? null;
@@ -19,12 +20,15 @@ export function createGroupValues({ ctx, st, pane, api, status, isDestroyed, onC
   let valuesOff = null;
   let valuesTimer = null;
   const onVisible = () => { if (!globalThis.document?.hidden) pollValues(true); };
-  const stopValues = () => { valuesOff?.(); valuesOff = null; clearInterval(valuesTimer); valuesTimer = null; globalThis.document?.removeEventListener('visibilitychange', onVisible); };
+  let follower = null;
+  const isHidden = () => !!(pane && pane.hidden) || !!globalThis.document?.hidden;
+  const stopValues = () => { follower?.stop(); follower = null; valuesOff?.(); valuesOff = null; clearInterval(valuesTimer); valuesTimer = null; globalThis.document?.removeEventListener('visibilitychange', onVisible); };
   const HIDDEN_POLL_MS = 20000;
   let lastPoll = -Infinity;
   const pollValues = (force = false) => {
     if (isDestroyed() || !lv()) return;
-    const hidden = !!(pane && pane.hidden) || !!globalThis.document?.hidden;
+    const hidden = isHidden();
+    if (follower && !hidden) { if (force) follower.now(); else follower.sync(); return; }
     const now = Date.now();
     if (hidden && !force && now - lastPoll < HIDDEN_POLL_MS) return;
     lastPoll = now;
@@ -58,12 +62,19 @@ export function createGroupValues({ ctx, st, pane, api, status, isDestroyed, onC
       if (typeof fn !== 'function' || !lv()) return () => {};
       valueListeners.add(fn);
       loadDpts();
+      let fetched = false;
       if (!valuesOff) {
         valuesOff = lv().onChange((prj, keys) => { if (prj === st.prj) emitValues(keys); });
         valuesTimer = setInterval(() => pollValues(), 1500);
         globalThis.document?.addEventListener('visibilitychange', onVisible);
+        if (ctx.liveTopics) {
+          follower = followTopic(ctx.liveTopics, () => (isDestroyed() || !lv() || isHidden() ? null : { topic: `values:${st.prj}`, key: 'lastValues' }),
+            (get) => get(() => lv().sync(st.prj, { strict: true })), { fallbackMs: 1500 });
+          follower.start();
+          fetched = !isHidden();
+        }
       }
-      pollValues(true);
+      if (!fetched) pollValues(true);
       return () => {
         valueListeners.delete(fn);
         if (!valueListeners.size) stopValues();

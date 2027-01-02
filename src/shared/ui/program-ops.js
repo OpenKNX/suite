@@ -13,7 +13,7 @@ import { symbolsProgressText, symbolsTaskErrorText } from './symbols-text.js';
 import { APDU_STD } from '../core/apdu.js';
 import { kindText } from './program-kind-text.js';
 
-const connectionOf = (s) => (s?.kind ? { kind: s.kind, ia: s.ia ?? null, ...(s.name && { name: s.name }), ...(s.chosen && { chosen: s.chosen }) } : null);
+const connectionOf = (s) => (s?.kind ? { kind: s.kind, ia: s.ia ?? null, ...(s.name && { name: s.name }) } : null);
 
 const PROG_FULL_TEXT = N_('Programmieren (Vollständig)');
 const JOB_TEXT = {
@@ -328,7 +328,7 @@ export function createProgramOps(ctx, { onFinished, pollMs = 600, readOnly = () 
   function setView(r, view) {
     r.view = view;
     const ask = (view?.items ?? []).find((x) => x.state === 'running' && x.ask?.kind === 'fullDownload')?.ask;
-    if (!ask) r.askUntil = null;
+    if (!ask || ask.timeoutAnswer === false) r.askUntil = null;
     else if (r.askUntil === null || r.askUntil === undefined) r.askUntil = Number.isFinite(ask.remainingMs) ? stamp() + ask.remainingMs : null;
   }
   const startOf = (r) => ms(r.view?.startedAt) ?? r.startMs ?? null;

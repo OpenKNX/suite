@@ -42,6 +42,13 @@ const TEXT = {
 
 const publicExtra = (extra = {}) => Object.fromEntries(Object.entries(extra).filter(([, v]) => Number.isFinite(v) || (typeof v === 'string' && v.length <= 40)));
 
+export function onlineRefusal(e, t) {
+  const code = e instanceof OnlineError ? e.code : 'internal';
+  const extra = e instanceof OnlineError ? publicExtra(e.extra) : {};
+  const key = code === 'forbiddenTarget' && extra.reason === 'objectType' ? 'forbiddenTargetType' : code;
+  return { status: e instanceof OnlineError ? e.status : 500, body: { error: code, message: t(TEXT[key] ?? TEXT.internal, extra), ...extra } };
+}
+
 export function onlineRoutes(app, { online, onlineTarget, busFailure, editGuard = null }) {
   const json = express.json({ limit: '1kb', type: 'application/json' });
   const bodyOf = (req) => (req.body && typeof req.body === 'object' ? req.body : {});
@@ -115,10 +122,8 @@ export function onlineRoutes(app, { online, onlineTarget, busFailure, editGuard 
     let lang = null;
     const refuse = (e) => {
       const t = lang ? createI18n(lang).t : req.t;
-      const code = e instanceof OnlineError ? e.code : 'internal';
-      const extra = e instanceof OnlineError ? publicExtra(e.extra) : {};
-      const key = code === 'forbiddenTarget' && extra.reason === 'objectType' ? 'forbiddenTargetType' : code;
-      return send(e instanceof OnlineError ? e.status : 500, { error: code, message: t(TEXT[key] ?? TEXT.internal, extra), ...extra }, code !== 'forbiddenOrigin' && code !== 'unauthorized');
+      const { status, body } = onlineRefusal(e, t);
+      return send(status, body, body.error !== 'forbiddenOrigin' && body.error !== 'unauthorized');
     };
     try {
       if (req.headers.origin !== 'null') throw new OnlineError(403, 'forbiddenOrigin');

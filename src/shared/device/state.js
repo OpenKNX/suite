@@ -511,6 +511,12 @@ export function createDeviceState(ctx) {
   }
 
   async function onFail(st, f) {
+    const held = st.lastScriptResult?.params.filter((p) => st.values[p.ref] === p.after) ?? [];
+    await takeBack(st, f);
+    if (held.some((p) => st.values[p.ref] !== p.after)) st.lastScriptResult = null;
+  }
+
+  async function takeBack(st, f) {
     st.failCount = (st.failCount ?? 0) + 1;
     if (f.kind === 'locked') { st.readonly = true; if (valuesDirty(st)) { rollbackState(st); repaint(st); } return; }
     if (f.kind === 'conflict') { if (ctx.S === st) ctx.setStatus?.(t(SAVE_CONFLICT_MSG), true); return; }

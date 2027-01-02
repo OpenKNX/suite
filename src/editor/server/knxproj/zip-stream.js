@@ -4,7 +4,7 @@ import zlib from 'node:zlib';
 import { drained } from '../../../shared/server/drain.mjs';
 import { zipDirectoryAt } from '../../../shared/core/knxproj-container.js';
 import { writeZipSteps } from '../../../shared/core/zip-write.js';
-import { nodeCodec } from './codec.js';
+import { nodeCodec } from '../../../shared/server/zip-codec.js';
 import { StoreError } from '../store/projects.js';
 import { mapError } from './zip-write.js';
 

@@ -6,6 +6,8 @@ import { checkKeys, MAX_KEYS } from '../usb/console-text.mjs';
 import { posixResetRisk } from '../usb/usb-ids.mjs';
 
 export const CHUNK = 16 * 1024;
+export const LOG_MAX = 32 * 1024;
+const LOG_PATHS = 16;
 export const MAX_LINE = 255;
 
 const LINE = /^[ -~]*$/;
@@ -26,6 +28,7 @@ export function createConsoleHub({
   flushMs = 50, maxBytesPerSec = 256 * 1024, maxKeysPerSec = 1024, reconnectMs = 30000, retryMs = 1000, newId = () => `con-${Math.random().toString(36).slice(2, 10)}`,
 } = {}) {
   const sessions = new Map();
+  const logs = new Map();
   let alive = true;
   const shutdown = new AbortController();
 
@@ -51,12 +54,26 @@ export function createConsoleHub({
     }
   }
 
+  function remember(s, chunk) {
+    let log = logs.get(s.path);
+    if (!log || log.identity !== s.identity) {
+      log = { identity: s.identity, text: '', at: now() };
+      logs.delete(s.path);
+      logs.set(s.path, log);
+      if (logs.size > LOG_PATHS) logs.delete(logs.keys().next().value);
+    }
+    log.text = (log.text + chunk).slice(-LOG_MAX);
+    log.at = now();
+  }
+
   function push(s, bytes) {
     const t = now();
     if (t - s.windowStart >= 1000) { s.windowStart = t; s.windowBytes = 0; }
     if (s.windowBytes + bytes.length > maxBytesPerSec) { s.dropped += bytes.length; } else {
       s.windowBytes += bytes.length;
-      s.pending += s.decoder.decode(bytes, { stream: true });
+      const chunk = s.decoder.decode(bytes, { stream: true });
+      s.pending += chunk;
+      if (chunk) remember(s, chunk);
     }
     if (s.pending.length >= CHUNK) flush(s);
     else if (!s.flushTimer) s.flushTimer = timer(() => flush(s), flushMs);
@@ -161,6 +178,7 @@ export function createConsoleHub({
   return {
     has: (path) => Boolean(byPath(path)),
     hasDevice: (deviceId) => Boolean(byPath(pathOf(deviceId))),
+    recent: (path) => { const log = logs.get(path); return log ? { ...log, open: Boolean(byPath(path)) } : null; },
     snapshot: () => [...sessions.values()].map((s) => ({ id: s.id, path: s.path, state: s.state, ...s.net })),
 
     async openDevice(deviceId) {

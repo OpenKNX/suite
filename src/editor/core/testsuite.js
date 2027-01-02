@@ -1,4 +1,4 @@
-import { dptInfo, dptRange } from '../../shared/core/dpt-spec.js';
+import { dptInfo, dptRange, fitsApci } from '../../shared/core/dpt-spec.js';
 import { gaNumber, walkGa } from '../../shared/core/group-addresses.js';
 import { encodeDpt, decodeDpt } from './dpt-codec.js';
 
@@ -263,11 +263,11 @@ export function convertStep(step, kind) {
 
 export function dataOf(dpt, input) {
   if (!isObj(input)) return { error: 'noValue' };
-  const bits = dptInfo(dpt)?.bits ?? null;
   if (Array.isArray(input.hex) || ArrayBuffer.isView(input.hex)) {
     const bytes = Array.from(input.hex);
     if (!bytes.length || bytes.length > HEX_MAX || bytes.some((b) => !isInt(b) || b < 0 || b > 255)) return { error: 'badHex' };
-    const small = bits !== null ? bits <= 6 : bytes.length === 1 && bytes[0] <= 0x3f;
+    const info = dptInfo(dpt);
+    const small = info ? fitsApci(info.bits) : bytes.length === 1 && bytes[0] <= 0x3f;
     if (small && (bytes.length !== 1 || bytes[0] > 0x3f)) return { error: 'range' };
     return { data: bytes, small };
   }
@@ -275,7 +275,7 @@ export function dataOf(dpt, input) {
   const r = encodeDpt(dpt, input.value);
   if (!r) return { error: 'noCodec' };
   if (r.error) return { error: r.error };
-  return { data: [...r.bytes], small: r.bits <= 6 };
+  return { data: [...r.bytes], small: fitsApci(r.bits) };
 }
 export const stepData = (step) => (step && (step.kind === KIND.send || step.kind === KIND.check) ? dataOf(step.dpt, step.input) : { error: 'noValue' });
 

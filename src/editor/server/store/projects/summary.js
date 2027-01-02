@@ -4,7 +4,7 @@ import path from 'node:path';
 import { idsFromSeed, PROJECT_ID_SEED } from '../../../../shared/core/knxproj-share-write.js';
 import { cleanTags, NAMESPACE_RE, namespaceOfSchema, validNamespace } from '../../../../shared/core/project-tags.js';
 import { countsOfRow, projectCounts } from '../../../../shared/core/project-info.js';
-import { DETAIL_KEYS } from './base.js';
+import { DETAIL_KEYS, isId } from './base.js';
 import { validEtsSchema } from './checks.js';
 import { late } from './ctx.js';
 import { entriesBehind } from './product-raise.js';
@@ -35,8 +35,26 @@ export function createSummary(ctx) {
     ...(p.projectStart ? { projectStart: p.projectStart } : {}), ...(p.etsSchema ? { etsSchema: p.etsSchema } : {}), ...(p.archived ? { archived: true } : {}), modified: p.modified ?? '', devices: Array.isArray(p.devices) ? p.devices.length : (p.devices ?? 0),
     ...tagFacts(p), ...nsFact(p), ...etsIdFact(p), ...behindFact(p) });
   const factsOf = (p, sealed) => (sealed ? listFacts(p) : plainFacts(p));
-  const writeSummary = (dir, p, sealed = true) => writeAtomic(path.join(dir, 'summary.json'), JSON.stringify(factsOf(p, sealed), null, 2));
-  const writeSummaryFast = (dir, p, sealed = true) => writeAtomicNoSync(path.join(dir, 'summary.json'), JSON.stringify(factsOf(p, sealed), null, 2));
+  const MINOR_KEYS = ['modified', 'counts', 'devices'];
+  const readOld = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
+  const onlyMinor = (a, b) => {
+    try {
+      const strip = (text) => { const o = JSON.parse(text); for (const k of MINOR_KEYS) delete o[k]; return JSON.stringify(o); };
+      return strip(a) === strip(b);
+    } catch { return false; }
+  };
+  const announce = (dir, before, text) => {
+    if (before !== text && isId(path.basename(dir))) ctx.listChanged?.({ minor: before !== null && onlyMinor(before, text) });
+  };
+  const writeFacts = (write, dir, p, sealed) => {
+    const file = path.join(dir, 'summary.json');
+    const text = JSON.stringify(factsOf(p, sealed), null, 2);
+    const before = readOld(file);
+    write(file, text);
+    announce(dir, before, text);
+  };
+  const writeSummary = (dir, p, sealed = true) => writeFacts(writeAtomic, dir, p, sealed);
+  const writeSummaryFast = (dir, p, sealed = true) => writeFacts(writeAtomicNoSync, dir, p, sealed);
   function topUpSummary(prj, p, sealed) {
     if (factsChecked.has(prj)) return;
     const file = path.join(dirOf(prj), 'summary.json');
@@ -45,6 +63,7 @@ export function createSummary(ctx) {
     try { have = fs.readFileSync(file, 'utf8'); } catch { }
     if (have !== text) {
       try { writeAtomic(file, text); } catch { return; }
+      announce(dirOf(prj), have, text);
     }
     factsChecked.add(prj);
   }

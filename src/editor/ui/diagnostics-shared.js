@@ -5,7 +5,7 @@ import { createMonitorCore } from './diagnostics-core.js';
 function createShared(ctx, store) {
   const storage = store ?? viewStorage();
   const tabs = createDiagTabs({ storage });
-  const core = createMonitorCore({ api: () => ctx.config.api.diagnostics });
+  const core = createMonitorCore({ api: () => ctx.config.api.diagnostics, live: ctx.liveTopics ?? null });
   const life = new AbortController();
   const offTabs = tabs.onChange((info) => { for (const id of info.removed ?? []) if (!tabs.get(id)) core.forget(id); });
   const offStore = storage.onChange?.((keys) => { if (keys.includes(TABS_KEY)) tabs.reload(); }) ?? null;

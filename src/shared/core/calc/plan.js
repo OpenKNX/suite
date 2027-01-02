@@ -114,6 +114,29 @@ export function calcSnapshot(model, values) {
 }
 export const changedSince = (before, values) => [...before].filter(([ref, v]) => values[ref] !== v).map(([ref]) => ref);
 
+export async function runCascade(model, values, start, run) {
+  const changed = [];
+  const done = new Set();
+  let triggers = new Set(start);
+  for (let wave = 0; wave < 32 && triggers.size; wave++) {
+    const { order, cyclic } = planCalcs(model, triggers, done);
+    if (cyclic.length) console.warn('Berechnungen im Zyklus nicht ausgeführt:', cyclic.map((c) => c.name).join(', '));
+    const next = new Set();
+    const touched = new Set(triggers);
+    for (const { calc, dir } of order) {
+      const from = dir === 'lr' ? calc.L : calc.R;
+      if (!from.some((p) => touched.has(p.ref))) continue;
+      done.add(calc);
+      const snap = calcSnapshot(model, values);
+      const outs = await run(calc, dir);
+      for (const r of outs) { changed.push(r); touched.add(r); }
+      for (const r of changedSince(snap, values)) if (!outs.includes(r)) { touched.add(r); next.add(r); changed.push(r); }
+    }
+    triggers = next;
+  }
+  return [...new Set(changed)];
+}
+
 export function runDerived(model, values, exec) {
   const out = new Map();
   if (!exec || !model.calcs?.length) return out;

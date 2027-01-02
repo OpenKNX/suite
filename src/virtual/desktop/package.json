@@ -29,6 +29,10 @@
       {
         "from": "payload/products",
         "to": "products"
+      },
+      {
+        "from": "payload/settings-backup-worker.mjs",
+        "to": "settings-backup-worker.mjs"
       }
     ],
     "electronFuses": {

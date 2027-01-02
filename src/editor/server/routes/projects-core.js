@@ -78,7 +78,11 @@ export function coreRoutes({ app, json, P, projects, upload, lastValues, startOu
   app.get(`${P}/:prj/last-values`, handle((req, res) => { if (req.query.watch === '1') lastValues.watch(req.params.prj); res.json(lastValues.get(req.params.prj, req.query.since === undefined ? null : req.query.since, req.query.epoch === undefined ? null : String(req.query.epoch))); }));
   app.delete(`${P}/:prj/last-values`, handle((req, res) => res.json({ cleared: lastValues.clear(req.params.prj) })));
   app.post(`${P}/:prj/duplicate`, json, async (req, res) => {
-    try { res.status(201).json(await projects.duplicateProject(req.params.prj, req.body ?? {})); } catch (e) { sendError(req, res, e); }
+    try {
+      const row = await projects.duplicateProject(req.params.prj, req.body ?? {});
+      res.locals.mcpCreated?.(row.id);
+      res.status(201).json(res.locals.mcpProjectRow?.(row) ?? row);
+    } catch (e) { sendError(req, res, e); }
   });
 
   app.get(`${P}/:prj/catalog`, handle((req, res) => sendConditionalJson(req, res, projects.listCatalog(req.params.prj))));

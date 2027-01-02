@@ -6,6 +6,7 @@ import { t, locale, pt } from './i18n.js';
 import { rootOf, tabLabels } from './project-kit.js';
 import { releaseOnPageHide } from './edit-session-release.js';
 import { createEditSession } from './edit-session.js';
+import { createProjectFollow } from './project-follow.js';
 import { ask } from './dialog.js';
 import { deviceBusyText } from './device-busy-note.js';
 import { deviceLabel } from '../core/device-label.js';
@@ -73,30 +74,118 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
     const st = shown.includes(ctx.S) ? ctx.S : shown[0];
     return st?.prj === prj && st.pid && st.appId ? { pid: st.pid, appId: st.appId } : null;
   };
-  const editSession = RO || !api.projects?.editSession ? null : createEditSession({ api, choose: chooseEditLock, openDevice, onClosed: (prj) => { onProjectClosed({ prj }); } });
-  const editReadOnly = (prj) => !!editSession?.readOnly(prj);
+  async function saveForAssistant(prj) {
+    const field = document.activeElement;
+    if (isActive(prj) && (ctx.view === 'project' || ctx.view === 'device') && field?.matches?.('input, textarea, select, [contenteditable]')) field.blur();
+    for (const x of ctx.projectSavers ?? []) await x.settle(prj);
+    await settleSaves(prj);
+    await ctx.deviceUndo?.settleProject?.(prj);
+  }
+  const CATCH_MS = 20000;
+  const catching = new Map();
+  async function adoptLatest(prj, run) {
+    let timer;
+    const ok = await Promise.race([follow.resync(prj), new Promise((resolve) => { timer = setTimeout(() => resolve(false), CATCH_MS); })]);
+    clearTimeout(timer);
+    if (catching.get(prj) !== run) return false;
+    follow.forget(prj);
+    if (followSpans.get(prj)?.to === Infinity) followSpans.delete(prj);
+    sh.releaseView?.(prj);
+    if (!ok && P.data.get(prj)?.project) {
+      try { await dropDeviceTabs(prj); } catch { }
+      try { await sh.reloadProject?.(prj); } catch (e) { setStatus(e?.message ?? String(e), e); }
+    }
+    return catching.get(prj) === run;
+  }
+  async function catchUp(prj) {
+    const run = {};
+    catching.set(prj, run);
+    for (const tb of ctx.tabs) if (tb.prj === prj) tb.state.readonly = true;
+    redrawAccess(prj);
+    if (!(await adoptLatest(prj, run))) return;
+    catching.delete(prj);
+    follow.forget(prj);
+    for (const tb of ctx.tabs) if (tb.prj === prj) tb.state.readonly = false;
+    redrawAccess(prj);
+    ctx.projectUndo?.load(prj);
+  }
+  async function reloadAfterAssistant(prj) {
+    if (editSession.isHolder(prj) && P.data.get(prj)?.project) await catchUp(prj);
+    else if (editSession.isHolder(prj)) ctx.projectUndo?.load(prj);
+    else await follow.resync(prj);
+  }
+  async function catchUpAssistant(prj) {
+    const undo = ctx.projectUndo;
+    if (!undo?.has(prj) || !P.data.get(prj)?.project) return;
+    const ids = () => undo.list(prj).steps.filter((s) => s.step?.assistant).map((s) => s.step.id);
+    const known = new Set(ids());
+    if ((await undo.load(prj)) && ids().some((id) => !known.has(id))) await reloadAfterAssistant(prj);
+  }
+  async function reloadBeforeEdit(prj) {
+    while (openRuns.has(prj)) await new Promise((resolve) => { openWaits.push(resolve); });
+    if (!P.data.get(prj)?.project) return;
+    const run = {};
+    catching.set(prj, run);
+    await adoptLatest(prj, run);
+    if (catching.get(prj) === run) catching.delete(prj);
+  }
+  const editSession = RO || !api.projects?.editSession ? null : createEditSession({ api, choose: chooseEditLock, openDevice, onClosed: (prj) => { onProjectClosed({ prj }); }, onSaveRequest: saveForAssistant, onResync: catchUpAssistant, onVacant: reloadBeforeEdit });
+  const followSpans = new Map();
+  const follow = editSession && createProjectFollow({
+    follows: (prj) => !closing.has(prj) && P.open.some((o) => o.id === prj) && !!P.data.get(prj)?.project && editReadOnly(prj),
+    status: (prj) => api.projects.editSession.status(prj),
+    refresh: async (prj, devices, opts) => {
+      const span = { from: performance.now(), to: Infinity };
+      followSpans.set(prj, span);
+      try { await sh.followProject?.(prj, devices, opts); } finally { span.to = performance.now(); }
+    },
+    ids: openIds,
+  });
+  function redrawAccess(prj) {
+    const d = P.data.get(prj);
+    if (d) { sh.redrawDevice?.(d); sh.renderWindow?.(d); }
+    syncLockBar();
+    ctx.renderTabs();
+    ctx.renderProps();
+  }
+  function assistantEnded(prj, { changed }) {
+    const holder = !!editSession.isHolder(prj);
+    if (holder && P.data.get(prj)?.project && (changed !== false || catching.has(prj))) { catchUp(prj); return; }
+    catching.delete(prj);
+    if (holder) for (const tb of ctx.tabs) if (tb.prj === prj) tb.state.readonly = false;
+    redrawAccess(prj);
+    if (changed !== false) reloadAfterAssistant(prj);
+    else if (holder) ctx.projectUndo?.load(prj);
+  }
+  const editReadOnly = (prj) => !!editSession?.readOnly(prj) || catching.has(prj);
   const holdEditSessions = async () => {
     const ids = editSession?.holderIds() ?? [];
     await Promise.all(ids.map((id) => editSession.release(id)));
     return () => Promise.all(ids.map((id) => editSession.open(id).catch(() => { })));
   };
   if (editSession) {
-    releaseOnPageHide({ target: globalThis, ids: () => editSession.holderIds(), release: (id, opts) => editSession.release(id, opts) });
-    api.onEditLocked?.((prj) => editSession.lost(prj));
-    editSession.onChange((prj, mode, reason) => {
+    releaseOnPageHide({ target: globalThis, ids: () => new Set([...editSession.openIds(), ...openIds()]), release: (id) => editSession.leave(id) });
+    api.onEditLocked?.((prj, data) => (data?.assistant ? editSession.noteAssistant(prj, data.assistant) : editSession.lost(prj)));
+    editSession.onChange((prj, mode, reason, info) => {
+      if (reason === 'leaseEnded') { assistantEnded(prj, info); return; }
+      if (reason === 'leaseStarted') {
+        if (catching.has(prj)) { catching.set(prj, {}); follow.forget(prj); }
+        for (const tb of ctx.tabs) if (tb.prj === prj) tb.state.readonly = true;
+        redrawAccess(prj);
+        return;
+      }
       if (mode === 'holder') {
+        follow.forget(prj);
+        catching.delete(prj);
         for (const tb of ctx.tabs) if (tb.prj === prj) tb.state.readonly = false;
-        syncLockBar();
+        if (reason === 'vacant') redrawAccess(prj); else syncLockBar();
         ctx.projectUndo?.load(prj);
         return;
       }
+      if (catching.delete(prj)) follow.forget(prj);
       for (const tb of ctx.tabs) if (tb.prj === prj) tb.state.readonly = true;
       forgetHistory(prj);
-      const d = P.data.get(prj);
-      if (d) { sh.redrawDevice?.(d); sh.renderWindow?.(d); }
-      syncLockBar();
-      ctx.renderTabs();
-      ctx.renderProps();
+      redrawAccess(prj);
       if (reason === 'takenOver') setStatus(t('Ein anderes Fenster bearbeitet dieses Projekt jetzt. Dieses Fenster zeigt es nur noch zum Lesen.'), 'hint');
     });
   }
@@ -167,16 +256,20 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
     if (shown) ctx.renderProps();
   }
 
+  const takeOverActive = () => { if (P.active) takeOverEdit(P.active); };
   function syncLockBar() {
-    P.bar?.update({ readOnly: !!editSession && !!P.active && editSession.readOnly(P.active) });
+    const assistant = (P.active && editSession?.assistant(P.active)) || null;
+    P.bar?.update({ readOnly: !!editSession && !!P.active && editReadOnly(P.active), assistant, onTakeOver: catching.has(P.active) && !assistant ? null : takeOverActive });
   }
   async function takeOverEdit(prj) {
     if (!editSession || !editSession.readOnly(prj)) return false;
-    const v = await ask(t('Die Bearbeitung dieses Projekts hier übernehmen? Das andere Fenster wechselt auf „nur lesen“ und seine Rückgängig-Liste verfällt.'), {
-      title: t('Bearbeitung übernehmen'), icon: 'lock-open-outline', kind: 'warning',
-      buttons: [{ label: t('Bearbeitung übernehmen'), value: 'yes', primary: true }, { label: t('Abbrechen'), value: null, cancel: true }],
-    });
-    if (v !== 'yes') return false;
+    if (!editSession.isHolder(prj)) {
+      const v = await ask(t('Die Bearbeitung dieses Projekts hier übernehmen? Das andere Fenster wechselt auf „nur lesen“ und seine Rückgängig-Liste verfällt.'), {
+        title: t('Bearbeitung übernehmen'), icon: 'lock-open-outline', kind: 'warning',
+        buttons: [{ label: t('Bearbeitung übernehmen'), value: 'yes', primary: true }, { label: t('Abbrechen'), value: null, cancel: true }],
+      });
+      if (v !== 'yes') return false;
+    }
     let ok = false;
     try { ok = await editSession.takeOver(prj); } catch (e) { setStatus(e?.message ?? String(e), e); return false; }
     if (!ok) { setStatus(t('Die Bearbeitung konnte nicht übernommen werden.'), 'hint'); return false; }
@@ -494,6 +587,7 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
   const closeSeq = new Map();
   const openSeq = new Map();
   const openRuns = new Map();
+  const openWaits = [];
   const closeRuns = new Map();
   const openLast = new Map();
   const closeNo = (id) => closeSeq.get(id) ?? 0;
@@ -502,10 +596,14 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
     editSession?.forget(id);
   }
   function forgetOpen(id) {
+    follow?.forget(id);
+    catching.delete(id);
     editSession?.release(id);
     endOpening(id);
     ctx.programOps?.cancelAll?.({ project: id, localOnly: true });
     prepared.delete(id);
+    lockedPrepare.delete(id);
+    toldPrepare.delete(id);
     endPrepare(id);
     for (const pane of [P.win?.upper, P.win?.lower]) pane?.dropExt?.(id);
     ctx.diagnostics?.projectClosed?.(id);
@@ -672,7 +770,12 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
   }
   const returned = () => { syncLocks(); noteBoot(); syncDescriptionInName(); };
   if (!RO) {
-    api.onLocked?.((id, data, info) => { onProjectLocked(id, data, info); });
+    api.onLocked?.((id, data, info) => {
+      const span = followSpans.get(id);
+      const sent = performance.now() - (info?.sentAgoMs ?? 0);
+      if (span && info && sent >= span.from && sent <= span.to) return;
+      onProjectLocked(id, data, info);
+    });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') returned(); });
     globalThis.addEventListener?.('focus', returned);
     let wasOffline = false;
@@ -681,6 +784,10 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
 
   const preps = new Map();
   const prepared = new Set();
+  const lockedPrepare = new Set();
+  const projectPrepareLocked = (id) => lockedPrepare.has(id);
+  const toldPrepare = new Set();
+  const projectPrepareTold = (id) => toldPrepare.has(id);
   const projectPending = (id) => !RO && typeof api.projects?.prepare === 'function' && !P.data.get(id)?.project && (!tabsRestored || (P.open.some((o) => o.id === id) && !prepared.has(id)));
   const readyFns = new Set();
   const onProjectReady = (fn) => { readyFns.add(fn); return () => readyFns.delete(fn); };
@@ -739,14 +846,16 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
   function runPrepare(id) {
     const had = preps.get(id);
     if (had) return had;
-    const p = { run: null, view: null, ctl: new AbortController(), failed: false };
+    const p = { run: null, view: null, ctl: new AbortController(), locked: false };
     preps.set(id, p);
+    toldPrepare.delete(id);
+    lockedPrepare.delete(id);
     if (!P.projects?.some((x) => x.id === id) && typeof api.projects?.list === 'function') {
       Promise.resolve().then(() => api.projects.list()).then((l) => { if (Array.isArray(l)) { P.projects = l; if (prepFront() === id) ctx.renderProps?.(); } }, () => {});
     }
-    const guarded = { ...api, projects: { ...api.projects, prepare: (...a) => { const r = api.projects.prepare(...a); r?.then?.((x) => { p.failed = !!x?.halted; }, () => { p.failed = true; }); return r; } } };
+    const guarded = { ...api, projects: { ...api.projects, prepare: (...a) => { const r = api.projects.prepare(...a); r?.then?.(() => { p.locked = false; }, (e) => { p.locked = e?.status === 423; }); return r; } } };
     p.run = prepareProject({
-      api: guarded, prj: id, host: document.querySelector('.shell-main'), onError: (m) => { p.failed = true; setStatus(m, true); }, signal: p.ctl.signal, keepView: true,
+      api: guarded, prj: id, host: document.querySelector('.shell-main'), onError: (m) => { toldPrepare.add(id); setStatus(m, true); }, signal: p.ctl.signal, keepView: true,
       visible: () => routeId(location.hash) === id,
       onView: (view) => {
         p.view = view;
@@ -756,7 +865,9 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
       },
     }).finally(() => {
       if (preps.get(id) === p) preps.delete(id);
-      if (!p.failed && !p.ctl.signal.aborted) markPrepared(id);
+      if (!p.ctl.signal.aborted) {
+        if (p.locked) lockedPrepare.add(id); else { lockedPrepare.delete(id); markPrepared(id); }
+      }
       if (p.view && !p.ctl.signal.aborted) { if (holds.get(id) !== p.view) holds.get(id)?.destroy(); holds.set(id, p.view); } else p.view?.destroy();
       syncPrepareViews();
     });
@@ -798,17 +909,18 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
     d.gone = noteGone(d.gone ?? new Map(), d.project, project);
     d.project = project;
   }
-  function refresh(x) {
+  function refresh(x, { alive } = {}) {
     const d = rootOf(x);
     const req = (d.refreshReq = (d.refreshReq ?? 0) + 1);
     const at = performance.now();
     const run = Promise.all([api.projects.get(d.id), api.projects.catalog.list(d.id)]).then(([project, catalog]) => {
       if (req !== d.refreshReq) return d.refreshing;
+      if (alive && !alive()) return undefined;
       d.openedAt ??= at;
       takeProject(d, project);
       d.catalog = catalog;
       const o = P.open.find((x) => x.id === d.id);
-      if (o && o.name !== project.name) { o.name = project.name; saveOpen(); }
+      if (o && o.name !== project.name) { o.name = project.name; if (alive) P.home?.update({ open: openIds() }); else saveOpen(); }
       return undefined;
     }, (e) => {
       if (req !== d.refreshReq) return d.refreshing;
@@ -847,11 +959,13 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
     } finally {
       const n = openRuns.get(id) - 1;
       if (n > 0) openRuns.set(id, n); else openRuns.delete(id);
+      for (const resolve of openWaits.splice(0)) resolve();
     }
   }
   async function loadProject(id, alive) {
     const stay = () => { if (!alive()) throw new Error('project closed while opening'); };
-    if (editSession && !editSession.known(id) && !P.projects?.find((x) => x.id === id)?.archived) {
+    const known = !!editSession?.known(id);
+    if (editSession && !known && !P.projects?.find((x) => x.id === id)?.archived) {
       const got = await editSession.open(id);
       stay();
       if (got === 'cancel') throw Object.assign(new Error('edit-session cancelled'), { editCancelled: true });
@@ -868,6 +982,8 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
       d.gone = P.gone?.get(id) ?? new Map();
       P.gone?.delete(id);
     }
+    const followed = !!follow && !d.project && editReadOnly(id);
+    if (followed) { await follow.prime(id); stay(); }
     const again = !!d.loaded && !!d.project;
     const viewReq = d.fresh && !RO && api.projects.view ? Promise.resolve(api.projects.view.get(id)).catch(() => null) : undefined;
     if (!again && !RO && d.fresh && !holds.has(id) && typeof api.projects?.prepare === 'function') {
@@ -878,6 +994,7 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
     }
     try {
       if (!again) await refresh(d);
+      if (!again && known) editSession.announce(id);
       stay();
       if (d.fresh) {
         d.fresh = false;
@@ -889,6 +1006,7 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
       }
       if (!P.open.some((o) => o.id === id)) { P.open.push({ id, name: d.project.name }); saveOpen(); ctx.renderTabs?.(); }
       if (!again && ctx.projectUndo && !d.project.archived && (!editSession || editSession.isHolder(id))) ctx.projectUndo.load(id);
+      if (followed) follow.resync(id);
       return d;
     } catch (e) {
       if (isLocked(e)) d.gone = new Map();
@@ -897,5 +1015,5 @@ ${t('„Nur lesen“ zeigt das Projekt ohne Änderungen. „Übernehmen“ bearb
     }
   }
 
-  return { projectPending, onProjectReady, ensurePrepared, prepareRestored, takeProject, onProjectIdleLock, onProjectClosed, onProjectUpgrade, onProjectPrepare, prepFront, preparing: () => preps.size > 0, releasePrepare, editSession, editReadOnly, holdEditSessions, frozen, refuseBusyDevices, refuseBusyGroup, deviceBusy, deviceFrozen, refuseBusy, syncDeviceBusy, syncLockBar, takeOverEdit, openIds, saveOpen, restoreProjectTabs, isActive, projectTabs, syncTabIcons, moveProjectTab, flushProject, flushFailedText, forgetHistory, dropDeviceTabs, closeProject, refresh, ensureProject };
+  return { projectPending, projectPrepareLocked, projectPrepareTold, onProjectReady, ensurePrepared, prepareRestored, takeProject, onProjectIdleLock, onProjectClosed, onProjectUpgrade, onProjectPrepare, prepFront, preparing: () => preps.size > 0, releasePrepare, editSession, projectFollow: follow, editReadOnly, holdEditSessions, frozen, refuseBusyDevices, refuseBusyGroup, deviceBusy, deviceFrozen, refuseBusy, syncDeviceBusy, syncLockBar, takeOverEdit, openIds, saveOpen, restoreProjectTabs, isActive, projectTabs, syncTabIcons, moveProjectTab, flushProject, flushFailedText, forgetHistory, dropDeviceTabs, closeProject, refresh, ensureProject };
 }

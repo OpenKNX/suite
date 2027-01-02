@@ -27,6 +27,7 @@ Kein Ordner und keine Datei im Datenordner beginnt mit einem Punkt. Endungen wie
 ```
 <S>/
 ├── version.json                Datenformat und Version der Suite, die es gesetzt hat
+├── logs/                       Protokolle aller Programme (je Datei rotiert nach .1): server.log (Desktop-Suite), editor.log, telegram.log, devices.log, flash.log, virtual.log
 ├── shared/                     gemeinsam für alle Werkzeuge
 │   ├── catalog/                globaler Katalog
 │   │   ├── catalog.json        Index (+ catalog.bak.json)
@@ -38,6 +39,15 @@ Kein Ordner und keine Datei im Datenordner beginnt mit einem Punkt. Endungen wie
 │   ├── connections.json        manuelle Verbindungsliste für Editor und Devices (+ connections.bak.json, kurzzeitig connections.lock)
 │   ├── language.json           die eine Spracheinstellung „Bevorzugte Sprache“ für Editor, Virtual und Devices (BED-29; + language.bak.json)
 │   ├── access.json             Netzwerkzugriff des Desktop-Programms (ARB-66)
+│   ├── settings-backup.json    Einstellung der Sicherung samt Passwort (SICH-42; + settings-backup.bak.json)
+│   ├── settings-backup-state.json  Merkzettel des Ablaufs der Sicherung
+│   ├── settings-backup.lock    nur während einer Sicherung: nur eines der Programme schreibt
+│   ├── settings-backup-work/   nur während einer Sicherung: Kopien der Projekte
+│   ├── theme.json              Darstellung hell/dunkel der Desktop-Suite (+ theme.json.bak)
+│   ├── sessions.json           Sitzungen der Anmeldung, nur bei festem Passwort (ARB-63)
+│   ├── update-check.json       Zwischenspeicher des Update-Hinweises (UPD-1; neu ladbar)
+│   ├── update-install.json     Merker einer laufenden Update-Installation (UPD-10; nur kurz vorhanden)
+│   ├── desktop/                nur Desktop-Suite: browser/ (Profil), window-starter.json, window-<werkzeug>.json, update/ (Downloads unter Linux)
 │   └── keyring.knxkeys         gemeinsamer Schlüsselbund (Tunnel-Zugänge fremder Schnittstellen, Backbone Key; optional mit Passwort; + keyring.bak.knxkeys, kurzzeitig keyring.lock; beschädigt: keyring.damaged-<Zeitstempel>.knxkeys)
 ├── editor/
 │   ├── projects/<id>/          ein Ordner je Projekt (siehe „Projektordner“)
@@ -50,7 +60,6 @@ Kein Ordner und keine Datei im Datenordner beginnt mit einem Punkt. Endungen wie
 │   ├── work/exports/           fertige Exporte bis zur Abholung (ebenso verschlüsselt, danach gelöscht)
 │   ├── work/sources/           zum Zurückholen eines Geräts geöffnete Sicherungsstände (verschlüsselt wie das Projekt), danach gelöscht
 │   ├── cache/models/           Zwischenspeicher der abgeleiteten Applikationsmodelle (neu erzeugbar, in den Einstellungen leerbar)
-│   ├── logs/                   editor.log (Desktop), telegram.log
 │   └── desktop/                nur Desktop-Programm
 │       ├── browser/            Profil des eingebauten Browsers
 │       └── window.json, view.json   Fenster; view.json = alter Stand der Ansicht (einmal nach editor/view.json übernommen, nie verändert)
@@ -61,18 +70,13 @@ Kein Ordner und keine Datei im Datenordner beginnt mit einem Punkt. Endungen wie
 │   ├── files/                  freigegebener Ordner des Dateimanagers im Netzbetrieb (lokale Dateien)
 │   ├── settings.json           Einstellungen samt gewähltem Editor-Projekt (Feld editorProject; + settings.bak.json)
 │   ├── view.json               Ansicht der Oberfläche (ARB-41; + view.json.bak)
-│   ├── logs/                   devices.log (Desktop)
 │   └── desktop/                nur Desktop-Programm: browser/, window.json; view.json = alter Stand der Ansicht (einmal übernommen, nie verändert)
-├── suite/                      OpenKNX Suite (Programm selbst)
-│   ├── update-check.json       Zwischenspeicher des Update-Hinweises (Zeitpunkt der letzten Prüfung, ETag des Release-Feeds, gefundene Tags, letzter Fehlercode; UPD-1; neu ladbar)
-│   └── sessions.json           Sitzungen der Anmeldung, nur bei festem Passwort (ARB-63)
 └── virtual/
     ├── states/                 Anlagen samt Zustand, eine XML-Datei je Anlage
     │   ├── default.xml         Standard-Anlage
     │   ├── <name>.xml          weitere Anlagen, Wahl per --state <name>
     │   └── <name>.products/    eingelesene knxprods der Anlage (VIR-57): <sha8>-<Name>.knxprod byte-gleich + index.json (Zwischenspeicher)
     ├── settings.json           Einstellungen von Virtual (Sprache, Netzwerkkarte)
-    ├── logs/                   virtual.log (Desktop)
     └── desktop/                nur Desktop-Programm: browser/, window.json, view.json
 ```
 
@@ -87,17 +91,20 @@ Beispiele des Viewers (`build/viewer-examples/`).
 | `shared/catalog/` | `catalog.json`, `products/`, `state/` | globaler Katalog: Index, hochgeladene knxprod unverändert, gespeicherte Einstellungen je Gerätedefinition | Editor |
 | `shared/catalog/online/` | `markets.json`, `state.json`, `index-<Markt>.json` | Online-Katalog, jederzeit neu ladbar | Editor |
 | `shared/master/` | `project-<v>.xml` (+ `.json`) | offizielle Stammdaten je Schema, bei Bedarf geladen, nie verändert; von Hand ablegbar (siehe „Ohne Internet“) | Editor, Virtual |
-| `suite/` | `update-check.json` | Zwischenspeicher des Update-Hinweises (UPD-1): Zeitpunkt der letzten erfolgreichen Prüfung und des letzten Versuchs, ETag des Release-Feeds, die Tags des Feeds, bestätigte Releases (`found`), nicht fertige Tags (`absent`), letzter Fehlercode; nur im ausgelieferten Programm, jederzeit löschbar (dann wird neu geprüft) | Suite |
-| `suite/` | `sessions.json` | Sitzungen der Anmeldung, damit sie den Neustart überstehen (ARB-63), nur bei festem Passwort: Kennung (HMAC des Sitzungs-Tokens mit dem Passwort), Zeitpunkt der Anmeldung und der letzten Nutzung, `keep: true` bei „Angemeldet bleiben“; weder Passwort noch Token; Rechte 0600; jederzeit löschbar (dann neu anmelden) | Suite |
+| `shared/` | `update-check.json` | Zwischenspeicher des Update-Hinweises (UPD-1): Zeitpunkt der letzten erfolgreichen Prüfung und des letzten Versuchs, ETag des Release-Feeds, die Tags des Feeds, bestätigte Releases (`found`), nicht fertige Tags (`absent`), letzter Fehlercode; nur im ausgelieferten Programm, jederzeit löschbar (dann wird neu geprüft) | Suite |
+| `shared/` | `update-install.json` | Merker einer laufenden Update-Installation (UPD-10, nur Windows-Installer): Ziel-Version, Pfad der Installerdatei, Zeitpunkt; kurz vor „Jetzt neu starten“ geschrieben, beim nächsten Start gelöscht | Suite |
+| `shared/` | `sessions.json` | Sitzungen der Anmeldung, damit sie den Neustart überstehen (ARB-63), nur bei festem Passwort: Kennung (HMAC des Sitzungs-Tokens mit dem Passwort), Zeitpunkt der Anmeldung und der letzten Nutzung, `keep: true` bei „Angemeldet bleiben“; weder Passwort noch Token; Rechte 0600; jederzeit löschbar (dann neu anmelden) | Suite |
 | `shared/icons/vendor/` | `M<nnnn>.png` | Herstellersymbole der ETS6 | Editor |
 | `shared/` | `access.json` | Einstellungen des Bereichs „Zugriff“, nur vom Desktop-Programm gelesen und geschrieben: `{ "format": 1, "network": { "enabled", "selected", "password" } }` (ARB-66: `selected` = Namen der Netzwerkkarten oder `*` = alle, `password` nur der Hash, `null` = keines); Rechte 0600; fehlt sie, ist der Zugriff aus; eine beschädigte Datei bleibt als `access.json.damaged` liegen | Suite |
+| `shared/` | `settings-backup.json` | gemeinsame Einstellung der Sicherung (SICH-42): Ordner, Umfang, Takt, Aufbewahrung, die Kästchen zu den Projektsicherungen und `password` **unverschlüsselt**; Rechte 0600, + `settings-backup.bak.json`; eine beschädigte Datei wird vor dem Ersetzen als `settings-backup.json.damaged` aufbewahrt | alle Programme außer Viewer |
+| `shared/` | `settings-backup-state.json`, `settings-backup.lock`, `settings-backup-work/` | Ablauf der Sicherung (SICH-42): Merkzettel, Sperre, damit nur eines der Programme schreibt, und der Zwischenordner, in den die Projekte vor dem Packen kopiert werden (wie auf der Platte, also verschlüsselt bei verschlüsselten Projekten; danach gelöscht); keines davon kommt in eine Sicherung | alle Programme außer Viewer |
 | `shared/` | `connections.json` | manuelle KNXnet/IP-Verbindungen, aktive Wahl, eigene Wahl je Monitor, Maximale APDU-Länge `apduMax` (GEB-16: 0 = unbegrenzt, 15–254, Vorgabe 239; fehlt sie, gilt `apduLimit239` aus `editor/settings.json`) | Editor, Devices |
 | `shared/` | `keyring.knxkeys` | gemeinsamer Schlüsselbund im Format der ETS6: Tunnel-Zugänge fremder Secure-Schnittstellen, Backbone Key; optional mit Passwort; leeres Passwort = ohne Passwort (+ `keyring.bak.knxkeys` mit demselben Passwort, kurzzeitig `keyring.lock`, beschädigte Datei wird als `keyring.damaged-<YYYYMMDD-HHMMSS>.knxkeys` beiseitegelegt; Schreiben wie bei `connections.json`, Lesen nach Änderung neu) | Editor, Devices |
 | `editor/` | `settings.json` | Einstellungen (Sprache, Zeichensatz, Sicherungen, Diagnose, Telegramm-Protokoll, `searchFolders` …) | Editor |
 | `editor/` | `secure-access.json` | Altbestand der Zugangsdaten gesicherter Schnittstellen (nur gelesen). Eine alte `routing-secure.json` (frühere Projektwahl für gesichertes Routing) wird nicht mehr gelesen und bleibt liegen | Editor |
 | `editor/` | `interface-apdu.json` | zuletzt gemessene maximale APDU-Länge je KNXnet/IP-Schnittstelle (PRG-1.38): `{ format: 1, entries: { "sn:<Seriennummer>" und "ep:tunnel:<ip>:<port>": { apdu, via: "feature"\|"mgmt", at, serial? } } }` (je Schnittstelle zwei Einträge, `serial` nur beim `ep:`-Eintrag); gilt nur, wenn die Schnittstelle bei der Abfrage nicht antwortet; höchstens 128 Einträge; eine fehlende oder beschädigte Datei wird still ignoriert | Editor |
 | `editor/cache/models/` | `<Hash>.<Marke>.mdl` (kurzzeitig `….mdl.<Prozess>-<Zufall>.tmp`) | abgeleitete Applikationsmodelle (v8-Serialisierung, gzip) der Produktdateien aus Projekten **ohne Passwort** (aus Projekten mit Passwort wird weder gelesen noch abgelegt); `<Hash>` = SHA-1 der Produktdatei, `<Marke>` = Format, V8-Version, Prüfsumme der Parser-Quellen und `READER_VERSION` – Dateien einer anderen Marke gelten nicht und verschwinden nach einem Tag ohne Nutzung. Obergrenze 512 MiB für alle Dateien zusammen (`OPENKNX_MODEL_DISK_MB`; andere Marken zuerst, dann ältester zuerst), jederzeit neu erzeugbar; Einstellungen → Allgemein → „Zwischenspeicher“ leert sie (ARB-40) | Editor |
-| `editor/logs/` | `telegram.log` (+ `.1`), `editor.log` | Telegramm-Protokoll; Programm-Log des Desktop-Programms | Editor |
+| `logs/` | `server.log`, `editor.log`, `telegram.log`, `devices.log`, `flash.log`, `virtual.log` (je `+ .1`) | Programm-Logs der Desktop-Programme, Telegramm-Protokoll des Editors, Log je Aufspielen | alle Programme |
 | `devices/` | `devices.json` | verwaltete Geräte; ist die Datei beschädigt, wird sie beiseitegelegt und die Sicherung geladen | Devices |
 | `devices/` | `hardware.json` | zuletzt gemeldete Hardware-Kennung (`deviceId`) je OpenKNX-SN, für die Zeichnung der Kacheln; beschädigt → beiseitegelegt und Sicherung geladen | Devices |
 | `editor/`, `devices/` | `view.json` | Ansicht der Oberfläche auf dem Server (ARB-41): `{ format: 1, entries: { "openknx.…": Text }, adopted? }`, `adopted` = die einmalige Übernahme aus dem Browser bzw. aus `desktop/view.json` ist erfolgt; Sicherung `view.json.bak`, unlesbare Datei → `view.json.defekt` | Editor, Devices |
@@ -130,6 +137,20 @@ Es gibt jede Projekt-Id nur einmal, darum gehören Sicherungen und Archiv in den
 `checkpoints/`, `backups/`, `work/` und `cache/` gehören zu keinem Sicherungsstand: Sicherungsstände kopieren sie nicht mit, Wiederherstellen und
 Überschreiben lassen `backups/` stehen, Duplizieren übernimmt sie nicht. Ein laufender Import baut seinen Zwischenordner `editor/projects/import.<zufall>/` auf
 und benennt ihn am Ende um; liegengebliebene Zwischenordner (und Reste in `work/uploads/` und `work/sources/`) räumt der nächste Start auf. Einzelheiten zu jeder Datei: [docs/editor/betrieb/datenordner.md](docs/editor/betrieb/datenordner.md).
+
+## Sicherung der Suite: Zurückholen und Grenzen
+
+Die Karte „Sicherung“ legt im gewählten Ordner `settings/openknx-suite-settings-<Zeitpunkt>.zip` ab (mit dem Passwort der Sicherung, AES-256), die Pfade darin wie im Datenordner. Zurückholen von Hand:
+
+1. Alle Programme beenden, die den Datenordner nutzen.
+2. Die ZIP mit dem Passwort entpacken; dafür braucht es ein Programm, das AES kann, z. B. 7-Zip.
+3. Umfang „Vollständig“: den bisherigen Datenordner umbenennen, nicht löschen (darin liegen Checkpoints und Projektsicherungen), und die Dateien in einen neuen, leeren Datenordner legen. Über die alten Dateien gelegt kann ein Projekt auf dem neueren Stand oder verschlüsselt bleiben. Soll nur ein Projekt zurück, nur dessen Ordner unter `editor/projects/` umbenennen.
+   Andere Umfänge enthalten keine Projekte: die Dateien über die vorhandenen legen, die Projekte bleiben, wie sie sind.
+4. Das Programm starten.
+
+Kopierte Projektsicherungen (`editor/projects/Pxxxx/…zip`) enthalten eine normale `.knxproj`: entpacken und im Editor importieren.
+
+Grenzen: Eine einzelne Datei ab 2 GiB lässt sich nicht sichern, die Sicherung fällt dann aus (`writeFailed`). Steht ein eigener Proxy auf demselben Rechner vor einem Programm, das nur dort lauscht, braucht es `OPENKNX_ALLOWED_HOSTS` mit dem Namen des Proxys, sonst wird die Ordnerwahl abgelehnt (403). Docker: [Ordner der Sicherung](docs/shared/aufbau/docker-suite.md#ordner-der-sicherung).
 
 ## Ohne Internet (`shared/master/`)
 

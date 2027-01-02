@@ -1,5 +1,6 @@
 import { N_ } from '../core/i18n.js';
 import { singleLine } from '../core/format.js';
+import { scriptResult } from '../core/calc/script-write.js';
 import { setAll, resolveAll } from '../core/multi-page.js';
 import { runCalculations, validationsOf, validateChange, CalcRejected } from '../platform/sandbox.js';
 import { calcSnapshot, calcIndex, changedSince } from '../core/calc/plan.js';
@@ -423,10 +424,10 @@ const keysOf = (hidden) => hidden.flatMap((k) => k.gas.map((id) => JSON.stringif
 export function createLinkAnswer(g, st) {
   let given = null;
   return {
-    async confirm(hidden, { signal } = {}) {
+    async confirm(hidden, { signal, list = false } = {}) {
       const key = JSON.stringify(hidden.map((k) => [k.com, k.gas]));
       if (given?.key === key) return given.yes;
-      const yes = (await g.confirm([{ st, hidden }], ...(signal ? [{ signal }] : []))) === true;
+      const yes = (await g.confirm([{ st, hidden }], { brief: !list, ...(signal && { signal }) })) === true;
       given = { key, yes, links: new Set(keysOf(hidden)), known: g.links ? new Set(keysOf(g.links(st))) : null, fresh: true };
       return yes;
     },
@@ -438,4 +439,10 @@ export function createLinkAnswer(g, st) {
     asked: () => !!given,
     reset() { given = null; },
   };
+}
+
+export function recordScriptRun(g, st, btn, base, updates, removed = [], { complete = true } = {}) {
+  const result = scriptResult(base, updates.map(([r]) => [r, st.values[r]]), removed);
+  st.lastScriptResult = { handler: btn.handler, button: btn.id, complete, ...result };
+  return result.links.length ? g.removedReport(st, removed) : null;
 }

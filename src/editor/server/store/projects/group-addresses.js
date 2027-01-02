@@ -1,6 +1,6 @@
 
 import { removeFunctionRefsTo } from '../../../../shared/core/functions.js';
-import { allGaIds, associationRows, convertGaStyle, DPT_RE, GA_LEVELS, GA_STYLES, gaLengths, gaLinkedBits, gaLinkedDpts, gaNumber, gaOf, gaOpcInfo, gaSecurity, gaStyleOf, gaSubMax, gaSubtreeIds, gaText, nextFree, removeLinksTo, SECURITY, walkGa } from '../../../../shared/core/group-addresses.js';
+import { allGaIds, associationIndex, associationRows, convertGaStyle, DPT_RE, GA_LEVELS, GA_STYLES, gaLengths, gaLinkedBits, gaLinkedDpts, gaNumber, gaOf, gaOpcInfo, gaSecurity, gaStyleOf, gaSubMax, gaSubtreeIds, gaText, nextFree, removeLinksTo, SECURITY, walkGa } from '../../../../shared/core/group-addresses.js';
 import { FREE_NAMES, FreeError, freeFind, freeRoots, insertGa, insertRange, moveNode, removeNode, renumberGa, resizeRange, validAddress, validRangeNumbers } from '../../../../shared/core/group-free.js';
 import { N_ } from '../../../../shared/core/i18n.js';
 import { gaLabel, LINK_TEXTS, mainTypeDiffers } from '../../../../shared/core/link-rules.js';
@@ -50,6 +50,11 @@ export function createGroupAddresses(ctx) {
     if (!mainTypeDiffers(dpt, gaLinkedDpts(p, id, associationModels(prj)))) return;
     const f = gaOf(p.groupAddresses, id);
     throw new StoreError(409, LINK_TEXTS.mixedMainTypes, { code: 'divergentMainType', gas: [id], gaTexts: [gaLabel(f.text, f.node.name)] });
+  }
+  function dptMainConflict(prj, id, dpt) {
+    const p = readProject(prj);
+    const current = gaOf(p.groupAddresses, id)?.node.dpt;
+    try { requireMainConfirm(prj, p, id, dpt, current); return false; } catch (e) { if (e?.extra?.code === 'divergentMainType') return true; throw e; }
   }
   function gaFields(level, { dpt, central, security }, p = null, current = undefined) {
     const f = {};
@@ -442,6 +447,15 @@ export function createGroupAddresses(ctx) {
     return runInUnit(ctx, prj, () => gaLengths(readProjectShared(prj), associationModels(prj), gas ?? null));
   }
 
+  function groupAddressLinkRows(prj) {
+    return runInUnit(ctx, prj, () => {
+      const p = readProjectShared(prj);
+      const modelOf = associationModels(prj, { exact: true });
+      const rows = new Map([...associationIndex(p)].map(([id, links]) => [id, associationRows(p, id, modelOf, links)]));
+      return { rows, busRefs: new Set(busInterfaceRefs(prj, p, allGaIds(p.groupAddresses)).map((b) => b.ga)) };
+    });
+  }
+
   function groupAddressOpcInfo(prj) {
     return runInUnit(ctx, prj, () => gaOpcInfo(readProjectShared(prj), associationModels(prj, { exact: true })));
   }
@@ -463,7 +477,7 @@ export function createGroupAddresses(ctx) {
   const IMPORT_MAX = 140_000;
   const IMPORT_FIELDS = ['name', 'description', 'dpt', 'central', 'unfiltered', 'security'];
   const BAD_IMPORT = N_('Ungültige Änderungen für den Import.');
-  function importGroupAddresses(prj, body = {}) {
+  function importGroupAddresses(prj, body = {}, { dryRun = false } = {}) {
     const { ops, fileName } = body ?? {};
     if (!Array.isArray(ops) || !ops.length || ops.length > IMPORT_MAX) throw new StoreError(400, BAD_IMPORT);
     if (fileName !== undefined && fileName !== null && (typeof fileName !== 'string' || fileName.length > 255 || INVALID_CHARS.test(fileName))) throw new StoreError(400, BAD_IMPORT);
@@ -502,6 +516,8 @@ export function createGroupAddresses(ctx) {
       }
     };
     const secured = new Set();
+    const keyedIds = () => { const out = []; walkGa(tree, (n, level) => { if (level === 'ga' && n.keyed === true) out.push(n.id); }); return out; };
+    const keyedBefore = dryRun ? keyedIds() : [];
     const result = { groups: 0, renamed: 0, added: 0, updated: 0 };
     ops.forEach((o, index) => {
       try {
@@ -578,6 +594,7 @@ export function createGroupAddresses(ctx) {
       for (const d of p.devices) if (Object.values(d.links ?? {}).some((l) => l.some((g) => secured.has(g)))) resetLoaded(d, 'groups');
       autoGroupKeys(prj, p, secured);
     }
+    if (dryRun) { const left = new Set(keyedIds()); return { keyedDrop: keyedBefore.filter((id) => !left.has(id)) }; }
     historyLabel(prj, typeof fileName === 'string' && fileName
       ? { key: N_('Gruppenadressen aus {datei} importiert'), params: { datei: fileName } }
       : { key: N_('Gruppenadressen importiert'), params: {} });
@@ -585,5 +602,5 @@ export function createGroupAddresses(ctx) {
     return result;
   }
 
-  return { addGroupAddress, copyGroupAddress, findGaOr404, gaFields, getGroupAddresses, groupAddressAssociations, groupAddressLengths, groupAddressOpcInfo, groupAddressReferences, importGroupAddresses, moveGroupAddress, planGroupAddressImport, removeGroupAddress, setGroupAddressStyle, updateGroupAddress };
+  return { addGroupAddress, copyGroupAddress, dptMainConflict, findGaOr404, gaFields, getGroupAddresses, groupAddressAssociations, groupAddressLengths, groupAddressLinkRows, groupAddressOpcInfo, groupAddressReferences, importGroupAddresses, moveGroupAddress, planGroupAddressImport, removeGroupAddress, setGroupAddressStyle, updateGroupAddress };
 }
